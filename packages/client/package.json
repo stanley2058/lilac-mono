@@ -16,7 +16,7 @@
     "better-result": "catalog:"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.1",
+    "@types/bun": "^1.4.5",
     "@orpc/server": "1.15.1"
   },
   "peerDependencies": {

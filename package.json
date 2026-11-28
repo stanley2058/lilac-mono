@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "catalog": {
     "better-result": "3.0.1"
   },
@@ -68,7 +68,7 @@
   },
   "devDependencies": {
     "@oxlint/plugins": "1.75.0",
-    "@types/bun": "^1.4.1",
+    "@types/bun": "^1.4.5",
     "oxfmt": "^0.44.0",
     "oxlint": "1.75.0",
     "typescript": "^7.0.2",
@@ -80,7 +80,7 @@
   ],
   "patchedDependencies": {
     "@ai-sdk/mcp@2.0.83": "patches/@ai-sdk%2Fmcp@2.0.83.patch",
-    "bun-types@1.4.1": "patches/bun-types@1.4.1.patch",
+    "bun-types@1.4.5": "patches/bun-types@1.4.5.patch",
     "openai@7.10.0": "patches/openai@7.10.0.patch",
     "just-bash@3.0.1": "patches/just-bash@3.0.1.patch"
   }

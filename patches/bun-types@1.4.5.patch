@@ -1,5 +1,5 @@
 diff --git a/overrides.d.ts b/overrides.d.ts
-index ebe04ab9a2757bc53d87e53cc18db3fd37aea786..ba82fc604a0eb307d7a0b252bce17b07bfd4fa24 100644
+index 6a5dd88be9a7387254e0d0d973214017cfc4e458..f18aadfa1df40c59cfa82db051da413ea4572b4f 100644
 --- a/overrides.d.ts
 +++ b/overrides.d.ts
 @@ -107,7 +107,17 @@ declare global {
