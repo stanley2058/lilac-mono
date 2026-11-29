@@ -118,21 +118,6 @@
     color: var(--ui-muted-foreground);
   }
 
-  .lilac-mark {
-    width: 0.72em;
-    height: 0.72em;
-    flex: none;
-  }
-  .lilac-mark-petal {
-    fill: var(--ui-primary);
-  }
-  .lilac-mark-petal-alt {
-    fill: var(--ui-brand-warm);
-  }
-  .lilac-mark-center {
-    fill: color-mix(in srgb, var(--ui-primary) 35%, var(--ui-background));
-  }
-
   .search-box > svg {
     position: absolute;
     left: calc(var(--ui-space-unit) * 3);
