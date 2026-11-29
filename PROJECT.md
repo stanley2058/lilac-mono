@@ -386,6 +386,9 @@ images only.
 
 Legacy resource resolution treats an exact retained resource URI as a capability. Native resource
 access also requires current visibility of the origin thread, including cross-thread references.
+A primary native run needs verified ingress for this check. A subagent or workflow agent uses the
+initiator from its durable workflow origin, so it reaches the resources its user can see when that
+user started the root thread.
 Plain text containing a URI does not add retention or create a provider file part. When the final
 structured transcript or projection reference is deleted, the URI stops resolving. Maintenance first
 deletes any resource-owned cached blob, then removes the unretained resource row. Failed blob deletion

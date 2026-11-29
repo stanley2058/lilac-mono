@@ -33,6 +33,7 @@ import {
 } from "../mcp/fixtures/registry-fixture";
 import { getTestBlobStore } from "../helpers/blob-store";
 import type { ResourceAccess } from "../../src/resource";
+import type { CoreToolPluginRuntime } from "../../src/plugins/types";
 import type { JobService } from "../../src/jobs/job-service";
 
 function createCoreToolPluginManager(
@@ -807,6 +808,63 @@ describe("core tool plugin manager", () => {
     expect(getToolDescription(toolset.tools, "read")).not.toContain(
       "Analyze supported images and PDFs already attached to context directly",
     );
+  });
+
+  it("passes a child run's profile and root thread to resource access", async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
+    const dataDir = path.join(tmpRoot, "data");
+    const cfg = testConfig({});
+    const contexts: Parameters<NonNullable<CoreToolPluginRuntime["resourceAccessForContext"]>>[0][] =
+      [];
+    const manager = createCoreToolPluginManager({
+      runtime: {
+        bus: {} as LilacBus,
+        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
+        discovery: {} as DiscoveryService,
+        config: cfg,
+        resourceAccessForContext: (context) => {
+          contexts.push(context);
+          return undefined;
+        },
+      },
+      dataDir,
+    });
+    await manager.init();
+
+    for (const runProfile of ["primary", "full"] as const) {
+      const toolset = await manager.buildLevel1Toolset({
+        cwd: dataDir,
+        runProfile,
+        editingToolMode: "none",
+        subagentDepth: runProfile === "primary" ? 0 : 1,
+        subagentConfig: cfg.agent.subagents!,
+        requestContext: {
+          requestId: `req:resource-${runProfile}`,
+          sessionId: runProfile === "primary" ? "native:thread-1" : "sub:native:thread-1:named:a",
+          requestClient: runProfile === "primary" ? "native" : "unknown",
+          subagentDepth: runProfile === "primary" ? 0 : 1,
+          subagentProfile: runProfile,
+          requestInitiator: { platform: "native", userId: "owner" },
+          requestInitiatorSessionId: "thread-1",
+        },
+      });
+      const tools = toolset.tools as Record<
+        string,
+        { execute?: (...args: readonly unknown[]) => unknown }
+      >;
+      await resolveExecuteResult(
+        getExecutableTool(tools, "read").execute(
+          { path: "resource://r1_00000000000000000000000000000000" },
+          { toolCallId: `read-${runProfile}`, messages: [] },
+        ),
+      );
+    }
+
+    expect(contexts.map((context) => context?.subagentProfile)).toEqual([undefined, "full"]);
+    expect(contexts[1]).toMatchObject({
+      requestInitiator: { platform: "native", userId: "owner" },
+      requestInitiatorSessionId: "thread-1",
+    });
   });
 
   it("shares local read state between read and edit within one toolset", async () => {

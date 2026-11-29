@@ -466,7 +466,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     const principal = context?.requestInitiator;
     if (context?.requestClient !== "native" && principal?.platform !== "native")
       return options.resourceAccess;
-    if (!context?.serverOwnedRequest || principal?.platform !== "native") return undefined;
+    if (principal?.platform !== "native") return undefined;
+    // A child's initiator comes from its durable workflow origin, which Core wrote, so only
+    // a primary run needs verified ingress.
+    const isChildRun = context?.subagentProfile !== undefined;
+    if (!context?.serverOwnedRequest && !isChildRun) return undefined;
     const threadId = context.requestInitiatorSessionId ?? context.sessionId;
     if (!threadId) return undefined;
     const allowed = store

@@ -284,6 +284,68 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("a subagent reads resources from its user's thread without verified ingress", async () => {
+    const fixture = await createNativeIntegrationFixture();
+    try {
+      const { client } = fixture.connect();
+      const viewer = (await client.bootstrap.get({})).viewer;
+      const thread = await client.threads.create({
+        commandId: crypto.randomUUID(),
+        title: "Parent files",
+      });
+      const bytes = new TextEncoder().encode("parent file");
+      const reserved = integrationValue(
+        fixture.runtime.resources.reserve(viewer.id, {
+          threadId: thread.id,
+          filename: "notes.txt",
+          mediaType: "text/plain",
+          size: bytes.byteLength,
+        }),
+      );
+      const ready = integrationValue(
+        await fixture.runtime.resources.upload(viewer.id, reserved.id, new Response(bytes).body!),
+      );
+      integrationValue(
+        fixture.store.upsertUser({
+          id: "bob",
+          role: "participant",
+          providerId: "bob",
+          displayName: "bob",
+          toolMode: "full",
+        }),
+      );
+      const child = {
+        requestId: `sub:native:${thread.id}:parent:child`,
+        sessionId: `sub:native:${thread.id}:named:reader`,
+        requestClient: "unknown",
+        subagentProfile: "full",
+        requestInitiator: { platform: "native" as const, userId: viewer.id },
+        requestInitiatorSessionId: thread.id,
+      };
+
+      const access = fixture.runtime.resourceAccessForContext(child);
+      if (!access) throw new Error("Expected subagent resource access");
+      expect(access.describe(ready.resourceUri!).isOk()).toBe(true);
+      expect(
+        fixture.runtime.resourceAccessForContext({
+          ...child,
+          requestInitiator: { platform: "native", userId: "bob" },
+        }),
+      ).toBeUndefined();
+      expect(
+        fixture.runtime.resourceAccessForContext({
+          ...child,
+          requestClient: "native",
+          sessionId: `native:${thread.id}`,
+          subagentProfile: undefined,
+          serverOwnedRequest: false,
+        }),
+      ).toBeUndefined();
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("startup restores only historical replies with known request ownership", async () => {
     let requestId = "";
     let projectedId = "";
