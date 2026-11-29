@@ -149,7 +149,9 @@ function getFsTools(context: CoreToolBuildContext): ReturnType<typeof fsTool> {
                 serverOwnedRequest: context.requestContext.serverOwnedRequest,
                 requestInitiator: context.requestContext.requestInitiator,
                 requestInitiatorSessionId: context.requestContext.requestInitiatorSessionId,
-                ...(context.runProfile === "primary" ? {} : { subagentProfile: context.runProfile }),
+                ...(context.runProfile === "primary"
+                  ? {}
+                  : { subagentProfile: context.runProfile }),
                 safetyMode: context.requestContext.safetyMode,
                 cwd: context.cwd,
               }

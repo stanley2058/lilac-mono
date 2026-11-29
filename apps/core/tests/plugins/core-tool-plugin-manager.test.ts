@@ -814,8 +814,9 @@ describe("core tool plugin manager", () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
     const dataDir = path.join(tmpRoot, "data");
     const cfg = testConfig({});
-    const contexts: Parameters<NonNullable<CoreToolPluginRuntime["resourceAccessForContext"]>>[0][] =
-      [];
+    const contexts: Parameters<
+      NonNullable<CoreToolPluginRuntime["resourceAccessForContext"]>
+    >[0][] = [];
     const manager = createCoreToolPluginManager({
       runtime: {
         bus: {} as LilacBus,
