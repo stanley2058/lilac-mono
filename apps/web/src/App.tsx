@@ -380,7 +380,6 @@ function Workspace(props: AppProps) {
     },
     [],
   );
-  const readTurns = useRef(new Map<string, string>());
   // Metadata comes from the shared store, so a conversation found only in a sidebar page still has it.
   const selected = useStore(threadMetadata, (state) =>
     selectedId ? state.threads.get(selectedId) : undefined,
@@ -547,7 +546,6 @@ function Workspace(props: AppProps) {
               pending.current = patchPendingInputs(pending.current, event.threadId, null);
               setPendingInputs(pending.current);
             }
-            readTurns.current.delete(event.threadId);
             if (activeRef.current && selectedRef.current === event.threadId) createThread();
             return;
           case "catalog":
@@ -1363,7 +1361,6 @@ function Workspace(props: AppProps) {
                                   autoFocus={active && !settings && !search.ref && !search.message}
                                   catalog={catalog}
                                   onError={setError}
-                                  readTurns={readTurns.current}
                                   draft={drafts.current.get(selectedId)}
                                   onDraft={(id, value) => drafts.current.set(id, value)}
                                   pending={pendingInputs.get(selectedId) ?? []}

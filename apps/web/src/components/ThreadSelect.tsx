@@ -110,7 +110,7 @@ export function ThreadCard({
         aria-label={`${title || "Untitled"}, ${states[state].label}${workflowActive ? ", Workflow running" : ""}${draft && !selected ? ", Draft" : ""}`}
       />
       <span className="thread-card-copy relative pointer-events-none flex h-9 min-w-0 items-center gap-2 pr-2 pl-4">
-        {state === "completed" ? (
+        {state === "completed" && !selected ? (
           <span
             className="thread-unread-dot absolute top-1/2 left-[0.3125rem] size-1.5 -translate-y-1/2 rounded-full bg-primary"
             role="img"
