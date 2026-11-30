@@ -25,11 +25,15 @@ import {
   chipWorkflowRunIds,
   insertEditorReference,
   insertLiteralWorkflowRunIds,
+  insertNewEditorAttachments,
 } from "../src/components/composer-tiptap";
+import type { Attachment } from "../src/types";
 import { readComposerBlocks, writeComposerBlocks } from "../src/components/composer-markdown";
 import {
   serializeCitation,
   collectCitations,
+  CITATION_INPUT_LIMIT,
+  expandAssistantCitations,
   type AssistantCitation,
 } from "@stanley2058/lilac-client-protocol";
 
@@ -95,6 +99,46 @@ it("rejects a citation that would exceed the encoded draft limit without changin
   const before = writeComposerDocument(editor.state.doc);
   expect(insertEditorCitation(editor, citation)).toBeUndefined();
   expect(writeComposerDocument(editor.state.doc)).toBe(before);
+  editor.destroy();
+});
+
+function attachment(key: string): Attachment {
+  return {
+    key,
+    file: new File(["contents"], `${key}.txt`),
+    reservation: Promise.resolve(undefined),
+    progress: 0,
+    state: "reserving",
+  };
+}
+
+it("returns new attachments whose chip would push a cited draft past the citation limit", () => {
+  const cited = `${serializeCitation(citation)} `;
+  const room = CITATION_INPUT_LIMIT - expandAssistantCitations(cited).length;
+  const editor = headlessEditor(`${cited}${"x".repeat(room - 8)}`);
+  // An unmounted editor keeps extension plugins on the extension manager, so register the citation filter.
+  for (const plugin of editor.extensionManager.plugins)
+    if (plugin.spec.filterTransaction) editor.registerPlugin(plugin);
+  const before = writeComposerDocument(editor.state.doc);
+  const added = attachment("added");
+  const rejected = insertNewEditorAttachments(
+    editor,
+    [attachment("seen"), added],
+    new Set(["seen"]),
+  );
+  expect(rejected).toEqual([added]);
+  expect(writeComposerDocument(editor.state.doc)).toBe(before);
+  editor.destroy();
+});
+
+it("inserts each new attachment chip once and skips attachments already in the draft", () => {
+  const editor = headlessEditor(`${serializeCitation(citation)} note`);
+  const added = attachment("added");
+  expect(insertNewEditorAttachments(editor, [added], new Set())).toEqual([]);
+  expect([...editorAttachmentKeys(editor.state.doc)]).toEqual(["added"]);
+  const draft = writeComposerDocument(editor.state.doc);
+  expect(insertNewEditorAttachments(editor, [added], new Set())).toEqual([]);
+  expect(writeComposerDocument(editor.state.doc)).toBe(draft);
   editor.destroy();
 });
 

@@ -1,5 +1,6 @@
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import { Kbd } from "./ui/kbd";
+import { toast } from "./ui/toast";
 import { createPortal } from "react-dom";
 import { shortcutOverlayOpen } from "../shortcuts";
 import { shouldFocusComposer } from "../composer-focus";
@@ -74,7 +75,7 @@ import {
   writeComposerDocument,
   composerText,
   composerCompletionPrefix,
-  insertEditorAttachment,
+  insertNewEditorAttachments,
   captureEditorPaste,
   Placeholder,
   editorAttachmentKeys,
@@ -673,7 +674,6 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
   useEffect(() => {
     if (!editor || props.loadingDraft) return;
     const keys = new Set(attachments.map((attachment) => attachment.key));
-    const references = editorAttachmentKeys(editor.state.doc);
     const transaction = editor.state.tr;
     editor.state.doc.descendants((node, pos) => {
       const key = node.attrs.attachmentKey;
@@ -689,9 +689,14 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       }
     });
     if (transaction.docChanged) editor.view.dispatch(transaction);
-    for (const attachment of attachments) {
-      if (!seenAttachments.current.has(attachment.key) && !references.has(attachment.key))
-        insertEditorAttachment(editor, attachment);
+    const rejected = insertNewEditorAttachments(editor, attachments, seenAttachments.current);
+    for (const attachment of rejected) {
+      current.current.onRemoveAttachment?.(attachment.key);
+      const name = (attachment.file ?? attachment.reference).name;
+      toast.add({
+        title: `Couldn't add ${name} because the message is too long.`,
+        type: "error",
+      });
     }
     seenAttachments.current = keys;
     referencedAttachments.current = editorAttachmentKeys(editor.state.doc);

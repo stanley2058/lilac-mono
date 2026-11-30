@@ -575,6 +575,21 @@ export function insertEditorAttachment(
     { type: "text", text: " " },
   ]);
 }
+export function insertNewEditorAttachments(
+  editor: Editor,
+  attachments: readonly Attachment[],
+  seen: ReadonlySet<string>,
+): Attachment[] {
+  const references = editorAttachmentKeys(editor.state.doc);
+  const rejected: Attachment[] = [];
+  for (const attachment of attachments) {
+    if (seen.has(attachment.key) || references.has(attachment.key)) continue;
+    insertEditorAttachment(editor, attachment);
+    // The citation filter drops a chip that would push the draft past the citation input limit.
+    if (!editorAttachmentKeys(editor.state.doc).has(attachment.key)) rejected.push(attachment);
+  }
+  return rejected;
+}
 export function captureEditorPaste(editor: Editor) {
   let range: { from: number; to: number } | undefined = {
     from: editor.state.selection.from,
