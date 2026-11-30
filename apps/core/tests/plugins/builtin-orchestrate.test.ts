@@ -78,7 +78,7 @@ describe("orchestrate tool capability", () => {
   });
 
   it("lets primaries and delegating subagents control targets, and others only read or find them", async () => {
-    expect(await actions({})).toEqual(["read", "send", "interrupt", "list", "search"]);
+    expect(await actions({})).toEqual(["read", "send", "interrupt", "create", "list", "search"]);
     expect(
       await actions({
         requestClient: "unknown",
@@ -87,6 +87,13 @@ describe("orchestrate tool capability", () => {
         subagentDepth: 1,
       }),
     ).toEqual(["read", "send", "interrupt", "list", "search"]);
+    expect(await actions({ requestClient: "discord", sessionId: "123" })).toEqual([
+      "read",
+      "send",
+      "interrupt",
+      "list",
+      "search",
+    ]);
     expect(
       await actions({
         requestClient: "unknown",

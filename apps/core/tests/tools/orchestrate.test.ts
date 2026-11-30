@@ -12,6 +12,7 @@ import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 
 import { corePreparedRequestEnvelopeSchema } from "../../src/surface/bridge/request-delivery/core-integration";
+import { SurfaceUnavailable } from "../../src/surface/adapter";
 import type { SurfaceThreadControlPort } from "../../src/surface/thread-control";
 import type { RegisteredSurfacePlatform } from "../../src/surface/types";
 import { createOrchestrateTool, type OrchestrateToolOptions } from "../../src/tools/orchestrate";
@@ -861,6 +862,101 @@ describe("orchestrate tool", () => {
       /Only a primary run/u,
     );
     expect(calls.filter((entry) => (entry as { op: string }).op !== "read")).toHaveLength(1);
+  });
+
+  it("starts a native thread as the run's user and sends its first message", async () => {
+    const calls: unknown[] = [];
+    const port: SurfaceThreadControlPort = {
+      read: async () =>
+        Result.ok({ threadId: "", title: "", activeRunId: null, items: [], hasMore: false }),
+      send: async (caller, threadId, input) => {
+        calls.push({ op: "send", caller, threadId, input });
+        return Result.ok({ disposition: "started", messageId: "m1", runId: "r1" });
+      },
+      interrupt: async () => Result.ok({ status: "idle" }),
+      create: async (caller, input) => {
+        calls.push({ op: "create", caller, input });
+        return Result.ok({ threadId: "new-thread", title: input.title ?? "New thread" });
+      },
+    };
+    const built = build({
+      threadControl: { resolve: (platform) => (platform === "native" ? port : null) },
+    });
+    expect(
+      await call(built, { action: "create", title: "Plan", message: "Start", commandId: "k1" }),
+    ).toEqual({
+      kind: "thread",
+      id: "new-thread",
+      client: "native",
+      title: "Plan",
+      disposition: "started",
+      messageId: "m1",
+      runId: "r1",
+    });
+    const caller = { userId: "owner", sourceThreadId: PARENT_SESSION };
+    expect(calls).toEqual([
+      { op: "create", caller, input: { title: "Plan", commandId: "k1" } },
+      {
+        op: "send",
+        caller,
+        threadId: "new-thread",
+        input: { text: "Start", mode: "auto", commandId: "create:new-thread:k1" },
+      },
+    ]);
+
+    await expect(call(built, { action: "create" })).rejects.toThrow(/create requires message/u);
+    await expect(call(built, { action: "create", id: "x", message: "Hi" })).rejects.toThrow(
+      /create does not take an id/u,
+    );
+    await expect(
+      call(built, { action: "create", client: "discord", message: "Hi" }),
+    ).rejects.toThrow(/native threads only/u);
+    await expect(
+      call(built, { action: "send", id: "other-thread", message: "Hi", title: "Plan" }),
+    ).rejects.toThrow(/title applies only to create/u);
+    await expect(call(built, { action: "create", message: "Hi", textOffset: 3 })).rejects.toThrow(
+      /apply only to read/u,
+    );
+
+    const fromChild = build({
+      runProfile: "full",
+      threadControl: { resolve: () => port },
+      requestContext: primaryContext({
+        sessionId: "sub:native:parent-thread:named:helper",
+        subagentDepth: 1,
+        subagentProfile: "full",
+        serverOwnedRequest: undefined,
+      }),
+    });
+    await expect(call(fromChild, { action: "create", message: "Hi" })).rejects.toThrow(
+      /Only a native primary run can start a thread/u,
+    );
+
+    const { create: _create, ...withoutCreate } = port;
+    const unsupported = build({ threadControl: { resolve: () => withoutCreate } });
+    await expect(call(unsupported, { action: "create", message: "Hi" })).rejects.toThrow(
+      /cannot start native threads/u,
+    );
+    expect(calls).toHaveLength(2);
+
+    const failing = build({
+      threadControl: {
+        resolve: () => ({
+          ...port,
+          send: async () =>
+            Result.err(
+              new SurfaceUnavailable({
+                platform: "native",
+                operation: "send-message",
+                message: "no model",
+              }),
+            ),
+        }),
+      },
+    });
+    await expect(call(failing, { action: "create", message: "Hi" })).rejects.toThrow(
+      /Started thread new-thread, but its first message failed: no model/u,
+    );
   });
 
   it("does not send a keyed message twice", async () => {

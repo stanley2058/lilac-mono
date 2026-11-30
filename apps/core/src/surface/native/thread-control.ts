@@ -257,5 +257,29 @@ export function createNativeThreadControl(
         return Result.ok({ status: "cancelled" as const, runId: active });
       });
     },
+
+    async create(caller, input) {
+      return Result.gen(function* () {
+        const source = yield* authorizeCaller(caller, "send-message");
+        // Operator conversations are temporary, as the threads.create RPC enforces for them.
+        if (source.ephemeral)
+          return Result.err(
+            new SurfacePermissionDenied({
+              platform: "native",
+              operation: "send-message",
+              message: "A temporary conversation cannot start threads",
+            }),
+          );
+        const thread = yield* store
+          .createThread(caller.userId, {
+            commandId: input.commandId
+              ? `agent-create-${digest(`${nativeThreadId(caller.sourceThreadId)}:${input.commandId}`)}`
+              : randomUUID(),
+            ...(input.title ? { title: input.title } : {}),
+          })
+          .mapError((error) => nativeSurfaceError("send-message", error));
+        return Result.ok({ threadId: thread.id, title: thread.title });
+      });
+    },
   };
 }

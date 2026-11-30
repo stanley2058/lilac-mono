@@ -106,6 +106,11 @@ export type SurfaceThreadControlPort = {
     threadId: string,
     input: { readonly runId?: string },
   ): Promise<Result<ThreadInterruptResult, SurfaceOperationError>>;
+  /** Starts an empty thread owned by the caller. A surface without it cannot start threads. */
+  create?(
+    caller: ThreadControlCaller,
+    input: { readonly title?: string; readonly commandId?: string },
+  ): Promise<Result<{ readonly threadId: string; readonly title: string }, SurfaceOperationError>>;
   /** Threads on other surfaces that relayed into this thread, which its runs may read. */
   relaySources?(threadId: string): readonly ThreadRelaySource[];
 };

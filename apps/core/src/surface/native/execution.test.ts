@@ -861,6 +861,65 @@ describe("native execution admission", () => {
     }
   });
 
+  test("an agent starts a thread once per key and source thread, as the source's starter", async () => {
+    const f = fixture();
+    try {
+      const port = createNativeThreadControl({
+        store: f.store,
+        surface: f.surface,
+        shouldTriggerRun: () => true,
+        resolveModel: () => Result.ok(pinnedModel),
+        kick: () => {},
+        cancel: async () => Result.ok(undefined),
+      });
+      const caller = { userId: "owner", sourceThreadId: f.thread.id };
+      const first = value(await port.create!(caller, { title: "Plan", commandId: "k1" }));
+      expect(first.title).toBe("Plan");
+      expect(value(f.store.authorizeThread("owner", first.threadId)).starterId).toBe("owner");
+      expect(value(await port.create!(caller, { title: "Plan", commandId: "k1" }))).toEqual(first);
+
+      const other = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
+      const elsewhere = value(
+        await port.create!({ userId: "owner", sourceThreadId: other.id }, { commandId: "k1" }),
+      );
+      expect(elsewhere.threadId).not.toBe(first.threadId);
+      expect(elsewhere.title).toBe("New thread");
+
+      // Each first message carries its new thread's id, so the shared key does not collide.
+      for (const [source, created] of [
+        [caller, first],
+        [{ userId: "owner", sourceThreadId: other.id }, elsewhere],
+      ] as const) {
+        const sent = await port.send(source, created.threadId, {
+          text: "Start",
+          mode: "auto",
+          commandId: `create:${created.threadId}:k1`,
+        });
+        expect(value(sent).disposition).toBe("started");
+      }
+
+      const temporary = value(
+        f.store.createThread("owner", {
+          commandId: crypto.randomUUID(),
+          ephemeralSessionId: crypto.randomUUID(),
+        }),
+      );
+      const fromOperator = await port.create!(
+        { userId: "owner", sourceThreadId: temporary.id },
+        { commandId: "k3" },
+      );
+      expect(fromOperator.isErr()).toBe(true);
+
+      const stranger = await port.create!(
+        { userId: "stranger", sourceThreadId: f.thread.id },
+        { commandId: "k2" },
+      );
+      expect(stranger.isErr()).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
   test("a person's steer the runner abandons continues as a follow-up", async () => {
     const abandoned = new Set<string>();
     const f = fixture(undefined, false, (deliveryId) =>
