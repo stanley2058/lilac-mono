@@ -1084,6 +1084,7 @@ export const coreManifest: Manifest<P> = {
               path: "tools.web.extract.providers",
               label: "Extraction providers",
               help: "Ordered list of web extraction providers: `tavily`, `exa`, or `firecrawl`. Duplicates are removed; set each provider's credentials in your environment.",
+              ordered: true,
             },
             {
               path: "tools.web.firecrawl.maxConcurrency",

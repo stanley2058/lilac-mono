@@ -75,6 +75,8 @@ export type FieldEntry<P extends string> = {
   readonly placeholder?: string;
   /** Extra values offered by list and text fields, or the keys a map offers. */
   readonly suggestions?: readonly string[];
+  /** List order matters, so entries show their position and can be reordered. */
+  readonly ordered?: boolean;
   readonly visibleWhen?: Condition<P>;
   /** When unset, the field uses the first of these fields that has a value. */
   readonly inherits?: readonly [P] | readonly [P, P];

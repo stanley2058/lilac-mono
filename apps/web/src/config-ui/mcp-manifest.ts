@@ -47,6 +47,7 @@ export const mcpManifest: Manifest<P> = {
                   label: "Arguments",
                   help: "Arguments passed to the server executable in order.",
                   placeholder: "Argument",
+                  ordered: true,
                   visibleWhen: STDIO,
                 },
                 {

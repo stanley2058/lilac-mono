@@ -28,6 +28,7 @@ import { useWorkspace } from "../../workspace-context";
 import { useConfigValue } from "../../config-ui/draft-store";
 import { useConfigScope, useInheritedValue } from "./use-config-field";
 import { useYamlText, type ControlProps } from "./config-controls";
+import { SortableChip, SortableChips, occurrenceKeys } from "./SortableChips";
 
 type Choice = { id: string; title: string; detail?: string; provider?: string };
 
@@ -434,74 +435,79 @@ export function ModelListControl(props: ControlProps) {
   let items: readonly ConfigValue[] = [];
   if (isConfigArray(current)) items = current;
   else if (typeof current === "string") items = [current];
+  const keys = occurrenceKeys(items.map(modelName));
+  const byKey = new Map(keys.map((key, index) => [key, items[index]]));
   const write = (next: readonly ConfigValue[]) =>
     props.onError(field.commit(next.length === 0 ? undefined : [...next]));
-  return (
-    <div className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1">
-      {items.map((item, index) => (
-        <span
-          key={`${modelName(item)}-${index}`}
-          className={cn(
-            "group/model inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
-            field.value === undefined ? "text-muted-foreground" : "text-surface-foreground",
-          )}
-        >
-          <span className="text-muted-foreground tabular-nums">{index + 1}</span>
-          {entryNode ? (
-            <Popover>
-              <PopoverTrigger
-                className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                aria-label={`Settings for ${modelName(item)}`}
-              >
-                <span className="truncate font-mono">{modelName(item)}</span>
-                {typeof item === "string" ? null : (
-                  <span className="text-muted-foreground" aria-label="Has its own settings">
-                    +
-                  </span>
-                )}
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-80">
-                <EntrySettingsEditor
-                  item={item}
-                  reasoning={reasoning}
-                  labels={props.entry.options}
-                  disabled={field.disabled}
-                  onChange={(next) =>
-                    write(items.map((other, at) => (at === index ? next : other)))
-                  }
-                />
-              </PopoverContent>
-            </Popover>
-          ) : (
-            <span className="truncate font-mono">{modelName(item)}</span>
-          )}
-          {index > 0 ? (
-            <button
-              type="button"
-              className="rounded-sm px-0.5 text-muted-foreground opacity-0 group-hover/model:opacity-100 hover:text-foreground focus-visible:opacity-100"
-              aria-label={`Move ${modelName(item)} earlier`}
-              disabled={field.disabled}
-              onClick={() => {
-                const next = [...items];
-                const [moved] = next.splice(index, 1);
-                if (moved !== undefined) next.splice(index - 1, 0, moved);
-                write(next);
-              }}
+  const chip = (key: string, position: number) => {
+    const item = byKey.get(key);
+    if (item === undefined) return null;
+    const name = modelName(item);
+    return (
+      <SortableChip
+        key={key}
+        id={key}
+        position={position}
+        label={name}
+        disabled={field.disabled}
+        className={cn(
+          "inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
+          field.value === undefined ? "text-muted-foreground" : "text-surface-foreground",
+        )}
+      >
+        {entryNode ? (
+          <Popover>
+            <PopoverTrigger
+              className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              aria-label={`Settings for ${name}`}
             >
-              ‹
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            aria-label={`Remove ${modelName(item)}`}
-            disabled={field.disabled}
-            onClick={() => write(items.filter((_, other) => other !== index))}
-          >
-            <X className="size-3" />
-          </button>
-        </span>
-      ))}
+              <span className="truncate font-mono">{name}</span>
+              {typeof item === "string" ? null : (
+                <span className="text-muted-foreground" aria-label="Has its own settings">
+                  +
+                </span>
+              )}
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80">
+              <EntrySettingsEditor
+                item={item}
+                reasoning={reasoning}
+                labels={props.entry.options}
+                disabled={field.disabled}
+                onChange={(next) =>
+                  write(items.map((other, at) => (keys[at] === key ? next : other)))
+                }
+              />
+            </PopoverContent>
+          </Popover>
+        ) : (
+          <span className="truncate font-mono">{name}</span>
+        )}
+        <button
+          type="button"
+          className="rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+          aria-label={`Remove ${name}`}
+          disabled={field.disabled}
+          onClick={() => write(items.filter((_, index) => keys[index] !== key))}
+        >
+          <X className="size-3" />
+        </button>
+      </SortableChip>
+    );
+  };
+  return (
+    <SortableChips
+      keys={keys}
+      className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1"
+      onReorder={(order) => write(order.flatMap((key) => byKey.get(key) ?? []))}
+      renderChip={chip}
+      renderPreview={(key) => {
+        const item = byKey.get(key);
+        return (
+          <span className="truncate font-mono">{item === undefined ? "" : modelName(item)}</span>
+        );
+      }}
+    >
       <ModelPicker
         {...modelReferenceRules(field)}
         label={`Add to ${props.label}`}
@@ -519,6 +525,6 @@ export function ModelListControl(props: ControlProps) {
           <X />
         </IconButton>
       )}
-    </div>
+    </SortableChips>
   );
 }

@@ -34,6 +34,7 @@ import { configSchema } from "../../config-ui/schemas";
 import { useConfigDrafts, useConfigValue } from "../../config-ui/draft-store";
 import { useConfigScope, useInheritedValue, type ConfigField } from "./use-config-field";
 import { TextEditorField } from "./ConfigTextEditor";
+import { SortableChip, SortableChips, occurrenceKeys } from "./SortableChips";
 
 export type ControlProps = {
   readonly id: string;
@@ -593,6 +594,7 @@ export function StringChips({
   disabled,
   describe,
   inherited,
+  ordered,
   onChange,
 }: {
   id: string;
@@ -607,45 +609,49 @@ export function StringChips({
   describe?: (value: string) => string | undefined;
   /** The entries are the default, not values from the file. */
   inherited?: boolean;
+  /** Entries show their position and can be reordered. */
+  ordered?: boolean;
   onChange: (values: string[]) => void;
 }) {
   const [draft, setDraft] = useState("");
   const listId = useId();
   const options = (suggestions ?? []).filter((option) => !values.includes(option));
+  const keys = occurrenceKeys(values);
+  const byKey = new Map(keys.map((key, index) => [key, values[index] ?? ""]));
   function add() {
     const next = draft.trim();
     if (!next) return;
     setDraft("");
     if (!values.includes(next)) onChange([...values, next]);
   }
-  return (
-    <div className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1">
-      {values.map((value, index) => {
-        const alias = describe?.(value);
-        return (
-          <span
-            key={`${value}-${index}`}
-            className={cn(
-              "inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
-              inherited ? "text-muted-foreground" : "text-surface-foreground",
-            )}
-          >
-            {alias ? <span className="font-medium">#{alias}</span> : null}
-            <span className={cn("truncate", mono && "font-mono", alias && "text-muted-foreground")}>
-              {value === "*" ? "All" : value}
-            </span>
-            <button
-              type="button"
-              className="rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50"
-              aria-label={`Remove ${value}`}
-              disabled={disabled}
-              onClick={() => onChange(values.filter((_, other) => other !== index))}
-            >
-              <X className="size-3" />
-            </button>
-          </span>
-        );
-      })}
+  const chipClass = cn(
+    "inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
+    inherited ? "text-muted-foreground" : "text-surface-foreground",
+  );
+  const name = (value: string) => (value === "*" ? "All" : value);
+  const content = (key: string) => {
+    const value = byKey.get(key) ?? "";
+    const alias = describe?.(value);
+    return (
+      <>
+        {alias ? <span className="font-medium">#{alias}</span> : null}
+        <span className={cn("truncate", mono && "font-mono", alias && "text-muted-foreground")}>
+          {name(value)}
+        </span>
+        <button
+          type="button"
+          className="rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50"
+          aria-label={`Remove ${value}`}
+          disabled={disabled}
+          onClick={() => onChange(values.filter((_, index) => keys[index] !== key))}
+        >
+          <X className="size-3" />
+        </button>
+      </>
+    );
+  };
+  const adder = (
+    <>
       {choices ? (
         <AddMenu
           label={`Add to ${label}`}
@@ -686,7 +692,44 @@ export function StringChips({
           ))}
         </datalist>
       ) : null}
-    </div>
+    </>
+  );
+  const boxClass =
+    "flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1";
+  if (!ordered)
+    return (
+      <div className={boxClass}>
+        {keys.map((key) => (
+          <span key={key} className={chipClass}>
+            {content(key)}
+          </span>
+        ))}
+        {adder}
+      </div>
+    );
+  return (
+    <SortableChips
+      keys={keys}
+      className={boxClass}
+      onReorder={(order) => onChange(order.map((key) => byKey.get(key) ?? ""))}
+      renderChip={(key, position) => (
+        <SortableChip
+          key={key}
+          id={key}
+          position={position}
+          label={byKey.get(key) ?? ""}
+          disabled={disabled}
+          className={chipClass}
+        >
+          {content(key)}
+        </SortableChip>
+      )}
+      renderPreview={(key) => (
+        <span className={cn("truncate", mono && "font-mono")}>{name(byKey.get(key) ?? "")}</span>
+      )}
+    >
+      {adder}
+    </SortableChips>
   );
 }
 
@@ -714,6 +757,7 @@ export function ListControl(props: ControlProps) {
       disabled={field.disabled}
       describe={itemKind === "discordChannel" ? describe : undefined}
       inherited={field.value === undefined}
+      ordered={entry.ordered}
       onChange={(next) => report(props, field.commit(next))}
     />
   );

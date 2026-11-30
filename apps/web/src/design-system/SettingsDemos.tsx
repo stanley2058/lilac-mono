@@ -88,6 +88,7 @@ const CONFIG_DEMO_SECTIONS: Record<string, readonly string[]> = {
   discord: ["Replies", "Tables and math", "Aliases"],
   runs: ["Transcripts"],
   subagents: ["Permission profiles"],
+  tools: ["Web"],
 };
 
 const CONFIG_DEMO_TEXT = [
@@ -106,6 +107,9 @@ const CONFIG_DEMO_TEXT = [
   "entity:",
   "  users:",
   '    alice: { discord: "123456789012345678", comment: Maintainer }',
+  "tools:",
+  "  web:",
+  "    extract: { providers: [tavily, firecrawl, exa] }",
   "agent:",
   "  transcriptRetention:",
   "    maxAge: 90d",
