@@ -112,7 +112,7 @@ function createOrchestrateInputSchema(
       .max(256)
       .optional()
       .describe(
-        "read, send, interrupt: a subagent run id (wfrun:subagent:…), a workflow run id (wfrun:…), or a thread id.",
+        "read, send, interrupt: a subagent run id (subagent_delegate's workflowRunId, wfrun:subagent:…), a workflow run id (wfrun:…), or a thread id.",
       ),
     client: z
       .enum(DIRECTORY_CLIENTS)
@@ -1368,17 +1368,16 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
   return tool({
     description: [
       "Find, read, message, or stop your subagents, workflow runs, and other threads.",
-      "Pass the id from a subagent_delegate result (workflowRunId), a workflow run id, or a thread id.",
-      "- list: ids to act on. By default, the subagents in this conversation, with controllable marking the ones you may message or stop. scope user lists the user's threads, subagents, or workflows.",
-      "- search: threads whose summaries or messages match query, with each thread's id and client.",
-      "- read: progress and history. Use view activity to see tool calls and their output. Results never change the target. Pass a search result's client with its thread id. A truncated item has nextTextOffset; read the rest with itemId and textOffset.",
-      "- send: deliver a message. A running target receives it as steering. A subagent that is not running gets a follow-up run in the same conversation, which reports back as a subagent_result like a deferred delegation. send returns once the message is accepted; it does not wait for a reply.",
-      "- send with model, reasoning, or options: the subagent's next run uses them. The message waits for any current run instead of steering it.",
-      "- Discord (client discord): a channel id is the channel. discord:<channelId>:<messageId>, built from a channel read's threadId and an item id, is the Lilac thread that a reply to that message continues; read on it shows that thread as its agent sees it, and item ids start with the Discord message they came from.",
-      "- send to Discord (from a native run with a linked Discord account) posts a message that mentions the bot. To a channel id, it starts a new thread; in active-mode channels and DMs it continues the channel conversation. To a message, it continues that thread. mode steer while the channel runs a request steers that request, whichever id you name. mode queue is not available there. interrupt stops the channel's running request, as its Cancel button does.",
-      "- A Discord message whose LILAC_META has relay.source was sent by a native run; read that thread with its relay.source.thread_id and client native.",
+      "- list: ids to act on, by default this conversation's subagents; controllable marks the ones you may message or stop.",
+      "- search: matching threads, each with an id and client. Pass both to read it.",
+      "- read: a target's history. Reading never changes the target.",
+      "- send: returns once the message is accepted, without waiting for a reply. A running target is steered; an idle subagent gets a follow-up run that reports back as a subagent_result. With model, reasoning, or options, the message waits for the subagent's current run. A native thread may only post the message (disposition posted), as the deployment decides.",
       "- interrupt: stop the target's current run.",
-      "Workflow runs accept read and interrupt only. To start a new subagent, use subagent_delegate.",
+      "Workflow runs accept read and interrupt only. To start a subagent, use subagent_delegate.",
+      "Discord (client discord) is reachable from native runs with a linked Discord account and from subagents of Discord runs. A Discord run reaches only the native threads that relayed into its channel: read relay.source.thread_id from a message's LILAC_META with client native.",
+      "- Targets: a channel id, <#channelId>, or configured channel alias names the channel. discord:<channelId>:<messageId>, with numeric ids, is the Lilac thread that a reply to that message continues; item ids start with their Discord message id.",
+      "- send posts a bot mention. To a channel, it starts a new thread in mention-mode channels, behind any running request, and joins the channel conversation in active-mode channels and DMs. To a message, it continues that thread. While the channel runs a request, mode steer steers it whichever id you name. mode queue is unavailable.",
+      "- interrupt stops the channel's running request, as its Cancel button does.",
       ...(options.canControl
         ? []
         : ["This run can find and read targets but not message or stop them."]),
