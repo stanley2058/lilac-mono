@@ -215,6 +215,7 @@ export class ModelCallAgentAdapter<TOOLS extends ToolSet = ToolSet> implements A
             adapterTransport: "ai-sdk",
           });
           phase = "model-call";
+          host.publish({ type: "model_request_sent" });
           const turn = await this.executeModelCall({
             model: runtime.model,
             system: prepared.system,

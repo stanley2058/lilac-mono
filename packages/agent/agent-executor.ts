@@ -2937,6 +2937,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           detail: event.detail,
         });
         return;
+      case "model_request_sent":
       case "tool_execution_start":
       case "tool_execution_update":
       case "tool_execution_end":
