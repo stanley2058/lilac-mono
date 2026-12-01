@@ -590,6 +590,15 @@ export function insertNewEditorAttachments(
   }
   return rejected;
 }
+export function plainTextPasteSlice(text: string, schema: Schema) {
+  return Slice.maxOpen(readComposerDocument(text, schema).content);
+}
+/** Serialized draft length after pasting `text` inline over the current selection. */
+export function inlinePasteLength(editor: Editor, text: string): number {
+  const { state } = editor;
+  const pasted = plainTextPasteSlice(text, state.schema);
+  return writeComposerDocument(state.tr.replaceSelection(pasted).doc).length;
+}
 export function captureEditorPaste(editor: Editor) {
   let range: { from: number; to: number } | undefined = {
     from: editor.state.selection.from,

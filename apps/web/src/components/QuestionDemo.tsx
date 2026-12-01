@@ -292,6 +292,7 @@ function ReplyDemo({ total }: { total: number }) {
         answer={replying ? reply.answer : undefined}
         attachments={replying ? attachments : []}
         onAttach={(files) => {
+          if (!replying) return [];
           const added = files.map(demoAttachment);
           setAttachments((items) => [...items, ...added]);
           reply.setFiles((count) => count + added.length);

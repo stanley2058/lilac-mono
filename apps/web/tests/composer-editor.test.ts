@@ -2,13 +2,14 @@ import { referencedConversations } from "@stanley2058/lilac-client-protocol";
 import { expect, it } from "bun:test";
 import { Editor } from "@tiptap/core";
 import { history, undo } from "@tiptap/pm/history";
-import { AllSelection } from "@tiptap/pm/state";
+import { AllSelection, NodeSelection } from "@tiptap/pm/state";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { messageClipboard } from "../src/message-clipboard";
 import {
   attachmentNode,
   captureEditorPaste,
   citationNode,
+  inlinePasteLength,
   completeEditor,
   composerCompletionPrefix,
   composerExtensions,
@@ -549,5 +550,19 @@ it("seeds remounted skills and preserves a hidden regular draft behind the reply
   expect(editorSkillIds(editor.state.doc)).toEqual(["review-skill"]);
   expect(undo(editor.state, editor.view.dispatch)).toBe(true);
   expect(draft(editor)).toBe("Hidden regular message");
+  editor.destroy();
+});
+
+it("measures an inline paste by the serialized draft it would produce", () => {
+  const editor = headlessEditor("Before [notes.txt](attachment:k1) after");
+  let chip = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "composer_attachment") chip = pos;
+  });
+  // The chip has no plain text but serializes as a link, so replacing it shortens the draft.
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chip)));
+  expect(inlinePasteLength(editor, "yz")).toBe("Before yz after".length);
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  expect(inlinePasteLength(editor, "!")).toBe(draft(editor).length + 1);
   editor.destroy();
 });

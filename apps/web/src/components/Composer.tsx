@@ -48,7 +48,14 @@ import {
 } from "../command-arguments";
 import type { ChatCommon, ComposerSubmission, Attachment } from "../types";
 import { readMessageClipboard, type MessageClipboard } from "../message-clipboard";
-import { namePastedImage } from "../pasted-file";
+import {
+  MESSAGE_TEXT_LIMIT,
+  attachesPastedText,
+  isPasteAsTextShortcut,
+  namePastedImage,
+  pastedTextFile,
+} from "../pasted-file";
+import { isMacKeyboard } from "../keybindings";
 import { IconButton, VirtualList, attempt } from "./ui";
 import type { ComposerEditorHandle } from "./composer-editor";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "./ui/select";
@@ -120,6 +127,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       : `Message ${agent.displayName}…`);
   const input = useRef<ComposerEditorHandle>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const pasteAsText = useRef(false);
   const insertingCompletion = useRef<"hide" | "keep">(undefined);
   const [mode, setMode] = useState<"steer" | "followup">("steer");
   const commandId = props.commandId;
@@ -286,8 +294,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       toast.add({ title: "A message can contain at most 32 attachments.", type: "error" });
       return;
     }
-    if (currentText.length > 65_536) {
-      toast.add({ title: "Messages can contain up to 65,536 characters.", type: "error" });
+    if (currentText.length > MESSAGE_TEXT_LIMIT) {
+      toast.add({
+        title: `Messages can contain up to ${MESSAGE_TEXT_LIMIT.toLocaleString("en-US")} characters.`,
+        type: "error",
+      });
       return;
     }
     if (answer) {
@@ -345,6 +356,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }
 
   function keydown(event: KeyboardEvent) {
+    pasteAsText.current = isPasteAsTextShortcut(event, isMacKeyboard());
     if (event.isComposing) return;
     if ((menuSize || guideOpen) && event.key === "Escape") {
       event.preventDefault();
@@ -457,6 +469,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }
 
   function paste(event: ClipboardEvent) {
+    const asText = pasteAsText.current;
+    pasteAsText.current = false;
     if (disabled || !event.clipboardData) return;
     const message = readMessageClipboard(event.clipboardData.getData("text/html"));
     if (message && workspace) {
@@ -468,7 +482,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     if (files.length) {
       event.preventDefault();
       if (!props.attachmentDisabled) props.onAttach(files.map(namePastedImage));
+      return;
     }
+    if (asText || props.attachmentDisabled) return;
+    attachPastedText(event, event.clipboardData.getData("text/plain"));
+  }
+  function attachPastedText(event: ClipboardEvent, text: string) {
+    const inlineLength = () =>
+      input.current?.inlinePasteLength(text) ?? currentText.length + text.length;
+    if (!attachesPastedText(text, currentText.length, inlineLength)) return;
+    const names = attachments.map((attachment) => (attachment.file ?? attachment.reference).name);
+    // When the draft cannot take another attachment, the browser pastes the text inline.
+    if (props.onAttach([pastedTextFile(text, names)], true)?.length) event.preventDefault();
   }
   function drop(event: DragEvent) {
     if (!hasFileDrag(event.dataTransfer)) return;
@@ -513,6 +538,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   return (
     <div
       className={`composer-wrap relative ${dragging ? "is-dragging" : ""}`}
+      // A paste-as-text shortcut that produced no paste must not affect a later paste.
+      onKeyUp={() => {
+        pasteAsText.current = false;
+      }}
       onDragOver={
         props.windowDrop
           ? undefined

@@ -77,6 +77,8 @@ import {
   composerCompletionPrefix,
   insertNewEditorAttachments,
   captureEditorPaste,
+  inlinePasteLength,
+  plainTextPasteSlice,
   Placeholder,
   editorAttachmentKeys,
   remapAttachmentSlice,
@@ -323,6 +325,7 @@ export type ComposerEditorHandle = {
   ) => void;
   submissionText: () => string;
   draftText: () => string;
+  inlinePasteLength: (text: string) => number;
   hasMissingAttachments: () => boolean;
 };
 export type ComposerEditorProps = {
@@ -532,7 +535,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
         if (!text) return false;
         view.dispatch(
           view.state.tr
-            .replaceSelection(Slice.maxOpen(readComposerDocument(text, view.state.schema).content))
+            .replaceSelection(plainTextPasteSlice(text, view.state.schema))
             .scrollIntoView(),
         );
         return true;
@@ -707,6 +710,8 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       capturePaste: () => (editor ? captureEditorPaste(editor) : { cancel() {}, insert() {} }),
       submissionText: () => (editor ? writeComposerDocument(editor.state.doc, false) : props.text),
       draftText: () => (editor ? writeComposerDocument(editor.state.doc) : props.text),
+      inlinePasteLength: (text) =>
+        editor ? inlinePasteLength(editor, text) : props.text.length + text.length,
       hasMissingAttachments: () =>
         !!editor &&
         [...editorAttachmentKeys(editor.state.doc)].some(
