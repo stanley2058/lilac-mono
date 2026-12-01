@@ -32,14 +32,6 @@
   border-inline-start: calc(var(--ui-space-unit) * 1) solid var(--ui-muted-foreground);
   color: var(--ui-muted-foreground);
 }
-.composer-editor pre {
-  background: var(--ui-muted);
-  border-radius: var(--ui-radius-sm);
-}
-.composer-editor pre {
-  padding: calc(var(--ui-space-unit) * 2);
-  max-width: 100%;
-}
 .composer-editor pre,
 .composer-editor pre *,
 .composer-editor code {

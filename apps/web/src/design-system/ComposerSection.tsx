@@ -76,7 +76,7 @@ export function ComposerSpecimen() {
   const [rightOpen, setRightOpen] = useState(false);
   const [typeToFocus, setTypeToFocus] = useState(false);
   const [text, setText] = useState(
-    "Help me turn these **notes** into a weekend plan with $agent-browser.\n\nCompare [the discussion](/?ref=discord%3Aweekend). Keep Sunday free.\nhttps://example.com/weekend",
+    "Help me turn these **notes** into a weekend plan with $agent-browser.\n\nCompare [the discussion](/?ref=discord%3Aweekend). Keep Sunday free.\nhttps://example.com/weekend\n\n```bash\nopen https://example.com/weekend\n```",
   );
   const [skillIds, setSkillIds] = useState(["agent-browser"]);
   const [disabled, setDisabled] = useState(false);
@@ -96,7 +96,7 @@ export function ComposerSpecimen() {
     <Section
       id="composer"
       title="Composer"
-      description="Enable Type anywhere, then click outside the editor and start typing. Try the formatting toolbar, Markdown shortcuts, multiline input, and /tarot arguments."
+      description="Enable Type anywhere, then click outside the editor and start typing. Try the formatting toolbar, Markdown shortcuts, multiline input, ``` with Shift+Enter for a code block, and /tarot arguments."
     >
       <div className="ds-row flex items-center flex-wrap gap-2">
         <Button

@@ -19,6 +19,7 @@ import { ConversationBadge } from "./ConversationReference";
 import { WorkflowRunChip } from "./WorkflowRunChip";
 import { FileIcon } from "./FileIcon";
 import { SkillBadge } from "./SkillBadge";
+import { CodeLanguagePicker } from "./CodeLanguagePicker";
 import { FileActions } from "./FileActions";
 import { FileTargetPreview } from "./FileViewer";
 import type { FileTarget } from "../file-target";
@@ -54,6 +55,7 @@ import type { Attachment } from "../types";
 
 import {
   EditorContent,
+  NodeViewContent,
   NodeViewWrapper,
   ReactNodeViewRenderer,
   useEditor,
@@ -63,7 +65,8 @@ import { type Editor } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import {
-  composerExtensions,
+  composerCodeBlock,
+  composerExtensionsWith,
   attachmentNode,
   referenceNode,
   workflowRunNode,
@@ -92,6 +95,7 @@ import {
   chipWorkflowRunIds,
   insertEditorReference,
   insertLiteralWorkflowRunIds,
+  insertCodeBlockText,
   type CompletionRange,
 } from "./composer-tiptap";
 import { caretRefreshKey, composerCaretRefresh } from "./composer-caret-refresh";
@@ -315,6 +319,36 @@ function SkillElement(props: NodeViewProps) {
     </NodeViewWrapper>
   );
 }
+// Code blocks read only this flag, so attachment updates do not rerender their pickers.
+const EditorDisabledContext = createContext(false);
+
+function CodeBlockElement(props: NodeViewProps) {
+  const disabled = useContext(EditorDisabledContext);
+  const indent = Number(props.node.attrs.indent);
+  return (
+    <NodeViewWrapper
+      className="max-w-full rounded-sm bg-muted"
+      style={indent ? { marginLeft: indent * 24 } : undefined}
+    >
+      <div className="flex px-1 pt-1 whitespace-normal" contentEditable={false}>
+        <CodeLanguagePicker
+          language={(props.node.attrs.language as string | null) ?? null}
+          disabled={disabled}
+          onChange={(language) => props.updateAttributes({ language })}
+          onClose={() => {
+            const position = props.getPos();
+            if (position === undefined) return;
+            props.editor.commands.focus(position + props.node.nodeSize - 1);
+          }}
+        />
+      </div>
+      <pre className="max-w-full px-2 pt-1 pb-2">
+        <NodeViewContent<"code"> as="code" />
+      </pre>
+    </NodeViewWrapper>
+  );
+}
+
 export type ComposerEditorHandle = {
   capturePaste: () => ReturnType<typeof captureEditorPaste>;
   complete: (
@@ -455,7 +489,12 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
     extensions: [
-      ...composerExtensions,
+      ...composerExtensionsWith(
+        composerCodeBlock.extend({
+          addNodeView: () =>
+            ReactNodeViewRenderer(CodeBlockElement, { contentDOMElementTag: "span" }),
+        }),
+      ),
       citationNode.extend({
         addNodeView: () =>
           ReactNodeViewRenderer(CitationElement, {
@@ -529,6 +568,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
         if (!clipboard) return false;
         const text = clipboard.getData("text/plain");
         const { from, to } = view.state.selection;
+        if (text && insertCodeBlockText(view, text)) return true;
         if (insertLiteralWorkflowRunIds(view, text)) return true;
         if (insertEditorReference(view, from, to, text, location.origin)) return true;
         if (clipboard.getData("text/html")) return false;
@@ -780,7 +820,9 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
               props.formattingTarget,
             )
           : null}
-        <EditorContent editor={editor} />
+        <EditorDisabledContext value={props.disabled}>
+          <EditorContent editor={editor} />
+        </EditorDisabledContext>
       </CitationEditorContext>
     </AttachmentContext>
   );

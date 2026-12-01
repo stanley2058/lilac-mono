@@ -26,6 +26,8 @@ import {
   insertEditorReference,
   insertLiteralWorkflowRunIds,
   insertNewEditorAttachments,
+  insertCodeBlockText,
+  inlinePasteLength,
 } from "../src/components/composer-tiptap";
 import type { Attachment } from "../src/types";
 import { readComposerBlocks, writeComposerBlocks } from "../src/components/composer-markdown";
@@ -509,4 +511,56 @@ it("leaves Ctrl+Alt+digit to the thread shortcuts", () => {
   expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
   expect(press("7", "&", { shiftKey: true })).toBe(true);
   expect(editor.state.doc.firstChild?.type.name).toBe("orderedList");
+});
+
+function pressShiftEnter(editor: Editor) {
+  const event = { key: "Enter", keyCode: 13, shiftKey: true, ctrlKey: false, altKey: false };
+  return editor.extensionManager.plugins.some((plugin) =>
+    plugin.props.handleKeyDown?.call(plugin, editor.view, event as KeyboardEvent),
+  );
+}
+
+it("opens a code block when Shift+Enter follows a fence line", () => {
+  const editor = headlessEditor("");
+  // Typed rather than seeded: a seeded fence already parses as a code block.
+  editor.view.dispatch(editor.state.tr.insertText("```ts", 1));
+  expect(pressShiftEnter(editor)).toBe(true);
+  const block = editor.state.doc.lastChild!;
+  expect(block.type.name).toBe("codeBlock");
+  expect(block.attrs.language).toBe("ts");
+  expect(block.textContent).toBe("");
+  editor.view.dispatch(editor.state.tr.insertText("let a = 1;"));
+  expect(writeComposerDocument(editor.state.doc)).toBe("```ts\nlet a = 1;\n```");
+  editor.destroy();
+});
+
+it("keeps fence text beside chips when Shift+Enter splits the line", () => {
+  const editor = headlessEditor("");
+  editor.commands.insertContent([
+    { type: "composer_reference", attrs: { url: "/?ref=discord%3A1" } },
+    { type: "text", text: "```" },
+  ]);
+  expect(pressShiftEnter(editor)).toBe(true);
+  expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
+  expect(editor.state.doc.firstChild?.child(0).type.name).toBe("composer_reference");
+  editor.destroy();
+});
+
+it("pastes fences into a code block as literal text", () => {
+  const editor = headlessEditor("````md\nbefore\n````");
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  const pasted = "\r\n```js\r\nconst a = `x`;\r```";
+  const expected = writeComposerDocument(
+    editor.state.tr.insertText(pasted.replace(/\r\n?/g, "\n")).doc,
+  );
+  expect(inlinePasteLength(editor, pasted)).toBe(expected.length);
+  expect(insertCodeBlockText(editor.view, pasted)).toBe(true);
+  expect(editor.state.doc.childCount).toBe(1);
+  expect(editor.state.doc.firstChild?.textContent).toBe("before\n```js\nconst a = `x`;\n```");
+  expect(writeComposerDocument(editor.state.doc)).toBe(
+    "````md\nbefore\n```js\nconst a = `x`;\n```\n````",
+  );
+  editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] });
+  expect(insertCodeBlockText(editor.view, "```")).toBe(false);
+  editor.destroy();
 });

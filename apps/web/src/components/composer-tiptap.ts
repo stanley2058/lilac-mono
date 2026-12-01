@@ -1,6 +1,7 @@
 import { closeHistory } from "@tiptap/pm/history";
 import { Extension, Node, getSchema, type Editor, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
+import CodeBlock from "@tiptap/extension-code-block";
 import Placeholder from "@tiptap/extension-placeholder";
 import Heading from "@tiptap/extension-heading";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -153,6 +154,18 @@ function positionInCode(state: EditorState, position: number) {
   );
 }
 
+/** Code blocks keep pasted text verbatim; parsing it as Markdown would let its fences end the block. */
+function codeBlockPaste(state: EditorState, text: string) {
+  if (!state.selection.$from.parent.type.spec.code) return;
+  return state.tr.insertText(text.replace(/\r\n?/g, "\n"));
+}
+export function insertCodeBlockText(view: EditorView, text: string): boolean {
+  const transaction = codeBlockPaste(view.state, text);
+  if (!transaction) return false;
+  view.dispatch(transaction.scrollIntoView());
+  return true;
+}
+
 /** A chip cannot sit inside code, and placing one there would split the surrounding code apart. */
 export function insertLiteralWorkflowRunIds(view: EditorView, text: string): boolean {
   if (!positionInCode(view.state, view.state.selection.from)) return false;
@@ -246,6 +259,7 @@ const indentation = Extension.create({
       "Shift-Tab": () => indent(-1),
       "Shift-Enter": () =>
         this.editor.commands.first(({ commands }) => [
+          () => openCodeFence(this.editor),
           () => commands.newlineInCode(),
           () => commands.splitListItem("listItem"),
           () => commands.splitBlock(),
@@ -253,6 +267,28 @@ const indentation = Extension.create({
     };
   },
 });
+
+/** Enter sends, so Shift+Enter after a fence line opens the code block that Enter opens elsewhere. */
+function openCodeFence(editor: Editor): boolean {
+  const { state } = editor;
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type.name !== "paragraph") return false;
+  const line = $from.parent.textContent;
+  // Chips and line breaks add size without text; converting would delete them.
+  if ($from.parentOffset !== line.length || $from.parent.content.size !== line.length) return false;
+  const match = /^```([^\s`]*)$/.exec(line);
+  if (!match) return false;
+  const codeBlock = state.schema.nodes.codeBlock!;
+  const start = $from.start();
+  const transaction = state.tr.delete(start, $from.pos);
+  transaction.setBlockType(start, start, codeBlock, {
+    indent: $from.parent.attrs.indent,
+    language: match[1] || null,
+  });
+  if (transaction.doc.resolve(start).parent.type !== codeBlock) return false;
+  editor.view.dispatch(transaction.scrollIntoView());
+  return true;
+}
 
 const horizontalRule = Node.create({
   name: "horizontalRule",
@@ -264,7 +300,7 @@ const horizontalRule = Node.create({
 // Mod-Alt-0..6 belong to the thread shortcuts; the editor would otherwise consume them first.
 const noShortcuts = { addKeyboardShortcuts: () => ({}) };
 
-export const composerExtensions = [
+const baseExtensions = [
   StarterKit.configure({
     link: false,
     underline: false,
@@ -272,12 +308,19 @@ export const composerExtensions = [
     trailingNode: false,
     heading: false,
     paragraph: false,
+    codeBlock: false,
   }),
   Paragraph.extend(noShortcuts),
   Heading.extend(noShortcuts).configure({ levels: [1, 2, 3, 4, 5, 6] }),
   indentation,
   horizontalRule,
 ];
+/** Lets the editor register the code block with its node view. */
+export function composerExtensionsWith(codeBlock: typeof CodeBlock) {
+  return [...baseExtensions, codeBlock];
+}
+export const composerCodeBlock = CodeBlock;
+export const composerExtensions = composerExtensionsWith(composerCodeBlock);
 export const composerSchema = getSchema([
   ...composerExtensions,
   attachmentNode,
@@ -596,8 +639,10 @@ export function plainTextPasteSlice(text: string, schema: Schema) {
 /** Serialized draft length after pasting `text` inline over the current selection. */
 export function inlinePasteLength(editor: Editor, text: string): number {
   const { state } = editor;
-  const pasted = plainTextPasteSlice(text, state.schema);
-  return writeComposerDocument(state.tr.replaceSelection(pasted).doc).length;
+  const transaction =
+    codeBlockPaste(state, text) ??
+    state.tr.replaceSelection(plainTextPasteSlice(text, state.schema));
+  return writeComposerDocument(transaction.doc).length;
 }
 export function captureEditorPaste(editor: Editor) {
   let range: { from: number; to: number } | undefined = {

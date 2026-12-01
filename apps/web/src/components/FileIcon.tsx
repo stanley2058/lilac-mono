@@ -2,8 +2,16 @@ import { fileIconName } from "../file-icons";
 import sprite from "../assets/file-icons/catppuccin.svg";
 import "./file-icon.css";
 
-export function FileIcon({ name, mediaType }: { name: string; mediaType?: string }) {
-  const icon = fileIconName(name, mediaType);
+export function FileIcon({
+  name,
+  mediaType,
+  icon = fileIconName(name, mediaType),
+}: {
+  name: string;
+  mediaType?: string;
+  /** A sprite symbol id that skips the file name lookup. */
+  icon?: string;
+}) {
   return (
     <svg
       className="file-icon"
