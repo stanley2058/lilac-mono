@@ -23,12 +23,22 @@ async function dataDirWith(files: Record<string, string>) {
 test("built-in themes load without issues", async () => {
   const { themes, issues } = await readThemeRoot(builtinThemesDirectory);
   expect(issues).toEqual([]);
-  expect(themes.map((theme) => theme.id)).toEqual(["catppuccin", "geist", "github", "kumo"]);
+  expect(themes.map((theme) => theme.id)).toEqual([
+    "catppuccin",
+    "gantry",
+    "geist",
+    "github",
+    "kumo",
+  ]);
   for (const theme of themes) {
     expect(Object.keys(theme.light?.colors ?? {}).length).toBeGreaterThan(0);
     expect(Object.keys(theme.dark?.colors ?? {}).length).toBeGreaterThan(0);
   }
-  expect(themes.filter((theme) => theme.style).map((theme) => theme.id)).toEqual(["geist", "kumo"]);
+  expect(themes.filter((theme) => theme.style).map((theme) => theme.id)).toEqual([
+    "gantry",
+    "geist",
+    "kumo",
+  ]);
 });
 
 test("DATA_DIR themes read JSONC and includes, drop unusable values, and replace built-ins", async () => {
@@ -92,7 +102,13 @@ test("invalid theme directories are reported and left out", async () => {
     "missing/dark.json": "{}",
   });
   const { themes, issues } = await discoverThemes({ dataDir });
-  expect(themes.map((theme) => theme.id)).toEqual(["catppuccin", "geist", "github", "kumo"]);
+  expect(themes.map((theme) => theme.id)).toEqual([
+    "catppuccin",
+    "gantry",
+    "geist",
+    "github",
+    "kumo",
+  ]);
   const errors = Object.fromEntries(
     issues.map((issue) => [issue.theme, `${issue.level} ${issue.file ?? ""} ${issue.message}`]),
   );

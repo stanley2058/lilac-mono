@@ -1,0 +1,20 @@
+{
+  "text": {
+    "xs": "12px",
+    "sm": "14px",
+    "base": "14px",
+    "lg": "16px"
+  },
+  "radius": {
+    "sm": "0px",
+    "md": "0px",
+    "lg": "0px",
+    "xl": "0px",
+    "2xl": "0px",
+    "3xl": "0px"
+  },
+  "primaryFill": "flat",
+  "controlShadow": "none",
+  "layering": "hairline",
+  "hover": "fade"
+}

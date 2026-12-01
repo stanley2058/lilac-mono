@@ -184,7 +184,13 @@ test("menu highlights derive from the menu pair without colliding with its surfa
 
 test("built-in theme pairs resolve each kind with a distinct raised surface", () => {
   const entries = builtinEntries();
-  expect(entries.map((entry) => entry.id)).toEqual(["catppuccin", "geist", "github", "kumo"]);
+  expect(entries.map((entry) => entry.id)).toEqual([
+    "catppuccin",
+    "gantry",
+    "geist",
+    "github",
+    "kumo",
+  ]);
   for (const entry of entries) {
     const light = resolveEntryTheme(entry, "light")!;
     const dark = resolveEntryTheme(entry, "dark")!;

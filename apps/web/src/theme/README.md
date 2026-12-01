@@ -72,7 +72,9 @@ variable explicitly so they never inherit the applied style. Styles pair with an
 
 The built-in theme directories credit their sources in `NOTICE.md`. Kumo pairs Cloudflare Kumo's
 colors with the github-light and vesper token colors Kumo uses; Geist uses the grays, accents and code
-roles published by Vercel's Geist design system.
+roles published by Vercel's Geist design system. Gantry takes the ink, white and safety yellow of the
+Arknights: Endfield website. Its light primary is ink with a yellow label, because components also
+draw the primary color as text and yellow on white is 1.11:1.
 
 ## Nested corners
 
