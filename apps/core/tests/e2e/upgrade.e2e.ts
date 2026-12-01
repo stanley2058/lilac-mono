@@ -116,7 +116,10 @@ async function writeOldState(session: NativeSession) {
   await session.settled(subagentStore, 1);
 
   for (const [name, threadId] of Object.entries(threads))
-    before[name] = await session.settled(session.watch(threadId), 1);
+    before[name] = await session.withActivityText(
+      threadId,
+      await session.settled(session.watch(threadId), 1),
+    );
 }
 
 beforeAll(async () => {
