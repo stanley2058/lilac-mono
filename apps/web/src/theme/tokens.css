@@ -116,6 +116,20 @@
   --ui-default-hover-duration: var(--ui-motion-duration);
   --ui-hover-duration: var(--ui-default-hover-duration);
 }
+
+/* A square item has no curve to follow, so sign() drops the inset and keeps its block or card
+   square too. Browsers without sign() keep the rounded item + inset corner above. */
+@supports (border-radius: calc(1px * sign(1px))) {
+  :root {
+    --ui-radius-block: calc(
+      var(--ui-radius-block-item) + var(--ui-inset-block) * sign(var(--ui-radius-block-item))
+    );
+    --ui-radius-card: calc(
+      var(--ui-radius-card-item) + var(--ui-inset-card) * sign(var(--ui-radius-card-item))
+    );
+  }
+}
+
 :root[data-animation="slow"] {
   --ui-motion-duration: 350ms;
   --ui-motion-spin-duration: 2s;

@@ -80,7 +80,8 @@ draw the primary color as text and yellow on white is 1.11:1.
 
 Content at a container's corner is as round as the container less the inset between them. The menu,
 segment, field, block and card roles in `tokens.css` pair a radius with an inset and derive the other
-side, so the pairs stay concentric under any style. Use `rounded-menu` with `p-(--ui-inset-menu)` and
+side, so the pairs stay concentric under any style. A block or card whose item radius is 0 stays
+square instead of rounding to its inset. Use `rounded-menu` with `p-(--ui-inset-menu)` and
 `rounded-menu-item` for its rows, and likewise for the other roles. `cn` does not merge these role
 classes with `rounded-*` utilities, so replace a primitive's radius class rather than adding one
 beside it. To override a shared primitive's radius from a caller, pass the arbitrary form, such as
