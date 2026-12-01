@@ -24,7 +24,7 @@ export const WorkflowSidebarRow = memo(function WorkflowSidebarRow({
         data-ui="workflow-sidebar-run"
         data-status={status}
         data-selected={selected || undefined}
-        className="flex h-auto w-full min-w-0 items-center justify-start gap-2 rounded-md px-2 py-1 text-left font-normal data-[selected]:bg-selection data-[selected]:text-selection-foreground"
+        className="flex h-auto w-full min-w-0 items-center justify-start gap-2 px-2 py-1 text-left font-normal data-[selected]:bg-selection data-[selected]:text-selection-foreground"
         onClick={() => onSelect(run.id)}
       >
         <span className="grid size-4 flex-none place-items-center">

@@ -52,6 +52,26 @@
   --ui-header-height: 3rem;
   /* A warm second stop for brand gradients, derived from whatever accent the theme sets. */
   --ui-brand-warm: color-mix(in oklab, var(--ui-primary) 62%, #f2a7c3);
+  /* Nested corners stay concentric: content at a container's corner is as round as the container
+     less the inset between them. Each role pairs a radius with its inset and derives the other,
+     so a style can change the radius scale without breaking the pairs. */
+  --ui-inset-menu: calc(var(--ui-space-unit) * 1.5);
+  --ui-radius-menu: var(--ui-radius-xl);
+  --ui-radius-menu-item: max(0px, calc(var(--ui-radius-menu) - var(--ui-inset-menu)));
+  --ui-inset-segment: 3px;
+  --ui-radius-segment: var(--ui-radius-lg);
+  --ui-radius-segment-item: max(0px, calc(var(--ui-radius-segment) - var(--ui-inset-segment)));
+  /* A field's inset includes its 1px border. */
+  --ui-inset-field: calc(var(--ui-space-unit) + 1px);
+  --ui-radius-field: var(--ui-radius-lg);
+  --ui-radius-field-item: max(0px, calc(var(--ui-radius-field) - var(--ui-inset-field)));
+  /* Blocks and cards size their corner from the controls they hold. */
+  --ui-inset-block: var(--ui-space-unit);
+  --ui-radius-block-item: var(--ui-radius-md);
+  --ui-radius-block: calc(var(--ui-radius-block-item) + var(--ui-inset-block));
+  --ui-inset-card: calc(var(--ui-space-unit) * 2);
+  --ui-radius-card-item: var(--ui-radius-lg);
+  --ui-radius-card: calc(var(--ui-radius-card-item) + var(--ui-inset-card));
 }
 :root[data-animation="slow"] {
   --ui-motion-duration: 350ms;

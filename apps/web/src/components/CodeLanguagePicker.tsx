@@ -95,7 +95,7 @@ export function CodeLanguagePicker({
           id={listId}
           role="listbox"
           aria-label="Languages"
-          className="min-h-0 flex-1 overflow-y-auto p-1"
+          className="min-h-0 flex-1 overflow-y-auto p-(--ui-inset-menu)"
         >
           {results.map((item, index) => (
             <div
@@ -105,7 +105,7 @@ export function CodeLanguagePicker({
               // The popup mounts after opening, so the row scrolls itself into view.
               ref={index === highlighted ? scrollIntoView : undefined}
               aria-selected={index === highlighted}
-              className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 aria-selected:bg-accent aria-selected:text-accent-foreground"
+              className="flex cursor-default items-center gap-2 rounded-menu-item px-2.5 py-1.5 aria-selected:bg-accent aria-selected:text-accent-foreground"
               onPointerMove={() => setHighlighted(index)}
               onClick={() => choose(item)}
             >

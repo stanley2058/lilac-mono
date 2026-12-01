@@ -583,7 +583,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           align="start"
           initialFocus={false}
           finalFocus={false}
-          className="completion-popover absolute left-0 right-0 bottom-[calc(100%_+_calc(var(--ui-space-unit)*2))] h-80 p-[calc(calc(var(--ui-space-unit)*1)_*_1.5)] rounded-lg bg-surface-raised shadow-overlay z-20"
+          className="completion-popover absolute left-0 right-0 bottom-[calc(100%_+_calc(var(--ui-space-unit)*2))] h-80 p-(--ui-inset-menu) rounded-menu bg-surface-raised shadow-overlay z-20"
           data-mode={guideOpen ? "arguments" : undefined}
         >
           {guideOpen && custom && commandArguments ? (
@@ -802,7 +802,7 @@ function CompletionOption(props: {
       role="option"
       aria-selected={props.selected}
       id={`completion-${props.index}`}
-      className={`completion flex items-center gap-2 w-full p-3 text-left rounded-sm text-sm ${props.selected ? "selected" : ""}`}
+      className={`completion flex items-center gap-2 w-full p-3 text-left rounded-menu-item text-sm ${props.selected ? "selected" : ""}`}
       onMouseDown={(event) => event.preventDefault()}
       onClick={props.onChoose}
     >

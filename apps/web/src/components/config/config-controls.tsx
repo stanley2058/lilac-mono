@@ -625,7 +625,7 @@ export function StringChips({
     if (!values.includes(next)) onChange([...values, next]);
   }
   const chipClass = cn(
-    "inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
+    "inline-flex max-w-full items-center gap-1 rounded-field-item bg-surface py-0.5 pr-0.5 pl-2 text-xs",
     inherited ? "text-muted-foreground" : "text-surface-foreground",
   );
   const name = (value: string) => (value === "*" ? "All" : value);
@@ -695,7 +695,7 @@ export function StringChips({
     </>
   );
   const boxClass =
-    "flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1";
+    "flex min-h-8 w-full flex-wrap items-center gap-1 rounded-field border border-input bg-input-background p-1";
   if (!ordered)
     return (
       <div className={boxClass}>

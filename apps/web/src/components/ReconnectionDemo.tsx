@@ -91,7 +91,7 @@ export function ReconnectionDemo() {
         Brief interruptions finish before the notice appears. This demo sends no messages.
       </p>
       <div
-        className={`w-full min-w-0 rounded-lg bg-surface p-3 ${phone ? "max-w-sm" : "max-w-3xl"}`}
+        className={`w-full min-w-0 rounded-card bg-surface p-(--ui-inset-card) ${phone ? "max-w-sm" : "max-w-3xl"}`}
       >
         <div className="flex flex-wrap gap-2 mb-4" aria-label="Demo conversations">
           <Button

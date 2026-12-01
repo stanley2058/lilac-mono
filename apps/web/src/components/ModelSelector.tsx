@@ -344,7 +344,7 @@ export function ModelSelectorView({
           <div className="flex h-full min-h-0">
             <nav
               aria-label="Model providers"
-              className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border/60 py-1.5"
+              className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border/60 py-(--ui-inset-menu) [--ui-radius-icon-button:var(--ui-radius-menu-item)]"
             >
               {tabButton(FAVORITES, "Favorites", <Star className="size-4" />)}
               {providers.map((id) =>

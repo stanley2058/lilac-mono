@@ -78,7 +78,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
         className={
           kind === "image"
             ? "attachment-image-card"
-            : "attachment-card flex flex-col flex-nowrap items-stretch p-0 border-0 w-fit max-w-full overflow-hidden bg-surface text-card-foreground rounded-lg"
+            : "attachment-card flex flex-col flex-nowrap items-stretch p-0 border-0 w-fit max-w-full overflow-hidden bg-surface text-card-foreground rounded-[var(--ui-radius-card)]"
         }
         state={failed ? "error" : "done"}
       >
@@ -130,7 +130,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
           />
         ) : null}
         {kind !== "image" ? (
-          <div className="attachment-file-row flex w-full min-w-0 items-center gap-2 p-2">
+          <div className="attachment-file-row flex w-full min-w-0 items-center gap-2 p-(--ui-inset-card)">
             <Button
               variant="ghost"
               className="attachment-open flex-auto overflow-hidden h-auto min-w-0 justify-start text-left whitespace-normal"

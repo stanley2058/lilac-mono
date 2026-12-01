@@ -94,7 +94,8 @@ export function Threads() {
           </div>
         </Specimen>
         <Specimen title="Workflow list">
-          <div className="w-72 rounded-lg bg-sidebar p-2">
+          {/* Rows carry 2px of vertical padding, so the card trims its own to keep corners concentric. */}
+          <div className="w-72 rounded-card bg-sidebar px-(--ui-inset-card) py-[calc(var(--ui-inset-card)-2px)]">
             <WorkflowSidebarRow run={workflowRunSamples[1]!} onSelect={() => {}} />
             <WorkflowSidebarRow run={workflowRunSamples[0]!} onSelect={() => {}} />
             <WorkflowSidebarRow run={workflowRunSamples[2]!} onSelect={() => {}} />

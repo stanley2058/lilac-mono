@@ -327,10 +327,13 @@ function CodeBlockElement(props: NodeViewProps) {
   const indent = Number(props.node.attrs.indent);
   return (
     <NodeViewWrapper
-      className="max-w-full rounded-sm bg-muted"
+      className="max-w-full rounded-block bg-muted"
       style={indent ? { marginLeft: indent * 24 } : undefined}
     >
-      <div className="flex px-1 pt-1 whitespace-normal" contentEditable={false}>
+      <div
+        className="flex px-(--ui-inset-block) pt-(--ui-inset-block) whitespace-normal"
+        contentEditable={false}
+      >
         <CodeLanguagePicker
           language={(props.node.attrs.language as string | null) ?? null}
           disabled={disabled}

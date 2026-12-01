@@ -58,7 +58,8 @@ export function ThreadQueueDemo() {
     }));
   }
   return (
-    <div className="ds-queue-preview h-128 flex flex-col min-w-0 bg-surface rounded-lg p-2">
+    // Rows carry 2px of their own vertical padding, so the card trims its own to keep corners concentric.
+    <div className="ds-queue-preview h-128 flex flex-col min-w-0 bg-surface rounded-card px-(--ui-inset-card) py-[calc(var(--ui-inset-card)-2px)]">
       <ThreadQueue
         queues={queues}
         totals={{

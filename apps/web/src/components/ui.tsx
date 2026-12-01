@@ -46,7 +46,7 @@ export function IconButton({
             variant={variant}
             size="icon"
             {...props}
-            className={`icon-button rounded-sm ${variant === "ghost" ? "text-muted-foreground" : ""} ${props.className ?? ""}`}
+            className={`icon-button rounded-[var(--ui-radius-icon-button,var(--ui-radius-sm))] ${variant === "ghost" ? "text-muted-foreground" : ""} ${props.className ?? ""}`}
             aria-label={label}
             aria-keyshortcuts={keys.aria ?? props["aria-keyshortcuts"]}
           />

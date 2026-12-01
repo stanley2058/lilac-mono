@@ -451,7 +451,7 @@ export function ModelListControl(props: ControlProps) {
         label={name}
         disabled={field.disabled}
         className={cn(
-          "inline-flex max-w-full items-center gap-1 rounded-md bg-surface py-0.5 pr-0.5 pl-2 text-xs",
+          "inline-flex max-w-full items-center gap-1 rounded-field-item bg-surface py-0.5 pr-0.5 pl-2 text-xs",
           field.value === undefined ? "text-muted-foreground" : "text-surface-foreground",
         )}
       >
@@ -498,7 +498,7 @@ export function ModelListControl(props: ControlProps) {
   return (
     <SortableChips
       keys={keys}
-      className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-input-background p-1"
+      className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-field border border-input bg-input-background p-1"
       onReorder={(order) => write(order.flatMap((key) => byKey.get(key) ?? []))}
       renderChip={chip}
       renderPreview={(key) => {
