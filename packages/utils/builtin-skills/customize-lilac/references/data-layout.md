@@ -22,6 +22,7 @@ Use this map to find Lilac's own files and state under `DATA_DIR`. In the stock 
 | `cmds/` | Custom commands | `packages/utils/custom-commands.ts` |
 | `workflows/` | Personal workflow definitions; project workflows live in `<project>/.lilac/workflows/` | `apps/core/src/workflow/workflow-definition-store.ts` |
 | `plugins/` | External plugins | `packages/plugin-runtime/discovery.ts` |
+| `themes/<id>/` | Web color themes and styles; see [themes.md](themes.md) | `apps/core/src/surface/native/themes.ts` |
 
 ## Configuration
 

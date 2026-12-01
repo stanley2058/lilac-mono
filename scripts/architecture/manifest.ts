@@ -891,6 +891,16 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     identity: { module: "src/tool-server/tools/attachment.ts", exportName },
     category: "plugin" as const,
   })),
+  ...[
+    "decodeThemeManifest",
+    "decodeThemeVariantFile",
+    "decodeThemeStyleFile",
+    "decodeThemeVariant",
+    "decodeThemeDirectoryName",
+  ].map((exportName) => ({
+    identity: { module: "src/surface/native/themes.ts", exportName },
+    category: "plugin" as const,
+  })),
   {
     identity: {
       module: "src/tool-server/tools/programmatic-workflow.ts",

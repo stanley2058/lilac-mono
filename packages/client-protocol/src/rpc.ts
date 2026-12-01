@@ -1,4 +1,5 @@
 import { modelReasoningSchema, modelCatalogPageSchema } from "./domain";
+import { themeCatalogSchema } from "./appearance.ts";
 import { nativeQuestionSchema } from "./questions.ts";
 import { conversationReferenceSchema } from "./references.ts";
 import {
@@ -446,6 +447,10 @@ export const nativeContract = {
     removeQueued: procedure
       .input(mutationInput.extend({ inputId: identitySchema }))
       .output(successSchema),
+  },
+  appearance: {
+    /** Installed color themes and styles, read from the built-in and DATA_DIR theme directories. */
+    themes: procedure.input(z.strictObject({})).output(themeCatalogSchema),
   },
   catalogs: {
     models: procedure

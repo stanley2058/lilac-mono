@@ -33,6 +33,7 @@ import type { NativeConfigService } from "./config-service";
 import { NativeStoreFailure, nativeFailure } from "./errors";
 import type { NativeExecution } from "./execution";
 import type { NativeResourceService } from "./resources";
+import type { ThemeEntry } from "@stanley2058/lilac-client-protocol";
 import type { NativeRpcServices } from "./rpc";
 import type { NativeExternalThreads } from "./search-external";
 import type { NativeStore } from "./store";
@@ -53,6 +54,7 @@ export type NativeRpcServiceOptions = {
   auth: NativeAuthenticator;
   installationId: string;
   workingIndicators?: () => readonly string[];
+  themes?: () => Promise<ThemeEntry[]>;
   catalogs: Pick<NativeCatalogService, "get" | "subscribe"> &
     Partial<Pick<NativeCatalogService, "selection" | "models">>;
   config: Pick<NativeConfigService, "read" | "save" | "reloadMcp" | "mcpStatus" | "authorizeMcp">;
@@ -708,6 +710,11 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             partId,
           }),
         );
+      },
+    },
+    appearance: {
+      async themes() {
+        return Result.ok({ themes: options.themes ? await options.themes() : [] });
       },
     },
     links: {

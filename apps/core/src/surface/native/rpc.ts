@@ -152,6 +152,11 @@ export function createNativeRouter(
         nativeRpcValue(await services.references.read(context.principal, input)),
       ),
     },
+    appearance: {
+      themes: secured.appearance.themes.handler(async ({ input, context, signal }) =>
+        nativeRpcValue(await services.appearance.themes(context.principal, input, signal)),
+      ),
+    },
     links: {
       preview: secured.links.preview.handler(async ({ input, context, signal }) =>
         nativeRpcValue(await services.links.preview(context.principal, input, signal)),

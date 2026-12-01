@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./appearance": "./src/appearance.ts",
     "./domain": "./src/domain.ts",
     "./outline": "./src/outline.ts",
     "./replay": "./src/replay.ts"

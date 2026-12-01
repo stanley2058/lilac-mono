@@ -30,6 +30,14 @@ older binary to open current data.
 
 ## Configuration and caller changes
 
+### Installed web themes
+
+Core now serves web color themes and styles from `apps/core/builtin-themes/` and
+`DATA_DIR/themes/` through the new `appearance.themes` procedure, so deploy Core and web together.
+A newer web client on an older Core shows only the bundled Lilac theme. Saved theme selections keep
+their ids (`catppuccin`, `github`, `kumo`, `geist`); an id Core does not serve renders as Lilac. The
+browser caches the selected themes under `lilac-theme-cache-v1`. No stored data needs migrating.
+
 ### Anthropic prompt caching
 
 Before upgrading, change `anthropic_prompt_cache: true` to `anthropic_prompt_cache: legacy` wherever

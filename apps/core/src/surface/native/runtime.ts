@@ -2,6 +2,7 @@ import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
 import type { JobService, JobWakeDelivery } from "../../jobs/job-service";
 import type { ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import { NativeQuestions } from "./questions";
+import { listThemes } from "./themes";
 import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./deferred-sends";
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
@@ -357,6 +358,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     auth,
     installationId: nativeConfig.installationId ?? "operator",
     workingIndicators: () => options.getConfig().surface.workingIndicators,
+    themes: () => listThemes(options.dataDir),
     catalogs,
     config,
     execution,

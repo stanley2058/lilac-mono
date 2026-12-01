@@ -1,6 +1,6 @@
 ---
 name: customize-lilac
-description: Locate Lilac's own files and state under DATA_DIR, debug deployed Core from `/app`, and explain or change `core-config.yaml`. Use for self-debugging, Lilac data, or Core configuration; code work uses `coding-agent`.
+description: Locate Lilac's own files and state under DATA_DIR, debug deployed Core from `/app`, explain or change `core-config.yaml`, and install web themes. Use for self-debugging, Lilac data, Core configuration, or themes; code work uses `coding-agent`.
 ---
 
 # Customize Lilac
@@ -16,6 +16,8 @@ Ground the work in the target instance rather than remembered behavior.
   [references/core-config.md](references/core-config.md).
 - For where Lilac keeps prompt files, memory, heartbeat watches, skills, workflows, databases, or other
   state under `DATA_DIR`, read [references/data-layout.md](references/data-layout.md).
+- For installing, creating, or changing web color themes and styles, read
+  [references/themes.md](references/themes.md).
 - Read more than one reference only when the request crosses branches.
 
 ## Shared boundaries

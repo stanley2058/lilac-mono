@@ -1,0 +1,6 @@
+{
+  "name": "Kumo",
+  "light": "light.json",
+  "dark": "dark.json",
+  "style": "style.json"
+}

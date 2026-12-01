@@ -1,0 +1,20 @@
+{
+  "text": {
+    "xs": "12px",
+    "sm": "14px",
+    "base": "14px",
+    "lg": "16px"
+  },
+  "radius": {
+    "sm": "0.25rem",
+    "md": "0.375rem",
+    "lg": "0.5rem",
+    "xl": "0.625rem",
+    "2xl": "0.75rem",
+    "3xl": "0.75rem"
+  },
+  "primaryFill": "gradient",
+  "controlShadow": "subtle",
+  "layering": "hairline",
+  "hover": "instant"
+}
