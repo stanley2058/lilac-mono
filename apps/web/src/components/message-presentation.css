@@ -39,6 +39,8 @@
 .native-message .message-bubble [data-slot="bubble-content"] {
   padding: calc(var(--ui-space-unit) * 3) calc(var(--ui-space-unit) * 4);
   border: 0;
+  background: var(--ui-message-fill);
+  box-shadow: var(--ui-message-edge);
   font-size: var(--ui-text-base);
   border-radius: var(--ui-radius-lg);
 }
@@ -159,7 +161,7 @@
 }
 
 .native-message[data-align="end"] .message-bubble [data-slot="bubble-content"] {
-  background: color-mix(in srgb, var(--ui-primary) 20%, var(--ui-surface-raised));
+  background: var(--ui-message-self-fill);
   color: var(--ui-surface-raised-foreground);
 }
 .markdown-link {
@@ -308,6 +310,7 @@
 /* Assistant replies read as a document; only people's messages use bubbles. */
 .native-message.message-assistant .message-bubble > [data-slot="bubble-content"] {
   background: transparent;
+  box-shadow: none;
   padding: 0;
   border-radius: 0;
   overflow: visible;
@@ -336,7 +339,8 @@
 /* A DM reads like messaging a person: the agent's replies keep their own bubbles, so separate
    messages stay separate when they group. */
 .timeline[data-messaging] .native-message.message-assistant .message-bubble > [data-slot="bubble-content"] {
-  background: var(--ui-muted);
+  background: var(--ui-message-fill);
+  box-shadow: var(--ui-message-edge);
   padding: calc(var(--ui-space-unit) * 3) calc(var(--ui-space-unit) * 4);
   border-radius: var(--ui-radius-2xl);
   border-top-left-radius: var(--ui-radius-sm);

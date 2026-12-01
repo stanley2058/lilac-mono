@@ -397,7 +397,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 <div
                   ref={measureHeader}
                   data-index={0}
-                  className="chat-sticky-header sticky top-0 z-3 [background:color-mix(in_srgb,_var(--ui-background)_var(--ui-glass-opacity),_transparent)] [backdrop-filter:blur(var(--ui-glass-blur))]"
+                  className="chat-sticky-header sticky top-0 z-3 shadow-(--ui-header-edge) [background:color-mix(in_srgb,_var(--ui-background)_var(--ui-glass-opacity),_transparent)] [backdrop-filter:blur(var(--ui-glass-blur))]"
                 >
                   {props.header}
                 </div>

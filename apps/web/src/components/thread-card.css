@@ -1,5 +1,5 @@
 .thread-card {
-  transition: background-color var(--ui-motion-duration) ease;
+  transition: background-color var(--ui-hover-duration) ease;
 }
 .thread-card:hover,
 .thread-card:focus-within {
@@ -9,7 +9,7 @@
 .thread-card.selected {
   background: var(--ui-selection);
   color: var(--ui-selection-foreground);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 16%, transparent);
+  box-shadow: var(--ui-selection-edge);
 }
 .thread-card.selected::before,
 [data-dm-card][aria-current="page"]::before {
@@ -19,7 +19,7 @@
   left: calc(var(--ui-space-unit) * 1.25);
   width: 3px;
   border-radius: 999px;
-  background: var(--ui-primary);
+  background: var(--ui-selection-mark);
 }
 
 .thread-state-icon svg {
@@ -190,7 +190,7 @@
 }
 
 [data-dm-card][aria-current="page"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 16%, transparent);
+  box-shadow: var(--ui-selection-edge);
 }
 
 .thread-card-status:empty {

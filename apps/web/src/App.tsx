@@ -1123,7 +1123,7 @@ function Workspace(props: AppProps) {
                       label="Sidebar width"
                       onWidthChange={panels.getState().resizeSidebar}
                     >
-                      <aside className="sidebar flex flex-col bg-sidebar text-sidebar-foreground p-3 pt-0 min-h-0 h-full">
+                      <aside className="sidebar flex flex-col bg-(--ui-sidebar-fill) text-sidebar-foreground p-3 pt-0 min-h-0 h-full">
                         <header className="sidebar-header flex items-center gap-2 h-[var(--ui-header-height)] shrink-0 pl-[calc(var(--ui-control-compact)+var(--ui-space-unit)*3)] mb-3 [&_.brand]:leading-none">
                           <Wordmark />
                         </header>

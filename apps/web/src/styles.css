@@ -776,13 +776,13 @@
   background:
     radial-gradient(
       120% 48rem at 50% -16rem,
-      color-mix(in srgb, var(--ui-primary) 12%, transparent),
+      color-mix(in srgb, var(--ui-primary) var(--ui-accent-wash), transparent),
       transparent 70%
     ),
     var(--ui-background);
 }
 .sidebar {
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--ui-border) 70%, transparent);
+  box-shadow: var(--ui-sidebar-edge);
 }
 
 .sidebar-tabs .icon-button[data-button-variant="ghost"] {

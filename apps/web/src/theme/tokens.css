@@ -7,14 +7,22 @@
   --ui-font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --ui-font-mono: ui-monospace, SFMono-Regular, monospace;
-  --ui-radius-sm: 0.25rem;
-  --ui-radius-md: 0.375rem;
-  --ui-radius-lg: 0.5rem;
+  /* A style overrides the --ui-* value; a style preview restores the --ui-default-* one. */
+  --ui-default-radius-sm: 0.25rem;
+  --ui-radius-sm: var(--ui-default-radius-sm);
+  --ui-default-radius-md: 0.375rem;
+  --ui-radius-md: var(--ui-default-radius-md);
+  --ui-default-radius-lg: 0.5rem;
+  --ui-radius-lg: var(--ui-default-radius-lg);
   --ui-text-provider-code: 0.5625rem;
-  --ui-text-xs: 0.75rem;
-  --ui-text-sm: 0.875rem;
-  --ui-text-base: 1rem;
-  --ui-text-lg: 1.125rem;
+  --ui-default-text-xs: 0.75rem;
+  --ui-text-xs: var(--ui-default-text-xs);
+  --ui-default-text-sm: 0.875rem;
+  --ui-text-sm: var(--ui-default-text-sm);
+  --ui-default-text-base: 1rem;
+  --ui-text-base: var(--ui-default-text-base);
+  --ui-default-text-lg: 1.125rem;
+  --ui-text-lg: var(--ui-default-text-lg);
   --ui-text-xl: 1.25rem;
   --ui-text-2xl: 1.5rem;
   --ui-text-hero: 3rem;
@@ -30,8 +38,10 @@
   --ui-table-cell-max-width: 36ch;
   --ui-icon-size: 1.125rem;
   --ui-control-size: 2.25rem;
-  --ui-radius-xl: 0.75rem;
-  --ui-radius-2xl: 1rem;
+  --ui-default-radius-xl: 0.75rem;
+  --ui-radius-xl: var(--ui-default-radius-xl);
+  --ui-default-radius-2xl: 1rem;
+  --ui-radius-2xl: var(--ui-default-radius-2xl);
   --ui-code-line-height: 1.5rem;
   --ui-motion-duration: 150ms;
   --ui-motion-spin-duration: 1s;
@@ -45,9 +55,12 @@
   --ui-shadow-overlay:
     0 4px 12px -2px var(--ui-shadow-color), 0 24px 56px -16px var(--ui-shadow-color);
   /* Blur is reserved for a few fixed layers: headers, the composer, and open menus. */
-  --ui-glass-blur: 16px;
-  --ui-glass-opacity: 78%;
-  --ui-radius-3xl: 1.5rem;
+  --ui-default-glass-blur: 16px;
+  --ui-glass-blur: var(--ui-default-glass-blur);
+  --ui-default-glass-opacity: 78%;
+  --ui-glass-opacity: var(--ui-default-glass-opacity);
+  --ui-default-radius-3xl: 1.5rem;
+  --ui-radius-3xl: var(--ui-default-radius-3xl);
   --ui-message-gutter: 2.75rem;
   --ui-header-height: 3rem;
   /* A warm second stop for brand gradients, derived from whatever accent the theme sets. */
@@ -72,6 +85,36 @@
   --ui-inset-card: calc(var(--ui-space-unit) * 2);
   --ui-radius-card-item: var(--ui-radius-lg);
   --ui-radius-card: calc(var(--ui-radius-card-item) + var(--ui-inset-card));
+  /* Style-owned control finish. Lilac fills the primary button flat and lifts nothing. */
+  --ui-default-primary-fill: none;
+  --ui-primary-fill: var(--ui-default-primary-fill);
+  --ui-default-primary-edge: 0 0 #0000;
+  --ui-primary-edge: var(--ui-default-primary-edge);
+  --ui-default-control-shadow: 0 0 #0000;
+  --ui-control-shadow: var(--ui-default-control-shadow);
+  /* Layering. Lilac separates layers with fills and marks the selected row with an accent bar;
+     a hairline style puts the sidebar on the canvas and draws edges instead. */
+  --ui-default-sidebar-fill: var(--ui-sidebar);
+  --ui-sidebar-fill: var(--ui-default-sidebar-fill);
+  --ui-default-sidebar-edge: inset -1px 0 0 color-mix(in srgb, var(--ui-border) 70%, transparent);
+  --ui-sidebar-edge: var(--ui-default-sidebar-edge);
+  --ui-default-header-edge: 0 0 #0000;
+  --ui-header-edge: var(--ui-default-header-edge);
+  --ui-default-accent-wash: 12%;
+  --ui-accent-wash: var(--ui-default-accent-wash);
+  --ui-default-message-fill: var(--ui-muted);
+  --ui-message-fill: var(--ui-default-message-fill);
+  --ui-default-message-self-fill: color-mix(in srgb, var(--ui-primary) 20%, var(--ui-surface-raised));
+  --ui-message-self-fill: var(--ui-default-message-self-fill);
+  --ui-default-message-edge: 0 0 #0000;
+  --ui-message-edge: var(--ui-default-message-edge);
+  --ui-default-selection-mark: var(--ui-primary);
+  --ui-selection-mark: var(--ui-default-selection-mark);
+  --ui-default-selection-edge: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 16%, transparent);
+  --ui-selection-edge: var(--ui-default-selection-edge);
+  /* Hover color changes fade in Lilac and switch at once in an instant style. */
+  --ui-default-hover-duration: var(--ui-motion-duration);
+  --ui-hover-duration: var(--ui-default-hover-duration);
 }
 :root[data-animation="slow"] {
   --ui-motion-duration: 350ms;
