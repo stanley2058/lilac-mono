@@ -231,7 +231,7 @@ function VisibleFieldRow({ entry, yamlPage }: { entry: FieldEntry<string>; yamlP
     <div
       data-config-path={pathText}
       className={cn(
-        "config-row group/row grid gap-x-6 gap-y-2 rounded-md py-2",
+        "config-row group/row relative grid gap-x-6 gap-y-2 rounded-md py-2",
         wide ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_auto] items-start",
       )}
     >
