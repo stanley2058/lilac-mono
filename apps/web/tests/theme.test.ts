@@ -4,8 +4,34 @@ import githubLight from "shiki/themes/github-light.mjs";
 import githubDark from "shiki/themes/github-dark.mjs";
 import { resolveTheme } from "../src/theme/resolve-theme";
 import { builtinThemes } from "../src/theme/builtin";
-import { loadThemePair, themeCatalog } from "../src/theme/catalog";
-import { decodeThemeSelection } from "../src/theme/theme";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  styleDefinitionSchema,
+  themeEntrySchema,
+  type ThemeEntry,
+} from "@stanley2058/lilac-client-protocol";
+import { resolveEntryTheme } from "../src/theme/catalog";
+import { decodeStyleSelection, decodeThemeCache, decodeThemeSelection } from "../src/theme/theme";
+import { resolveStyle } from "../src/theme/styles";
+
+// The themes Core ships, read the way the web app receives them.
+const builtinRoot = join(import.meta.dir, "../../core/builtin-themes");
+function builtinEntries(): ThemeEntry[] {
+  return readdirSync(builtinRoot)
+    .sort()
+    .map((id) => {
+      const read = (file: string) => JSON.parse(readFileSync(join(builtinRoot, id, file), "utf8"));
+      const manifest = read("theme.json");
+      return themeEntrySchema.parse({
+        id,
+        name: manifest.name,
+        ...(manifest.light ? { light: read(manifest.light) } : {}),
+        ...(manifest.dark ? { dark: read(manifest.dark) } : {}),
+        ...(manifest.style ? { style: read(manifest.style) } : {}),
+      });
+    });
+}
 import { highlightCode } from "../src/components/rich-code";
 
 test("VS Code roles preserve distinct control pairs, alpha and explicit transparency", () => {
@@ -156,12 +182,16 @@ test("menu highlights derive from the menu pair without colliding with its surfa
   expect(variables["menu-selection-foreground"]).toBe("#000000");
 });
 
-test("built-in theme pairs resolve each kind with a distinct raised surface", async () => {
-  for (const entry of themeCatalog) {
-    const pair = (await loadThemePair(entry.id)).unwrap();
-    expect(pair.light.kind).toBe("light");
-    expect(pair.dark.kind).toBe("dark");
-    for (const theme of [pair.light, pair.dark])
+test("built-in theme pairs resolve each kind with a distinct raised surface", () => {
+  const entries = builtinEntries();
+  expect(entries.map((entry) => entry.id)).toEqual(["catppuccin", "geist", "github", "kumo"]);
+  for (const entry of entries) {
+    const light = resolveEntryTheme(entry, "light")!;
+    const dark = resolveEntryTheme(entry, "dark")!;
+    expect(light.kind).toBe("light");
+    expect(dark.kind).toBe("dark");
+    expect(light.syntax?.tokenColors?.length).toBeGreaterThan(0);
+    for (const theme of [light, dark])
       expect(theme.variables["surface-raised"]).not.toBe(theme.variables.surface);
   }
 });
@@ -184,7 +214,12 @@ test("stored theme selections fall back to Lilac when missing or unknown", () =>
     light: "github",
     dark: "catppuccin",
   });
+  // Installed themes come and go, so any well-formed id is kept and a missing one renders Lilac.
   expect(decodeThemeSelection('{"light":"missing","dark":"github"}')).toEqual({
+    light: "missing",
+    dark: "github",
+  });
+  expect(decodeThemeSelection('{"light":"../theme","dark":"github"}')).toEqual({
     light: "lilac",
     dark: "lilac",
   });
@@ -218,5 +253,112 @@ test("choosing a color scheme applies it and saves it for the next load", async 
   setThemeMode("dark");
   expect(root.dataset.theme).toBe("dark");
   expect(readTheme()).toBe("light");
+  Object.assign(globals, previous);
+});
+
+test("styles resolve to bounded variables and reject raw CSS", () => {
+  expect(resolveStyle({})).toEqual({});
+  const kumo = resolveStyle(builtinEntries().find((entry) => entry.id === "kumo")!.style!);
+  expect(kumo["text-base"]).toBe("14px");
+  expect(kumo["radius-lg"]).toBe("0.5rem");
+  expect(kumo["primary-fill"]).toStartWith("linear-gradient(");
+  expect(kumo["control-shadow"]).toBeDefined();
+  expect(kumo["glass-blur"]).toBe("0px");
+  expect(kumo["message-edge"]).toBe("0 0 0 1px var(--ui-border)");
+  // A definition with any value outside its bounds or format is rejected.
+  for (const invalid of [
+    { layering: "outline" },
+    { radius: { lg: "url(https://invalid.example)" } },
+    { radius: { lg: "80px" } },
+    { text: { base: "4px" } },
+    { primaryFill: "linear-gradient(red, blue)" },
+  ])
+    expect(styleDefinitionSchema.safeParse(invalid).success).toBe(false);
+});
+
+test("stored styles keep any theme id and fall back to Lilac when malformed", () => {
+  expect(decodeStyleSelection(null)).toBe("lilac");
+  expect(decodeStyleSelection("kumo")).toBe("kumo");
+  expect(decodeStyleSelection("../kumo")).toBe("lilac");
+});
+
+test("the theme cache keeps only valid installed themes", () => {
+  const kumo = builtinEntries().find((entry) => entry.id === "kumo")!;
+  expect(decodeThemeCache(JSON.stringify({ themes: [kumo] }))).toEqual([kumo]);
+  expect(decodeThemeCache(null)).toEqual([]);
+  expect(decodeThemeCache("not json")).toEqual([]);
+  const tampered = structuredClone(kumo);
+  tampered.dark!.colors["editor.background"] = "url(https://invalid.example)";
+  expect(decodeThemeCache(JSON.stringify({ themes: [tampered] }))).toEqual([]);
+});
+
+test("choosing a style sets its variables, clears the previous ones, and restores from the cache", async () => {
+  const saved = new Map<string, string>();
+  const properties = new Map<string, string>();
+  const root = {
+    dataset: {} as Record<string, string>,
+    style: {
+      colorScheme: "",
+      setProperty: (name: string, value: string) => void properties.set(name, value),
+      removeProperty: (name: string) => void properties.delete(name),
+    },
+  };
+  const globals = globalThis as Record<string, unknown>;
+  const previous = {
+    document: globals.document,
+    localStorage: globals.localStorage,
+    matchMedia: globals.matchMedia,
+  };
+  globals.document = { documentElement: root };
+  globals.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  globals.localStorage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => void saved.set(key, value),
+  };
+  const { loadSavedTheme, selectStyle, selectTheme, setInstalledThemes } =
+    await import("../src/theme/theme");
+  setInstalledThemes(builtinEntries());
+  selectStyle("kumo");
+  expect(properties.get("--ui-text-sm")).toBe("14px");
+  expect(properties.get("--ui-sidebar-fill")).toBe("var(--ui-background)");
+  expect(properties.get("--ui-hover-duration")).toBe("0s");
+  expect(properties.get("--ui-radius-xl")).toBe("0.625rem");
+  selectTheme("kumo", ["dark"]);
+  expect(properties.get("--ui-background")).toBe("#030303");
+  selectStyle("lilac");
+  expect(properties.has("--ui-text-sm")).toBe(false);
+  expect(properties.has("--ui-primary-fill")).toBe(false);
+  expect(properties.has("--ui-glass-opacity")).toBe(false);
+  // A fresh load applies the saved choices from the cache before Core answers.
+  selectStyle("kumo");
+  properties.clear();
+  await loadSavedTheme();
+  expect(properties.get("--ui-text-base")).toBe("14px");
+  expect(properties.get("--ui-background")).toBe("#030303");
+  Object.assign(globals, previous);
+});
+
+test("style previews set every style variable so they never inherit the applied style", async () => {
+  const { setInstalledThemes, styleVariables } = await import("../src/theme/theme");
+  const { styleVariableNames } = await import("../src/theme/styles");
+  const globals = globalThis as Record<string, unknown>;
+  const previous = {
+    document: globals.document,
+    localStorage: globals.localStorage,
+    matchMedia: globals.matchMedia,
+  };
+  globals.document = {
+    documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
+  };
+  globals.matchMedia = () => ({ matches: false });
+  globals.localStorage = { getItem: () => null, setItem() {} };
+  setInstalledThemes(builtinEntries());
+  const lilac = styleVariables("lilac") as Record<string, string>;
+  const kumo = styleVariables("kumo") as Record<string, string>;
+  for (const name of styleVariableNames) {
+    expect(lilac[`--ui-${name}`]).toBe(`var(--ui-default-${name})`);
+    expect(kumo[`--ui-${name}`]).toBeDefined();
+  }
+  expect(kumo["--ui-radius-lg"]).toBe("0.5rem");
   Object.assign(globals, previous);
 });

@@ -3703,6 +3703,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               category: "persistence" as const,
             },
             {
+              identity: { module: "src/theme/theme.ts", exportName: "decodeStyleSelection" },
+              category: "persistence" as const,
+            },
+            {
+              identity: { module: "src/theme/theme.ts", exportName: "decodeThemeCache" },
+              category: "persistence" as const,
+            },
+            {
               identity: {
                 module: "src/components/composer-document.ts",
                 exportName: "projectComposerNode",

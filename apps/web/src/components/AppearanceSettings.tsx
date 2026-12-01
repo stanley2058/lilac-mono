@@ -1,15 +1,20 @@
-import { useEffect, useState, type CSSProperties } from "react";
-import { Moon, Sun } from "lucide-react";
-import {
-  cachedThemePair,
-  loadThemePair,
-  themeCatalog,
-  type ResolvedThemePair,
-  type ThemeId,
-} from "../theme/catalog";
+import { useMemo, type CSSProperties } from "react";
+import { Moon, RotateCw, Sun } from "lucide-react";
+import { LILAC_THEME_ID, lilacThemes, resolveEntryTheme } from "../theme/catalog";
 import type { ResolvedTheme, ThemeKind } from "../theme/resolve-theme";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { selectTheme, themeStyle, useInstalledThemes, useThemeSelection } from "../theme/theme";
+import { IconButton } from "./ui";
+import {
+  selectStyle,
+  selectTheme,
+  styleVariables,
+  themeStyle,
+  useInstalledThemes,
+  useStyleSelection,
+  useThemeEntries,
+  useThemeReload,
+  useThemeSelection,
+} from "../theme/theme";
 
 const schemes = [
   { value: "system", label: "System" },
@@ -40,7 +45,7 @@ export function AppearanceSettings({
               key={scheme.value}
               type="button"
               aria-pressed={theme === scheme.value}
-              className="flex flex-col gap-2 rounded-lg bg-surface p-2 text-sm text-surface-foreground outline-none transition-shadow hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-primary"
+              className="flex flex-col gap-2 rounded-card bg-surface p-(--ui-inset-card) text-sm text-surface-foreground outline-none transition-shadow hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-primary"
               onClick={() => onTheme(scheme.value)}
             >
               <SchemePreview scheme={scheme.value} />
@@ -50,8 +55,15 @@ export function AppearanceSettings({
         </div>
       </div>
       <div className="mb-8">
-        <span className="block py-2 mb-2">Theme</span>
+        <div className="flex items-center justify-between gap-2 py-2 mb-2">
+          <span>Theme</span>
+          <ReloadThemes />
+        </div>
         <ThemePicker />
+      </div>
+      <div className="mb-8">
+        <span className="block py-2 mb-2">Style</span>
+        <StylePicker />
       </div>
     </>
   );
@@ -60,7 +72,7 @@ export function AppearanceSettings({
 function SchemePreview({ scheme }: { scheme: (typeof schemes)[number]["value"] }) {
   const themes = useInstalledThemes();
   return (
-    <span className="relative block h-16 overflow-hidden rounded-md" aria-hidden="true">
+    <span className="relative block h-16 overflow-hidden rounded-card-item" aria-hidden="true">
       {scheme === "dark" ? null : <SchemeMock theme={themes.light} />}
       {scheme === "light" ? null : (
         <SchemeMock
@@ -90,41 +102,88 @@ function SchemeMock({ theme, className = "" }: { theme: ResolvedTheme; className
   );
 }
 
-function useThemePairs() {
-  const [pairs, setPairs] = useState(() => {
-    const entries = themeCatalog.map((entry) => [entry.id, cachedThemePair(entry.id)] as const);
-    return new Map<ThemeId, ResolvedThemePair | undefined>(entries);
-  });
-  useEffect(() => {
-    let active = true;
-    for (const entry of themeCatalog) {
-      if (cachedThemePair(entry.id)) continue;
-      void loadThemePair(entry.id).then((result) => {
-        if (!active) return;
-        result.match({
-          ok: (pair) => setPairs((current) => new Map(current).set(entry.id, pair)),
-          err: () => {},
-        });
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, []);
-  return pairs;
+// Rereads the theme directories in Core, so a theme added to DATA_DIR/themes shows up.
+function ReloadThemes() {
+  const reload = useThemeReload();
+  if (!reload) return null;
+  return (
+    <IconButton label="Reload themes" onClick={reload}>
+      <RotateCw />
+    </IconButton>
+  );
+}
+
+function StylePicker() {
+  const selected = useStyleSelection();
+  const entries = useThemeEntries();
+  const styles = useMemo(
+    () => [
+      { id: LILAC_THEME_ID, name: "Lilac" },
+      ...entries.filter((entry) => entry.style).map(({ id, name }) => ({ id, name })),
+    ],
+    [entries],
+  );
+  return (
+    <div className="grid grid-cols-3 gap-3" role="group" aria-label="Style">
+      {styles.map((entry) => (
+        <button
+          key={entry.id}
+          type="button"
+          aria-pressed={selected === entry.id}
+          className="flex flex-col gap-2 rounded-card bg-surface p-(--ui-inset-card) text-sm text-surface-foreground outline-none transition-shadow hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-primary"
+          onClick={() => selectStyle(entry.id)}
+        >
+          <StylePreview style={styleVariables(entry.id)} />
+          {entry.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The preview draws with the style's own scale and finish, under the applied color theme.
+function StylePreview({ style }: { style: CSSProperties }) {
+  return (
+    <span
+      className="flex h-16 flex-col justify-center gap-1.5 rounded-card-item bg-background px-2"
+      style={style}
+      aria-hidden="true"
+    >
+      <span className="flex h-6 items-center rounded-lg border border-input bg-input-background px-2 text-xs text-input-placeholder shadow-(--ui-control-shadow)">
+        Message
+      </span>
+      <span className="self-end flex h-6 items-center rounded-lg bg-primary bg-(image:--ui-primary-fill) px-2.5 text-xs font-medium text-primary-foreground shadow-(--ui-primary-edge)">
+        Send
+      </span>
+    </span>
+  );
 }
 
 function ThemePicker() {
   const selection = useThemeSelection();
-  const pairs = useThemePairs();
+  const entries = useThemeEntries();
+  const themes = useMemo(
+    () => [
+      { id: LILAC_THEME_ID, name: "Lilac", light: lilacThemes.light, dark: lilacThemes.dark },
+      ...entries
+        .filter((entry) => entry.light || entry.dark)
+        .map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          light: resolveEntryTheme(entry, "light"),
+          dark: resolveEntryTheme(entry, "dark"),
+        })),
+    ],
+    [entries],
+  );
   return (
     <div
       className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]"
       role="group"
       aria-label="Theme"
     >
-      {themeCatalog.map((entry) => {
-        const pair = pairs.get(entry.id);
+      {themes.map((entry) => {
+        const kinds = (["light", "dark"] as const).filter((kind) => entry[kind]);
         return (
           <div
             key={entry.id}
@@ -134,26 +193,22 @@ function ThemePicker() {
               type="button"
               data-theme-card-select
               className="self-start rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50"
-              aria-label={`Use ${entry.name} for light and dark`}
-              onClick={() => void selectTheme(entry.id, ["light", "dark"])}
+              aria-label={`Use ${entry.name} for ${kinds.join(" and ")}`}
+              onClick={() => selectTheme(entry.id, kinds)}
             >
               {entry.name}
             </button>
             <div className="flex justify-around pb-1">
-              <SwatchStack
-                name={entry.name}
-                id={entry.id}
-                kind="light"
-                theme={pair?.light}
-                selected={selection.light === entry.id}
-              />
-              <SwatchStack
-                name={entry.name}
-                id={entry.id}
-                kind="dark"
-                theme={pair?.dark}
-                selected={selection.dark === entry.id}
-              />
+              {kinds.map((kind) => (
+                <SwatchStack
+                  key={kind}
+                  name={entry.name}
+                  id={entry.id}
+                  kind={kind}
+                  theme={entry[kind]}
+                  selected={selection[kind] === entry.id}
+                />
+              ))}
             </div>
           </div>
         );
@@ -170,7 +225,7 @@ function SwatchStack({
   selected,
 }: {
   name: string;
-  id: ThemeId;
+  id: string;
   kind: ThemeKind;
   theme?: ResolvedTheme;
   selected: boolean;
@@ -188,7 +243,7 @@ function SwatchStack({
             style={stackStyle}
             aria-pressed={selected}
             aria-label={`Use ${name} ${kind} theme`}
-            onClick={() => void selectTheme(id, [kind])}
+            onClick={() => selectTheme(id, [kind])}
           />
         }
       >

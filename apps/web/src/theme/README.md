@@ -2,7 +2,8 @@
 
 `builtin.ts` and imported VS Code theme data go through `resolveTheme`. It resolves a bounded set of
 UI roles. `theme.ts` writes those roles as `--ui-*` properties on the document; `tailwind.css` exposes
-them to components. `tokens.css` owns spacing, type, radius, control dimensions, shadows, and motion.
+them to components. `tokens.css` owns spacing, type, radius, control dimensions, shadows, and motion;
+the selected style in `styles.ts` may override the type and radius scales and the control finish.
 
 Use semantic utilities such as `bg-primary text-primary-foreground`, `bg-input-background
 text-input-foreground`, and `bg-selection text-selection-foreground`. A supplied background must
@@ -26,13 +27,18 @@ installThemes({ light: resolveTheme(light, "light"), dark: resolveTheme(dark, "d
 Treat registered objects as immutable; replacing a theme requires resolving and installing a new
 object.
 
-## Built-in themes
+## Installed themes
 
-`catalog.ts` lists the built-in light/dark pairs shown in Settings. Lilac resolves at startup; other
-pairs are dynamic imports of Shiki's bundled VS Code themes, so they stay out of the shell bundle.
-`selectTheme` sets one or both kinds and saves the choice in this browser under
-`lilac-theme-palette-v1`. Startup awaits the saved pair before the first render and keeps Lilac if the
-import fails. Light, Dark, or System remains a separate preference.
+Lilac is the only bundled theme (`catalog.ts`). Every other theme is installed: Core reads theme
+directories from `apps/core/builtin-themes/` and `DATA_DIR/themes/`, validates them in
+`apps/core/src/surface/native/themes.ts`, and serves them through `appearance.themes`. The wire format
+is in `packages/client-protocol/src/appearance.ts`: hex colors, sanitized token colors, and bounded
+styles. `ThemeSync` loads the list after connecting and registers the Reload themes action.
+
+`selectTheme` sets one or both kinds and saves ids under `lilac-theme-palette-v1`; `selectStyle` saves
+under `lilac-style-v1`. The selected installed themes are cached under `lilac-theme-cache-v1`, so the
+first paint and the sign-in page use them before Core answers. A selected theme that Core no longer
+serves renders as Lilac. Light, Dark, or System remains a separate preference.
 
 `resolve-theme.ts` is the mapping table. Supplied hex colors, including alpha and transparent hex,
 win. Missing roles use a related color or the built-in palette for the effective kind. Derived tints,
@@ -48,10 +54,35 @@ the editor theme. Only code-rendering leaves subscribe to syntax changes; UI col
 CSS. The workspace tree uses the same sidebar and selection variables. Monaco and the YAML language
 service load on demand. Core and MCP editors use the generated configuration schemas.
 
-Resolve extension `include` files and path-valued `tokenColors` before registration. This module does
-not parse JSONC files, fetch extensions, or apply language-server semantic tokens. It supports the
-resolved data rather than a VS Code extension package. Catppuccin file icons remain independent and
-follow the effective Light/Dark kind.
+Core's loader parses JSONC and follows `include` within a theme directory; path-valued `tokenColors`
+(`.tmTheme`) must be converted to JSON first. Nothing fetches extensions or applies language-server
+semantic tokens. Catppuccin file icons remain independent and follow the effective Light/Dark kind.
+
+## Styles
+
+A style is the shape a theme draws with: type scale, corner scale and control finish. Lilac's own
+style is the `tokens.css` defaults; other styles ship as `style.json` in theme directories and appear
+under Style for any theme that has one. `styles.ts` turns a definition into `--ui-*` variables. Text
+and radius values are bounded px or rem lengths; the primary fill (`flat` or `gradient`), control
+shadow (`none` or `subtle`), layering (`fill` or `hairline`) and hover (`fade` or `instant`) are named
+finishes that map to fixed values. Hairline layering puts the sidebar on the canvas, makes the header
+and composer solid with an edge, outlines message bubbles, and drops the accent wash and selection
+bar. Every style variable has a `--ui-default-*` value in `tokens.css`; style previews set each
+variable explicitly so they never inherit the applied style. Styles pair with any color theme.
+
+The built-in theme directories credit their sources in `NOTICE.md`. Kumo pairs Cloudflare Kumo's
+colors with the github-light and vesper token colors Kumo uses; Geist uses the grays, accents and code
+roles published by Vercel's Geist design system.
+
+## Nested corners
+
+Content at a container's corner is as round as the container less the inset between them. The menu,
+segment, field, block and card roles in `tokens.css` pair a radius with an inset and derive the other
+side, so the pairs stay concentric under any style. Use `rounded-menu` with `p-(--ui-inset-menu)` and
+`rounded-menu-item` for its rows, and likewise for the other roles. `cn` does not merge these role
+classes with `rounded-*` utilities, so replace a primitive's radius class rather than adding one
+beside it. To override a shared primitive's radius from a caller, pass the arbitrary form, such as
+`rounded-[var(--ui-radius-card)]`, which `cn` does merge.
 
 ## Checks
 

@@ -1,4 +1,5 @@
 import "./styles.css";
+import { ThemeSync } from "./theme-sync";
 import { CopySessionIdMenuItem } from "./components/CopySessionIdMenuItem";
 import { SkeletonRows } from "./components/ui/skeleton";
 import { DirectThreadCard, DirectThreadTitle } from "./components/DirectThreadCard";
@@ -1043,6 +1044,7 @@ function Workspace(props: AppProps) {
     !external && !workflowsView && !reference ? (selected ?? selectedMetadata.data) : undefined;
   return (
     <MessageIdentityContext.Provider value={identities}>
+      <ThemeSync client={client} />
       <WorkingIndicatorsContext value={workingIndicators}>
         <SkillCatalogContext value={catalog?.skills ?? noSkills}>
           <FileViewerProvider threadId={selectedId}>
