@@ -13,7 +13,7 @@ import { useStore } from "zustand";
 import { ArrowUpRight } from "lucide-react";
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
 import { resourceUrl } from "../http";
-import type { WorkflowCardLocation } from "../message-target-store";
+import type { MessageLocation } from "../message-target-store";
 import {
   closeWorkflowCard,
   openWorkflowCard,
@@ -37,7 +37,7 @@ export function WorkflowCardSource({
   onOpen,
 }: {
   run: WorkflowRunSummary;
-  onOpen: (threadId: string, source?: WorkflowCardLocation) => void;
+  onOpen: (threadId: string, source?: MessageLocation) => void;
 }) {
   const thread = run.thread;
   if (!thread)
@@ -62,7 +62,7 @@ export function WorkflowCardSource({
   );
 }
 
-type OpenThread = (threadId: string, source?: WorkflowCardLocation) => void;
+type OpenThread = (threadId: string, source?: MessageLocation) => void;
 
 export function WorkflowRunCard({
   run,

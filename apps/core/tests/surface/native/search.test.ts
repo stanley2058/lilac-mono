@@ -55,6 +55,36 @@ describe("native search authority", () => {
     expect(result.nextCursor).toBeUndefined();
     expect(search.query("owner", { query: "needle" }).unwrap().items).toHaveLength(2);
   });
+  test("search rows carry the matched message and its turn position", () => {
+    const created = thread("alice", "located", "first turn");
+    db.query("INSERT INTO native_records VALUES ('turn', 'turn_later', ?, 1, 1001, 1, ?)").run(
+      created.id,
+      JSON.stringify({
+        version: 1,
+        value: {
+          turnId: "turn_later",
+          messages: [
+            { id: "m_later", role: "user", parts: [{ type: "text", text: "later needle" }] },
+          ],
+        },
+      }),
+    );
+    const location = { turnId: "turn_later", messageId: "m_later", turnPosition: 1 };
+    expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
+      expect.objectContaining(location),
+    ]);
+    // A malformed visible turn sends the query through the legacy projection.
+    db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
+      created.id,
+      JSON.stringify({
+        version: 1,
+        value: { turnId: "turn_bad", messages: [{ id: "m_bad", role: "user", parts: [1] }] },
+      }),
+    );
+    expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
+      expect.objectContaining(location),
+    ]);
+  });
   test("share removal revokes content, metadata, and reads immediately", () => {
     const hidden = thread("alice", "secret", "needle");
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: "read" }).unwrap();

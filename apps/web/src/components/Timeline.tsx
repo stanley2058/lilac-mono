@@ -41,8 +41,13 @@ import { TimelineRail } from "./TimelineRail";
 import { slotIndexForPosition, visiblePositions } from "../timeline-outline";
 import { useEventCallback } from "../use-event-callback";
 import { useStore } from "zustand";
-import { clearMessageTarget, messageTargetStore } from "../message-target-store";
-import { revealWorkflowCard } from "./reveal-workflow-card";
+import {
+  clearMessageTarget,
+  messageTargetStore,
+  setRevealingMessage,
+  type MessageTarget,
+} from "../message-target-store";
+import { revealMessage } from "./reveal-message";
 import { copyAssistantSelection } from "../markdown-copy";
 import { Button } from "./ui/button";
 import { Marker, MarkerContent, MarkerIcon } from "./ui/marker";
@@ -63,7 +68,21 @@ import {
   useMessageServicesValue,
 } from "./timeline-context";
 import { Turn, messageArrivalIds } from "./TimelineTurn";
-import { loadTurnGap } from "../turn-gap";
+import { aroundTurnGap, isTurnLeadIn, loadTurnGap } from "../turn-gap";
+
+type JumpTarget = Pick<MessageTarget, "messageId" | "element">;
+
+/** Whether a partly loaded turn already shows a message, rather than holding it behind its gap. */
+function showsMessage(slot: ReadyTurnSlot, messageId: string) {
+  return aroundTurnGap(slot.messages, isTurnLeadIn).some((message) => message.id === messageId);
+}
+
+function jumpTargetSelector(target: JumpTarget) {
+  const id = CSS.escape(target.messageId);
+  const card = `[data-workflow-card="${id}"]`;
+  // A workflow post folded into another turn renders as a bare card with no message element.
+  return target.element === "workflow-card" ? card : `[data-message-id="${id}"], ${card}`;
+}
 
 export function useLatestReadableTurn(store: NativeThreadStore) {
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
@@ -288,27 +307,36 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     threadId: string;
     slotId: string;
     at: number;
-    messageId?: string;
+    target?: JumpTarget;
   }>();
   const shownThread = useRef(props.threadId);
   useLayoutEffect(() => {
     shownThread.current = props.threadId;
   }, [props.threadId]);
   const jumpRequest = useRef(0);
-  const jumpTo = useEventCallback(async (position: number, messageId?: string) => {
+  const jumpTo = useEventCallback(async (position: number, target?: JumpTarget) => {
     const threadId = props.threadId;
     // A newer selection or a thread switch supersedes a jump still waiting on history.
     const request = ++jumpRequest.current;
     // A deferred range is replaced by the loaded turns around the target, so a few rounds reach it.
+    const superseded = () => shownThread.current !== threadId || jumpRequest.current !== request;
     for (let round = 0; round < 4; round++) {
-      if (shownThread.current !== threadId || jumpRequest.current !== request) return;
+      if (superseded()) return;
       const slot = store.at(slotIndexForPosition(store.size, (index) => store.at(index), position));
       if (!slot || slot.kind === "failed") return;
-      if (slot.kind === "ready") {
-        setJump({ threadId, slotId: slot.slotId, at: performance.now(), messageId });
-        return;
+      if (slot.kind !== "ready") {
+        await props.client.hydrate(threadId, slot.slotId, { aroundPosition: position });
+        continue;
       }
-      await props.client.hydrate(threadId, slot.slotId, { aroundPosition: position });
+      // A long turn holds older messages behind its load button until they are fetched.
+      if (target && !showsMessage(slot, target.messageId))
+        await loadTurnGap(
+          () => props.client.loadTurnPage(threadId, slot.slotId),
+          () => store.get(slot.slotId),
+        );
+      if (superseded()) return;
+      setJump({ threadId, slotId: slot.slotId, at: performance.now(), target });
+      return;
     }
   });
   const selectTurn = useCallback((position: number) => void jumpTo(position), [jumpTo]);
@@ -320,7 +348,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     if (!messageTarget || !positionReady) return;
     clearMessageTarget();
     positionCitation();
-    void jumpTo(messageTarget.position, messageTarget.messageId);
+    void jumpTo(messageTarget.position, messageTarget);
   }, [messageTarget, positionReady, positionCitation, jumpTo]);
   const appliedJump = useRef<typeof jump>(undefined);
   useLayoutEffect(() => {
@@ -339,12 +367,15 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
       if (index >= 0) virtual.scrollToIndex(index + 1, { align: "start" });
     };
     seek();
-    if (!jump.messageId || !parent.current) return;
-    return revealWorkflowCard({
+    if (!jump.target || !parent.current) return;
+    if (jump.target.element === "message") setRevealingMessage(jump.target.messageId);
+    return revealMessage({
       viewport: parent.current,
-      messageId: jump.messageId,
+      selector: jumpTargetSelector(jump.target),
       topInset: insets.top,
       seek,
+      // A settled jump must stop deciding which work section opens, so later citations can.
+      onStop: () => setRevealingMessage(undefined),
     });
   }, [jump, props.threadId]);
   const empty = ids.length === 0 && !props.trailing;

@@ -66,7 +66,12 @@ import {
   MoreHorizontal,
   Palette,
 } from "lucide-react";
-import type { DisplayCatalog, NativeThread, SkillChoice } from "@stanley2058/lilac-client-protocol";
+import type {
+  DisplayCatalog,
+  NativeThread,
+  SearchHit,
+  SkillChoice,
+} from "@stanley2058/lilac-client-protocol";
 import type { AppProps, ComposerSubmission } from "./types";
 import { resolveAttachmentIds } from "./uploads";
 import { readyUploadReference, referencedAttachment } from "./attachment-reference";
@@ -87,7 +92,13 @@ import { ExternalSidebar, ExternalSkeleton } from "./components/ExternalSidebar"
 import { ViewSwitcher, type OtherView } from "./components/ViewSwitcher";
 import { WorkflowSidebar } from "./components/WorkflowSidebar";
 import { focusWorkflowCard } from "./workflow-board-store";
-import { openThreadAtWorkflowCard, type WorkflowCardLocation } from "./message-target-store";
+import {
+  clearMessageTarget,
+  messageTargetStore,
+  openThreadAtMessage,
+  openThreadAtWorkflowCard,
+  type MessageLocation,
+} from "./message-target-store";
 import { ExternalMenuItems } from "./components/ExternalActions";
 import { SidebarQueue } from "./components/SidebarQueue";
 import { SidebarThread } from "./components/SidebarThread";
@@ -390,6 +401,11 @@ function Workspace(props: AppProps) {
   activeRef.current = active;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+  // A jump for a thread left before it loaded would otherwise fire on the next ordinary visit.
+  useEffect(() => {
+    const target = messageTargetStore.getState().target;
+    if (target && target.threadId !== selectedId) clearMessageTarget();
+  }, [selectedId]);
   const archivedRef = useRef(archived);
   archivedRef.current = archived;
 
@@ -918,6 +934,15 @@ function Workspace(props: AppProps) {
   const selectExternal = useEventCallback((id: string) => {
     changeView({ view: "others", otherThread: id, ref: undefined, message: undefined });
   });
+  const selectSearchHit = useEventCallback((hit: SearchHit) => {
+    if (hit.surface !== "native") {
+      selectExternal(hit.threadId);
+      return;
+    }
+    if (hit.messageId && hit.position !== undefined)
+      openThreadAtMessage(hit.threadId, { position: hit.position, messageId: hit.messageId });
+    select(hit.threadId);
+  });
   const openSettings = useEventCallback(() => changeView({ settings: "account" }));
   const openDesign = useEventCallback(
     () =>
@@ -965,7 +990,7 @@ function Workspace(props: AppProps) {
   const showView = useEventCallback((view?: OtherView) =>
     changeView({ view, otherThread: undefined }),
   );
-  const openWorkflowThread = useEventCallback((threadId: string, source?: WorkflowCardLocation) => {
+  const openWorkflowThread = useEventCallback((threadId: string, source?: MessageLocation) => {
     blurForThreadNavigation();
     if (source) openThreadAtWorkflowCard(threadId, source);
     if (threadId === directThread?.id) {
@@ -1168,12 +1193,7 @@ function Workspace(props: AppProps) {
                                     title={hit.title}
                                     excerpt={hit.excerpt}
                                     query={searchQuery}
-                                    onSelect={() => {
-                                      if (hit.surface === "native") select(hit.threadId);
-                                      else {
-                                        selectExternal(hit.threadId);
-                                      }
-                                    }}
+                                    onSelect={() => selectSearchHit(hit)}
                                   />
                                 )}
                               />

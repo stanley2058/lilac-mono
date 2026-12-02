@@ -17,6 +17,10 @@ const searchRowSchema = z.object({
   ordinal: z.number().int(),
 });
 export type NativeSearchMessage = z.infer<typeof searchRowSchema>;
+const searchHitRowSchema = searchRowSchema.extend({
+  turnPosition: z.number().int().nonnegative(),
+});
+export type NativeSearchHitRow = z.infer<typeof searchHitRowSchema>;
 export type NativeSearchInput = {
   query: string;
   threadId?: string;
@@ -38,7 +42,8 @@ const LEGACY_MESSAGE_PROJECTION = `WITH messages AS (
     COALESCE((SELECT group_concat(json_extract(p.value,'$.text'), char(10)) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text'), '') AS text,
     COALESCE(json_extract(m.value,'$.metadata.authorId'), CASE json_extract(m.value,'$.role') WHEN 'assistant' THEN 'lilac' ELSE json_extract(t.data_json,'$.value.starterId') END) AS authorId,
     COALESCE(json_extract(m.value,'$.metadata.createdAt'), json_extract(t.data_json,'$.value.createdAt')) AS createdAt,
-    row_number() OVER (PARTITION BY t.id ORDER BY r.position, CAST(m.key AS INTEGER)) - 1 AS ordinal
+    row_number() OVER (PARTITION BY t.id ORDER BY r.position, CAST(m.key AS INTEGER)) - 1 AS ordinal,
+    r.position AS turnPosition
   FROM native_records t JOIN native_records r ON r.thread_id=t.id AND r.kind='turn'
   JOIN json_each(r.data_json,'$.value.messages') m
   WHERE t.kind='thread' AND json_extract(t.data_json,'$.value.deleted')=0 AND json_extract(t.data_json,'$.value.ephemeral') IS NULL
@@ -440,8 +445,8 @@ function hasVisibleInvalidRecords(params: {
   );
 }
 
-function decodeSearchRows(rows: unknown[]): NativeStoreResult<NativeSearchMessage[]> {
-  const parsed = z.array(searchRowSchema).safeParse(rows);
+function decodeSearchRows<Row>(rows: unknown[], schema: z.ZodType<Row>): NativeStoreResult<Row[]> {
+  const parsed = z.array(schema).safeParse(rows);
   if (!parsed.success)
     return Result.err(
       new CorruptPersistedFields({
@@ -504,7 +509,7 @@ export class NativeSearchStore {
     userId: string;
     terms: readonly string[];
     input: NativeSearchInput;
-  }): NativeStoreResult<NativeSearchMessage[]> {
+  }): NativeStoreResult<NativeSearchHitRow[]> {
     const filters: string[] = [];
     const values: (string | number)[] = [params.userRole, params.userId, params.userId];
     for (const term of params.terms) {
@@ -537,6 +542,7 @@ export class NativeSearchStore {
           `${LEGACY_MESSAGE_PROJECTION} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
         )
         .all(...values),
+      searchHitRowSchema,
     );
   }
 
@@ -621,7 +627,7 @@ export class NativeSearchStore {
         surrounding * 2 + 1,
         params.around.ordinal,
       );
-    return decodeSearchRows(rows);
+    return decodeSearchRows(rows, searchRowSchema);
   }
 
   private readThreadLegacy(params: {
@@ -650,6 +656,7 @@ export class NativeSearchStore {
             Math.min(200, Math.max(1, params.limit ?? 50)),
             Math.max(0, params.offset ?? 0),
           ),
+        searchRowSchema,
       );
       const bounds = yield* decodeSearchCount(
         this.params.db
@@ -665,7 +672,7 @@ export class NativeSearchStore {
   searchMessages(
     userId: string,
     input: NativeSearchInput,
-  ): NativeStoreResult<NativeSearchMessage[]> {
+  ): NativeStoreResult<NativeSearchHitRow[]> {
     return nativeStoreTransaction(this.params.db, () =>
       Result.gen(function* () {
         const user = yield* this.params.store.getUser(userId);
@@ -767,13 +774,14 @@ export class NativeSearchStore {
               matched.text,
               matched.authorId,
               matched.createdAt,
-              thread_ordinals.ordinal AS ordinal
+              thread_ordinals.ordinal AS ordinal,
+              matched.turn_position AS turnPosition
             FROM matched
             JOIN thread_ordinals ON thread_ordinals.id = matched.rowId
             ORDER BY matched.createdAt ${directionSql}, matched.threadId, matched.turn_position DESC, matched.msg_index DESC`,
           )
           .all(...values);
-        return decodeSearchRows(rows);
+        return decodeSearchRows(rows, searchHitRowSchema);
       }, this),
     );
   }
@@ -870,6 +878,7 @@ export class NativeSearchStore {
                   Math.min(200, Math.max(1, input.limit ?? 50)),
                   Math.max(0, input.offset ?? 0),
                 ),
+              searchRowSchema,
             );
 
         if (input.skipBounds) {

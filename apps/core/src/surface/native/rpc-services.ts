@@ -1183,6 +1183,8 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             items: rows.slice(0, limit).map((row) => ({
               threadId: row.threadId,
               turnId: row.turnId,
+              messageId: row.messageId,
+              position: row.turnPosition,
               title: row.title,
               excerpt: row.text.slice(0, 2048),
               surface: "native" as const,

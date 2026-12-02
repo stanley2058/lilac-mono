@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { WorkflowCardLocation } from "../message-target-store";
+import type { MessageLocation } from "../message-target-store";
 import { openThreadAtWorkflowCard } from "../message-target-store";
 import { workflowRunOptions } from "../queries";
 import { useOptionalWorkspace } from "../workspace-context";
@@ -22,7 +22,7 @@ export default function WorkflowRunDialog({
     enabled: !!workspace?.client.rpc,
     retry: false,
   });
-  const openThread = (threadId: string, source?: WorkflowCardLocation) => {
+  const openThread = (threadId: string, source?: MessageLocation) => {
     onClose();
     if (source) openThreadAtWorkflowCard(threadId, source);
     void navigate({ to: "/threads/$threadId", params: { threadId }, search: {} });

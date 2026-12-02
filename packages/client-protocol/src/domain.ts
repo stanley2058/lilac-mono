@@ -223,10 +223,14 @@ export const configDocumentSchema = z.strictObject({
 export const searchHitSchema = z.strictObject({
   threadId: identitySchema,
   turnId: identitySchema.optional(),
+  /** Where a native hit sits in its thread, so opening it can scroll to the message. */
+  messageId: identitySchema.optional(),
+  position: revisionSchema.optional(),
   title: z.string().max(512),
   excerpt: z.string().max(2048),
   surface: z.enum(["native", "discord", "github"]),
 });
+export type SearchHit = z.infer<typeof searchHitSchema>;
 export const externalThreadSchema = z.strictObject({
   sourceUrl: z.url().max(2048).optional(),
   id: identitySchema,

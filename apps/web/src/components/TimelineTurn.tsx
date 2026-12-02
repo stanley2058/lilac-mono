@@ -73,6 +73,7 @@ import { HtmlPreviewMessageContext } from "./HtmlPreview";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import { Markdown } from "./Markdown";
 import { citationStore } from "../citation-store";
+import { messageTargetStore } from "../message-target-store";
 import { useStore } from "zustand";
 import { WorkflowCard } from "./WorkflowCard";
 import { QuestionCard } from "./QuestionCard";
@@ -193,12 +194,19 @@ export function AgentTurn(props: TurnProps) {
     const id = state.navigation?.citation.messageId;
     return props.slot.messages.some((message) => message.id === id) ? id : undefined;
   });
+  const revealingMessage = useStore(messageTargetStore, (state) =>
+    props.slot.messages.some((message) => message.id === state.revealing)
+      ? state.revealing
+      : undefined,
+  );
+  // A citation stays active for seconds, so a later search jump must win the expansion.
+  const shownMessage = revealingMessage ?? citedMessage;
   useEffect(() => {
-    if (!citedMessage || !completedSegments) return;
-    const key = workSegmentKeyForMessage(completedSegments, citedMessage);
+    if (!shownMessage || !completedSegments) return;
+    const key = workSegmentKeyForMessage(completedSegments, shownMessage);
     if (!key) return;
     setExpandedSegments((current) => (current.has(key) ? current : new Set([...current, key])));
-  }, [citedMessage, completedSegments]);
+  }, [shownMessage, completedSegments]);
   // Live/failed/canceled turns stay unfolded in arrival order; trailing finals still drive thinkingAfter.
   const lastIntermediate = completed
     ? -1

@@ -1,22 +1,24 @@
 const MAX_FRAMES = 180;
 const STABLE_FRAMES = 5;
-const CARD_GAP_PX = 8;
+const GAP_PX = 8;
 
 /**
- * Keeps a workflow card at the top of the viewport while the rows above it measure and hydrate.
- * Stops once the position holds, or at the viewer's first input.
+ * Keeps a message or workflow card at the top of the viewport while the rows above it measure and
+ * hydrate. Stops once the position holds, or at the viewer's first input.
  */
-export function revealWorkflowCard({
+export function revealMessage({
   viewport,
-  messageId,
+  selector,
   topInset,
   seek,
+  onStop,
 }: {
   viewport: HTMLElement;
-  messageId: string;
+  selector: string;
   topInset: number;
-  /** Brings the card's row into range while the card is not mounted yet. */
+  /** Brings the target's row into range while the target is not mounted yet. */
   seek: () => void;
+  onStop?: () => void;
 }) {
   let frame = 0;
   let frames = 0;
@@ -26,24 +28,22 @@ export function revealWorkflowCard({
     viewport.removeEventListener("wheel", stop);
     viewport.removeEventListener("pointerdown", stop);
     viewport.ownerDocument.removeEventListener("keydown", stop);
+    onStop?.();
   };
   const step = () => {
     frames += 1;
     if (frames > MAX_FRAMES) return stop();
-    const card = viewport.querySelector(`[data-workflow-card="${CSS.escape(messageId)}"]`);
-    if (!card) {
+    const target = viewport.querySelector(selector);
+    if (!target) {
       seek();
       frame = requestAnimationFrame(step);
       return;
     }
     const before = viewport.scrollTop;
     const offset =
-      card.getBoundingClientRect().top -
-      viewport.getBoundingClientRect().top -
-      topInset -
-      CARD_GAP_PX;
+      target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - topInset - GAP_PX;
     if (Math.abs(offset) > 1) viewport.scrollTop = before + offset;
-    // A card near the end of the thread cannot reach the top, which also counts as settled.
+    // A target near the end of the thread cannot reach the top, which also counts as settled.
     stable = viewport.scrollTop === before ? stable + 1 : 0;
     if (stable >= STABLE_FRAMES) return stop();
     frame = requestAnimationFrame(step);
