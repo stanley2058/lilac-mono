@@ -45,9 +45,11 @@ export function editableComposerLinks(resourceUrls?: ReadonlySet<string>) {
  * one is swapped for a marker before writing, and the returned function puts the source back.
  */
 export function protectComposerSyntax(value: ComposerNode[]) {
-  const source = value.map(composerNodeString).join("\n");
-  let marker = "\uE000";
-  while (source.includes(marker)) marker += "\uE000";
+  // Attachment keys, URLs, and code languages reach the Markdown too, so the marker avoids them.
+  let longestRun = 0;
+  for (const run of JSON.stringify(value).match(/\uE000+/g) ?? [])
+    longestRun = Math.max(longestRun, run.length);
+  const marker = "\uE000".repeat(longestRun + 1);
   const literals: { text: string; table: boolean }[] = [];
 
   function protect(text: string) {
@@ -90,6 +92,7 @@ export function protectComposerSyntax(value: ComposerNode[]) {
     }
   }
   visit(value);
+  if (!literals.length) return (markdown: string) => markdown;
   const pattern = new RegExp(`${marker}(\\d+)${marker}`, "g");
   return (markdown: string) =>
     markdown.replace(pattern, (match, index: string, offset: number) => {
@@ -100,8 +103,4 @@ export function protectComposerSyntax(value: ComposerNode[]) {
       const continuation = prefix.replace(/[^\s>]/g, " ");
       return literal.text.replaceAll("\n", `\n${continuation}`);
     });
-}
-
-function composerNodeString(node: ComposerNode): string {
-  return "text" in node ? node.text : node.children.map(composerNodeString).join("");
 }

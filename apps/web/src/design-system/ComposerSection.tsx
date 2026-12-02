@@ -6,7 +6,7 @@ import { useStore } from "zustand";
 import { createPanelStore, defaultPanelTabs } from "../panel-store";
 import { FileDownload, RightPanelTabs } from "../components/FileViewer";
 import { FileSource } from "../components/FileSource";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import logo from "../assets/logo.svg";
 import type { Attachment } from "../types";
@@ -21,6 +21,7 @@ import { Markdown } from "../components/Markdown";
 import { Composer } from "../components/Composer";
 import { noop, Section, Specimen } from "./shared";
 import { editorDemoPaths } from "./SettingsDemos";
+import { MESSAGE_TEXT_LIMIT } from "../pasted-file";
 
 export const galleryPreviewBars = [
   ["Mon", 42],
@@ -71,6 +72,35 @@ export const composerCatalog: DisplayCatalog = {
     },
   ],
 };
+// Each section uses the editor's own Markdown spelling, so the draft serializes back to the same length.
+function maxLengthSection(index: number) {
+  return [
+    `## Section ${index}`,
+    `Plan **day ${index}** with _flexible_ timing, ~~skip~~ the \`rush\`, and ask $agent-browser to check [the notes](https://example.com/notes/${index}).`,
+    `* Pack water\n* Book tickets for **${index}** people\n  * Confirm the _return_ train`,
+    `1. Leave at ${(index % 12) + 1}:00\n2. Lunch near the river`,
+    "> Keep Sunday free.",
+    `\`\`\`ts\nconst day = ${index};\nconsole.log(\`day \${day}\`);\n\`\`\``,
+    `| Item | Cost |\n| --- | --- |\n| Train | ${index * 3} |\n| Lunch | ${index + 12} |`,
+    `https://example.com/weekend/${index}`,
+  ].join("\n\n");
+}
+
+function maxLengthComposerText() {
+  const sections: string[] = [];
+  let length = 0;
+  for (let index = 1; ; index++) {
+    const section = maxLengthSection(index);
+    if (length + section.length + 2 > MESSAGE_TEXT_LIMIT - 200) break;
+    sections.push(section);
+    length += section.length + 2;
+  }
+  const head = `${sections.join("\n\n")}\n\n`;
+  const remaining = MESSAGE_TEXT_LIMIT - head.length;
+  const words = "walk the market then rest by the river ";
+  return `${head}${words.repeat(Math.ceil(remaining / words.length)).slice(0, remaining - 1)}.`;
+}
+
 export function ComposerSpecimen() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
@@ -78,6 +108,8 @@ export function ComposerSpecimen() {
   const [text, setText] = useState(
     "Help me turn these **notes** into a weekend plan with $agent-browser.\n\nCompare [the discussion](/?ref=discord%3Aweekend). Keep Sunday free.\nhttps://example.com/weekend\n\n```bash\nopen https://example.com/weekend\n```",
   );
+  // The preview renders after typing; the composer above still does all of its production work.
+  const previewText = useDeferredValue(text);
   const [skillIds, setSkillIds] = useState(["agent-browser"]);
   const [disabled, setDisabled] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(() => [
@@ -114,6 +146,9 @@ export function ComposerSpecimen() {
           onClick={() => setText("Review [missing.txt](attachment:missing)")}
         >
           Missing attachment
+        </Button>
+        <Button variant="secondary" onClick={() => setText(maxLengthComposerText())}>
+          Maximum length
         </Button>
       </div>
       <Specimen title="Models">
@@ -165,7 +200,7 @@ export function ComposerSpecimen() {
       </div>
       <Specimen title="Message preview">
         <SkillCatalogContext value={composerCatalog.skills}>
-          <Markdown text={text} preserveLineBreaks />
+          <Markdown text={previewText} preserveLineBreaks />
         </SkillCatalogContext>
       </Specimen>
       <Collapsible>
@@ -175,7 +210,7 @@ export function ComposerSpecimen() {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <pre className="ds-source p-4 bg-surface rounded-md whitespace-pre-wrap wrap-anywhere text-sm">
-            {text}
+            {previewText}
           </pre>
         </CollapsibleContent>
       </Collapsible>

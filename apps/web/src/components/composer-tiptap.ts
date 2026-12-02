@@ -24,8 +24,10 @@ import {
   composerBlocksText,
   nodeString,
   readComposerBlocks,
-  writeComposerBlocks,
+  writeComposerPart,
+  writeComposerParts,
   type ComposerBlock,
+  type ComposerMarkdownPart,
   type ComposerNode,
 } from "./composer-markdown";
 import type { Attachment } from "../types";
@@ -499,15 +501,19 @@ function plateList(list: DocumentNode, depth: number): ComposerBlock[] {
   });
   return result;
 }
+function isListNode(node: DocumentNode) {
+  return node.type.name === "bulletList" || node.type.name === "orderedList";
+}
+function plateNode(node: DocumentNode): ComposerBlock[] {
+  return isListNode(node) ? plateList(node, 0) : [plateBlock(node)];
+}
+/** The document as the flat block list that `writeComposerBlocks` writes in one pass. */
+export function composerDocumentBlocks(doc: DocumentNode): ComposerBlock[] {
+  return plateBlocks(doc);
+}
 function plateBlocks(node: DocumentNode): ComposerBlock[] {
   const result: ComposerBlock[] = [];
-  node.forEach((child) => {
-    if (child.type.name === "bulletList" || child.type.name === "orderedList") {
-      result.push(...plateList(child, 0));
-      return;
-    }
-    result.push(plateBlock(child));
-  });
+  node.forEach((child) => result.push(...plateNode(child)));
   return result;
 }
 function plateBlock(node: DocumentNode): ComposerBlock {
@@ -530,21 +536,55 @@ function plateBlock(node: DocumentNode): ComposerBlock {
     indent: node.attrs.indent,
   };
 }
-const documentValues = new WeakMap<DocumentNode, ComposerBlock[]>();
-function codec(doc: DocumentNode) {
-  let value = documentValues.get(doc);
-  if (!value) {
-    value = plateBlocks(doc);
-    documentValues.set(doc, value);
-  }
-  return value;
+type CachedPart = { nodes: readonly DocumentNode[]; part: ComposerMarkdownPart };
+// Edits replace only the top-level nodes they touch, so the other parts stay cached by identity.
+const markdownParts = {
+  draft: new WeakMap<DocumentNode, CachedPart>(),
+  sent: new WeakMap<DocumentNode, CachedPart>(),
+};
+
+function cachedPart(nodes: readonly DocumentNode[], references: boolean) {
+  const cache = references ? markdownParts.draft : markdownParts.sent;
+  const cached = cache.get(nodes[0]!);
+  if (
+    cached?.nodes.length === nodes.length &&
+    cached.nodes.every((node, index) => node === nodes[index])
+  )
+    return cached.part;
+  const part = writeComposerPart(nodes.flatMap(plateNode), references);
+  cache.set(nodes[0]!, { nodes, part });
+  return part;
 }
+
+function documentParts(doc: DocumentNode, references: boolean): ComposerMarkdownPart[] {
+  const parts: ComposerMarkdownPart[] = [];
+  let index = 0;
+  while (index < doc.childCount) {
+    const nodes = [doc.child(index++)];
+    // Adjacent lists can write one Markdown list, so they share a part.
+    while (isListNode(nodes[0]!) && index < doc.childCount && isListNode(doc.child(index)))
+      nodes.push(doc.child(index++));
+    parts.push(cachedPart(nodes, references));
+  }
+  return parts;
+}
+
 /** Writes the draft Markdown, or with `references: false` the Markdown a send delivers. */
 export function writeComposerDocument(doc: DocumentNode, references = true): string {
-  return writeComposerBlocks(codec(doc), references);
+  return writeComposerParts(documentParts(doc, references));
 }
+const nodeTexts = new WeakMap<DocumentNode, string>();
 export function composerText(doc: DocumentNode): string {
-  return composerBlocksText(codec(doc));
+  const texts: string[] = [];
+  doc.forEach((node) => {
+    let text = nodeTexts.get(node);
+    if (text === undefined) {
+      text = composerBlocksText(plateNode(node));
+      nodeTexts.set(node, text);
+    }
+    texts.push(text);
+  });
+  return texts.join("\n\n");
 }
 export function composerCompletionPrefix(editor: Editor): string {
   const { empty, $from } = editor.state.selection;

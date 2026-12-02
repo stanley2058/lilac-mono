@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { Editor } from "@tiptap/core";
-import { EditorState, TextSelection, AllSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, AllSelection, type Transaction } from "@tiptap/pm/state";
 import { history, undo } from "@tiptap/pm/history";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import {
@@ -28,9 +28,14 @@ import {
   insertNewEditorAttachments,
   insertCodeBlockText,
   inlinePasteLength,
+  composerDocumentBlocks,
 } from "../src/components/composer-tiptap";
 import type { Attachment } from "../src/types";
-import { readComposerBlocks, writeComposerBlocks } from "../src/components/composer-markdown";
+import {
+  composerBlocksText,
+  readComposerBlocks,
+  writeComposerBlocks,
+} from "../src/components/composer-markdown";
 import {
   serializeCitation,
   collectCitations,
@@ -563,4 +568,68 @@ it("pastes fences into a code block as literal text", () => {
   editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] });
   expect(insertCodeBlockText(editor.view, "```")).toBe(false);
   editor.destroy();
+});
+
+it("writes an edited draft the same as writing all of its blocks at once", () => {
+  const draft = [
+    "## Plan",
+    "Ask $agent-browser to read [the notes](https://example.com/notes), [the plan], and www.example.com.",
+    "[the plan]: https://example.com/plan",
+    "* one\n* two\n  * nested",
+    "between",
+    "* three",
+    "- dash",
+    "> * quoted first",
+    "1. first\n2. second",
+    "> quote\n> * quoted item",
+    "```ts\nconst day = 1;\n```",
+    "| Item | Cost |\n| --- | --- |\n| Train | 3 |",
+    "[file.txt](attachment:file)",
+    "trailing&#x20;&#x20;",
+    "",
+  ].join("\n\n");
+  let state = EditorState.create({ schema: composerSchema, doc: readComposerDocument(draft) });
+  const edits = [
+    (tr: Transaction) => tr.insertText("x", 3),
+    (tr: Transaction) => tr.insertText(" [a](https://a.test)", tr.doc.child(1).nodeSize),
+    (tr: Transaction) => tr.split(tr.doc.child(0).nodeSize + 4),
+    (tr: Transaction) => tr.delete(1, 4),
+    (tr: Transaction) => {
+      // Removing the paragraph between two lists makes them adjacent.
+      let range: [number, number] | undefined;
+      tr.doc.forEach((node, offset) => {
+        if (node.textContent === "between") range = [offset, offset + node.nodeSize];
+      });
+      return tr.delete(...range!);
+    },
+    (tr: Transaction) => tr.insertText("|", tr.doc.content.size - 1),
+    (tr: Transaction) => {
+      // A quote that opens with a list writes a different bullet after a list than after a paragraph.
+      let quote = 0;
+      tr.doc.forEach((node, offset) => {
+        if (node.textContent === "quoted first") quote = offset;
+      });
+      return tr.insert(
+        quote,
+        composerSchema.nodes.paragraph!.create(null, composerSchema.text("gap")),
+      );
+    },
+  ];
+  for (const edit of edits) {
+    state = state.apply(edit(state.tr));
+    const blocks = composerDocumentBlocks(state.doc);
+    for (const references of [true, false])
+      expect(writeComposerDocument(state.doc, references)).toBe(
+        writeComposerBlocks(blocks, references),
+      );
+    expect(composerText(state.doc)).toBe(composerBlocksText(blocks));
+  }
+});
+
+it("keeps an attachment key that contains the syntax marker", () => {
+  const doc = readComposerDocument("[file](attachment:\uE0000\uE000) https://a.test\n\n\uE000");
+  const blocks = composerDocumentBlocks(doc);
+  expect(writeComposerDocument(doc)).toContain("[file](attachment:\uE0000\uE000)");
+  expect(writeComposerDocument(doc)).toBe(writeComposerBlocks(blocks));
+  expect(writeComposerBlocks(blocks.slice(0, 1))).toContain("[file](attachment:\uE0000\uE000)");
 });

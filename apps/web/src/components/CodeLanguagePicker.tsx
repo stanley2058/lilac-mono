@@ -22,7 +22,8 @@ export function CodeLanguagePicker({
   const [highlighted, setHighlighted] = useState(0);
   const listId = useId();
   const current = codeLanguage(language);
-  const results = searchCodeLanguages(search, current);
+  // Every composer code block has a picker, so closed ones skip building the language list.
+  const results = open ? searchCodeLanguages(search, current) : [];
   // Disabling the editor closes the popup so it cannot reopen when the editor is enabled again.
   if (disabled && open) setOpen(false);
   function openChange(next: boolean, reason?: string) {

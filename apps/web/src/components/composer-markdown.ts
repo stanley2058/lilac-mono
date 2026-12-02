@@ -11,7 +11,7 @@ import type {
 } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
-import remarkStringify from "remark-stringify";
+import remarkStringify, { type Options as StringifyOptions } from "remark-stringify";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/bidi";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough/bidi";
@@ -607,20 +607,20 @@ function trimEmptyInlineText(nodes: ComposerNode[]): ComposerNode[] {
   });
 }
 
-const stringify = unified()
-  .use([remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough])
-  .use(remarkStringify, {
-    emphasis: "_",
-    resourceLink: false,
-    handlers: { break: () => "\n" },
-    // Composer paragraphs are adjacent lines; an empty block supplies the blank line.
-    join: [
-      (left, right, parent) =>
-        parent.type === "root" && left.type === "paragraph" && right.type === "paragraph"
-          ? 0
-          : undefined,
-    ],
-  });
+const stringifySyntax = [remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough];
+const stringifyOptions = {
+  emphasis: "_",
+  resourceLink: false,
+  handlers: { break: () => "\n" },
+  // Composer paragraphs are adjacent lines; an empty block supplies the blank line.
+  join: [
+    (left, right, parent) =>
+      parent.type === "root" && left.type === "paragraph" && right.type === "paragraph"
+        ? 0
+        : undefined,
+  ],
+} satisfies StringifyOptions;
+const stringify = unified().use(stringifySyntax).use(remarkStringify, stringifyOptions);
 
 function attachmentLink(node: ComposerBlock, references: boolean): ComposerNode {
   const name = node.name ?? "File";
@@ -628,8 +628,7 @@ function attachmentLink(node: ComposerBlock, references: boolean): ComposerNode 
   return { type: LINK, url: `attachment:${node.attachmentKey ?? ""}`, children: [{ text: name }] };
 }
 
-/** Writes composer blocks as draft Markdown, or with `references: false` as the sent message. */
-export function writeComposerBlocks(blocks: readonly ComposerBlock[], references = true): string {
+function writableValue(blocks: readonly ComposerBlock[], references: boolean): ComposerBlock[] {
   const value = mapValue(blocks as ComposerBlock[], (node) => {
     if (node.type === CITATION) {
       const citation = parseCitationHref(node.url ?? "");
@@ -651,16 +650,137 @@ export function writeComposerBlocks(blocks: readonly ComposerBlock[], references
     if (node.type !== ATTACHMENT) return node;
     return attachmentLink(node, references);
   }) as ComposerBlock[];
-  if (!value.some((node) => nodeString(node))) return "";
   for (const block of value) block.children = trimEmptyInlineText(block.children);
-  const restoreSyntax = protectComposerSyntax(value);
+  return value;
+}
+
+function endsWithEmptyParagraph(value: readonly ComposerBlock[]) {
   const last = value.at(-1);
-  const endsWithEmptyParagraph =
-    last?.type === PARAGRAPH && !last.listStyleType && !nodeString(last);
+  return last?.type === PARAGRAPH && !last.listStyleType && !nodeString(last);
+}
+
+function restoreSpaces(markdown: string) {
+  return markdown.replace(/(?:&#x20;)+(?=\n|$)/g, (spaces) => " ".repeat(spaces.length / 6));
+}
+
+/** Writes composer blocks as draft Markdown, or with `references: false` as the sent message. */
+export function writeComposerBlocks(blocks: readonly ComposerBlock[], references = true): string {
+  const value = writableValue(blocks, references);
+  if (!value.some((node) => nodeString(node))) return "";
+  const restoreSyntax = protectComposerSyntax(value);
   const root: Root = { type: "root", children: writeNodes(value) as RootContent[] };
-  return restoreSyntax(stringify.stringify(root))
-    .replace(/\n$/, endsWithEmptyParagraph ? "\n" : "")
-    .replace(/(?:&#x20;)+(?=\n|$)/g, (spaces) => " ".repeat(spaces.length / 6));
+  return restoreSpaces(
+    restoreSyntax(stringify.stringify(root)).replace(
+      /\n$/,
+      endsWithEmptyParagraph(value) ? "\n" : "",
+    ),
+  );
+}
+
+/**
+ * Top-level blocks written apart from the rest of the draft. Adjacent list blocks share a part,
+ * since they write one list.
+ */
+export type ComposerMarkdownPart = {
+  children: readonly RootContent[];
+  hasText: boolean;
+  endsWithEmptyParagraph: boolean;
+};
+
+/** Each part protects its own literal syntax, so its written children restore with its markers. */
+const partRestorers = new WeakMap<RootContent, (markdown: string) => string>();
+
+export function writeComposerPart(
+  blocks: readonly ComposerBlock[],
+  references = true,
+): ComposerMarkdownPart {
+  const value = writableValue(blocks, references);
+  const hasText = value.some((node) => nodeString(node));
+  const restoreSyntax = protectComposerSyntax(value);
+  const children = writeNodes(value) as RootContent[];
+  for (const child of children) partRestorers.set(child, restoreSyntax);
+  return { children, hasText, endsWithEmptyParagraph: endsWithEmptyParagraph(value) };
+}
+
+type FlowHandler = NonNullable<NonNullable<StringifyOptions["handlers"]>["root"]>;
+type FlowState = Parameters<FlowHandler>[2];
+type FlowParent = Parameters<FlowHandler>[1];
+type WrittenChild = { markdown: string; bullet: string | undefined };
+
+/**
+ * A written child depends only on the child and the bullet of a list written right before it.
+ * Children of unchanged parts keep their identity, so only edited parts are written again.
+ */
+const writtenChildren = new WeakMap<RootContent, Map<string | undefined, WrittenChild>>();
+
+function writeChild(child: RootContent, parent: FlowParent, state: FlowState): WrittenChild {
+  const previous = state.bulletLastUsed;
+  let written = writtenChildren.get(child);
+  const cached = written?.get(previous);
+  if (cached) return cached;
+  const markdown = state.handle(child, parent, state, {
+    before: "\n",
+    after: "\n",
+    now: { line: 1, column: 1 },
+    lineShift: 0,
+  });
+  const restoreSyntax = partRestorers.get(child);
+  const result = {
+    markdown: restoreSpaces(restoreSyntax ? restoreSyntax(markdown) : markdown),
+    bullet: state.bulletLastUsed,
+  };
+  if (!written) {
+    written = new Map();
+    writtenChildren.set(child, written);
+  }
+  written.set(previous, result);
+  return result;
+}
+
+/**
+ * Matches `containerFlow` and its `between` in mdast-util-to-markdown, reusing each child's written
+ * Markdown. Recheck `writtenChildren` when a handler starts reading other state.
+ */
+const writeCachedRoot: FlowHandler = (node, _parent, state) => {
+  const children = (node as Root).children;
+  let markdown = "";
+  state.indexStack.push(-1);
+  for (const [index, child] of children.entries()) {
+    state.indexStack[state.indexStack.length - 1] = index;
+    const written = writeChild(child, node as Root, state);
+    markdown += written.markdown;
+    state.bulletLastUsed = child.type === "list" ? written.bullet : undefined;
+    const next = children[index + 1];
+    if (next) markdown += flowSeparator(child, next, node as Root, state);
+  }
+  state.indexStack.pop();
+  return markdown;
+};
+
+function flowSeparator(left: RootContent, right: RootContent, parent: Root, state: FlowState) {
+  for (let index = state.join.length - 1; index >= 0; index--) {
+    const result = state.join[index]!(left as never, right as never, parent, state);
+    if (result === true || result === 1) break;
+    if (typeof result === "number") return "\n".repeat(1 + result);
+    if (result === false) return "\n\n<!---->\n\n";
+  }
+  return "\n\n";
+}
+
+const partStringify = unified()
+  .use(stringifySyntax)
+  .use(remarkStringify, {
+    ...stringifyOptions,
+    handlers: { ...stringifyOptions.handlers, root: writeCachedRoot },
+  });
+
+/** Writes the same Markdown as `writeComposerBlocks` over the blocks of every part. */
+export function writeComposerParts(parts: readonly ComposerMarkdownPart[]): string {
+  if (!parts.some((part) => part.hasText)) return "";
+  const root: Root = { type: "root", children: parts.flatMap((part) => part.children) };
+  return partStringify
+    .stringify(root)
+    .replace(/\n$/, parts.at(-1)?.endsWithEmptyParagraph ? "\n" : "");
 }
 
 /** The Markdown a send delivers for a stored draft. */
