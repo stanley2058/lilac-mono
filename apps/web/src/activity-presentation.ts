@@ -252,6 +252,21 @@ export function activityRowTitle(part: ActivityPart): string {
   }
 }
 
+/**
+ * The work part a live turn's status line names. A finished part keeps the line until the next
+ * activity starts, so a tool that completes within a few frames does not flash back to Thinking.
+ * Subagents have their own rows, so one that comes last hands the line back to Thinking.
+ */
+export function liveActivityPart(
+  parts: readonly ActivityPart[],
+  isWork: (part: ActivityPart) => boolean,
+): ActivityPart | undefined {
+  const running = parts.findLast((part) => isWork(part) && part.data.state === "running");
+  if (running) return running;
+  const last = parts.at(-1);
+  return last && isWork(last) && last.data.state !== "failed" ? last : undefined;
+}
+
 export function liveActivityLabel(part: ActivityPart): string {
   switch (activityRowKind(part)) {
     case "thinking":

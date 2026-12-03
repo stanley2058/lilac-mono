@@ -38,6 +38,7 @@ import {
   formatActivityOutput,
   formatDuration,
   liveActivityLabel,
+  liveActivityPart,
   parseToolLabel,
   subagentLabelProfile,
   type ActivityPart,
@@ -172,8 +173,9 @@ export function Activity({ parts }: { parts: ActivityPart[] }) {
   const arrivalRef = useMessageArrival(`activity:${parts[0]?.id}`);
   const requestActive = useContext(RequestActiveContext);
   const liveTail = useContext(LiveTailContext);
-  const agents = parts.filter((part) => kindOf(part) === "agent");
-  const work = parts.filter((part) => kindOf(part) !== "agent");
+  const isWork = (part: ActivityPart) => kindOf(part) !== "agent";
+  const agents = parts.filter((part) => !isWork(part));
+  const work = parts.filter(isWork);
   const live =
     requestActive === undefined
       ? parts.some((part) => part.data.state === "running")
@@ -181,12 +183,15 @@ export function Activity({ parts }: { parts: ActivityPart[] }) {
   // Work stays live even when a subagent row comes last; a turn whose subagents have all settled
   // still shows Thinking while the parent continues.
   const thinking = live && !work.length && !agents.some((part) => part.data.state === "running");
+  const livePart = live ? liveActivityPart(parts, isWork) : undefined;
   return (
     <div ref={arrivalRef} className="activity-group w-full min-w-0">
       {agents.map((part) => (
         <ActivityItem key={part.id} part={part} />
       ))}
-      {work.length ? <WorkGroup key="work" parts={work} kindOf={kindOf} live={live} /> : null}
+      {work.length ? (
+        <WorkGroup key="work" parts={work} kindOf={kindOf} live={live} livePart={livePart} />
+      ) : null}
       {thinking ? <LiveThinkingRow /> : null}
     </div>
   );
@@ -197,10 +202,12 @@ function WorkGroup({
   parts,
   kindOf,
   live,
+  livePart,
 }: {
   parts: ActivityPart[];
   kindOf: (part: ActivityPart) => ActivityRowKind;
   live: boolean;
+  livePart: ActivityPart | undefined;
 }) {
   const times = useContext(ActivityTimesContext);
   const [open, setOpen] = useState(false);
@@ -228,7 +235,7 @@ function WorkGroup({
   if (live && !visible.length)
     return (
       <div className={rowClass} role="status" data-ui="thinking">
-        <LiveHeader parts={parts} kindOf={kindOf} />
+        <LiveHeader part={livePart} kindOf={kindOf} />
       </div>
     );
   if (!live && !visible.length) return null;
@@ -241,7 +248,7 @@ function WorkGroup({
         }
       >
         {live ? (
-          <LiveHeader parts={parts} kindOf={kindOf} />
+          <LiveHeader part={livePart} kindOf={kindOf} />
         ) : (
           <>
             <RowIcon
@@ -260,17 +267,16 @@ function WorkGroup({
 }
 
 function LiveHeader({
-  parts,
+  part,
   kindOf,
 }: {
-  parts: ActivityPart[];
+  part: ActivityPart | undefined;
   kindOf: (part: ActivityPart) => ActivityRowKind;
 }) {
-  const current = parts.findLast((part) => part.data.state === "running");
   return (
     <>
-      <RowIcon kind={current ? kindOf(current) : "thinking"} />
-      <Label live>{current ? liveActivityLabel(current) : "Thinking"}</Label>
+      <RowIcon kind={part ? kindOf(part) : "thinking"} />
+      <Label live>{part ? liveActivityLabel(part) : "Thinking"}</Label>
     </>
   );
 }

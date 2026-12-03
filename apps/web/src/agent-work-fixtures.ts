@@ -755,6 +755,12 @@ export const agentWorkStages: AgentWorkStage[] = [
     ],
   },
   {
+    id: "tool-finished",
+    label: "Tool finished",
+    description: "The finished tool stays on the live line until the next activity starts.",
+    frames: [turn([message("demo_work", [thought, weather])])],
+  },
+  {
     id: "parallel-tools",
     label: "Parallel tools",
     description: "Two tools running in the same activity group.",

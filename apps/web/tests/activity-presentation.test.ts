@@ -9,6 +9,7 @@ import {
   flattenMarkdown,
   formatDuration,
   liveActivityLabel,
+  liveActivityPart,
 } from "../src/activity-presentation";
 
 type ActivityPart = Extract<DisplayPart, { type: "data-activity" }>;
@@ -65,6 +66,23 @@ describe("activity presentation", () => {
     const part = tool('bash /bin/bash -lc "bun test"');
     expect(activityRowTitle(part)).toBe("bun test");
     expect(liveActivityLabel(part)).toBe("Running bun");
+  });
+  it("keeps the latest activity on the live line until the next one starts", () => {
+    const part = (
+      id: string,
+      kind: "tool" | "thinking",
+      state: ActivityPart["data"]["state"],
+    ): ActivityPart => ({ type: "data-activity", id, data: { kind, label: "bash ls", state } });
+    const live = (parts: ActivityPart[]) =>
+      liveActivityPart(parts, (candidate) => !candidate.id.startsWith("agent"))?.id;
+    const done = part("done", "tool", "complete");
+    expect(live([part("thought", "thinking", "complete"), done])).toBe("done");
+    expect(live([part("running", "tool", "running"), done])).toBe("running");
+    expect(live([done, part("next", "thinking", "running")])).toBe("next");
+    expect(live([done, part("failed", "tool", "failed")])).toBeUndefined();
+    expect(live([done, part("agent", "tool", "running")])).toBeUndefined();
+    expect(live([part("agent", "tool", "complete"), done])).toBe("done");
+    expect(live([])).toBeUndefined();
   });
   it("summarizes the two most significant categories and counts the rest", () => {
     expect(activityGroupSummary([tool("bash ls"), tool("bash pwd")])).toBe("Ran 2 commands");
