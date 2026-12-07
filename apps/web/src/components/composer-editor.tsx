@@ -633,10 +633,13 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       referencedAttachments.current = references;
       const text = writeComposerDocument(editor.state.doc);
       const plain = composerText(editor.state.doc);
+      const previousText = lastText.current;
       lastText.current = text;
       const skillIds = editorSkillIds(editor.state.doc);
+      // Safari confirms IME text by deleting and reinserting it before React renders.
+      // Compare consecutive editor values: p.text can still precede the deletion.
       if (
-        text !== p.text ||
+        text !== previousText ||
         skillIds.join("\n") !== (p.skills ?? []).map((skill) => skill.id).join("\n")
       )
         p.onText(text, plain, skillIds);
