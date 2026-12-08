@@ -41,6 +41,9 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
 ## Repository Information
 
 - Use `bun` in this Bun workspace. The workspace packages are in `apps/*` and `packages/*`.
+- Read "agent", "surface", "web", "thread", "session", and similar terms in a user request as Lilac's own,
+  and answer from this repository's code. A question concerns the coding tool running you (Codex, Claude
+  Code, T3 Code) only when the user names that tool.
 - Read `PROJECT.md` for terms, architecture, code locations, and subsystem owners.
 - Read `scripts/architecture/README.md` before you change a trust boundary, persistence code, exception
   code, or architecture registration.
