@@ -99,6 +99,7 @@ function summarySignature(thread: NativeThread): string {
     thread.id,
     thread.title,
     thread.modelId,
+    thread.reasoning,
     thread.archived,
     thread.capabilities,
     thread.starterDisplayName,
