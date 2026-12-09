@@ -14,6 +14,7 @@ import type { SqliteTranscriptStore } from "../../../src/transcript/transcript-s
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createHash } from "node:crypto";
 import { createFixtureMcp } from "./mcp-fixture";
+import { startFixtureVoice } from "./fixture-voice";
 
 const HTML_PREVIEW_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>';
@@ -693,6 +694,7 @@ export async function startNativeBrowserFixture(
   const simulated = mcpRegistry
     ? undefined
     : createFixtureMcp({ dataDir: () => fixtureDataDir, publicUrl: `http://127.0.0.1:${port}` });
+  const voice = startFixtureVoice();
   const fixture = await createNativeIntegrationFixture({
     mcpRegistry: mcpRegistry ?? simulated?.registry,
     ...(simulated
@@ -732,6 +734,7 @@ export async function startNativeBrowserFixture(
       // Snapshot thread IDs repeat; a fresh cache scope prevents replaying an earlier dev session.
       config.surface.native.installationId = `native-browser-fixture-${crypto.randomUUID()}`;
       config.configVersion = 3;
+      voice.configure(config);
       config.models.catalog = {
         providers: {
           openai: "enabled",
@@ -803,6 +806,9 @@ export async function startNativeBrowserFixture(
         'export function execute() { return { type: "text", value: "The isolated browser fixture is ready." }; }\n',
       );
     },
+  }).catch((error: unknown) => {
+    voice.stop();
+    throw error;
   });
   if (!threads) throw new Error("Browser fixture data was not seeded");
   await simulated?.registry.reload();
@@ -817,7 +823,15 @@ export async function startNativeBrowserFixture(
       .filter((entry): entry is [string, string] => typeof entry[1] === "string")
       .map(([name, threadId]) => [name, `${fixture.url}?thread=${encodeURIComponent(threadId)}`]),
   );
-  return { ...fixture, threads: seeded, links };
+  return {
+    ...fixture,
+    threads: seeded,
+    links,
+    close: async () => {
+      await fixture.close();
+      await voice.stop();
+    },
+  };
 }
 
 if (import.meta.main) {
