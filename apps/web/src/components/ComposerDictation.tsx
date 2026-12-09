@@ -45,6 +45,8 @@ const DictationControl = memo(function DictationControl({
 }: ComposerDictationProps) {
   const state = useStore(dictation.store);
   const keepAudio = useStore(keepAudioStore, (store) => store.keep);
+  const [returning, setReturning] = useState(false);
+  if (state.phase !== "idle" && !returning) setReturning(true);
   if (state.phase === "idle") {
     const available = state.status.transcription;
     return (
@@ -52,6 +54,8 @@ const DictationControl = memo(function DictationControl({
         label="Voice input"
         tooltip={available ? "Voice input" : "Voice input is off in Core settings"}
         className="rounded-full"
+        // Only after dictation, so the mic does not animate in on first render.
+        data-dictation-return={returning ? "mic" : undefined}
         disabled={disabled || !available}
         // Keeps the editor selection, which marks where the transcript goes.
         onMouseDown={(event) => event.preventDefault()}

@@ -195,10 +195,6 @@
     resize: vertical;
   }
 
-  .queue-mode svg {
-    width: var(--ui-text-sm);
-  }
-
   .completion-popover .virtual-list {
     height: 100%;
   }
@@ -509,9 +505,6 @@
       --ui-sidebar-width: 15rem;
     }
 
-    .queue-mode svg {
-      display: none;
-    }
     .completion-description {
       display: none;
     }
@@ -603,8 +596,7 @@
     0 0 0 1px color-mix(in srgb, var(--ui-primary) 40%, var(--ui-border)),
     var(--ui-shadow-lg);
 }
-.composer-toolbar > .icon-button[data-button-variant="ghost"],
-.composer-toolbar .queue-mode {
+.composer-toolbar > .icon-button[data-button-variant="ghost"] {
   color: color-mix(in srgb, var(--ui-foreground) 80%, transparent);
 }
 .composer-toolbar > .icon-button[data-button-variant="ghost"]:hover {
@@ -797,17 +789,42 @@
   height: calc(var(--ui-space-unit) * 5);
 }
 
-
 .sidebar-tabs .sidebar-new[data-button-variant="ghost"] {
   color: var(--ui-primary);
 }
-
-
 
 .sidebar-search-row .search-box input {
   background: color-mix(in srgb, var(--ui-sidebar-foreground) 6%, transparent);
   border: 0;
   border-radius: var(--ui-radius-lg);
+}
+/* Voice input grows out of the send button it replaces, then folds back into it. */
+/* The pill keeps its controls whole; the model name truncates instead. */
+.composer-toolbar > [data-ui="composer-dictation-pill"] {
+  flex-shrink: 0;
+  height: calc(var(--ui-space-unit) * 9);
+  animation: composer-dictation-merge var(--ui-motion-duration) ease-out;
+}
+.composer-toolbar > [data-dictation-return] {
+  animation: composer-dictation-return var(--ui-motion-duration) ease-out;
+}
+.composer-toolbar > .icon-button[data-dictation-return="mic"] {
+  --dictation-return-offset: calc(var(--ui-space-unit) * 10);
+}
+@keyframes composer-dictation-merge {
+  from {
+    clip-path: inset(0 0 0 calc(100% - var(--ui-space-unit) * 9) round 9999px);
+    background: var(--ui-primary);
+  }
+  to {
+    clip-path: inset(0 round 9999px);
+  }
+}
+@keyframes composer-dictation-return {
+  from {
+    opacity: 0;
+    transform: translateX(var(--dictation-return-offset, 0)) scale(0.6);
+  }
 }
 /* Accent is reserved for what can act now: a disabled send stays neutral. */
 .composer-toolbar > .icon-button[data-button-variant="default"]:disabled {
