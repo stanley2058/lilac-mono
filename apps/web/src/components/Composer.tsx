@@ -58,6 +58,8 @@ import {
 import { isMacKeyboard } from "../keybindings";
 import { IconButton, VirtualList, attempt } from "./ui";
 import type { ComposerEditorHandle } from "./composer-editor";
+import { ComposerDictation } from "./ComposerDictation";
+import { cleanupTranscript, createDictation, keepAudioStore } from "../voice-dictation";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "./ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
 
@@ -180,9 +182,27 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setDragging(false);
   }
   const dropProps = useRef(props);
+  const dictationClient = useRef(client);
   useLayoutEffect(() => {
     dropProps.current = props;
+    dictationClient.current = client;
   });
+  const [dictation] = useState(() =>
+    createDictation(() => ({
+      mark: (label) => input.current?.markDictation(label),
+      cleanup: (text, signal) => cleanupTranscript(dictationClient.current, text, signal),
+      // Hosts that return nothing add attachments themselves; an empty list means the draft is full.
+      attach: (file) => dropProps.current.onAttach([file])?.length !== 0,
+      keepAudio: () =>
+        keepAudioStore.getState().keep &&
+        !dropProps.current.attachmentDisabled &&
+        !dropProps.current.disabled,
+      notify: (message) => toast.add({ title: message, type: "info" }),
+    })),
+  );
+  const dictating = useStore(dictation.store, (state) => state.phase !== "idle");
+  // A transcript belongs to the draft it was recorded for; leaving that draft discards it.
+  useEffect(() => () => dictation.dispose(), [dictation, props.documentKey]);
   useEffect(() => {
     if (!props.windowDrop) return;
     return installWindowFileDrop(window, {
@@ -285,6 +305,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const empty = !currentText.trim() && attachments.length === 0;
   function submit() {
     if (disabled || props.offline || !editorReady || props.submitting) return;
+    if (dictating) {
+      toast.add({ title: "Finish voice input before sending.", type: "error" });
+      return;
+    }
     if (answer ? empty && !answer.ready : empty) return;
     if (input.current?.hasMissingAttachments()) {
       toast.add({ title: "Reattach or remove the missing files before sending.", type: "error" });
@@ -725,6 +749,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             disabled={disabled || delivery.mode === "steer"}
             onChange={props.onModelChange}
           />
+          {/* Last before the spacer, so the wider recording pill moves no other control. */}
+          <ComposerDictation
+            client={client}
+            dictation={dictation}
+            disabled={disabled}
+            attachmentDisabled={props.attachmentDisabled}
+          />
           <span className="toolbar-spacer flex-1" />
           {active && !answer ? (
             <div className="queue-mode flex shrink-0 items-center text-muted-foreground">
@@ -775,6 +806,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               props.offline ||
               !editorReady ||
               props.submitting ||
+              dictating ||
               (answer ? empty && !answer.ready : empty)
             }
             onClick={submit}

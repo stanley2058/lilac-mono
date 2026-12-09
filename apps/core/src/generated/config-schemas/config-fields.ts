@@ -330,6 +330,15 @@ export const CORE_CONFIG_FIELD_PATTERNS = [
   "entity.sessions.discord.*.discord",
   "entity.sessions.discord.*.comment",
   "basePrompt",
+  "voice",
+  "voice.transcription",
+  "voice.transcription.model",
+  "voice.transcription.language",
+  "voice.transcription.prompt",
+  "voice.cleanup",
+  "voice.cleanup.enabled",
+  "voice.cleanup.model",
+  "voice.cleanup.instructions",
 ] as const;
 export type CoreConfigFieldPattern = (typeof CORE_CONFIG_FIELD_PATTERNS)[number];
 export const MCP_CONFIG_FIELD_PATTERNS = [

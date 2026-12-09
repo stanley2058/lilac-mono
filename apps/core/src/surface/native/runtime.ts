@@ -13,6 +13,7 @@ import type { NativeAttachmentOutput } from "../../tool-server/tools/attachment"
 import type { SessionSafetyMode } from "../session-policy";
 import type { NativeOutputPublisher } from "./output";
 import { createNativeTitleGeneration, type NativeTitleGenerator } from "./title-generation";
+import { createNativeVoice } from "./voice";
 import { NativeSubagents, type SubagentReader } from "./subagents";
 import { NativeWorkflows } from "./workflows";
 import type { DurableWorkflowStore } from "../../workflow/durable-workflow-store";
@@ -309,6 +310,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     warn: options.warn,
     reportFatalError: options.reportFatalError,
   });
+  const voice = createNativeVoice({ getConfig: options.getConfig, warn: options.warn });
   const searchStore = new NativeSearchStore({ db: database, store });
   const retiredSummaries = nativeStoreTransaction(database, () => {
     database.run("DROP TABLE IF EXISTS native_thread_summaries");
@@ -347,6 +349,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   const services = createNativeRpcServices({
     ...(options.jobs ? { jobs: options.jobs } : {}),
     titles,
+    voice,
     questions,
     push,
     computer,
@@ -394,6 +397,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       async handle(request, actorId) {
         return (
           (await resources.handle(request, actorId)) ??
+          (await voice.handle(request)) ??
           (await htmlPreviews.handle(request, actorId)) ??
           liveFiles.handle(request, actorId)
         );

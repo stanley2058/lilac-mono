@@ -1,0 +1,240 @@
+import { memo, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useStore } from "zustand";
+import { Check, CircleAlert, FileAudio, Mic, RotateCcw, X } from "lucide-react";
+import type { NativeClient } from "@stanley2058/lilac-client";
+import { queryNativeRPC, useNativeOnline, voiceStatusKey } from "../queries";
+import { keepAudioStore, type Dictation, type DictationPhase } from "../voice-dictation";
+import { IconButton } from "./ui";
+import { Button } from "./ui/button";
+import { LoadingSpinner } from "./ui/loading-spinner";
+import { WorkingText } from "./ui/working-text";
+
+type ComposerDictationProps = {
+  client?: NativeClient;
+  dictation: Dictation;
+  disabled: boolean;
+  attachmentDisabled?: boolean;
+};
+
+/** The composer's voice input button, replaced by a status pill while dictation runs. */
+export function ComposerDictation(props: ComposerDictationProps) {
+  if (props.client) return <ConnectedDictation {...props} client={props.client} />;
+  return <DictationControl {...props} />;
+}
+
+function ConnectedDictation(props: ComposerDictationProps & { client: NativeClient }) {
+  const { client, dictation } = props;
+  const online = useNativeOnline(client);
+  const status = useQuery({
+    queryKey: voiceStatusKey,
+    enabled: online,
+    staleTime: 60_000,
+    queryFn: ({ signal }) => queryNativeRPC(client, (rpc) => rpc.voice.status({}, { signal })),
+  });
+  useEffect(() => {
+    if (status.data) dictation.configure(status.data);
+  }, [dictation, status.data]);
+  return <DictationControl {...props} />;
+}
+
+const DictationControl = memo(function DictationControl({
+  dictation,
+  disabled,
+  attachmentDisabled,
+}: ComposerDictationProps) {
+  const state = useStore(dictation.store);
+  const keepAudio = useStore(keepAudioStore, (store) => store.keep);
+  if (state.phase === "idle") {
+    const available = state.status.transcription;
+    return (
+      <IconButton
+        label="Voice input"
+        tooltip={available ? "Voice input" : "Voice input is off in Core settings"}
+        className="rounded-full"
+        disabled={disabled || !available}
+        // Keeps the editor selection, which marks where the transcript goes.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => void dictation.start()}
+      >
+        <Mic />
+      </IconButton>
+    );
+  }
+  return (
+    <DictationPill
+      phase={state}
+      keepAudio={keepAudio && !attachmentDisabled}
+      keepAudioDisabled={!!attachmentDisabled}
+      subscribeLevel={dictation.subscribeLevel}
+      onKeepAudio={keepAudioStore.getState().setKeep}
+      onStop={dictation.stop}
+      onCancel={dictation.cancel}
+      onRetry={dictation.retry}
+      onSkip={dictation.skipCleanup}
+    />
+  );
+});
+
+export type DictationPillProps = {
+  phase: DictationPhase;
+  keepAudio: boolean;
+  keepAudioDisabled: boolean;
+  subscribeLevel?: (listener: (level: number) => void) => () => void;
+  onKeepAudio: (keep: boolean) => void;
+  onStop: () => void;
+  onCancel: () => void;
+  onRetry: () => void;
+  onSkip: () => void;
+};
+
+export const DictationPill = memo(function DictationPill(props: DictationPillProps) {
+  const { phase } = props;
+  return (
+    <div
+      role="group"
+      aria-label="Voice input"
+      data-ui="composer-dictation-pill"
+      data-phase={phase.phase}
+      className="flex h-8 min-w-0 shrink items-center gap-1 rounded-full bg-surface-hover pr-1 text-sm"
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <IconButton
+        label={phase.phase === "error" ? "Discard recording" : "Cancel voice input"}
+        className="rounded-full"
+        onClick={props.onCancel}
+      >
+        <X />
+      </IconButton>
+      <DictationBody {...props} />
+    </div>
+  );
+});
+
+function DictationBody(props: DictationPillProps) {
+  const { phase } = props;
+  switch (phase.phase) {
+    case "recording":
+      return (
+        <>
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-danger" />
+          <Elapsed startedAt={phase.startedAt} />
+          {props.subscribeLevel ? <LevelMeter subscribe={props.subscribeLevel} /> : null}
+          <IconButton
+            label="Attach recording"
+            tooltip={keepAudioTooltip(props)}
+            className="rounded-full"
+            aria-pressed={props.keepAudio}
+            disabled={props.keepAudioDisabled}
+            onClick={() => props.onKeepAudio(!props.keepAudio)}
+          >
+            <FileAudio className={props.keepAudio ? "text-primary" : undefined} />
+          </IconButton>
+          <IconButton
+            label="Insert transcript"
+            variant="default"
+            className="rounded-full size-7"
+            onClick={props.onStop}
+          >
+            <Check />
+          </IconButton>
+        </>
+      );
+    case "starting":
+      return <WorkingText className="truncate pr-2">Starting microphone…</WorkingText>;
+    case "transcribing":
+      return (
+        <>
+          <LoadingSpinner size={14} />
+          <WorkingText className="truncate pr-2">Transcribing…</WorkingText>
+        </>
+      );
+    case "cleaning":
+      return (
+        <>
+          <LoadingSpinner size={14} />
+          <WorkingText className="truncate">Cleaning up…</WorkingText>
+          <Button variant="ghost" size="sm" className="h-6 rounded-full" onClick={props.onSkip}>
+            Skip
+          </Button>
+        </>
+      );
+    case "error":
+      return (
+        <>
+          <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-danger" />
+          <span className="min-w-0 truncate text-danger" title={phase.message} role="alert">
+            {phase.message}
+          </span>
+          {phase.retryable ? (
+            <IconButton
+              label="Retry transcription"
+              className="rounded-full"
+              onClick={props.onRetry}
+            >
+              <RotateCcw />
+            </IconButton>
+          ) : (
+            <span className="w-1 shrink-0" />
+          )}
+        </>
+      );
+    case "idle":
+      return null;
+  }
+}
+
+function keepAudioTooltip(props: DictationPillProps): string {
+  if (props.keepAudioDisabled) return "Recordings can't be attached here";
+  return props.keepAudio ? "Recording will be attached" : "Attach recording";
+}
+
+function Elapsed({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return (
+    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </span>
+  );
+}
+
+const LEVEL_BARS = 5;
+
+/** Writes bar heights directly so audio levels do not rerender the composer. */
+function LevelMeter({
+  subscribe,
+}: {
+  subscribe: (listener: (level: number) => void) => () => void;
+}) {
+  const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  useEffect(() => {
+    const history: number[] = Array.from({ length: LEVEL_BARS }, () => 0);
+    return subscribe((level) => {
+      history.shift();
+      // Speech RMS is usually under 0.25, so a square root spreads it across the bar height.
+      history.push(Math.min(1, Math.sqrt(level) * 1.8));
+      history.forEach((value, index) => {
+        const bar = bars.current[index];
+        if (bar) bar.style.transform = `scaleY(${0.2 + value * 0.8})`;
+      });
+    });
+  }, [subscribe]);
+  return (
+    <span aria-hidden="true" className="flex h-4 shrink-0 items-center gap-0.5 px-1">
+      {[...Array(LEVEL_BARS).keys()].map((index) => (
+        <span
+          key={index}
+          ref={(element) => {
+            bars.current[index] = element;
+          }}
+          className="h-full w-0.5 origin-center scale-y-20 rounded-full bg-foreground transition-transform duration-75"
+        />
+      ))}
+    </span>
+  );
+}

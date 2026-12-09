@@ -326,6 +326,14 @@ export function createNativeRouter(
         nativeRpcValue(await services.files.resolve(context.principal, input, signal)),
       ),
     },
+    voice: {
+      status: secured.voice.status.handler(async ({ input, context, signal }) =>
+        nativeRpcValue(await services.voice.status(context.principal, input, signal)),
+      ),
+      cleanup: secured.voice.cleanup.handler(async ({ input, context, signal }) =>
+        nativeRpcValue(await services.voice.cleanup(context.principal, input, signal)),
+      ),
+    },
     resources: {
       reserve: secured.resources.reserve.handler(async ({ input, context, signal }) =>
         nativeRpcValue(await services.resources.reserve(context.principal, input, signal)),

@@ -19,6 +19,8 @@ import { Button } from "../components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Markdown } from "../components/Markdown";
 import { Composer } from "../components/Composer";
+import { DictationPill } from "../components/ComposerDictation";
+import type { DictationPhase } from "../voice-dictation";
 import { noop, Section, Specimen } from "./shared";
 import { editorDemoPaths } from "./SettingsDemos";
 import { MESSAGE_TEXT_LIMIT } from "../pasted-file";
@@ -198,6 +200,9 @@ export function ComposerSpecimen() {
           onCancel={noop}
         />
       </div>
+      <Specimen title="Voice input">
+        <VoiceInputDemo />
+      </Specimen>
       <Specimen title="Message preview">
         <SkillCatalogContext value={composerCatalog.skills}>
           <Markdown text={previewText} preserveLineBreaks />
@@ -217,6 +222,55 @@ export function ComposerSpecimen() {
     </Section>
   );
 }
+const voiceInputPhases: { label: string; phase: DictationPhase }[] = [
+  { label: "Starting", phase: { phase: "starting" } },
+  { label: "Recording", phase: { phase: "recording", startedAt: Date.now() - 83_000 } },
+  { label: "Transcribing", phase: { phase: "transcribing" } },
+  { label: "Cleaning up", phase: { phase: "cleaning" } },
+  {
+    label: "Retryable error",
+    phase: { phase: "error", message: "Transcription service is unavailable.", retryable: true },
+  },
+  {
+    label: "Final error",
+    phase: {
+      phase: "error",
+      message: "The recording is longer than 10 minutes.",
+      retryable: false,
+    },
+  },
+];
+
+// A slow sine stands in for microphone levels so the meter moves without a recording.
+function demoLevels(listener: (level: number) => void) {
+  const timer = setInterval(() => listener(0.04 + 0.04 * Math.sin(Date.now() / 180)), 80);
+  return () => clearInterval(timer);
+}
+
+function VoiceInputDemo() {
+  const [keepAudio, setKeepAudio] = useState(false);
+  return (
+    <div className="grid gap-2">
+      {voiceInputPhases.map(({ label, phase }) => (
+        <div key={label} className="flex items-center gap-3">
+          <span className="w-32 shrink-0 text-xs text-muted-foreground">{label}</span>
+          <DictationPill
+            phase={phase}
+            keepAudio={keepAudio}
+            keepAudioDisabled={false}
+            subscribeLevel={demoLevels}
+            onKeepAudio={setKeepAudio}
+            onStop={noop}
+            onCancel={noop}
+            onRetry={noop}
+            onSkip={noop}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function demoFileText(name: string) {
   return name.endsWith(".md")
     ? Array.from<number, string>(

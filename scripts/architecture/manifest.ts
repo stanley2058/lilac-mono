@@ -3798,7 +3798,12 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           ]
         : []),
       ...(root === "apps/web"
-        ? ["decodeWebBootstrap", "decodeWebAuthInfo", "decodeWebUploadError"].map((exportName) => ({
+        ? [
+            "decodeWebBootstrap",
+            "decodeWebAuthInfo",
+            "decodeWebUploadError",
+            "decodeWebVoiceTranscription",
+          ].map((exportName) => ({
             identity: { module: "src/http.ts", exportName },
             category: "wire" as const,
           }))
@@ -4476,11 +4481,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "decodeWebBootstrap",
             "decodeWebAuthInfo",
             "decodeWebUploadError",
+            "decodeWebVoiceTranscription",
             "responseStatus",
             "request",
             "bootstrapResult",
             "uploadResult",
             "logoutHttp",
+            "transcribeVoice",
           ].map((exportName) => ({ module: "src/http.ts", exportName }))
         : []),
       ...(WAVE_3_OPERATIONAL_RESULT_APIS.get(root) ?? []),

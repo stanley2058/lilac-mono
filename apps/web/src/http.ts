@@ -1,9 +1,12 @@
 import { createNativeHttpRPC } from "@stanley2058/lilac-client";
 import { ORPCError } from "@orpc/client";
 import {
+  VOICE_TRANSCRIPTION_PATH,
   bootstrapReplySchema,
+  voiceTranscriptionReplySchema,
   type BootstrapInput,
   type BootstrapReply,
+  type VoiceTranscriptionReply,
 } from "@stanley2058/lilac-client-protocol";
 import { Result, TaggedError } from "better-result";
 import { z } from "zod";
@@ -294,4 +297,40 @@ export async function uploadResource(
 
 export function resourceUrl(resourceId: string): string {
   return `/api/resources/${encodeURIComponent(resourceId)}`;
+}
+
+export function decodeWebVoiceTranscription(
+  value: unknown,
+): Result<VoiceTranscriptionReply, WebRequestFailed> {
+  const parsed = voiceTranscriptionReplySchema.safeParse(value);
+  if (!parsed.success)
+    return Result.err(
+      failed("incompatible", "Client and server versions differ. Reload to update."),
+    );
+  return Result.ok(parsed.data);
+}
+
+/** Sends a recording to Core for speech-to-text. */
+export function transcribeVoice(
+  audio: Blob,
+  signal?: AbortSignal,
+): Promise<Result<VoiceTranscriptionReply, WebRequestFailed>> {
+  return Result.gen(async function* () {
+    const response = yield* Result.await(
+      request(VOICE_TRANSCRIPTION_PATH, {
+        method: "POST",
+        body: audio,
+        headers: { "content-type": audio.type || "audio/wav" },
+        signal,
+      }),
+    );
+    yield* responseStatus(response);
+    const body = yield* Result.await(
+      Result.tryPromise({
+        try: (): Promise<unknown> => response.json(),
+        catch: () => failed("incompatible", "Client and server versions differ. Reload to update."),
+      }),
+    );
+    return decodeWebVoiceTranscription(body);
+  });
 }

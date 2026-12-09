@@ -183,6 +183,19 @@ export type TelemetryConfig = {
   usage: boolean;
 };
 
+export type VoiceConfig = {
+  transcription: {
+    model?: string;
+    language?: string;
+    prompt?: string;
+  };
+  cleanup: {
+    enabled: boolean;
+    model: string;
+    instructions?: string;
+  };
+};
+
 export type UniversalCoreConfig = {
   configVersion: CoreConfigVersion;
 
@@ -230,6 +243,9 @@ export type UniversalCoreConfig = {
     disabled: string[];
     config: Record<string, unknown>;
   };
+
+  /** Config v3 only; earlier versions leave voice input off. */
+  voice?: VoiceConfig;
 
   conversation: {
     thread: {

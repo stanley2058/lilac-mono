@@ -6719,6 +6719,74 @@
           "type": "string",
           "x-lilac": { "kind": "multiline" },
           "markdownDescription": "Optional base prompt prepended to the prompt files under DATA_DIR/prompts."
+        },
+        "voice": {
+          "description": "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "transcription": {
+              "description": "Speech-to-text model and hints.",
+              "default": {},
+              "type": "object",
+              "properties": {
+                "model": {
+                  "x-lilac": { "kind": "model" },
+                  "description": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off.",
+                  "type": "string",
+                  "minLength": 1,
+                  "markdownDescription": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off."
+                },
+                "language": {
+                  "description": "ISO-639-1 language hint, such as `en`. Omit to let the model detect the language.",
+                  "type": "string",
+                  "pattern": "^[a-z]{2,3}$",
+                  "markdownDescription": "ISO-639-1 language hint, such as `en`. Omit to let the model detect the language."
+                },
+                "prompt": {
+                  "description": "Context passed to models that accept a prompt, such as names and terms that recordings often mention. Other models ignore it.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "markdownDescription": "Context passed to models that accept a prompt, such as names and terms that recordings often mention. Other models ignore it."
+                }
+              },
+              "additionalProperties": false,
+              "markdownDescription": "Speech-to-text model and hints."
+            },
+            "cleanup": {
+              "description": "Optional transcript cleanup before the text reaches the composer.",
+              "default": {},
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Run transcripts through a text model that fixes punctuation, removes filler words, and applies spoken corrections. Default: `true`.",
+                  "type": "boolean",
+                  "markdownDescription": "Run transcripts through a text model that fixes punctuation, removes filler words, and applies spoken corrections. Default: `true`."
+                },
+                "model": {
+                  "default": "fast",
+                  "x-lilac": { "kind": "model" },
+                  "description": "Cleanup model: main, fast, a models.def alias, or provider/model. Defaults to fast.",
+                  "type": "string",
+                  "minLength": 1,
+                  "markdownDescription": "Cleanup model: main, fast, a models.def alias, or provider/model. Defaults to fast."
+                },
+                "instructions": {
+                  "description": "Extra cleanup rules appended to the built-in instructions.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "markdownDescription": "Extra cleanup rules appended to the built-in instructions."
+                }
+              },
+              "additionalProperties": false,
+              "markdownDescription": "Optional transcript cleanup before the text reaches the composer."
+            }
+          },
+          "additionalProperties": false,
+          "markdownDescription": "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text."
         }
       },
       "additionalProperties": false,

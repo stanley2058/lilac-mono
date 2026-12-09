@@ -850,7 +850,8 @@ async function materializeStoredResource(input: {
     descriptor.detectedMediaType ?? descriptor.declaredMediaType ?? input.part.mediaType,
   );
   if (detectedKind && !providerSupportsResourceKind(input.target, detectedKind)) {
-    if (isInlineMediaKind(detectedKind)) return [marker];
+    // Audio gets guidance so an agent can still reach a recording kept from voice input.
+    if (detectedKind === "video") return [marker];
     return [marker, ...resourceInlineGuidance({ part: input.part, code: "unsupported_provider" })];
   }
 
@@ -882,7 +883,7 @@ async function materializeStoredResource(input: {
   }
   if (!providerSupportsResourceKind(input.target, verifiedKind)) {
     await cancelVerifiedResourceRead(read);
-    if (isInlineMediaKind(verifiedKind)) return [marker];
+    if (verifiedKind === "video") return [marker];
     return [
       marker,
       ...resourceInlineGuidance({

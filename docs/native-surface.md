@@ -255,6 +255,25 @@ failure instead of a saved page.
 The built-in `visualize` skill is native-only. Custom skills can declare a nonempty `surfaces` list;
 invalid lists cause the skill to be skipped. Skills without it remain available across surfaces.
 
+## Voice input
+
+Set `voice.transcription.model` in Settings > Core > Web app to enable the composer microphone. The
+button stays visible but disabled while voice input is off. The browser records mono WAV at 16 kHz,
+or at the microphone's rate when that is lower, for up to 10 minutes, and posts it to
+`/api/voice/transcriptions`. Core accepts uploads up to 25 MB and sends them to the model's
+speech-to-text endpoint. `openai`, `groq`, `xai`, `google`, and `vercel` use their own APIs.
+`openrouter/<model>` and `openai-compatible/<server>/<model>` use the OpenAI
+`/audio/transcriptions` request, which vLLM, LocalAI, llama.cpp server, and whisperfile accept.
+Ollama and LM Studio do not serve it.
+
+By default the `fast` model then fixes punctuation and filler words; set `voice.cleanup.enabled` to
+false to insert the raw transcript. If cleanup fails, the composer inserts the raw text. A recording
+with no speech is discarded, and one over the upload limit shows an error without a retry. After any
+other transcription failure the composer keeps the recording so the user can retry. The
+attach-recording toggle in the pill also adds the WAV file to the draft when recording stops, for
+models with audio input or for agents that read it as a resource. That attachment stays in the
+draft if transcription fails.
+
 ## Permanent direct conversation
 
 Each human user has one private direct conversation entry below Search, above the ordinary queues.

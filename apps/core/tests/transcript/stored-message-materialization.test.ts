@@ -927,6 +927,51 @@ describe("stored message materialization", () => {
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
   });
 
+  it("points providers without audio input at resource.materialize for audio", async () => {
+    const blobStore = resultValue(await createMemoryBlobStore());
+    const materialized = resultValue(
+      await materializeStoredMessagesV1({
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "resource",
+                uri: "resource://r1_00000000000000000000000000000001",
+                filename: "voice.wav",
+                mediaType: "audio/wav",
+              },
+            ],
+          },
+        ],
+        blobStore,
+        identityProjection: createStoredMessageIdentityProjectionV1(),
+        resourceAccess: resourceAccess({
+          bytes: new Uint8Array([0x00]),
+          mediaType: "audio/wav",
+          classification: { kind: "binary", mediaType: "audio/wav" },
+        }),
+        resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
+      }),
+    );
+
+    expect(materialized[0]?.content).toEqual([
+      {
+        type: "text",
+        text: '[attachment uri="resource://r1_00000000000000000000000000000001" filename="voice.wav" mime="audio/wav"]',
+      },
+      {
+        type: "text",
+        text: '[resource_inline_error uri="resource://r1_00000000000000000000000000000001" code="unsupported_provider"]',
+      },
+      {
+        type: "text",
+        text: "Use resource.materialize to write this resource into the working directory, transform it to a supported size or format, and then consume the transformed file.",
+      },
+    ]);
+    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+  });
+
   it("lets verified content override a declared audio type", async () => {
     const blobStore = resultValue(await createMemoryBlobStore());
     const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);

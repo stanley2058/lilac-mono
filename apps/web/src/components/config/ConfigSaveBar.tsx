@@ -18,6 +18,7 @@ import { decodeSaveFailure } from "../../config-ui/save-failure";
 import { configSaveLock, useConfigSaving } from "../../config-ui/save-lock";
 import type { ConfigKind } from "../../config-ui/schemas";
 import { useMcpReload } from "./McpServerStatus";
+import { voiceStatusKey } from "../../queries";
 
 const ConfigDiffEditor = lazy(() => import("./ConfigDiffEditor"));
 
@@ -158,6 +159,7 @@ export function ConfigSaveBar<P extends string>({ manifest }: { manifest: Manife
     setReviewing(false);
     setRestart(restartLabels(manifest, changed));
     void queries.invalidateQueries({ queryKey: ["config", kind] });
+    if (kind === "core") void queries.invalidateQueries({ queryKey: voiceStatusKey });
     if (kind !== "mcp") return;
     // Save stays disabled until the reload settles, so one reload reports per save.
     store.getState().setStatus(kind, RELOADING);

@@ -57,6 +57,10 @@
   color: var(--ui-muted-foreground);
   pointer-events: none;
 }
+/* A dictation widget is a decoration, so the document still counts as empty. */
+.composer-editor p.is-editor-empty:first-child:has(.composer-dictation)::before {
+  content: none;
+}
 
 .completion-popover[data-slot="popover-content"] {
   position: relative;
@@ -106,5 +110,16 @@
 }
 .composer-attachment-chip[data-state="failed"],
 .composer-attachment-chip[data-state="missing"] {
+  color: var(--ui-danger);
+}
+
+.composer-dictation {
+  display: inline-block;
+  margin-inline: 0.15em;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+.composer-dictation[data-state="error"] {
   color: var(--ui-danger);
 }

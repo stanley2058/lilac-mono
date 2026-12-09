@@ -1236,6 +1236,42 @@ export const coreManifest: Manifest<P> = {
             },
           ],
         },
+        {
+          title: "Voice input",
+          help: "Lets the web composer record speech and insert it as text.",
+          entries: [
+            {
+              path: "voice.transcription.model",
+              label: "Speech-to-text model",
+              help: "Model that transcribes recordings, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>` for a local server. Leave blank to turn voice input off.",
+            },
+            {
+              path: "voice.transcription.language",
+              label: "Language",
+              help: "Two- or three-letter language code, such as `en`. Leave blank to detect the language.",
+            },
+            {
+              path: "voice.transcription.prompt",
+              label: "Vocabulary hints",
+              help: "Names and terms your recordings often mention. Only some models use it.",
+            },
+            {
+              path: "voice.cleanup.enabled",
+              label: "Clean up transcripts",
+              help: "Fixes punctuation, removes filler words, and applies spoken corrections before the text reaches the composer.",
+            },
+            {
+              path: "voice.cleanup.model",
+              label: "Cleanup model",
+              help: "Accepts `main`, `fast`, a model alias, or `provider/model`.",
+            },
+            {
+              path: "voice.cleanup.instructions",
+              label: "Cleanup instructions",
+              help: "Extra rules added to the built-in cleanup instructions.",
+            },
+          ],
+        },
       ],
     },
     {

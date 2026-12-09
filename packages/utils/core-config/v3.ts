@@ -509,6 +509,69 @@ const surfaceSchemaV3 = baseSurface
   })
   .prefault({});
 
+const voiceSchemaV3 = z
+  .object({
+    transcription: z
+      .object({
+        model: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .meta(configUi({ kind: "model" }))
+          .describe(
+            "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off.",
+          ),
+        language: z
+          .string()
+          .trim()
+          .regex(/^[a-z]{2,3}$/u)
+          .optional()
+          .describe(
+            "ISO-639-1 language hint, such as `en`. Omit to let the model detect the language.",
+          ),
+        prompt: z
+          .string()
+          .trim()
+          .min(1)
+          .max(2000)
+          .optional()
+          .describe(
+            "Context passed to models that accept a prompt, such as names and terms that recordings often mention. Other models ignore it.",
+          ),
+      })
+      .prefault({})
+      .describe("Speech-to-text model and hints."),
+    cleanup: z
+      .object({
+        enabled: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Run transcripts through a text model that fixes punctuation, removes filler words, and applies spoken corrections. Default: `true`.",
+          ),
+        model: z
+          .string()
+          .trim()
+          .min(1)
+          .default("fast")
+          .meta(configUi({ kind: "model" }))
+          .describe(
+            "Cleanup model: main, fast, a models.def alias, or provider/model. Defaults to fast.",
+          ),
+        instructions: z
+          .string()
+          .trim()
+          .min(1)
+          .max(4000)
+          .optional()
+          .describe("Extra cleanup rules appended to the built-in instructions."),
+      })
+      .prefault({})
+      .describe("Optional transcript cleanup before the text reaches the composer."),
+  })
+  .prefault({});
+
 export const coreConfigInputSchemaV3 = coreConfigInputSchemaV2.extend({
   models: modelsSchemaV3.describe(
     "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
@@ -523,6 +586,9 @@ export const coreConfigInputSchemaV3 = coreConfigInputSchemaV2.extend({
     "Communication surfaces, request routing, and autonomous heartbeat settings.",
   ),
   telemetry: telemetryConfigSchema,
+  voice: voiceSchemaV3.describe(
+    "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text.",
+  ),
   configVersion: z
     .literal(V3_CORE_CONFIG_VERSION)
     .default(V3_CORE_CONFIG_VERSION)

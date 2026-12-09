@@ -15,6 +15,9 @@ import { cacheScopeKey, type CacheScope } from "@stanley2058/lilac-client";
 import type { AppProps } from "./types";
 import type { Draft } from "./components/Chat";
 
+/** Core's voice input availability. Saving Core settings invalidates it. */
+export const voiceStatusKey = ["voice-status"] as const;
+
 export function composerDraftOptions(
   scope: CacheScope,
   threadId: string,

@@ -13,3 +13,4 @@ export * from "./outline.ts";
 
 export * from "./rewind.ts";
 export * from "./appearance.ts";
+export * from "./voice.ts";

@@ -38,6 +38,16 @@ A newer web client on an older Core shows only the bundled Lilac theme. Saved th
 their ids (`catppuccin`, `github`, `kumo`, `geist`); an id Core does not serve renders as Lilac. The
 browser caches the selected themes under `lilac-theme-cache-v1`. No stored data needs migrating.
 
+### Voice input
+
+Config v3 adds an optional `voice` section. `voice.transcription.model` turns on composer dictation;
+cleanup defaults to the `fast` slot. Older builds ignore the section with an unknown-key warning.
+Core adds the `voice.status` and `voice.cleanup` procedures and the
+`POST /api/voice/transcriptions` gateway route, so deploy Core and web together. A newer web client
+on an older Core shows the microphone button as unavailable. The browser keeps the attach-recording
+choice under `lilac-voice-keep-audio-v1`. Stored audio attachments on a model without audio input
+now include `resource.materialize` guidance after their placeholder. No stored data changes.
+
 ### Anthropic prompt caching
 
 Before upgrading, change `anthropic_prompt_cache: true` to `anthropic_prompt_cache: legacy` wherever

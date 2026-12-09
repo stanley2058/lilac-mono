@@ -99,6 +99,7 @@ import {
   type CompletionRange,
 } from "./composer-tiptap";
 import { caretRefreshKey, composerCaretRefresh } from "./composer-caret-refresh";
+import { composerDictation, markEditorDictation, type DictationMark } from "./composer-dictation";
 export {
   composerSubmission,
   remapComposerAttachments,
@@ -364,6 +365,7 @@ export type ComposerEditorHandle = {
   draftText: () => string;
   inlinePasteLength: (text: string) => number;
   hasMissingAttachments: () => boolean;
+  markDictation: (label: string) => DictationMark | undefined;
 };
 export type ComposerEditorProps = {
   ref?: Ref<ComposerEditorHandle>;
@@ -506,6 +508,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       }),
       Placeholder.configure({ placeholder: () => current.current.placeholder }),
       composerCaretRefresh,
+      composerDictation,
       attachmentNode.extend({
         addNodeView: () =>
           ReactNodeViewRenderer(AttachmentElement, {
@@ -768,6 +771,8 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
                 current.current.attachmentAvailable?.(attachment) !== false,
             ),
         ),
+      markDictation: (label) =>
+        editor && !editor.isDestroyed ? markEditorDictation(editor, label) : undefined,
       complete(text, length, skill, range) {
         if (!editor) return;
         completeEditor(editor, text, length, skill, range);
