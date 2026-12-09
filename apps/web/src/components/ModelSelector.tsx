@@ -1,4 +1,12 @@
-import { memo, useDeferredValue, useMemo, useState, type ReactNode } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { SkeletonRows } from "./ui/skeleton";
 import {
   keepPreviousData,
@@ -14,12 +22,11 @@ import type {
   ModelReasoning,
   DisplayCatalog,
 } from "@stanley2058/lilac-client-protocol";
-import { Brain, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
+import { Brain, Check, ChevronDown, ChevronLeft, ChevronRight, Search, Star } from "lucide-react";
+import { readMotionDuration } from "../theme/motion";
 import { queryNativeRPC, useNativeOnline } from "../queries";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Button } from "./ui/button";
-import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { Select, SelectContent, SelectItem } from "./ui/select";
 import { IconButton } from "./ui";
 import { ProviderIcon, ProviderTabIcon, providerName } from "./ProviderIcon";
 
@@ -62,11 +69,9 @@ function resolveTab(
   return providers[0] ?? FAVORITES;
 }
 
-// Both composer triggers share one ghost-button look and shrink before the toolbar overflows.
-const triggerClass = "min-w-0 shrink gap-1.5 font-normal text-muted-foreground";
-
 function effortLabel(effort: ModelReasoning): string {
   if (effort === "provider-default") return "Default";
+  if (effort === "xhigh") return "Extra high";
   return `${effort[0]!.toUpperCase()}${effort.slice(1)}`;
 }
 
@@ -314,34 +319,44 @@ export function ModelSelectorView({
       </IconButton>
     );
   }
+  const efforts = current && current.reasoning.length > 1 ? current.reasoning : undefined;
+  const effort = reasoning ?? current?.defaultReasoning ?? "provider-default";
+  function chooseEffort(next: ModelReasoning) {
+    if (!current) return;
+    onChange(current.id, next);
+    setOpen(false);
+  }
   let empty = "No models";
   if (query) empty = "No matching models";
   else if (provider === FAVORITES) empty = "Star a model to pin it here";
   return (
-    <div className="flex min-w-0 items-center gap-0.5">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              id="composer-model"
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              aria-label="Response model"
-              className={`max-w-64 ${triggerClass}`}
-            />
-          }
-        >
-          <ProviderTabIcon provider={current?.provider ?? ""} size="sm" />
-          <span className="truncate pl-1">{current?.label ?? modelId ?? "Model"}</span>
-          <ChevronDown className="size-3" />
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          side="top"
-          className="h-[min(26rem,70vh,var(--available-height))] w-96 max-w-[calc(100vw-2rem)] gap-0 p-0"
-        >
-          <div className="flex h-full min-h-0">
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            id="composer-model"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            aria-label={`Response model: ${current?.label ?? modelId ?? "none"}${efforts ? `, ${effortLabel(effort)} reasoning` : ""}`}
+            className="max-w-72 min-w-0 shrink gap-1.5 font-normal text-muted-foreground"
+          />
+        }
+      >
+        <ProviderTabIcon provider={current?.provider ?? ""} size="sm" />
+        <span className="truncate pl-1">{current?.label ?? modelId ?? "Model"}</span>
+        {efforts ? (
+          <span className="shrink-0 text-muted-foreground/70">{effortLabel(effort)}</span>
+        ) : null}
+        <ChevronDown className="size-3 shrink-0" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="top"
+        className={`@container h-[min(26rem,70vh,var(--available-height))] max-w-[calc(100vw-2rem)] gap-0 p-0 ${efforts ? "w-[34rem] [@media(max-width:600px)]:w-96" : "w-96"}`}
+      >
+        <div className="flex h-full min-h-0 flex-col @lg:flex-row">
+          <div className="flex min-h-0 flex-1">
             <nav
               aria-label="Model providers"
               className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border/60 py-(--ui-inset-menu) [--ui-radius-icon-button:var(--ui-radius-menu-item)]"
@@ -413,43 +428,133 @@ export function ModelSelectorView({
               ) : null}
             </div>
           </div>
-        </PopoverContent>
-      </Popover>
-      {current && current.reasoning.length > 1 ? (
-        <Select
-          value={reasoning ?? current.defaultReasoning ?? "provider-default"}
-          disabled={disabled}
-          onValueChange={(value) => {
-            const effort = current.reasoning.find((entry) => entry === value);
-            if (effort) onChange(current.id, effort);
-          }}
-        >
-          <SelectPrimitive.Trigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Reasoning"
-                title="Reasoning"
-                className={triggerClass}
-              />
-            }
-          >
-            <Brain className="size-4" />
-            <span className="hidden truncate @sm:inline">
-              {effortLabel(reasoning ?? current.defaultReasoning ?? "provider-default")}
-            </span>
-            <ChevronDown className="size-3" />
-          </SelectPrimitive.Trigger>
-          <SelectContent>
-            {current.reasoning.map((effort) => (
-              <SelectItem key={effort} value={effort}>
-                {effortLabel(effort)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : null}
-    </div>
+          {efforts ? (
+            <ReasoningOptions
+              efforts={efforts}
+              value={effort}
+              defaultEffort={current?.defaultReasoning}
+              model={current?.label}
+              disabled={disabled}
+              onChoose={chooseEffort}
+            />
+          ) : null}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A column beside the model list in a wide popover, and one scrolling line under it in a narrow one. */
+function ReasoningOptions(props: {
+  efforts: ModelReasoning[];
+  value: ModelReasoning;
+  defaultEffort?: ModelReasoning;
+  model?: string;
+  disabled: boolean;
+  onChoose: (effort: ModelReasoning) => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ start: false, end: false });
+  function measure() {
+    const element = scroller.current;
+    if (!element) return;
+    // A wide popover lays the options out as a column, so there is nothing to scroll sideways.
+    const start = element.scrollLeft > 1;
+    const end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+    setOverflow((current) =>
+      current.start === start && current.end === end ? current : { start, end },
+    );
+  }
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element
+      .querySelector<HTMLElement>("[data-selected]")
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // A live catalog update can change the options without resizing the scroller.
+  useLayoutEffect(measure, [props.efforts]);
+  function page(direction: -1 | 1) {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollBy({
+      left: direction * element.clientWidth * 0.7,
+      behavior: readMotionDuration() ? "smooth" : "auto",
+    });
+  }
+  return (
+    <section
+      aria-label={props.model ? `Reasoning for ${props.model}` : "Reasoning"}
+      className="flex shrink-0 items-center gap-1 border-t border-border/60 p-1 @lg:w-40 @lg:flex-col @lg:items-stretch @lg:overflow-y-auto @lg:border-t-0 @lg:border-l"
+    >
+      <Brain
+        aria-hidden="true"
+        className="mx-1.5 size-4 shrink-0 text-muted-foreground @lg:hidden"
+      />
+      <h3 className="hidden h-8 shrink-0 items-center px-2.5 text-xs text-muted-foreground @lg:flex">
+        Reasoning
+      </h3>
+      <ScrollArrow side="start" hidden={!overflow.start} onClick={() => page(-1)} />
+      <div
+        ref={scroller}
+        onScroll={measure}
+        style={{ maskImage: edgeMask(overflow) }}
+        className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] @lg:flex-none @lg:flex-col @lg:overflow-x-visible"
+      >
+        {props.efforts.map((effort) => {
+          const active = effort === props.value;
+          const isDefaultEffort = effort === props.defaultEffort && effort !== "provider-default";
+          return (
+            <Button
+              key={effort}
+              variant="ghost"
+              disabled={props.disabled}
+              aria-pressed={active}
+              data-selected={active ? "" : undefined}
+              onClick={() => props.onChoose(effort)}
+              className="justify-start gap-2 rounded-md font-normal"
+            >
+              <span className="flex-1 text-left">{effortLabel(effort)}</span>
+              {isDefaultEffort ? (
+                <span className="hidden text-xs text-muted-foreground @lg:inline">Default</span>
+              ) : null}
+              {active ? <Check className="hidden @lg:block" /> : null}
+            </Button>
+          );
+        })}
+      </div>
+      <ScrollArrow side="end" hidden={!overflow.end} onClick={() => page(1)} />
+    </section>
+  );
+}
+
+/** Fades whichever edge has hidden options; the popover is translucent, so an overlay would let them show through. */
+function edgeMask(overflow: { start: boolean; end: boolean }) {
+  if (!overflow.start && !overflow.end) return undefined;
+  const start = overflow.start ? "transparent, black 1.5rem" : "black";
+  const end = overflow.end ? "black calc(100% - 1.5rem), transparent" : "black";
+  return `linear-gradient(to right, ${start}, ${end})`;
+}
+
+function ScrollArrow(props: { side: "start" | "end"; hidden: boolean; onClick: () => void }) {
+  const start = props.side === "start";
+  return (
+    <IconButton
+      label={start ? "Show earlier options" : "Show more options"}
+      tooltip={start ? "Earlier" : "More"}
+      // Keyboard users reach every option with Tab, which scrolls it into view.
+      tabIndex={-1}
+      aria-hidden={props.hidden}
+      disabled={props.hidden}
+      onClick={props.onClick}
+      // Kept in the layout while hidden so the options don't shift when an arrow appears.
+      className={`h-8 w-5 @lg:hidden ${props.hidden ? "invisible" : ""}`}
+    >
+      {start ? <ChevronLeft /> : <ChevronRight />}
+    </IconButton>
   );
 }

@@ -19,6 +19,7 @@ import {
   useCallback,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type ReactNode,
 } from "react";
@@ -28,6 +29,7 @@ import {
   ArrowUp,
   CircleAlert,
   Paperclip,
+  Plus,
   Square,
   Upload,
 } from "lucide-react";
@@ -61,6 +63,12 @@ import type { ComposerEditorHandle } from "./composer-editor";
 import { ComposerDictation } from "./ComposerDictation";
 import { cleanupTranscript, createDictation, keepAudioStore } from "../voice-dictation";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "./ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
 
 // The compiler cannot memoize a component that contains `import()`.
@@ -69,6 +77,15 @@ const ComposerEditor = lazy(loadComposerEditor);
 // The formatting buttons stay open across conversations until the viewer closes them.
 const formattingStore = createStore(() => ({ open: false }));
 const toggleFormatting = () => formattingStore.setState(({ open }) => ({ open: !open }));
+
+// ModelSelector narrows its popover at the same width; keep the two queries in step.
+const NARROW_COMPOSER_QUERY = "(max-width: 600px)";
+function subscribeToComposerWidth(onChange: () => void) {
+  const media = window.matchMedia(NARROW_COMPOSER_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+const isNarrowComposer = () => window.matchMedia(NARROW_COMPOSER_QUERY).matches;
 
 import { MessageIdentityContext } from "./message-identity";
 import { inputDeliveryOptions } from "../input-mode";
@@ -117,6 +134,7 @@ export type ComposerProps = Partial<Pick<ChatCommon, "client" | "scope" | "catal
 export const Composer = memo(function Composer(props: ComposerProps) {
   const formatting = useStore(formattingStore, (state) => state.open);
   const [formattingSlot, setFormattingSlot] = useState<HTMLElement | null>(null);
+  const narrow = useSyncExternalStore(subscribeToComposerWidth, isNarrowComposer);
   const workspace = useOptionalWorkspace();
   const client = props.client ?? workspace?.client;
   const scope = props.scope ?? workspace?.scope;
@@ -707,6 +725,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             formattingTarget={formatting ? formattingSlot : null}
           />
         </Suspense>
+        {/* A phone-width toolbar has no room for formatting, so it gets its own row. */}
+        {narrow ? (
+          <div ref={setFormattingSlot} className="composer-formatting-slot contents" />
+        ) : null}
         <footer className="composer-toolbar @container flex gap-1 items-center pt-1">
           <input
             ref={fileInput}
@@ -721,26 +743,58 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               event.target.value = "";
             }}
           />
-          <IconButton
-            label="Attach files"
-            className="rounded-full"
-            disabled={disabled || props.attachmentDisabled}
-            onClick={() => fileInput.current?.click()}
-          >
-            <Paperclip />
-          </IconButton>
-          <IconButton
-            label={formatting ? "Hide formatting" : "Show formatting"}
-            tooltip="Formatting"
-            className="rounded-full"
-            aria-pressed={formatting}
-            disabled={disabled}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={toggleFormatting}
-          >
-            <ALargeSmall className="size-5" />
-          </IconButton>
-          <span ref={setFormattingSlot} className="composer-formatting-slot contents" />
+          {narrow ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <IconButton
+                    label="Attach and format"
+                    tooltip="More"
+                    className="rounded-full"
+                    disabled={disabled}
+                  />
+                }
+              >
+                <Plus />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" className="w-auto min-w-44">
+                <DropdownMenuItem
+                  disabled={disabled || props.attachmentDisabled}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Paperclip />
+                  Attach files
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={disabled} onClick={toggleFormatting}>
+                  <ALargeSmall />
+                  {formatting ? "Hide formatting" : "Show formatting"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <>
+              <IconButton
+                label="Attach files"
+                className="rounded-full"
+                disabled={disabled || props.attachmentDisabled}
+                onClick={() => fileInput.current?.click()}
+              >
+                <Paperclip />
+              </IconButton>
+              <IconButton
+                label={formatting ? "Hide formatting" : "Show formatting"}
+                tooltip="Formatting"
+                className="rounded-full"
+                aria-pressed={formatting}
+                disabled={disabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={toggleFormatting}
+              >
+                <ALargeSmall className="size-5" />
+              </IconButton>
+              <span ref={setFormattingSlot} className="composer-formatting-slot contents" />
+            </>
+          )}
           <ModelSelector
             client={client}
             reasoning={props.reasoning}
@@ -748,13 +802,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             modelId={props.modelId}
             disabled={disabled || delivery.mode === "steer"}
             onChange={props.onModelChange}
-          />
-          {/* Last before the spacer, so the wider recording pill moves no other control. */}
-          <ComposerDictation
-            client={client}
-            dictation={dictation}
-            disabled={disabled}
-            attachmentDisabled={props.attachmentDisabled}
           />
           <span className="toolbar-spacer flex-1" />
           {active && !answer ? (
@@ -790,6 +837,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               <Square />
             </IconButton>
           ) : null}
+          <ComposerDictation
+            client={client}
+            dictation={dictation}
+            disabled={disabled}
+            attachmentDisabled={props.attachmentDisabled}
+          />
           <IconButton
             label={sendLabel}
             tooltip={
