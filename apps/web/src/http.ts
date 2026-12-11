@@ -299,6 +299,14 @@ export function resourceUrl(resourceId: string): string {
   return `/api/resources/${encodeURIComponent(resourceId)}`;
 }
 
+/**
+ * Points a resource image URL at the server's downscaled display copy. Other URLs, such as local
+ * previews and demo assets, pass through unchanged.
+ */
+export function displayImageUrl(href: string): string {
+  return /\/api\/resources\/[^/?#]+$/u.test(href) ? `${href}/display` : href;
+}
+
 export function decodeWebVoiceTranscription(
   value: unknown,
 ): Result<VoiceTranscriptionReply, WebRequestFailed> {

@@ -1435,10 +1435,23 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
           controller.error(error);
           return;
         }
-        const next =
-          index < replay.length
-            ? { done: false as const, value: replay[index++]! }
-            : await prefix.reader.read();
+        const pulled: ResultType<
+          Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>,
+          ResourceCapturedFailure
+        > = index < replay.length
+          ? Result.ok({ done: false, value: replay[index++]! })
+          : await Result.tryPromise({
+              try: () => prefix.reader.read(),
+              catch: captureResourceFailure,
+            });
+        if (pulled.isErr()) {
+          // Validation found nothing wrong. Settling it lets completion report the blob's own
+          // terminal error instead of waiting forever after the stream fails.
+          settle(Result.ok(undefined));
+          controller.error(pulled.error.cause);
+          return;
+        }
+        const next = pulled.value;
         if (next.done) {
           const validation = validator?.finish() ?? Result.ok(undefined);
           const validationDecision = validation.match<

@@ -100,6 +100,7 @@ import {
 } from "./composer-tiptap";
 import { caretRefreshKey, composerCaretRefresh } from "./composer-caret-refresh";
 import { composerDictation, markEditorDictation, type DictationMark } from "./composer-dictation";
+import { useImageThumbnail } from "../image-thumbnail";
 export {
   composerSubmission,
   remapComposerAttachments,
@@ -196,6 +197,7 @@ function AttachmentElement(props: NodeViewProps) {
   const file = attachment?.file ?? attachment?.reference;
   const name = file?.name ?? metadata.name;
   const [preview, setPreview] = useState(false);
+  const thumbnail = useImageThumbnail(attachment?.preview);
   const unavailable = attachment && context.available?.(attachment) === false;
   const state = unavailable ? "missing" : (attachment?.state ?? "missing");
   const ready = state === "ready" && !!(attachment?.resourceId || attachment?.preview);
@@ -230,8 +232,8 @@ function AttachmentElement(props: NodeViewProps) {
               disabled={!ready}
               onClick={() => setPreview(true)}
             >
-              {attachment?.preview ? (
-                <img src={attachment.preview} alt="" />
+              {thumbnail ? (
+                <img src={thumbnail} alt="" />
               ) : (
                 <FileIcon name={name} mediaType={file?.type} />
               )}

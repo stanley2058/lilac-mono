@@ -29,6 +29,12 @@ import type { ResourceStore } from "../../resource/store";
 import type { NativeThreadRecord, NativeUploadRecord, NativeUser } from "./codec";
 import { nativeFailure, type NativeStoreFailure, type NativeStoreFailureCode } from "./errors";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
+import {
+  DISPLAY_SOURCE_MAX_BYTES,
+  type DisplaySource,
+  isResizableImage,
+  NativeDisplayImages,
+} from "./display-image";
 
 type NativeResourceStateError = NativeStoreFailure | PersistedDataError;
 export class NativeUploadSettlementFailed extends TaggedError("NativeUploadSettlementFailed")<{
@@ -122,6 +128,9 @@ export class NativeResourceService {
   >();
   #stopped = false;
   readonly #now: () => number;
+  readonly #displayImages: NativeDisplayImages;
+  // Display reads outlive the request that started them, so shutdown cancels them here.
+  readonly #displayReads = new AbortController();
   constructor(
     readonly dependencies: {
       native: NativeUploadStore;
@@ -132,9 +141,11 @@ export class NativeResourceService {
       externalFile?: (actorId: string, id: string) => NativeStateResult<ExternalFile>;
       now?: () => number;
       onProgress?: (progress: NativeResourceProgress) => void;
+      reportFatalError: (error: Error) => void;
     },
   ) {
     this.#now = dependencies.now ?? Date.now;
+    this.#displayImages = new NativeDisplayImages(dependencies.reportFatalError);
   }
 
   reserve(
@@ -260,6 +271,8 @@ export class NativeResourceService {
 
   async stop(): Promise<NativeResult<void>> {
     this.#stopped = true;
+    this.#displayReads.abort();
+    await this.#displayImages.drain();
     const active = [...this.#active.values()];
     for (const upload of active) upload.controller.abort();
     const outcomes = await Promise.all(active.map((upload) => upload.completion));
@@ -460,13 +473,14 @@ export class NativeResourceService {
     actorId: string,
     uri: string,
     signal?: AbortSignal,
+    maxBytes = RESOURCE_MAX_BYTES,
   ): Promise<NativeResult<VerifiedResourceRead>> {
     const authorization = this.authorize(actorId, uri);
     const error = authorization.match({ ok: () => null, err: (failure) => failure });
     if (error) return Result.err(error);
     return (
       await this.dependencies.access.open(uri, {
-        maxBytes: RESOURCE_MAX_BYTES,
+        maxBytes,
         expected: "any",
         ...(signal ? { signal } : {}),
       })
@@ -795,13 +809,7 @@ export class NativeResourceService {
   ): Promise<NativeResult<HttpResourceRead>> {
     if (id.startsWith("xf_") || id.startsWith("xo_")) return this.openExternalFile(actorId, id);
     return Result.gen(async function* () {
-      let uri = `resource://${id}`;
-      if (!/^r1_[0-9a-f]{32}$/u.test(id)) {
-        const upload = yield* this.dependencies.native.readUpload(actorId, id);
-        if (upload.state !== "ready" || !upload.resourceUri)
-          return Result.err(nativeFailure("conflict", "File is not ready"));
-        uri = upload.resourceUri;
-      }
+      const uri = yield* this.resourceUri(actorId, id);
       const read = yield* Result.await(this.open(actorId, uri, signal));
       return Result.ok({
         completion: read.completion.then((result) =>
@@ -815,6 +823,73 @@ export class NativeResourceService {
         filename: read.descriptor.filename ?? "attachment",
       });
     }, this);
+  }
+
+  private resourceUri(actorId: string, id: string): NativeStateResult<string> {
+    if (/^r1_[0-9a-f]{32}$/u.test(id)) return Result.ok(`resource://${id}`);
+    return this.dependencies.native
+      .readUpload(actorId, id)
+      .andThen((upload) =>
+        upload.state === "ready" && upload.resourceUri
+          ? Result.ok(upload.resourceUri)
+          : Result.err(nativeFailure("conflict", "File is not ready")),
+      );
+  }
+
+  /**
+   * Serves a downscaled WebP copy of a large image. Returns undefined when the original should be
+   * served instead: external files, other media, and images already within the display size.
+   */
+  private async displayImageResponse(
+    request: Request,
+    actorId: string,
+    id: string,
+  ): Promise<Response | undefined> {
+    if (id.startsWith("xf_") || id.startsWith("xo_")) return undefined;
+    const authorized = this.resourceUri(actorId, id).andThen((uri) =>
+      this.authorize(actorId, uri).map((record) => ({ uri, record })),
+    );
+    if (authorized.isErr()) return resourceFailureResponse(authorized.error);
+    const { uri, record } = authorized.value;
+    // A new upload has no detected type until its first full read; the resize checks the bytes.
+    const mediaType = record.detectedMediaType ?? record.declaredMediaType;
+    if (!isResizableImage(mediaType)) return undefined;
+    if ((record.cache?.blob.byteLength ?? 0) > DISPLAY_SOURCE_MAX_BYTES) return undefined;
+    // The source opens inside a render slot and outlives this request, so requests that join the
+    // render still get the copy if this one disconnects.
+    const rendering = this.#displayImages.render(uri, record.cache?.blob.sha256, () =>
+      this.readDisplaySource(actorId, uri),
+    );
+    const image = await Promise.race([rendering, requestAborted(request.signal)]);
+    if (!image || image.kind === "original") return undefined;
+    const etag = `"display-1-${image.sha256}"`;
+    const headers = {
+      "Content-Type": "image/webp",
+      "Cache-Control": "private, no-cache",
+      ETag: etag,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
+    };
+    if (matchesEntityTag(request.headers.get("if-none-match"), etag))
+      return new Response(null, { status: 304, headers });
+    if (request.method === "HEAD")
+      return new Response(null, {
+        headers: { ...headers, "Content-Length": String(image.body.size) },
+      });
+    return new Response(image.body, { headers });
+  }
+
+  private async readDisplaySource(
+    actorId: string,
+    uri: string,
+  ): Promise<DisplaySource | undefined> {
+    const signal = this.#displayReads.signal;
+    if (signal.aborted) return undefined;
+    const opened = await this.open(actorId, uri, signal, DISPLAY_SOURCE_MAX_BYTES);
+    if (opened.isErr()) return undefined;
+    const bytes = await consumeVerifiedResourceRead(opened.value);
+    const sha256 = opened.value.blob.sha256;
+    return bytes.match({ ok: (value) => ({ sha256, bytes: value }), err: () => undefined });
   }
 
   async handle(request: Request, actorId: string): Promise<Response | undefined> {
@@ -842,15 +917,20 @@ export class NativeResourceService {
         err: resourceFailureResponse,
       });
     }
-    const resourceMatch = /^\/api\/resources\/([^/]+)(\/preview)?$/u.exec(url.pathname);
+    const resourceMatch = /^\/api\/resources\/([^/]+)(\/preview|\/display)?$/u.exec(url.pathname);
     const resourceId = resourceMatch?.[1];
     if (resourceId === undefined || (request.method !== "GET" && request.method !== "HEAD"))
       return undefined;
+    const display =
+      resourceMatch?.[2] === "/display"
+        ? await this.displayImageResponse(request, actorId, resourceId)
+        : undefined;
+    if (display) return display;
     const result = await this.openHttpResource(actorId, resourceId, request.signal);
     if (result.isErr()) return resourceFailureResponse(result.error);
     const read = result.value;
     if (!read) return new Response(null, { status: 404 });
-    if (resourceMatch?.[2]) {
+    if (resourceMatch?.[2] === "/preview") {
       const preview = await readPreviewPrefix(read.stream);
       return preview
         .andThen((bytes) => textPreview(bytes, read.size))
@@ -962,6 +1042,21 @@ export class NativeResourceService {
       return Result.ok(released);
     }, this);
   }
+}
+
+/** Weak comparison against `*` or a list of entity tags. */
+// The shared render keeps going for other requests; this request stops waiting when it aborts,
+// which also lets gateway shutdown drain it.
+function requestAborted(signal: AbortSignal): Promise<undefined> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve(undefined);
+    signal.addEventListener("abort", () => resolve(undefined), { once: true });
+  });
+}
+
+function matchesEntityTag(header: string | null, etag: string): boolean {
+  if (header?.trim() === "*") return true;
+  return header?.split(",").some((tag) => tag.trim().replace(/^W\//u, "") === etag) ?? false;
 }
 
 function resourceFailureResponse(error: NativeResourceError): Response {

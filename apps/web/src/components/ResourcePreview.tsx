@@ -1,5 +1,6 @@
 import { useEventCallback } from "../use-event-callback";
 import { useImageFailure } from "../image-retry";
+import { displayImageUrl } from "../http";
 import { FileIcon } from "./FileIcon";
 import { FileActions } from "./FileActions";
 import type { FileTarget } from "../file-target";
@@ -100,7 +101,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
               </span>
             ) : (
               <img
-                src={href}
+                src={displayImageUrl(href)}
                 alt={data.name}
                 loading="lazy"
                 decoding="async"

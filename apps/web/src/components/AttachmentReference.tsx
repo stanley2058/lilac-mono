@@ -1,5 +1,6 @@
 import { FileIcon } from "./FileIcon";
 import { useImageFailure } from "../image-retry";
+import { displayImageUrl } from "../http";
 import { FileActions } from "./FileActions";
 import { useState, type ReactNode } from "react";
 import type { MessageResource } from "./message-resources";
@@ -43,7 +44,7 @@ export function AttachmentReference({
         >
           {image ? (
             <img
-              src={href}
+              src={displayImageUrl(href)}
               alt=""
               loading="lazy"
               decoding="async"

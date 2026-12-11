@@ -7,6 +7,7 @@ import {
   BlobAdapterFailure,
   BlobDeleteFailed,
   BlobIntegrityFailure,
+  BlobReadSourceFailure,
   createMemoryBlobStore,
   type BlobRefV1,
   type BlobStore,
@@ -491,6 +492,49 @@ describe("CoreResourceService", () => {
     expect(corruptOpenCount).toBe(1);
     expect(resources.fetchCount()).toBe(2);
     expect(resources.uploadCount()).toBe(2);
+
+    await closeFixture(resources.service, resources.blobStore);
+  });
+
+  test("settles a verified read when the source fails after classification", async () => {
+    const bytes = new TextEncoder().encode("a".repeat(70 * 1024));
+    const resources = await fixture({
+      bytes,
+      filename: "large.txt",
+      declaredMediaType: "text/plain",
+      reportedByteLength: bytes.byteLength,
+    });
+    await resources.store.cacheAttached;
+    resources.setOpenOverride((ref) => {
+      let pulls = 0;
+      return Promise.resolve(
+        Result.ok({
+          ref,
+          stream: new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulls += 1;
+              if (pulls === 1) controller.enqueue(bytes);
+              else controller.error(new Error("storage connection reset"));
+            },
+          }),
+          completion: Promise.resolve(
+            Result.err(
+              new BlobReadSourceFailure({
+                objectId: ref.objectId,
+                message: "source stream failed",
+              }),
+            ),
+          ),
+        }),
+      );
+    });
+    const read = success(
+      await resources.service.open(resources.descriptor.uri, {
+        maxBytes: bytes.byteLength,
+        expected: "any",
+      }),
+    );
+    expect(failure(await consumeVerifiedResourceRead(read))._tag).toBe("ResourceIntegrityFailure");
 
     await closeFixture(resources.service, resources.blobStore);
   });

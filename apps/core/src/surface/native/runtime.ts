@@ -180,6 +180,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     access: options.resourceAccess,
     blobs: options.blobs,
     externalFile: (actorId, id) => external.file(actorId, id),
+    reportFatalError: options.reportFatalError,
   });
   const liveFiles = new NativeLiveFileService({
     native: store,

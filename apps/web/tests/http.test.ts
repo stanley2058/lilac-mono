@@ -10,6 +10,7 @@ import {
   openNativeSocket,
   resourceUrl,
   UPLOAD_ALREADY_ACTIVE_ERROR,
+  displayImageUrl,
 } from "../src/http";
 
 const bootstrap: BootstrapReply = {
@@ -295,4 +296,13 @@ test("logout accepts an already-expired session but preserves server failures", 
   expect((await logoutHttp()).isOk()).toBe(true);
   fetcher.mockResolvedValue(new Response(null, { status: 503 }));
   expect((await logoutHttp()).isErr()).toBe(true);
+});
+
+test("display image URLs only rewrite server resource paths", () => {
+  expect(displayImageUrl("/api/resources/upload-1")).toBe("/api/resources/upload-1/display");
+  expect(displayImageUrl("blob:http://local/abc")).toBe("blob:http://local/abc");
+  expect(displayImageUrl("/api/resources/upload-1?download=1")).toBe(
+    "/api/resources/upload-1?download=1",
+  );
+  expect(displayImageUrl("/assets/logo.svg")).toBe("/assets/logo.svg");
 });

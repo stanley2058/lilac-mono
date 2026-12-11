@@ -15,6 +15,8 @@ import {
 } from "../../../src/surface/native/resources";
 import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { CoreResourceService, consumeVerifiedResourceRead } from "../../../src/resource/service";
+import { NativeDisplayImages } from "../../../src/surface/native/display-image";
+import { Semaphore } from "../../../src/workflow/workflow-semaphore";
 import { ResourceOriginAdapterRegistry } from "../../../src/resource/origin";
 
 function value<T, E>(result: ResultType<T, E>): T {
@@ -48,6 +50,7 @@ async function fixture() {
   });
   const progress: number[] = [];
   const service = new NativeResourceService({
+    reportFatalError: failTest,
     native,
     resources,
     access,
@@ -541,6 +544,217 @@ describe("native identity and text previews", () => {
   });
 });
 
+const ONE_PIXEL_PNG = Uint8Array.fromBase64(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+);
+
+describe("native display images", () => {
+  async function ingestPng(f: Awaited<ReturnType<typeof fixture>>, width: number, height: number) {
+    const bytes = await new Bun.Image(ONE_PIXEL_PNG).resize(width, height).png().bytes();
+    const ready = value(
+      await f.service.ingest("alice", f.thread.id, {
+        filename: "sheet.png",
+        mediaType: "image/png",
+        bytes,
+      }),
+    );
+    f.publish(ready.id);
+    return { id: ready.id, bytes };
+  }
+
+  test("serves a downscaled WebP copy that revalidates by digest and keeps access checks", async () => {
+    const f = await fixture();
+    const { id } = await ingestPng(f, 2400, 600);
+    const request = (headers?: HeadersInit) =>
+      new Request(`http://native/api/resources/${id}/display`, { headers });
+    const response = (await f.service.handle(request(), "bob"))!;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/webp");
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
+    const metadata = await new Bun.Image(await response.bytes()).metadata();
+    expect(metadata).toMatchObject({ format: "webp", width: 1024, height: 256 });
+    const etag = response.headers.get("etag")!;
+    expect(etag).toStartWith('"display-1-');
+    const cached = (await f.service.handle(request(), "bob"))!;
+    expect(cached.headers.get("etag")).toBe(etag);
+    expect((await cached.bytes()).byteLength).toBeGreaterThan(0);
+    expect((await f.service.handle(request({ "if-none-match": etag }), "bob"))!.status).toBe(304);
+    const weak = request({ "if-none-match": `"other", W/${etag}` });
+    expect((await f.service.handle(weak, "bob"))!.status).toBe(304);
+    expect((await f.service.handle(request({ "if-none-match": "*" }), "bob"))!.status).toBe(304);
+    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    expect((await f.service.handle(request({ "if-none-match": etag }), "bob"))!.status).toBe(403);
+  });
+
+  test("serves the original for small images and other media", async () => {
+    const f = await fixture();
+    const small = await ingestPng(f, 300, 200);
+    const response = (await f.service.handle(
+      new Request(`http://native/api/resources/${small.id}/display`, {
+        headers: { "if-none-match": "*" },
+      }),
+      "bob",
+    ))!;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(await response.bytes()).toEqual(new Uint8Array(small.bytes));
+    const digest = new Bun.CryptoHasher("sha256").update(small.bytes).digest("hex");
+    const guessed = (await f.service.handle(
+      new Request(`http://native/api/resources/${small.id}/display`, {
+        headers: { "if-none-match": `"display-1-${digest}"` },
+      }),
+      "bob",
+    ))!;
+    expect(guessed.status).toBe(200);
+    expect(guessed.headers.get("content-type")).toBe("image/png");
+    const still = await new Bun.Image(ONE_PIXEL_PNG).resize(2400, 600).png().bytes();
+    const displayType = async (filename: string, chunks: Uint8Array[]) => {
+      // Insert chunks after IHDR; chunk names inside a text chunk must not count.
+      const bytes = new Uint8Array([
+        ...still.subarray(0, 33),
+        ...chunks.flatMap((c) => [...c]),
+        ...still.subarray(33),
+      ]);
+      const ingested = value(
+        await f.service.ingest("alice", f.thread.id, { filename, mediaType: "image/png", bytes }),
+      );
+      f.publish(ingested.id);
+      const response = (await f.service.handle(
+        new Request(`http://native/api/resources/${ingested.id}/display`),
+        "bob",
+      ))!;
+      return response.headers.get("content-type");
+    };
+    const frameControl = new Uint8Array(26);
+    new DataView(frameControl.buffer).setUint32(4, 2400);
+    new DataView(frameControl.buffer).setUint32(8, 600);
+    const animationControl = new Uint8Array([0, 0, 0, 1, 0, 0, 0, 0]);
+    expect(
+      await displayType("animated.png", [
+        pngChunk("tEXt", "Comment\0IDAT"),
+        pngChunk("acTL", animationControl),
+        pngChunk("fcTL", frameControl),
+      ]),
+    ).toBe("image/apng");
+    expect(await displayType("still.png", [pngChunk("tEXt", "Comment\0acTL")])).toBe("image/webp");
+    const text = value(
+      await f.service.ingest("alice", f.thread.id, {
+        filename: "notes.txt",
+        mediaType: "text/plain",
+        bytes: f.bytes,
+      }),
+    );
+    f.publish(text.id);
+    const fallback = (await f.service.handle(
+      new Request(`http://native/api/resources/${text.id}/display`),
+      "bob",
+    ))!;
+    expect(await fallback.text()).toBe("hello world");
+    const tagged = (await f.service.handle(
+      new Request(`http://native/api/resources/${text.id}/display`, {
+        headers: { "if-none-match": "*" },
+      }),
+      "bob",
+    ))!;
+    expect(tagged.status).toBe(200);
+    expect(await tagged.text()).toBe("hello world");
+  });
+
+  test("a disconnected request does not cancel a render that others joined", async () => {
+    const f = await fixture();
+    const { id } = await ingestPng(f, 2400, 600);
+    const url = `http://native/api/resources/${id}/display`;
+    const disconnected = new AbortController();
+    disconnected.abort();
+    const [first, second] = await Promise.all([
+      f.service.handle(new Request(url, { signal: disconnected.signal }), "bob"),
+      f.service.handle(new Request(url), "bob"),
+    ]);
+    expect(first?.headers.get("content-type")).not.toBe("image/webp");
+    expect(second?.headers.get("content-type")).toBe("image/webp");
+  });
+
+  test("concurrent display requests share one read and render", async () => {
+    const fatal: Error[] = [];
+    const images = new NativeDisplayImages((error) => fatal.push(error));
+    const bytes = await new Bun.Image(ONE_PIXEL_PNG).resize(2048, 512).png().bytes();
+    let reads = 0;
+    const source = async () => {
+      reads += 1;
+      return { sha256: "digest", bytes };
+    };
+    // A record without a cached digest still shares its render and caches it by the read digest.
+    const [first, second] = await Promise.all([
+      images.render("resource://a", undefined, source),
+      images.render("resource://a", undefined, source),
+    ]);
+    expect(first).toBe(second);
+    expect(first).toMatchObject({ kind: "display", sha256: "digest" });
+    expect(await images.render("resource://b", "digest", source)).toBe(first);
+    expect(reads).toBe(1);
+    expect(await images.render("resource://c", "none", async () => undefined)).toBeUndefined();
+    expect(images.cached("none")).toBeUndefined();
+    // A joiner retries with its own source when the shared render's source fails.
+    const [failed, joined] = await Promise.all([
+      images.render("resource://d", "retry", async () => undefined),
+      images.render("resource://d", "retry", async () => ({ sha256: "retry", bytes })),
+    ]);
+    expect(failed).toBeUndefined();
+    expect(joined?.kind).toBe("display");
+    // Another resource with the same recorded digest renders from its own bytes, since a refill
+    // can change what the first resource returns.
+    const refilled = { sha256: "refilled", bytes };
+    const [other, own] = await Promise.all([
+      images.render("resource://e", "shared", async () => refilled),
+      images.render("resource://f", "shared", async () => ({ sha256: "shared", bytes })),
+    ]);
+    expect(other).toMatchObject({ sha256: "refilled" });
+    expect(own).toMatchObject({ sha256: "shared" });
+    const broken = await images.render("resource://g", undefined, async () => {
+      throw new Error("broken source");
+    });
+    expect(broken).toBeUndefined();
+    expect(fatal.map((error) => error.message)).toEqual(["broken source"]);
+  });
+});
+
+function failTest(error: Error): never {
+  throw error;
+}
+
+function pngChunk(type: string, data: string | Uint8Array): Uint8Array {
+  const body = new Uint8Array([
+    ...new TextEncoder().encode(type),
+    ...(typeof data === "string" ? new TextEncoder().encode(data) : data),
+  ]);
+  const chunk = new Uint8Array(body.length + 8);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, body.length - 4);
+  chunk.set(body, 4);
+  view.setUint32(body.length + 4, Bun.hash.crc32(body));
+  return chunk;
+}
+
+test("semaphore hands a released slot to the next waiter", async () => {
+  const semaphore = new Semaphore(1);
+  let active = 0;
+  let peak = 0;
+  const job = () =>
+    semaphore.use(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active -= 1;
+    });
+  const held = Promise.withResolvers<void>();
+  const jobs = [semaphore.use(() => held.promise), job()];
+  // Runs after the holder releases its slot but before the queued job resumes.
+  const late = held.promise.then(() => job());
+  held.resolve();
+  await Promise.all([...jobs, late]);
+  expect(peak).toBe(1);
+});
+
 test("participants upload and remove only their own public avatar", async () => {
   const f = await fixture();
   const png = Buffer.from(
@@ -728,6 +942,7 @@ test("retained transcript files support previews and ranges without exposing blo
   );
   const blob = value(await upload.completion);
   const service = new NativeResourceService({
+    reportFatalError: failTest,
     native: f.native,
     resources: f.resources,
     access: f.access,
