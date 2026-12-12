@@ -257,8 +257,9 @@ invalid lists cause the skill to be skipped. Skills without it remain available 
 
 ## Voice input
 
-Tap the microphone and choose a mode while recording. The browser remembers your choice.
-The checkmark adds the result to the draft. Send it when ready.
+Tap the microphone to record, then the checkmark to add the result to the draft. Send it when ready.
+To choose what is added, right-click either button, or touch and hold it. Their icons show the current
+mode, and the browser remembers it.
 
 - **Text only** inserts the transcript at the cursor.
 - **Text and audio** also attaches the WAV file. The file stays in the draft if transcription fails.

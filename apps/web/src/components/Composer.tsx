@@ -63,7 +63,7 @@ import { isMacKeyboard } from "../keybindings";
 import { IconButton, VirtualList, attempt } from "./ui";
 import type { ComposerEditorHandle } from "./composer-editor";
 import { ComposerDictation, RecordingSignal } from "./ComposerDictation";
-import { cleanupTranscript, createDictation } from "../voice-dictation";
+import { cleanupTranscript, createDictation, isRecordingPhase } from "../voice-dictation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -215,8 +215,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     })),
   );
   const dictating = useStore(dictation.store, (state) => state.phase !== "idle");
-  const [dictated, setDictated] = useState(false);
-  if (dictating && !dictated) setDictated(true);
+  const recording = useStore(dictation.store, isRecordingPhase);
   // A transcript belongs to the draft it was recorded for; leaving that draft discards it.
   useEffect(() => () => dictation.dispose(), [dictation, props.documentKey]);
   useEffect(() => {
@@ -804,24 +803,25 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           />
           <span className="toolbar-spacer flex-1" />
           {hasDraft ? <RecordingSignal dictation={dictation} /> : null}
-          {/* The mic sits beside send; while dictating, its pill takes both places. */}
+          {/* While recording, finish takes the place of send. */}
           <ComposerDictation
             client={client}
             dictation={dictation}
             disabled={disabled}
             attachmentDisabled={props.attachmentDisabled}
           />
-          {dictating ? null : (
+          {recording ? null : (
             <ComposerSendButton
               active={active}
               answer={answer}
               empty={empty}
-              canCancel={props.canCancel}
+              canCancel={props.canCancel && !dictating}
               queueOnly={queueOnly}
-              blocked={disabled || !!props.offline || !editorReady || !!props.submitting}
+              blocked={
+                disabled || !!props.offline || !editorReady || !!props.submitting || dictating
+              }
               onSubmit={submit}
               onInterrupt={props.onCancel}
-              returning={dictated}
             />
           )}
         </footer>
@@ -904,8 +904,6 @@ type SendButtonProps = {
   blocked: boolean;
   onSubmit: (followup: boolean) => void;
   onInterrupt: () => void;
-  /** The button is reappearing after voice input. */
-  returning: boolean;
 };
 
 /** Send, steer, queue, or interrupt: one button whose action follows the run and the draft. */
@@ -922,7 +920,6 @@ const ComposerSendButton = memo(function ComposerSendButton(props: SendButtonPro
         label="Interrupt"
         variant="destructive"
         className="rounded-full"
-        data-dictation-return={props.returning ? "send" : undefined}
         onClick={props.onInterrupt}
       >
         {sendIcon("interrupt")}
@@ -946,7 +943,6 @@ const ComposerSendButton = memo(function ComposerSendButton(props: SendButtonPro
       }
       variant="default"
       className="rounded-full"
-      data-dictation-return={props.returning ? "send" : undefined}
       disabled={props.blocked || !ready}
       onClick={(event) => props.onSubmit(isQueueModifier(event))}
     >

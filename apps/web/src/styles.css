@@ -606,7 +606,7 @@
   width: calc(var(--ui-space-unit) * 9);
   height: calc(var(--ui-space-unit) * 9);
 }
-.composer-toolbar > .icon-button svg {
+.composer-toolbar > .icon-button svg:not([class*="size-"]) {
   width: calc(var(--ui-space-unit) * 5);
   height: calc(var(--ui-space-unit) * 5);
 }
@@ -798,57 +798,41 @@
   border: 0;
   border-radius: var(--ui-radius-lg);
 }
-/* The recording buttons have 44px hit areas in a 36px toolbar. */
-.composer-toolbar > [data-phase="recording"] {
-  margin-block: calc(var(--ui-space-unit) * -1);
+/* A long status truncates instead of pushing cancel and send out of place. The model gives way first. */
+.composer-toolbar:has(> [data-phase][data-expanded]) > [data-slot="popover-trigger"] {
+  min-width: calc(var(--ui-space-unit) * 18);
+  flex-shrink: 99;
 }
-.composer-toolbar > [data-ui="recording-meter"] {
-  flex: 1 1 auto;
-  padding-left: 0;
-}
-/* Leave space for five touch targets and the two gaps beside the mode selector. */
-.composer-toolbar > [data-ui="recording-meter"] + [data-phase="recording"] {
-  width: clamp(calc(var(--ui-space-unit) * 57), 70%, calc(var(--ui-space-unit) * 72));
-}
-[data-ui="recording-meter"] + [data-phase="recording"] [data-ui="voice-mode-hint"] {
-  display: block;
-}
-@container (width < 42rem) {
-  .composer-toolbar:has(> [data-ui="recording-meter"])
-    > :not([data-ui="recording-meter"], [data-phase="recording"]) {
+/* A phone has no room for both the model and the status. */
+@container (width < 24rem) {
+  .composer-toolbar:has(> [data-phase][data-expanded]) > [data-slot="popover-trigger"] {
     display: none;
   }
-  .composer-toolbar > [data-ui="recording-meter"] {
-    margin-right: auto;
-  }
 }
-@container (width < 32rem) {
-  .composer-toolbar > [data-phase="error"] {
-    max-width: calc(100% - var(--ui-space-unit) * 28);
-  }
-  .composer-toolbar:has(> [data-phase="recording"]):not(:has(> [data-ui="recording-meter"])) {
-    > :not([data-phase="recording"]) {
-      display: none;
-    }
-    > [data-phase="recording"] {
-      margin-inline: auto;
-    }
-  }
-}
-.composer-toolbar > [data-ui="composer-dictation-pill"] {
-  flex-shrink: 0;
-  animation: composer-dictation-merge var(--ui-motion-duration) ease-out;
+/* The status grows out of the cancel button, which keeps its place at the right end. */
+.composer-toolbar > [data-ui="composer-dictation-pill"][data-expanded] {
+  animation: composer-dictation-expand calc(var(--ui-motion-duration) * 2) ease-out;
 }
 .composer-toolbar > [data-dictation-return] {
-  animation: composer-dictation-return var(--ui-motion-duration) ease-out;
+  animation: composer-dictation-return calc(var(--ui-motion-duration) * 2) ease-out;
 }
-.composer-toolbar > .icon-button[data-dictation-return="mic"] {
-  --dictation-return-offset: calc(var(--ui-space-unit) * 10);
+:root[data-animation] .composer-toolbar > [data-ui="composer-dictation-pill"][data-expanded],
+:root[data-animation] .composer-toolbar > [data-dictation-return] {
+  animation-duration: calc(var(--ui-motion-duration) * 2) !important;
 }
-@keyframes composer-dictation-merge {
+/* Dims only when the microphone is slow, such as during a permission prompt. */
+.composer-toolbar > .icon-button[data-starting] {
+  animation: composer-dictation-wait var(--ui-motion-duration) ease-out
+    calc(var(--ui-motion-duration) * 3) forwards;
+}
+@keyframes composer-dictation-wait {
+  to {
+    opacity: 0.5;
+  }
+}
+@keyframes composer-dictation-expand {
   from {
     clip-path: inset(0 0 0 calc(100% - var(--ui-space-unit) * 9) round 9999px);
-    background: var(--ui-primary);
   }
   to {
     clip-path: inset(0 round 9999px);
@@ -857,7 +841,6 @@
 @keyframes composer-dictation-return {
   from {
     opacity: 0;
-    transform: translateX(var(--dictation-return-offset, 0)) scale(0.6);
   }
 }
 /* Accent is reserved for what can act now: a disabled send stays neutral. */

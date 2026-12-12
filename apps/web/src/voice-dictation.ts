@@ -6,7 +6,6 @@ import type { DictationMark } from "./components/composer-dictation";
 import { transcribeVoice } from "./http";
 import { startVoiceRecording } from "./voice-recorder";
 
-export const VOICE_MODE_HINT_MS = 1600;
 export const voiceModeLabels = {
   text: "Text only",
   both: "Text and audio",
@@ -20,14 +19,32 @@ export function voiceModeAvailable(mode: VoiceMode, transcription: boolean, canA
   return transcription && canAttach;
 }
 
+/** The mode a new recording uses. Transcription is undefined until Core reports its voice status. */
+export function startingVoiceMode(
+  preference: VoiceMode,
+  transcription: boolean | undefined,
+  canAttach: boolean,
+): VoiceMode {
+  if (transcription === false) return "audio";
+  if (preference === "both" && !canAttach) return "text";
+  return preference;
+}
+
 export type DictationPhase =
   | { phase: "idle" }
-  | { phase: "starting" }
-  | { phase: "recording"; startedAt: number; mode: VoiceMode; showMode?: boolean }
+  | { phase: "starting"; mode: VoiceMode }
+  | { phase: "recording"; startedAt: number; mode: VoiceMode }
   | { phase: "waiting"; mode: "text" | "both" }
   | { phase: "transcribing" }
   | { phase: "cleaning" }
   | { phase: "error"; message: string; retryable: boolean; attachment?: boolean };
+
+/** Finish holds the send button's place in these phases. */
+export function isRecordingPhase(
+  state: DictationPhase,
+): state is Extract<DictationPhase, { phase: "starting" | "recording" }> {
+  return state.phase === "starting" || state.phase === "recording";
+}
 
 export type DictationState = DictationPhase & { status: VoiceStatus | undefined };
 
@@ -47,10 +64,8 @@ export type DictationHost = {
 const UNRETRYABLE = new Set<VoiceFailureReason>(["too-large", "no-speech"]);
 
 const modeKey = "lilac-voice-mode-v1";
-let unsavedMode: VoiceMode | undefined;
 
-export function preferredVoiceMode(): VoiceMode {
-  if (unsavedMode) return unsavedMode;
+export function savedVoiceMode(): VoiceMode {
   return Result.try({
     try: (): VoiceMode => {
       const mode = localStorage.getItem(modeKey);
@@ -61,13 +76,23 @@ export function preferredVoiceMode(): VoiceMode {
   }).unwrapOr("text");
 }
 
+/** Per-device choice of what a recording adds to the draft. */
+export const voiceModeStore = createStore<{ mode: VoiceMode }>(() => ({ mode: savedVoiceMode() }));
+
 export function rememberVoiceMode(mode: VoiceMode) {
-  const saved = Result.try({
+  voiceModeStore.setState({ mode });
+  Result.try({
     try: () => localStorage.setItem(modeKey, mode),
     catch: () => "Storage unavailable",
-  });
-  unsavedMode = saved.match({ ok: () => undefined, err: () => mode });
+  }).match({ ok: () => {}, err: () => {} });
 }
+
+/** Follows a choice made in another tab. */
+export function syncVoiceMode(event: Pick<StorageEvent, "key">) {
+  if (event.key === modeKey) voiceModeStore.setState({ mode: savedVoiceMode() });
+}
+// Registered with the store rather than a composer, because composers hide and unmount.
+if (typeof window !== "undefined") window.addEventListener("storage", syncVoiceMode);
 
 /** Runs transcript cleanup through Core. Any failure keeps the transcript as spoken. */
 export async function cleanupTranscript(
@@ -102,14 +127,12 @@ export function createDictation(getHost: () => DictationHost) {
   let audio: File | undefined;
   let abort: AbortController | undefined;
   let skip: AbortController | undefined;
-  let hint: ReturnType<typeof setTimeout> | undefined;
 
   const setPhase = (phase: DictationPhase) =>
     store.setState({ ...phase, status: store.getState().status }, true);
 
   function reset() {
     session++;
-    clearTimeout(hint);
     recording?.cancel();
     recording = undefined;
     abort?.abort();
@@ -139,8 +162,10 @@ export function createDictation(getHost: () => DictationHost) {
     if (phase !== "idle" && phase !== "error") return;
     reset();
     const token = session;
-    setPhase({ phase: "starting" });
     const host = getHost();
+    const startingMode = () =>
+      startingVoiceMode(preference, store.getState().status?.transcription, getHost().canAttach());
+    setPhase({ phase: "starting", mode: startingMode() });
     // Marking before the permission prompt keeps the transcript where the user started dictating.
     mark = host.mark("Starting microphone…");
     const result = await (host.record ?? startVoiceRecording)({
@@ -169,23 +194,14 @@ export function createDictation(getHost: () => DictationHost) {
     // The editor may have mounted while the microphone was starting.
     if (mark) mark.update("Listening…", "pending");
     else mark = getHost().mark("Listening…");
-    let mode = preference;
-    if (store.getState().status?.transcription === false) mode = "audio";
-    else if (preference === "both" && !getHost().canAttach()) mode = "text";
-    setPhase({ phase: "recording", startedAt: Date.now(), mode });
+    setPhase({ phase: "recording", startedAt: Date.now(), mode: startingMode() });
   }
 
   function selectMode(mode: VoiceMode) {
     const state = store.getState();
     if (state.phase !== "recording") return;
     if (!voiceModeAvailable(mode, !!state.status?.transcription, getHost().canAttach())) return;
-    store.setState({ mode, showMode: true });
-    clearTimeout(hint);
-    mark?.update(voiceModeLabels[mode], "pending");
-    hint = setTimeout(() => {
-      store.setState({ showMode: false });
-      mark?.update("Listening…", "pending");
-    }, VOICE_MODE_HINT_MS);
+    store.setState({ mode });
   }
 
   function attachOnly(file: File) {
@@ -203,7 +219,6 @@ export function createDictation(getHost: () => DictationHost) {
   function stop() {
     const state = store.getState();
     if (state.phase !== "recording" || !recording) return;
-    clearTimeout(hint);
     audio = recording.stop();
     recording = undefined;
     if (state.mode === "audio") return attachOnly(audio);

@@ -1,22 +1,41 @@
-import { memo, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
-import { AudioLines, Check, CircleAlert, Mic, Plus, RotateCcw, Type, X } from "lucide-react";
+import { AudioLines, CircleAlert, RotateCcw, X } from "lucide-react";
 import type { NativeClient } from "@stanley2058/lilac-client";
 import { queryNativeRPC, useNativeOnline, voiceStatusKey } from "../queries";
 import {
-  preferredVoiceMode,
+  isRecordingPhase,
   rememberVoiceMode,
-  voiceModeLabels,
+  startingVoiceMode,
   voiceModeAvailable,
+  voiceModeLabels,
+  voiceModeStore,
   type VoiceMode,
   type Dictation,
   type DictationPhase,
 } from "../voice-dictation";
 import { IconButton } from "./ui";
 import { Button } from "./ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuTrigger,
+} from "./ui/context-menu";
+import { SurfaceVisibilityContext } from "./ui/surface-visibility";
 import { LoadingSpinner } from "./ui/loading-spinner";
 import { WorkingText } from "./ui/working-text";
+import { VoiceFinishIcon, VoiceInputIcon, VoiceOutputIcon } from "./VoiceModeIcon";
 
 type ComposerDictationProps = {
   client?: NativeClient;
@@ -25,7 +44,7 @@ type ComposerDictationProps = {
   attachmentDisabled?: boolean;
 };
 
-/** The composer's voice input button, replaced by a status pill while dictation runs. */
+/** The voice input button. While dictating, cancel takes its place and finish takes the send button's. */
 export function ComposerDictation(props: ComposerDictationProps) {
   if (props.client) return <ConnectedDictation {...props} client={props.client} />;
   return <DictationControl {...props} />;
@@ -53,24 +72,24 @@ const DictationControl = memo(function DictationControl({
   attachmentDisabled,
 }: ComposerDictationProps) {
   const state = useStore(dictation.store);
+  const preference = useStore(voiceModeStore, (store) => store.mode);
   const [returning, setReturning] = useState(false);
   if (state.phase !== "idle" && !returning) setReturning(true);
   if (state.phase === "idle") {
-    const available = state.status?.transcription || (!!client && !attachmentDisabled);
+    const available = !!state.status?.transcription || (!!client && !attachmentDisabled);
+    const canAttach = !disabled && !attachmentDisabled;
+    const mode = startingVoiceMode(preference, state.status?.transcription, canAttach);
     return (
-      <IconButton
-        label="Voice input"
-        tooltip={available ? "Voice input" : "Voice input is unavailable here"}
-        className="rounded-full"
-        // Only after dictation, so the mic does not animate in on first render.
-        data-dictation-return={returning ? "mic" : undefined}
-        disabled={disabled || !available}
-        // Keeps the editor selection, which marks where the transcript goes.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => void dictation.start(preferredVoiceMode())}
-      >
-        <Mic />
-      </IconButton>
+      <VoiceInputButton
+        mode={mode}
+        transcription={state.status?.transcription !== false}
+        canAttach={canAttach}
+        available={available}
+        disabled={disabled}
+        returning={returning}
+        onMode={rememberVoiceMode}
+        onStart={() => void dictation.start(preference)}
+      />
     );
   }
   return (
@@ -91,6 +110,117 @@ const DictationControl = memo(function DictationControl({
   );
 });
 
+export function VoiceInputButton(props: {
+  mode: VoiceMode;
+  transcription: boolean;
+  canAttach: boolean;
+  available: boolean;
+  disabled?: boolean;
+  /** Dictation just ended. Unset on first render, so the mic does not animate in then. */
+  returning?: boolean;
+  onMode: (mode: VoiceMode) => void;
+  onStart: () => void;
+}) {
+  const disabled = props.disabled || !props.available;
+  const label = `Voice input: ${voiceModeLabels[props.mode].toLowerCase()}`;
+  return (
+    <VoiceModeMenu
+      mode={props.mode}
+      transcription={props.transcription}
+      canAttach={props.canAttach}
+      disabled={disabled}
+      onMode={props.onMode}
+    >
+      <IconButton
+        label={label}
+        tooltip={
+          props.available ? <VoiceModeTooltip label={label} /> : "Voice input is unavailable here"
+        }
+        className="rounded-full"
+        data-dictation-return={props.returning || undefined}
+        disabled={disabled}
+        // Keeps the editor selection, which marks where the transcript goes.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={props.onStart}
+      >
+        <VoiceInputIcon mode={props.mode} />
+      </IconButton>
+    </VoiceModeMenu>
+  );
+}
+
+function VoiceModeTooltip({ label }: { label: string }) {
+  return (
+    <span className="grid">
+      {label}
+      <span className="opacity-70">Right-click to change</span>
+    </span>
+  );
+}
+
+/** macOS has no key that opens context menus, so Shift+F10 is handled here for every platform. */
+function openMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
+  if (!event.shiftKey || event.key !== "F10") return;
+  event.preventDefault();
+  const { x, y, width } = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: x + width / 2,
+      clientY: y,
+      button: 2,
+    }),
+  );
+}
+
+const modes = ["text", "both", "audio"] as const;
+
+/** Right-click or long-press menu that picks what a recording adds to the draft. */
+function VoiceModeMenu(props: {
+  mode: VoiceMode;
+  transcription: boolean;
+  canAttach: boolean;
+  disabled?: boolean;
+  onMode: (mode: VoiceMode) => void;
+  children: ReactElement;
+}) {
+  const [open, setOpen] = useState(false);
+  const visible = useContext(SurfaceVisibilityContext);
+  // A disabled menu ignores Escape and outside presses, so it must not stay open.
+  if (open && (props.disabled || !visible)) setOpen(false);
+  // Hiding an Activity keeps state but runs effect cleanups.
+  useEffect(() => () => setOpen(false), []);
+  return (
+    <ContextMenu open={open} onOpenChange={setOpen} disabled={props.disabled}>
+      <ContextMenuTrigger
+        render={props.children}
+        aria-keyshortcuts="Shift+F10"
+        onKeyDown={openMenuFromKeyboard}
+        onTouchEnd={(event) => {
+          // Releasing the long press must not also click the button.
+          if (open) event.preventDefault();
+        }}
+      />
+      <ContextMenuContent side="top" align="end" aria-label="Voice input mode" className="min-w-44">
+        <ContextMenuRadioGroup value={props.mode} onValueChange={props.onMode}>
+          {modes.map((mode) => (
+            <ContextMenuRadioItem
+              key={mode}
+              value={mode}
+              closeOnClick
+              disabled={!voiceModeAvailable(mode, props.transcription, props.canAttach)}
+            >
+              <VoiceOutputIcon mode={mode} />
+              {voiceModeLabels[mode]}
+            </ContextMenuRadioItem>
+          ))}
+        </ContextMenuRadioGroup>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 export type DictationPillProps = {
   phase: DictationPhase;
   transcription: boolean;
@@ -105,76 +235,72 @@ export type DictationPillProps = {
 
 export const DictationPill = memo(function DictationPill(props: DictationPillProps) {
   const { phase } = props;
+  const expanded = !isRecordingPhase(phase);
   return (
-    <div
-      role="group"
-      aria-label="Voice input"
-      data-ui="composer-dictation-pill"
-      data-phase={phase.phase}
-      className={
-        phase.phase === "recording"
-          ? "flex min-w-0 w-full max-w-sm items-center gap-1 @lg:w-72"
-          : "flex h-9 min-w-0 max-w-full items-center gap-1 rounded-full bg-surface-hover pr-1 text-sm"
-      }
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      <IconButton
-        label={phase.phase === "error" ? "Discard recording" : "Cancel voice input"}
-        className={phase.phase === "recording" ? "size-11 rounded-full" : "rounded-full"}
-        onClick={props.onCancel}
+    <>
+      <div
+        role="group"
+        aria-label="Voice input"
+        data-ui="composer-dictation-pill"
+        data-phase={phase.phase}
+        data-expanded={expanded || undefined}
+        className={
+          expanded
+            ? "flex h-9 min-w-0 max-w-full items-center gap-1 rounded-full bg-surface-hover pl-3 text-sm"
+            : "flex items-center"
+        }
+        onMouseDown={(event) => event.preventDefault()}
       >
-        <X className={phase.phase === "recording" ? "size-5" : undefined} />
-      </IconButton>
-      <DictationBody {...props} />
-    </div>
+        <DictationStatus {...props} />
+        {/* Last, so cancel stays where the mic was in every phase. */}
+        <IconButton
+          label={phase.phase === "error" ? "Discard recording" : "Cancel voice input"}
+          className="size-9 rounded-full"
+          onClick={props.onCancel}
+        >
+          <X className="size-5" />
+        </IconButton>
+      </div>
+      <DictationFinish {...props} />
+    </>
   );
 });
 
-function DictationBody(props: DictationPillProps) {
+/** Takes the send button's place until the recording ends. */
+function DictationFinish(props: DictationPillProps) {
+  const { phase } = props;
+  if (!isRecordingPhase(phase)) return null;
+  const starting = phase.phase === "starting";
+  const label = starting ? "Starting microphone…" : finishLabels[phase.mode];
+  return (
+    <VoiceModeMenu
+      mode={phase.mode}
+      transcription={props.transcription}
+      canAttach={!props.attachmentDisabled}
+      disabled={starting}
+      onMode={props.onMode}
+    >
+      <IconButton
+        label={label}
+        tooltip={starting ? label : <VoiceModeTooltip label={label} />}
+        variant="default"
+        className="rounded-full"
+        // The microphone usually starts within a frame or two, so a disabled look would flash.
+        aria-disabled={starting}
+        data-starting={starting || undefined}
+        // Keeps the editor focused while recording.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={props.onStop}
+      >
+        <VoiceFinishIcon mode={phase.mode} />
+      </IconButton>
+    </VoiceModeMenu>
+  );
+}
+
+function DictationStatus(props: DictationPillProps) {
   const { phase } = props;
   switch (phase.phase) {
-    case "recording":
-      return (
-        <>
-          <div
-            role="group"
-            aria-label="Recording output"
-            className="relative flex min-w-0 flex-1 rounded-full bg-surface-hover"
-          >
-            {phase.showMode ? (
-              <span
-                role="status"
-                data-ui="voice-mode-hint"
-                className="pointer-events-none absolute bottom-full left-1/2 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-foreground px-3 py-1.5 text-xs text-background"
-              >
-                {voiceModeLabels[phase.mode]}
-              </span>
-            ) : null}
-            {modes.map((mode) => (
-              <IconButton
-                key={mode}
-                label={voiceModeLabels[mode]}
-                className="h-11 min-w-11 flex-1 gap-0 rounded-full aria-pressed:bg-primary/15 aria-pressed:text-primary aria-pressed:border-primary/60"
-                aria-pressed={phase.mode === mode}
-                disabled={!voiceModeAvailable(mode, props.transcription, !props.attachmentDisabled)}
-                onClick={() => props.onMode(mode)}
-              >
-                {modeIcons[mode]}
-              </IconButton>
-            ))}
-          </div>
-          <IconButton
-            label={finishLabels[phase.mode]}
-            variant="default"
-            className="size-11 rounded-full"
-            onClick={props.onStop}
-          >
-            <Check className="size-5" />
-          </IconButton>
-        </>
-      );
-    case "starting":
-      return <WorkingText className="truncate pr-2">Starting microphone…</WorkingText>;
     case "waiting":
       return (
         <>
@@ -193,7 +319,7 @@ function DictationBody(props: DictationPillProps) {
       return (
         <>
           <LoadingSpinner size={14} />
-          <WorkingText className="truncate pr-2">Transcribing…</WorkingText>
+          <WorkingText className="truncate">Transcribing…</WorkingText>
         </>
       );
     case "cleaning":
@@ -222,28 +348,16 @@ function DictationBody(props: DictationPillProps) {
             >
               <RotateCcw />
             </IconButton>
-          ) : (
-            <span className="w-1 shrink-0" />
-          )}
+          ) : null}
         </>
       );
+    case "starting":
+    case "recording":
     case "idle":
       return null;
   }
 }
 
-const modes = ["text", "both", "audio"] as const;
-const modeIcons = {
-  text: <Type className="size-5" />,
-  both: (
-    <>
-      <Type className="size-4" />
-      <Plus className="size-3" />
-      <AudioLines className="size-4" />
-    </>
-  ),
-  audio: <AudioLines className="size-5" />,
-};
 const finishLabels = {
   text: "Insert transcript",
   both: "Insert transcript and attach recording",

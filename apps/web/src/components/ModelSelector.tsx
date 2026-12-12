@@ -357,9 +357,9 @@ export function ModelSelectorView({
         }
       >
         <ProviderTabIcon provider={current?.provider ?? ""} size="sm" />
-        <span className="truncate pl-1">{current?.label ?? modelId ?? "Model"}</span>
+        <span className="shrink-[999] truncate pl-1">{current?.label ?? modelId ?? "Model"}</span>
         {efforts ? (
-          <span className="shrink-0 text-muted-foreground/70">{effortLabel(effort)}</span>
+          <span className="min-w-0 truncate text-muted-foreground/70">{effortLabel(effort)}</span>
         ) : null}
         <ChevronDown className="size-3 shrink-0" />
       </PopoverTrigger>

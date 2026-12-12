@@ -5,8 +5,10 @@ import type { DictationMark } from "../src/components/composer-dictation";
 import { WebRequestFailed } from "../src/http";
 import {
   createDictation,
-  preferredVoiceMode,
   rememberVoiceMode,
+  savedVoiceMode,
+  syncVoiceMode,
+  voiceModeStore,
   type DictationHost,
 } from "../src/voice-dictation";
 import type { VoiceRecordingEvents } from "../src/voice-recorder";
@@ -89,10 +91,11 @@ function harness(
 
 const flush = () => Promise.resolve().then(() => Promise.resolve());
 
-it("keeps the last mode in memory when browser storage is full", () => {
+it("remembers the mode when storage is full and follows other tabs", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const values = new Map([["lilac-voice-keep-audio-v1", "true"]]);
   let full = true;
+  const initial = voiceModeStore.getState();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
@@ -104,13 +107,21 @@ it("keeps the last mode in memory when browser storage is full", () => {
     },
   });
   try {
-    expect(preferredVoiceMode()).toBe("both");
+    expect(savedVoiceMode()).toBe("both");
     rememberVoiceMode("audio");
-    expect(preferredVoiceMode()).toBe("audio");
+    expect(voiceModeStore.getState().mode).toBe("audio");
+    expect(savedVoiceMode()).toBe("both");
     full = false;
     rememberVoiceMode("text");
-    expect(preferredVoiceMode()).toBe("text");
+    expect(voiceModeStore.getState().mode).toBe("text");
+    expect(savedVoiceMode()).toBe("text");
+    values.set("lilac-voice-mode-v1", "audio");
+    syncVoiceMode({ key: "unrelated" });
+    expect(voiceModeStore.getState().mode).toBe("text");
+    syncVoiceMode({ key: "lilac-voice-mode-v1" });
+    expect(voiceModeStore.getState().mode).toBe("audio");
   } finally {
+    voiceModeStore.setState(initial);
     if (original) Object.defineProperty(globalThis, "localStorage", original);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
@@ -252,8 +263,7 @@ describe("createDictation", () => {
     await test.dictation.start();
     test.dictation.selectMode("both");
     test.dictation.selectMode("audio");
-    expect(test.dictation.store.getState()).toMatchObject({ mode: "audio", showMode: true });
-    expect(test.log.at(-1)).toBe("update Audio only pending");
+    expect(test.dictation.store.getState()).toMatchObject({ mode: "audio" });
     test.dictation.stop();
     expect(test.attached.map((file) => file.name)).toEqual(["voice.wav"]);
     expect(test.replies).toHaveLength(0);
