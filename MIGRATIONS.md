@@ -137,7 +137,7 @@ or history is deleted by this change.
 
 The `batch` tool and tool-call expansion API are removed. Ordinary model-issued calls run concurrently
 in received-order groups. Core classifies each call by tool name, ignoring an `mcp__lilac__` prefix:
-`read`, `read_file`, `grep`, `glob`, `fuzzy_search`, and `model_catalog` are read-only; `write`,
+`read`, `read_file`, `read_video`, `grep`, `glob`, `fuzzy_search`, and `model_catalog` are read-only; `write`,
 `write_file`, `edit`, `edit_file`, `patch`, and `apply_patch` are exclusive; every other call, including
 Bash, is side-effecting. Adjacent read-only calls share a group, adjacent side-effecting calls share a
 group, and each exclusive call runs alone. Each group waits for the preceding group to finish. Adjacent

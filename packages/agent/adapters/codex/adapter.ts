@@ -1,11 +1,15 @@
-import type { ToolSet } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
 import { Result } from "better-result";
-import { createCodexOAuthProvider } from "@stanley2058/lilac-utils/model-provider";
+import {
+  codexAudioMediaType,
+  createCodexOAuthProvider,
+} from "@stanley2058/lilac-utils/model-provider";
 import type { ResponsesTransportMode } from "@stanley2058/lilac-utils/env";
 import type { AgentAdapter, AgentExecution } from "../../agent-adapter";
 import type { AgentExecutionHost } from "../../agent-execution-host";
 import { resultOutcome } from "../../agent-runtime-support";
 import { AiSdkAgentAdapter } from "../ai-sdk/adapter";
+import { executeAiSdkModelCall } from "../ai-sdk/model-call";
 import type { AiSdkPiAgentOptions } from "../ai-sdk/support";
 import { OpenAIResponsesAgentAdapter } from "../openai-responses/adapter";
 import { openAIRequestCodec } from "../openai-responses/input";
@@ -30,9 +34,34 @@ const codexTransport = createResponsesTransport({
 const resolveCodexConnection = createCodexConnectionOptions({ responsesTransport: "auto" });
 const codexSseProvider = createCodexOAuthProvider({ responsesTransport: "sse" });
 
+export function withCodexAudioInput(
+  messages: readonly ModelMessage[],
+  options: ModelMessage["providerOptions"],
+): ModelMessage["providerOptions"] {
+  // The SDK's file switch applies to the entire request. Keep unrelated files subject to validation.
+  let hasAudio = false;
+  for (const message of messages) {
+    if (message.role !== "user" || typeof message.content === "string") continue;
+    for (const part of message.content) {
+      if (
+        part.type !== "file" ||
+        part.mediaType === "image" ||
+        part.mediaType.startsWith("image/") ||
+        part.mediaType === "application/pdf"
+      )
+        continue;
+      if (!codexAudioMediaType(part.mediaType)) return options;
+      hasAudio = true;
+    }
+  }
+  if (!hasAudio) return options;
+  return { ...options, openai: { ...options?.openai, passThroughUnsupportedFiles: true } };
+}
+
 export const codexRequestCodec: OpenAIRequestCodec = {
   ...openAIRequestCodec,
   request(input) {
+    const providerOptions = withCodexAudioInput(input.context.messages, input.providerOptions);
     return openAIRequestCodec.request({
       ...input,
       context: {
@@ -40,9 +69,9 @@ export const codexRequestCodec: OpenAIRequestCodec = {
         tools: input.context.tools.map((tool) => ({ ...tool, strict: tool.strict ?? false })),
       },
       providerOptions: {
-        ...input.providerOptions,
+        ...providerOptions,
         openai: {
-          ...input.providerOptions?.openai,
+          ...providerOptions?.openai,
           store: false,
           conversation: undefined,
           previousResponseId: undefined,
@@ -76,10 +105,14 @@ export class CodexAgentAdapter implements AgentAdapter<AgentExecutionHost> {
         model: settings.model,
       });
     this.usesSse = settings.transport === "sse";
-    const fallback = new AiSdkAgentAdapter({
-      ...options,
-      model: codexSseProvider.responses(settings.model),
-    });
+    const fallback = new AiSdkAgentAdapter(
+      { ...options, model: codexSseProvider.responses(settings.model) },
+      (call) =>
+        executeAiSdkModelCall({
+          ...call,
+          providerOptions: withCodexAudioInput(call.messages, call.providerOptions),
+        }),
+    );
     if (settings.transport === "sse") {
       this.delegate = fallback;
       return;

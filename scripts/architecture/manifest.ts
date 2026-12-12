@@ -2034,6 +2034,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       ...[
         ["decodeCodexRequestBody", "request"],
         ["decodeCodexResponsesRequestBody", "request"],
+        ["normalizeCodexInputItem", "request"],
         ["normalizeCodexResponsesRequestRecordResult", "request"],
         ["codexReasoningSummaryKey", "projection"],
         ["normalizeCodexCompactionItemId", "projection"],

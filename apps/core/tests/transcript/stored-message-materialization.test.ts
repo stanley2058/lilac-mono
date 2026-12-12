@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
+import { execFileSync } from "node:child_process";
 
 import type { ModelMessage } from "ai";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { StoredFilePartV1, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
+import { codexAudioMediaType } from "@stanley2058/lilac-utils/model-provider";
 
 import {
+  classifyResourcePrefix,
   RESOURCE_MEDIA_INLINE_MAX_BYTES,
   RESOURCE_MODEL_INLINE_MAX_BYTES,
   ResourceOriginUnavailable,
@@ -27,6 +30,7 @@ function resultValue<T, E>(result: ResultType<T, E>): T {
 
 function resourceAccess(input: {
   readonly mediaType?: string;
+  readonly detectedMediaType?: string;
   readonly filename?: string;
   readonly classification: ResourceClassification;
   readonly bytes: Uint8Array;
@@ -43,6 +47,7 @@ function resourceAccess(input: {
         uri,
         filename: input.filename ?? "attachment.bin",
         ...(input.mediaType === undefined ? {} : { declaredMediaType: input.mediaType }),
+        detectedMediaType: input.detectedMediaType,
         reportedByteLength: input.reportedByteLength,
         cachedByteLength: input.cachedByteLength,
       }),
@@ -888,6 +893,91 @@ describe("stored message materialization", () => {
       ]);
       resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
     }
+  });
+
+  it("sends ambiguous containers to Codex only after verifying audio-only streams", async () => {
+    const blobStore = resultValue(await createMemoryBlobStore());
+    async function checkContainer(variant: string, bytes: Uint8Array, video: boolean) {
+      const format = variant === "m4a" ? "mp4" : variant;
+      const classification = await classifyResourcePrefix({ prefix: bytes });
+      expect(classification.mediaType).toBe(
+        variant === "m4a" ? "audio/x-m4a" : variant === "ogg" ? "audio/ogg" : `video/${format}`,
+      );
+      const [message] = resultValue(
+        await materializeStoredMessagesV1({
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "resource",
+                  uri: "resource://r1_00000000000000000000000000000001",
+                  mediaType: `audio/${format}`,
+                },
+              ],
+            },
+          ],
+          blobStore,
+          identityProjection: createStoredMessageIdentityProjectionV1(),
+          resourceAccess: resourceAccess({
+            bytes,
+            detectedMediaType: classification.mediaType,
+            classification,
+          }),
+          resourceTarget: {
+            family: "ai-sdk",
+            supportsImage: true,
+            supportsPdf: false,
+            supportsAudio: true,
+            audioMediaType: codexAudioMediaType,
+          },
+        }),
+      );
+      expect(message?.content).toHaveLength(video ? 1 : 2);
+      if (!video)
+        expect(message?.content).toMatchObject([
+          { type: "text" },
+          { type: "file", mediaType: `audio/${format}` },
+        ]);
+    }
+    for (const variant of ["webm", "mp4", "m4a", "ogg"]) {
+      const format = variant === "m4a" ? "mp4" : variant;
+      let audio: Uint8Array | undefined;
+      for (const video of [false, true]) {
+        const bytes = new Uint8Array(
+          execFileSync("ffmpeg", [
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=0.2",
+            ...(video ? ["-f", "lavfi", "-i", "color=s=32x32:d=0.2"] : []),
+            ...(format === "mp4" ? ["-movflags", "frag_keyframe+empty_moov", "-c:v", "mpeg4"] : []),
+            ...(variant === "m4a" ? ["-brand", "M4A "] : []),
+            ...(format === "ogg"
+              ? [
+                  "-map",
+                  "0:a",
+                  ...(video ? ["-map", "1:v"] : []),
+                  "-c:a",
+                  "libvorbis",
+                  "-c:v",
+                  "libtheora",
+                ]
+              : []),
+            "-f",
+            format,
+            "pipe:1",
+          ]),
+        );
+        await checkContainer(variant, bytes, video);
+        if (variant === "ogg" && audio)
+          await checkContainer(variant, Buffer.concat([audio, bytes]), true);
+        audio = bytes;
+      }
+    }
+    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1000 }));
   });
 
   it("keeps audio and video as markers for providers without those modalities", async () => {

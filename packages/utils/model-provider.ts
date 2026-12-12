@@ -103,6 +103,29 @@ const CODEX_RESPONSES_REQUEST_KEYS = new Set([
   "client_metadata",
 ]);
 const CODEX_REASONING_INCLUDE = "reasoning.encrypted_content";
+
+const CODEX_AUDIO_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  "audio/wav",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/webm",
+]);
+
+export function codexAudioMediaType(mediaType: string): string | undefined {
+  const base = mediaType.split(";", 1)[0]?.trim().toLowerCase();
+  if (base === "audio/x-m4a") return "audio/mp4";
+  return base && CODEX_AUDIO_MEDIA_TYPES.has(base) ? base : undefined;
+}
+
+function codexAudioUrl(data: string): string | undefined {
+  const header = /^data:(audio\/[^,]+);base64,/i.exec(data);
+  const mime = header?.[1] && codexAudioMediaType(header[1]);
+  if (!header || !mime) return undefined;
+  if (mime === header[1]) return data;
+  return `data:${mime};base64,${data.slice(header[0].length)}`;
+}
+
 function decodeCodexRequestBody(body: unknown): string | undefined {
   if (typeof body === "string") return body;
   if (body instanceof Uint8Array) return new TextDecoder().decode(body);
@@ -128,6 +151,30 @@ export class CodexRequestInvalid extends TaggedError("CodexRequestInvalid")<{
   readonly issue: "streaming-required" | "stateful-reference";
   readonly message: string;
 }> {}
+
+function normalizeCodexInputItem(item: Record<string, unknown>): Record<string, unknown> {
+  const entry = { ...item };
+  delete entry.id;
+  // Both Responses encoders represent inline audio as a file until the Codex wire boundary.
+  if (entry.role !== "user" && entry.type !== "function_call_output") return entry;
+  const user = entry.role === "user";
+  const parts = user ? entry.content : entry.output;
+  if (!Array.isArray(parts)) return entry;
+  const content = parts.map((part) => {
+    if (!isRecord(part) || part.type !== "input_file" || typeof part.file_data !== "string")
+      return part;
+    const audio_url = codexAudioUrl(part.file_data);
+    if (!audio_url) return part;
+    return {
+      type: "input_audio",
+      audio_url,
+      prompt_cache_breakpoint: part.prompt_cache_breakpoint,
+    };
+  });
+  if (user) entry.content = content;
+  else entry.output = content;
+  return entry;
+}
 
 export function normalizeCodexResponsesRequestRecordResult(
   record: Record<string, unknown>,
@@ -184,13 +231,7 @@ export function normalizeCodexResponsesRequestRecordResult(
           }),
         );
       }
-      if (!("id" in item)) {
-        normalizedInput.push(item);
-        continue;
-      }
-      const entry = { ...item };
-      delete entry.id;
-      normalizedInput.push(entry);
+      normalizedInput.push(normalizeCodexInputItem(item));
     }
     normalized.input = normalizedInput;
   }

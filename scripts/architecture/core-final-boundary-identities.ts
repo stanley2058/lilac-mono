@@ -146,6 +146,9 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["src/tools/apply-patch/local-apply-patch-tool.ts", "decodeOptionalToolContext"],
   ["src/tools/apply-patch/local-apply-patch-tool.ts", "localApplyPatchTool.execute"],
   ["src/tools/batch-error-message.ts", "decodeBatchParameters"],
+  ["src/resource/media-probe.ts", "probeMedia"],
+  ["src/tools/fs/read-video.ts", "mpegDuration"],
+  ["src/tools/fs/read-video.ts", "videoFailure"],
   ["src/tools/tool-env.ts", "decodeToolEnvEntry"],
   ["src/tools/tool-env.ts", "parseToolEnvResult"],
   ["src/tools/tool-env.ts", "parseToolEnv"],
@@ -192,7 +195,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["src/plugins/builtin/local-tools.ts", "decodeCoreToolRequestMetadata"],
   ["src/plugins/builtin/local-tools.ts", "getEditFileTool"],
   ...Array.from(
-    { length: 9 },
+    { length: 10 },
     (_, index) => ["src/plugins/builtin/local-tools.ts", `summarizeFailure@${index + 1}`] as const,
   ),
   ["src/plugins/builtin/local-tools.ts", "editTargets@1"],
@@ -259,6 +262,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["src/surface/bridge/bus-agent-runner/stats.ts", "buildInputCompositionLine"],
   ["src/agent/core-named-continuation.ts", "semanticFingerprint"],
   ["src/surface/bridge/bus-agent-runner/tool-output-policy.ts", "estimateTokensFromValue"],
+  ["src/surface/bridge/bus-agent-runner/tool-output-policy.ts", "projectVideoResult"],
   ["src/surface/bridge/bus-agent-runner/errors.ts", "projectBusAgentRunnerError"],
   [
     "src/surface/bridge/bus-agent-runner.ts",

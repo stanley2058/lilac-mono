@@ -7,7 +7,7 @@ import {
   type ModelsDevProviderInfo,
   type ModelsDevModel,
 } from "./model-catalog-schema";
-import { modelCatalogCache } from "./model-catalog-cache";
+import { bundledCodexAstra, modelCatalogCache } from "./model-catalog-cache";
 import { claudeAliasTarget } from "./model-catalog-family";
 export { decodeModelsDevRegistry } from "./model-catalog-schema";
 
@@ -231,11 +231,16 @@ export class ModelCapability {
 
   private lookupWithFallback(params: {
     catalog: ModelCatalog;
+    spec: ModelSpecifier;
     provider: string;
     model: string;
   }): RegistryLookupResult | null {
     const providerEntry = params.catalog.provider(params.provider);
-    const directModelEntry = this.lookupModelEntry(params.catalog, params.provider, params.model);
+    const directModelEntry =
+      this.lookupModelEntry(params.catalog, params.provider, params.model) ??
+      (params.spec === "codex/gpt-6.3-astra" && params.provider === "openai"
+        ? bundledCodexAstra()
+        : undefined);
     if (providerEntry && directModelEntry) {
       return {
         providerEntry,
@@ -548,6 +553,7 @@ export class ModelCapability {
     });
     if (ModelCapabilityResolutionFailed.is(catalog)) return Result.err(catalog);
     const lookedUp = this.lookupWithFallback({
+      spec,
       catalog,
       provider,
       model:

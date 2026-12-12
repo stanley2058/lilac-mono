@@ -22,11 +22,13 @@ them when you need to inspect the upstream sources:
 git submodule update --init --checkout --recursive -- ref/
 ```
 
-The full checks also use Node.js, Python 3, `rg`, and `fd`. The Node.js version must support
-`--experimental-strip-types`. Building the Linux tool CLI requires Go. Redis-backed integration tests
+The full checks also use Node.js, Python 3, `rg`, `fd`, and FFmpeg with `ffprobe`. The Node.js
+version must support `--experimental-strip-types`. Building the Linux tool CLI requires Go. Redis-backed integration tests
 need a running Redis server and `REDIS_URL`; [CI](.github/workflows/ci.yml) uses Redis 7.
 
 ## Run Core from source
+
+For `read_video`, install FFmpeg and make sure `ffmpeg` and `ffprobe` are on Core's `PATH`.
 
 Core needs a reachable Redis server, model-provider authentication, and Discord configuration.
 Use [.env.example](.env.example) as the reference for environment-variable names. Set `REDIS_URL`,

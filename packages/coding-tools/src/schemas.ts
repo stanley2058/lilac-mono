@@ -3,6 +3,7 @@ import { z } from "zod";
 export const LEVEL1_TOOL_NAMES = [
   "bash",
   "read",
+  "read_video",
   "glob",
   "grep",
   "fuzzy_search",
@@ -103,6 +104,34 @@ export function createReadFileInputSchema(options?: { hashlineEnabled?: boolean 
 }
 
 export const readFileInputSchema = createReadFileInputSchema();
+
+export const readVideoInputSchema = z.object({
+  path: z.string().min(1).describe("Local video path or resource:// URI."),
+  start: z.number().nonnegative().optional().describe("Inclusive start in seconds. Defaults to 0."),
+  end: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Exclusive end in seconds. Defaults to the video duration."),
+  fps: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Frames per second. Defaults to 1. Use fractional rates for an overview."),
+  resolution: z
+    .number()
+    .int()
+    .positive()
+    .max(2048)
+    .optional()
+    .describe("Short side of each frame in pixels. Defaults to 512."),
+  modalities: z
+    .array(z.enum(["frames", "audio"]))
+    .optional()
+    .describe("Defaults to available modalities. Use [] for metadata only."),
+});
+
+export type ReadVideoInput = z.infer<typeof readVideoInputSchema>;
 
 export const globInputSchema = z.object({
   patterns: z

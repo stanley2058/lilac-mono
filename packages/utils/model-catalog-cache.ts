@@ -125,6 +125,12 @@ function bundledSnapshot(): ModelsDevRegistry {
   );
 }
 
+// An existing cache can predate Astra until the next successful models.dev refresh.
+let bundledAstra: ModelsDevModel | undefined;
+export function bundledCodexAstra(): ModelsDevModel | undefined {
+  return (bundledAstra ??= bundledSnapshot().openai?.models["gpt-6.3-astra"]);
+}
+
 export class ModelCatalogCache {
   private store: { db: Database; catalog: ModelCatalog } | undefined;
   private pending: Promise<void> | undefined;

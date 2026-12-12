@@ -378,6 +378,7 @@ describe("core tool plugin manager", () => {
       "grep",
       "patch",
       "read",
+      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
@@ -386,16 +387,22 @@ describe("core tool plugin manager", () => {
       "grep",
       "patch",
       "read",
+      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
-    expect([...applyPatchTools.aggregateOutputBudgetExemptTools]).toEqual(["read", "grep"]);
+    expect([...applyPatchTools.aggregateOutputBudgetExemptTools]).toEqual([
+      "read",
+      "read_video",
+      "grep",
+    ]);
     expect([...applyPatchTools.directToolNames].sort()).toEqual([
       "bash",
       "glob",
       "grep",
       "patch",
       "read",
+      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
@@ -414,6 +421,7 @@ describe("core tool plugin manager", () => {
       "glob",
       "grep",
       "read",
+      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
@@ -449,6 +457,7 @@ describe("core tool plugin manager", () => {
       "grep",
       "patch",
       "read",
+      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
@@ -527,7 +536,13 @@ describe("core tool plugin manager", () => {
       },
     });
 
-    expect([...restrictedTools.specs.keys()].sort()).toEqual(["bash", "read", "skip_reply"]);
+    expect([...restrictedTools.specs.keys()].sort()).toEqual([
+      "bash",
+      "read",
+      "read_video",
+      "skip_reply",
+    ]);
+    expect(getToolDescription(restrictedTools.tools, "read_video")).toContain("metadata only");
   });
 
   it("lets job and bash background follow bash and the surface's wake support", async () => {
@@ -643,6 +658,7 @@ describe("core tool plugin manager", () => {
       "Analyze supported images and PDFs already attached to context directly",
     );
     expect(getToolDescription(toolset.tools, "read")).toContain("direct HTTP(S) URL");
+    expect(getToolDescription(toolset.tools, "read_video")).toContain("Available: frames.");
   });
 
   it("gates URL reads with the web.fetch native-profile authority", async () => {

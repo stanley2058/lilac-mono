@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { cloneMessages } from "@stanley2058/lilac-agent";
 import type { ModelMessage } from "ai";
+import { resolveStoredResourceProviderTarget } from "../../src/agent/agent-composition";
 import { createModelMediaFilter } from "../../src/agent/model-media-filter";
 
 const details = {
@@ -16,6 +17,44 @@ const error = { name: "AgentAdapterFailure", message: details.aiErrorMessage, st
 const vision = { family: "ai-sdk", supportsImage: true, supportsPdf: true } as const;
 const textOnly = { family: "ai-sdk", supportsImage: false, supportsPdf: false } as const;
 const claudeCode = { family: "claude-code", supportsImage: true, supportsPdf: false } as const;
+
+test("Codex omits unsupported audio formats without dropping other recordings", () => {
+  const filter = createModelMediaFilter();
+  const audio = (mediaType: string) => ({ type: "file" as const, mediaType, data: "AQ==" });
+  const recordings = [
+    "audio/wav",
+    "audio/ogg; codecs=opus",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/webm; codecs=opus",
+    "audio/x-m4a",
+    "audio/flac",
+    "audio/aac",
+    "audio/aiff",
+  ].map(audio);
+  const input: ModelMessage[] = [{ role: "user", content: recordings }];
+  const target = resolveStoredResourceProviderTarget({
+    provider: "codex",
+    capability: { attachment: true, modalities: { input: ["text", "audio"] } },
+  });
+  const omitted = { type: "text" as const, text: expect.stringContaining("unsupported_provider") };
+  expect(filter.apply(input, target)[0]?.content).toEqual([
+    ...recordings.slice(0, 6),
+    omitted,
+    omitted,
+    omitted,
+  ]);
+  expect(filter.apply(input, { ...target, supportsAudio: false })[0]?.content).toEqual(
+    recordings.map(() => omitted),
+  );
+  const openai = resolveStoredResourceProviderTarget({
+    provider: "openai",
+    capability: { attachment: true, modalities: { input: ["text", "image", "audio"] } },
+  });
+  expect(openai.supportsImage).toBe(true);
+  expect(filter.apply(input, openai)[0]?.content).toEqual(recordings.map(() => omitted));
+  expect(filter.apply(input, { ...vision, supportsAudio: true })).toEqual(input);
+});
 
 const acceptedImage = { type: "image" as const, image: "iVBORw0KGgo=", mediaType: "image/png" };
 const rejectedPdf = {

@@ -1,6 +1,9 @@
 import { isGeneratedMessage } from "@stanley2058/lilac-agent";
 import { type ModelMessage, type ToolContent } from "ai";
 import { boundToolResultMediaForModelView } from "@stanley2058/lilac-tool-results/tool-result-media";
+import { videoPageSchema } from "../../../tools/fs/read-video";
+import { settleSyncResult } from "@stanley2058/lilac-utils/runtime-utils";
+import { preserveToolPanic } from "../../../tools/tool-result-adapters";
 import { safeStringify } from "./formatting";
 
 // OpenCode-style tool output pruning:
@@ -127,9 +130,49 @@ export function applyToolOutputCompactionView(params: {
   return changed ? out : [...params.messages];
 }
 
+function projectVideoResult(part: ToolContent[number]): ToolContent[number] {
+  if (
+    part.type !== "tool-result" ||
+    part.toolName !== "read_video" ||
+    part.output.type !== "content"
+  )
+    return part;
+  const [metadata, ...media] = part.output.value;
+  if (metadata?.type !== "text" || !media.some((item) => item.type === "text")) return part;
+
+  // Media filters replace files in place. Keep just the timestamps for surviving frames
+  // and one text part, since older Gemini models count each text as a function response.
+  const parsed = settleSyncResult(() => videoPageSchema.parse(JSON.parse(metadata.text)));
+  if (parsed.kind === "panic") return preserveToolPanic(parsed.panic);
+  if (parsed.kind === "failure") return part;
+  const page = parsed.value;
+  const times = page.frameTimestamps;
+  page.frameTimestamps = times.filter((_, i) => media[i]?.type === "file");
+  page.frameCount = page.frameTimestamps.length;
+  if (media[times.length]?.type !== "file") delete page.audioRange;
+  page.omissions = media.flatMap((item, i) =>
+    item.type === "text"
+      ? [{ part: i < times.length ? `frame at ${times[i]}s` : "audio", reason: item.text }]
+      : [],
+  );
+  return {
+    ...part,
+    output: {
+      type: "content",
+      value: [
+        { type: "text", text: JSON.stringify(page) },
+        ...media.filter((item) => item.type !== "text"),
+      ],
+    },
+  };
+}
+
 export function scrubLargeBinaryForModelView(
   messages: readonly ModelMessage[],
   limits: { maxBytesPerPart: number; maxBytesTotal: number },
 ): ModelMessage[] {
-  return boundToolResultMediaForModelView(messages, limits);
+  return boundToolResultMediaForModelView(messages, limits).map((message) => {
+    if (message.role !== "tool") return message;
+    return { ...message, content: message.content.map(projectVideoResult) };
+  });
 }

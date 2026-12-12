@@ -2,7 +2,15 @@ import { captureAgentPromise } from "./failure-adapters";
 
 type ToolCallAccess = "read" | "effect" | "exclusive";
 
-const READ_TOOLS = new Set(["read", "read_file", "grep", "glob", "fuzzy_search", "model_catalog"]);
+const READ_TOOLS = new Set([
+  "read",
+  "read_file",
+  "read_video",
+  "grep",
+  "glob",
+  "fuzzy_search",
+  "model_catalog",
+]);
 const EXCLUSIVE_TOOLS = new Set([
   "write",
   "write_file",

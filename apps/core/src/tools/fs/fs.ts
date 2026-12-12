@@ -1,4 +1,6 @@
 import { DEFAULT_FS_DENY_PATHS } from "./deny-paths";
+import { isAudioOnlyContainer } from "../../resource/media-probe";
+import { createReadVideoTool } from "./read-video";
 import { RemoteMediaTooLarge } from "./remote-media-download";
 import { tool } from "ai";
 import { z } from "zod/v4";
@@ -982,6 +984,7 @@ export function fsTool(
     readRemoteMedia?: ReadRemoteMedia;
     maxOutputBytes?: number;
     maxInlineMediaBytesPerPart?: number;
+    maxInlineMediaBytesTotal?: number;
     artifactOnly?: boolean;
     toolResultArtifacts?: ToolResultArtifactStore;
     resourceAccess?: ResourceAccess;
@@ -1671,6 +1674,16 @@ export function fsTool(
   }
 
   const baseTools = {
+    read_video: createReadVideoTool({
+      cwd,
+      denyPaths,
+      resourceOnly: opts?.artifactOnly === true,
+      resourceAccess: opts?.resourceAccess,
+      frames: readFileDirectImageSupported,
+      audio: readFileDirectAudioSupported,
+      maxPart: maxInlineMediaBytesPerPart,
+      maxTotal: opts?.maxInlineMediaBytesTotal ?? 20 * 1024 * 1024,
+    }),
     read: tool({
       description: buildReadFileDescription(),
       inputSchema: readFileSchema,
@@ -2043,10 +2056,8 @@ export function fsTool(
           };
         }
 
-        let base64: string;
-        if (bytes) {
-          base64 = Buffer.from(bytes).toString("base64");
-        } else {
+        let attachmentBytes: Uint8Array | undefined = bytes;
+        if (!attachmentBytes) {
           const fallbackMaxBytes = inlineMediaType(mimeType)
             ? maxInlineAudioVideoBytes
             : maxInlineMediaBytesPerPart;
@@ -2069,8 +2080,18 @@ export function fsTool(
               value: `Failed to read attachment bytes: ${message}`,
             };
           }
-          base64 = Buffer.from(bytesRes.bytes).toString("base64");
+          attachmentBytes = bytesRes.bytes;
         }
+        if (
+          mimeType === "audio/ogg" &&
+          !readFileDirectVideoSupported &&
+          !(await isAudioOnlyContainer(attachmentBytes))
+        )
+          return {
+            type: "error-text",
+            value: "Cannot verify this Ogg file as audio-only. Use read_video for video.",
+          };
+        const base64 = Buffer.from(attachmentBytes).toString("base64");
 
         const intro = `Attached file from read: ${filename} (${mimeType}, ${output.bytes} bytes).`;
 

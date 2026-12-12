@@ -1,4 +1,5 @@
 import { modelMessageSchema, type ModelMessage } from "ai";
+import { isAudioOnlyContainer } from "../resource/media-probe";
 import {
   materializeBlobRead,
   type BlobRefV1,
@@ -52,6 +53,7 @@ export type StoredResourceProviderTarget = {
   readonly supportsImage: boolean;
   readonly supportsPdf: boolean;
   readonly supportsAudio?: boolean;
+  readonly audioMediaType?: (mediaType: string) => string | undefined;
   readonly supportsVideo?: boolean;
 };
 
@@ -727,15 +729,38 @@ function omittedImageParts(part: StoredResourcePartV1): object[] {
 
 type ResourceKind = "image" | "pdf" | "audio" | "video";
 
-function resourceKindFromMediaType(mediaType: string | undefined): ResourceKind | null {
+function resourceKindFromMediaType(
+  target: StoredResourceProviderTarget,
+  mediaType: string | undefined,
+): ResourceKind | null {
+  if (
+    (target.audioMediaType || !target.supportsAudio) &&
+    mediaType?.trim().toLowerCase().startsWith("audio/")
+  )
+    return "audio";
   if (mediaType?.startsWith("image/")) return "image";
   if (mediaType === "application/pdf") return "pdf";
   return inlineMediaType(mediaType)?.kind ?? null;
 }
 
+function containerAudioType(
+  target: StoredResourceProviderTarget,
+  mediaType?: string,
+): string | undefined {
+  if (!target.supportsAudio || !target.audioMediaType) return undefined;
+  const audio = target.audioMediaType(mediaType ?? "");
+  if (audio === "audio/mp4" || audio === "audio/webm" || audio === "audio/ogg") return audio;
+  if (target.supportsVideo) return undefined;
+  const container = inlineMediaType(mediaType)?.mediaType;
+  if (container === "video/mp4") return target.audioMediaType("audio/mp4");
+  if (container === "video/webm") return target.audioMediaType("audio/webm");
+  return undefined;
+}
+
 function providerSupportsResourceKind(
   target: StoredResourceProviderTarget,
   resourceKind: ResourceKind,
+  mediaType: string | undefined,
 ): boolean {
   switch (resourceKind) {
     case "image":
@@ -743,7 +768,8 @@ function providerSupportsResourceKind(
     case "pdf":
       return target.family === "ai-sdk" && target.supportsPdf;
     case "audio":
-      return target.family === "ai-sdk" && target.supportsAudio === true;
+      if (target.family !== "ai-sdk" || !target.supportsAudio) return false;
+      return !target.audioMediaType || target.audioMediaType(mediaType ?? "") !== undefined;
     case "video":
       return target.family === "ai-sdk" && target.supportsVideo === true;
   }
@@ -754,13 +780,17 @@ export function providerTargetSupportsMediaType(
   target: StoredResourceProviderTarget,
   mediaType: string | undefined,
 ): boolean {
-  const kind = resourceKindFromMediaType(mediaType);
-  return kind === null || providerSupportsResourceKind(target, kind);
+  const kind = resourceKindFromMediaType(target, mediaType);
+  return kind === null || providerSupportsResourceKind(target, kind, mediaType);
 }
 
-function verifiedResourceKind(classification: ResourceClassification): ResourceKind | null {
+function verifiedResourceKind(
+  target: StoredResourceProviderTarget,
+  classification: ResourceClassification,
+): ResourceKind | null {
   if (classification.kind === "image" || classification.kind === "pdf") return classification.kind;
-  if (classification.kind === "binary") return resourceKindFromMediaType(classification.mediaType);
+  if (classification.kind === "binary")
+    return resourceKindFromMediaType(target, classification.mediaType);
   return null;
 }
 
@@ -842,14 +872,19 @@ async function materializeStoredResource(input: {
   const descriptor = described.value;
 
   const filename = descriptor.filename ?? input.part.filename;
-  const detectedKind = resourceKindFromMediaType(descriptor.detectedMediaType);
+  const detectedKind = resourceKindFromMediaType(input.target, descriptor.detectedMediaType);
   if (descriptor.detectedMediaType && detectedKind === null) return [marker];
   if (!descriptor.detectedMediaType && hasResourceTextFilenameHint(filename)) return [marker];
 
   const knownKind = resourceKindFromMediaType(
+    input.target,
     descriptor.detectedMediaType ?? descriptor.declaredMediaType ?? input.part.mediaType,
   );
-  if (detectedKind && !providerSupportsResourceKind(input.target, detectedKind)) {
+  if (
+    detectedKind &&
+    !containerAudioType(input.target, descriptor.detectedMediaType) &&
+    !providerSupportsResourceKind(input.target, detectedKind, descriptor.detectedMediaType)
+  ) {
     // Audio gets guidance so an agent can still reach a recording kept from voice input.
     if (detectedKind === "video") return [marker];
     return [marker, ...resourceInlineGuidance({ part: input.part, code: "unsupported_provider" })];
@@ -876,12 +911,16 @@ async function materializeStoredResource(input: {
     });
   }
   const read = opened.value;
-  const verifiedKind = verifiedResourceKind(read.classification);
+  const verifiedKind = verifiedResourceKind(input.target, read.classification);
   if (verifiedKind === null) {
     await cancelVerifiedResourceRead(read);
     return [marker];
   }
-  if (!providerSupportsResourceKind(input.target, verifiedKind)) {
+  const audioContainer = containerAudioType(input.target, read.classification.mediaType);
+  if (
+    !audioContainer &&
+    !providerSupportsResourceKind(input.target, verifiedKind, read.classification.mediaType)
+  ) {
     await cancelVerifiedResourceRead(read);
     if (verifiedKind === "video") return [marker];
     return [
@@ -909,8 +948,11 @@ async function materializeStoredResource(input: {
       error: consumed.error,
     });
   }
+  if (audioContainer && !(await isAudioOnlyContainer(consumed.value))) return [marker];
   const verifiedMediaType = isInlineMediaKind(verifiedKind)
-    ? inlineMediaType(read.classification.mediaType)?.mediaType
+    ? (audioContainer ??
+      input.target.audioMediaType?.(read.classification.mediaType ?? "") ??
+      inlineMediaType(read.classification.mediaType)?.mediaType)
     : read.classification.mediaType;
   if (!verifiedMediaType) {
     return [marker, ...resourceInlineGuidance({ part: input.part, code: "unsupported" })];

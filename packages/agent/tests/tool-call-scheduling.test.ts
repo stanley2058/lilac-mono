@@ -16,6 +16,7 @@ test("groups read-only and side-effect calls separately in received order", () =
         "grep",
         "read",
         "bash",
+        "read_video",
         "read",
         "write",
         "glob",
@@ -32,7 +33,7 @@ test("groups read-only and side-effect calls separately in received order", () =
   ).toEqual([
     ["grep", "read"],
     ["bash"],
-    ["read"],
+    ["read_video", "read"],
     ["write"],
     ["glob", "fuzzy_search"],
     ["write"],

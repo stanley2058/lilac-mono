@@ -54,6 +54,18 @@ describe("ModelCapability", () => {
     await expect(capability.resolve("openai/gpt-test")).rejects.toBe(failure);
   });
 
+  it("uses the bundled Codex Astra capability when the catalog predates its release", async () => {
+    const mc = new ModelCapability({
+      fetch: createRegistryFetch({
+        openai: { id: "openai", name: "OpenAI", npm: "@ai-sdk/openai", models: {} },
+      }),
+    });
+    const info = await mc.resolve("codex/gpt-6.3-astra");
+    expect(info.attachment).toBe(true);
+    expect(info.modalities?.input).toContain("audio");
+    await expect(mc.resolve("openai/gpt-6.3-astra")).rejects.toThrow("Unknown model");
+  });
+
   it("maps codex/* provider to openai/* for models.dev lookup", async () => {
     const registry = {
       openai: {

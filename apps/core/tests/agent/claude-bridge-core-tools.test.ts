@@ -75,6 +75,7 @@ it("runs Core Level 1 tools through Claude permission correlation, MCP and the a
     await Promise.all([server.instance.connect(serverTransport), client.connect(clientTransport)]);
     const samples: Record<string, Record<string, unknown>> = {
       read: { path: "note.txt" },
+      read_video: { path: "example.mp4", modalities: [] },
       patch: {
         patchText:
           "*** Begin Patch\n*** Update File: note.txt\n@@\n-original needle\n+changed needle\n*** End Patch",

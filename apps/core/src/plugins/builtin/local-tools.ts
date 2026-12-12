@@ -136,6 +136,7 @@ function getFsTools(context: CoreToolBuildContext): ReturnType<typeof fsTool> {
     readRemoteMedia: canReadRemoteMedia(context) ? readRemoteMedia : undefined,
     maxOutputBytes: context.runtime.config?.tools.output.maxPreviewBytes,
     maxInlineMediaBytesPerPart: context.runtime.config?.tools.media.maxInlineBytesPerPart,
+    maxInlineMediaBytesTotal: context.runtime.config?.tools.media.maxInlineBytesTotal,
     artifactOnly: context.requestContext?.safetyMode === "restricted",
     toolResultArtifacts: context.runtime.toolResultArtifacts,
     resourceAccess: context.runtime.resourceAccessForContext
@@ -406,6 +407,13 @@ export const BUILTIN_LEVEL1_TOOLS = {
     formatArgs: formatReadFileToolArgs,
     summarizeFailure: ({ result }) => summarizeReadOrEditFailure(result, "read"),
     createTool: (context) => getFsReadOnlyTool("read", context),
+  }),
+  read_video: defineLevel1Tool("bounded-and-aggregate-exempt", {
+    name: "read_video",
+    isEnabled: () => true,
+    formatArgs: formatReadFileToolArgs,
+    summarizeFailure: ({ result }) => summarizeSearchFailure(result, "read_video"),
+    createTool: (context) => getFsTools(context).read_video,
   }),
   glob: defineLevel1Tool("generic", {
     name: "glob",

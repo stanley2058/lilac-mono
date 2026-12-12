@@ -29,14 +29,20 @@ import { AiSdkAgentAdapter } from "@stanley2058/lilac-agent/adapters/ai-sdk/adap
 import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
 import { OpenAIResponsesAgentAdapter } from "@stanley2058/lilac-agent/adapters/openai-responses/adapter";
 import { createResponsesTransport } from "@stanley2058/lilac-agent/adapters/openai-responses/transport";
-import { CodexAgentAdapter } from "@stanley2058/lilac-agent/adapters/codex/adapter";
+import {
+  CodexAgentAdapter,
+  withCodexAudioInput,
+} from "@stanley2058/lilac-agent/adapters/codex/adapter";
 import {
   createResponsesDiagnostics,
   type ResponsesDiagnosticContext,
 } from "@stanley2058/lilac-agent/adapters/openai-responses/diagnostics";
 import { ClaudeCodeAgentAdapter } from "@stanley2058/lilac-claude-code-bridge";
 import { env, type ResolvedModelRef, type CoreConfig } from "@stanley2058/lilac-utils";
-import { createOpenAIResponsesSseModelProvider } from "@stanley2058/lilac-utils/model-provider";
+import {
+  codexAudioMediaType,
+  createOpenAIResponsesSseModelProvider,
+} from "@stanley2058/lilac-utils/model-provider";
 import { resolveOpenAIResponsesConnectionOptions } from "@stanley2058/lilac-utils/openai-responses-connection";
 import type { CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import type { AgentRunProfile } from "../surface/bridge/bus-agent-runner/raw";
@@ -339,7 +345,10 @@ export function createCoreAgentComposition(input: {
         messages,
         system: context?.system ?? agent.state.system,
         tools: context?.tools,
-        providerOptions: agent.state.providerOptions,
+        providerOptions:
+          input.getBinding().resolved.provider === "codex"
+            ? withCodexAudioInput(messages, agent.state.providerOptions)
+            : agent.state.providerOptions,
         reasoning: agent.state.reasoning,
         abortSignal,
       });
@@ -482,7 +491,10 @@ export function resolveStoredResourceProviderTarget(input: {
     // The Codex backend rejects PDF input files even when the model catalog lists PDF input.
     supportsPdf:
       input.provider !== "codex" && supportsAttachments && inputModalities.includes("pdf"),
-    supportsAudio: supportsAttachments && inputModalities.includes("audio"),
+    // The regular OpenAI Responses encoder rejects inline audio files.
+    supportsAudio:
+      input.provider !== "openai" && supportsAttachments && inputModalities.includes("audio"),
+    ...(input.provider === "codex" ? { audioMediaType: codexAudioMediaType } : {}),
     supportsVideo: supportsAttachments && inputModalities.includes("video"),
   };
 }

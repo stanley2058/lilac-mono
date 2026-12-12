@@ -93,6 +93,71 @@ describe("tool output model-view policy", () => {
     expect(disabledView).toEqual(messages);
   });
 
+  it("keeps one accurate video response when older media is omitted", () => {
+    const page = (toolCallId: string): ModelMessage => ({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId,
+          toolName: "read_video",
+          output: {
+            type: "content",
+            value: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  duration: 2,
+                  width: 320,
+                  height: 240,
+                  sourceFps: 30,
+                  hasAudio: true,
+                  start: 0,
+                  end: 2,
+                  frameCount: 2,
+                  frameTimestamps: [0, 1],
+                  audioRange: [0, 2],
+                }),
+              },
+              ...["image/jpeg", "image/jpeg", "audio/wav"].map((mediaType) => ({
+                type: "file" as const,
+                mediaType,
+                data: { type: "data" as const, data: "AQ==" },
+              })),
+            ],
+          },
+        },
+      ],
+    });
+    const messages = [page("earlier"), page("latest")];
+    const [earlier, latest] = scrubLargeBinaryForModelView(messages, {
+      maxBytesTotal: 5,
+      maxBytesPerPart: 1,
+    });
+    expect(latest).toEqual(messages[1]);
+    expect(earlier?.content).toMatchObject([
+      {
+        output: {
+          value: [
+            { type: "text", text: expect.stringContaining('"frameTimestamps":[1]') },
+            { type: "file", mediaType: "image/jpeg" },
+            { type: "file", mediaType: "audio/wav" },
+          ],
+        },
+      },
+    ]);
+    const [omitted] = scrubLargeBinaryForModelView(messages, {
+      maxBytesTotal: 3,
+      maxBytesPerPart: 1,
+    });
+    expect(JSON.stringify(omitted)).not.toContain("audioRange");
+    expect(JSON.stringify(omitted)).toContain("omissions");
+    expect(omitted?.content).toMatchObject([
+      { output: { value: [{ type: "text", text: expect.stringContaining('"frameCount":0') }] } },
+    ]);
+    expect(messages[0]).toEqual(page("earlier"));
+  });
+
   it("keeps in-limit images and gives resize guidance for oversized images", () => {
     const image = (id: string, bytes: number): ModelMessage => ({
       role: "tool",
