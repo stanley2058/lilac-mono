@@ -1,3 +1,4 @@
+import { localImagePreview } from "./attachment-image";
 import type { NativeClient, NativeRPC } from "@stanley2058/lilac-client";
 import type { AppProps, Attachment, LocalAttachment, UploadReference } from "./types";
 import { attempt } from "./components/ui";
@@ -158,7 +159,7 @@ export class UploadPool {
         : {
             staging: { threadId, historyGeneration, expiresAt: Date.now() + 24 * 60 * 60_000 },
           }),
-      ...(file.type.startsWith("image/") ? { preview: URL.createObjectURL(file) } : {}),
+      preview: localImagePreview(file),
     };
     this.threads.set(threadId, [...this.get(threadId), attachment]);
     for (const listener of this.listeners.get(threadId) ?? []) listener();
@@ -179,7 +180,7 @@ export class UploadPool {
       reservation: Promise.resolve(reference?.resourceId),
       progress: reference ? 1 : 0,
       state: reference ? "ready" : "failed",
-      ...(file.type.startsWith("image/") ? { preview: URL.createObjectURL(file) } : {}),
+      preview: localImagePreview(file),
     };
     this.threads.set(threadId, [...this.get(threadId), attachment]);
     for (const listener of this.listeners.get(threadId) ?? []) listener();

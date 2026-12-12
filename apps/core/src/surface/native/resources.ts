@@ -2,6 +2,7 @@ import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeAuthError } from "./auth";
 import { agentIdentity, nativeUserDisplay } from "./identity";
 import { readPreviewPrefix, textPreview } from "./resource-preview";
+import { isHeic } from "../../resource/heic";
 import { classifyResourcePrefix } from "../../resource/resource-mime";
 import type { PersistedDataError } from "@stanley2058/lilac-utils";
 import { materializeBlobRead, type BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -31,6 +32,7 @@ import { nativeFailure, type NativeStoreFailure, type NativeStoreFailureCode } f
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
 import {
   DISPLAY_SOURCE_MAX_BYTES,
+  type DisplaySize,
   type DisplaySource,
   isResizableImage,
   NativeDisplayImages,
@@ -836,14 +838,11 @@ export class NativeResourceService {
       );
   }
 
-  /**
-   * Serves a downscaled WebP copy of a large image. Returns undefined when the original should be
-   * served instead: external files, other media, and images already within the display size.
-   */
   private async displayImageResponse(
     request: Request,
     actorId: string,
     id: string,
+    size: DisplaySize,
   ): Promise<Response | undefined> {
     if (id.startsWith("xf_") || id.startsWith("xo_")) return undefined;
     const authorized = this.resourceUri(actorId, id).andThen((uri) =>
@@ -853,18 +852,26 @@ export class NativeResourceService {
     const { uri, record } = authorized.value;
     // A new upload has no detected type until its first full read; the resize checks the bytes.
     const mediaType = record.detectedMediaType ?? record.declaredMediaType;
-    if (!isResizableImage(mediaType)) return undefined;
+    const heic =
+      isHeic(mediaType) ||
+      ((!mediaType || mediaType === "application/octet-stream") &&
+        /\.hei[cf]$/iu.test(record.filename ?? ""));
+    if (heic && record.origin.kind !== "native-upload") return undefined;
+    if (!heic && (size === "full" || !isResizableImage(mediaType))) return undefined;
     if ((record.cache?.blob.byteLength ?? 0) > DISPLAY_SOURCE_MAX_BYTES) return undefined;
     // The source opens inside a render slot and outlives this request, so requests that join the
     // render still get the copy if this one disconnects.
-    const rendering = this.#displayImages.render(uri, record.cache?.blob.sha256, () =>
-      this.readDisplaySource(actorId, uri),
+    const rendering = this.#displayImages.render(
+      uri,
+      record.cache?.blob.sha256,
+      () => this.readDisplaySource(actorId, uri),
+      record.origin.kind === "native-upload" ? size : "external-thumbnail",
     );
     const image = await Promise.race([rendering, requestAborted(request.signal)]);
     if (!image || image.kind === "original") return undefined;
-    const etag = `"display-1-${image.sha256}"`;
+    const etag = `"display-1-${size}-${image.sha256}"`;
     const headers = {
-      "Content-Type": "image/webp",
+      "Content-Type": image.body.type,
       "Cache-Control": "private, no-cache",
       ETag: etag,
       "X-Content-Type-Options": "nosniff",
@@ -889,7 +896,10 @@ export class NativeResourceService {
     if (opened.isErr()) return undefined;
     const bytes = await consumeVerifiedResourceRead(opened.value);
     const sha256 = opened.value.blob.sha256;
-    return bytes.match({ ok: (value) => ({ sha256, bytes: value }), err: () => undefined });
+    return bytes.match({
+      ok: (value) => ({ sha256, bytes: value, mediaType: opened.value.classification.mediaType }),
+      err: () => undefined,
+    });
   }
 
   async handle(request: Request, actorId: string): Promise<Response | undefined> {
@@ -923,7 +933,12 @@ export class NativeResourceService {
       return undefined;
     const display =
       resourceMatch?.[2] === "/display"
-        ? await this.displayImageResponse(request, actorId, resourceId)
+        ? await this.displayImageResponse(
+            request,
+            actorId,
+            resourceId,
+            url.searchParams.get("size") === "full" ? "full" : "thumbnail",
+          )
         : undefined;
     if (display) return display;
     const result = await this.openHttpResource(actorId, resourceId, request.signal);

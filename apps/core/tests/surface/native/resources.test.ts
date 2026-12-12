@@ -1,3 +1,4 @@
+import { heic, wideHeic } from "../../resource/heic-fixture";
 import { buildThreadSummaryModelMessages } from "../../../src/conversation/thread-service";
 import { hydrateNativeConversationAttachments } from "../../../src/surface/native/conversation-attachments";
 import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
@@ -562,6 +563,51 @@ describe("native display images", () => {
     return { id: ready.id, bytes };
   }
 
+  test.each([
+    ["image/heic", heic, { width: 16, height: 16 }, { width: 16, height: 16 }],
+    [
+      "application/octet-stream",
+      wideHeic,
+      { width: 1024, height: 512 },
+      { width: 1088, height: 544 },
+    ],
+  ] as const)(
+    "displays HEIC uploads as WebP and full JPEG while preserving the %s original",
+    async (mediaType, bytes, tileSize, fullSize) => {
+      const f = await fixture();
+      const { id } = value(
+        await f.service.ingest("alice", f.thread.id, {
+          filename: "photo.HEIC",
+          mediaType,
+          bytes,
+        }),
+      );
+      const url = `http://native/api/resources/${id}`;
+      const request = (suffix: string, actor = "alice", headers?: HeadersInit) =>
+        f.service.handle(new Request(url + suffix, { headers }), actor);
+      const [tile, full] = await Promise.all([request("/display"), request("/display?size=full")]);
+      expect(tile?.headers.get("content-type")).toBe("image/webp");
+      expect(full?.headers.get("content-type")).toBe("image/jpeg");
+      expect(await new Bun.Image(await tile!.bytes()).metadata()).toMatchObject({
+        format: "webp",
+        ...tileSize,
+      });
+      expect(await new Bun.Image(await full!.bytes()).metadata()).toMatchObject({
+        format: "jpeg",
+        ...fullSize,
+      });
+      const etag = full!.headers.get("etag")!;
+      expect(tile?.headers.get("etag")).not.toBe(etag);
+      expect(
+        (await request("/display?size=full", "alice", { "if-none-match": etag }))?.status,
+      ).toBe(304);
+      expect((await request("/display?size=full", "bob"))?.status).toBe(403);
+      const download = await request("?download=1");
+      expect(download?.headers.get("content-type")).toBe("image/heic");
+      expect(await download!.bytes()).toEqual(bytes);
+    },
+  );
+
   test("serves a downscaled WebP copy that revalidates by digest and keeps access checks", async () => {
     const f = await fixture();
     const { id } = await ingestPng(f, 2400, 600);
@@ -896,7 +942,7 @@ test("public avatar URLs round-trip encoded user IDs and reject malformed encodi
   ).toBe(400);
 });
 
-test("external Discord resources use retained bytes, keep owner authorization, and fail explicitly when missing", async () => {
+async function retainedDiscordAttachment(bytes: Uint8Array, filename: string, mediaType: string) {
   const f = await fixture();
   const id = `r1_${"a".repeat(32)}` as const;
   value(
@@ -909,8 +955,8 @@ test("external Discord resources use retained bytes, keep owner authorization, a
         messageId: "456",
         ordinal: 0,
       },
-      filename: "image.png",
-      declaredMediaType: "image/png",
+      filename,
+      declaredMediaType: mediaType,
       createdAt: 1,
     }),
   );
@@ -922,16 +968,56 @@ test("external Discord resources use retained bytes, keep owner authorization, a
     }),
   );
   const upload = value(
-    await f.blobs.startUpload({ source: f.bytes, retention: { kind: "durable" } }),
+    await f.blobs.startUpload({ source: bytes, retention: { kind: "durable" } }),
   );
   const blob = value(await upload.completion);
   value(f.resources.compareAndSwapCache({ resourceId: id, next: { blob, cachedAt: 1 } }));
-  const request = () => new Request(`http://local/api/resources/${id}`);
+  return { ...f, blob, url: `http://local/api/resources/${id}` };
+}
+
+test.each([
+  ["image/heic", false],
+  ["image/png", false],
+  ["image/png", true],
+] as const)(
+  "keeps Discord HEIC bytes declared as %s with native cache primed: %s",
+  async (mediaType, prime) => {
+    const f = await retainedDiscordAttachment(heic, "photo.heic", mediaType);
+    if (prime) await primeNativeHeicThumbnail(f);
+    for (const suffix of ["/display", "/display?size=full"]) {
+      const response = await f.service.handle(new Request(f.url + suffix), "owner");
+      expect(response?.headers.get("content-type")).toBe("image/heic");
+      expect(await response?.bytes()).toEqual(heic);
+    }
+  },
+);
+
+async function primeNativeHeicThumbnail(f: Awaited<ReturnType<typeof fixture>>) {
+  const { id } = value(
+    await f.service.ingest("alice", f.thread.id, {
+      filename: "photo.heic",
+      mediaType: "image/heic",
+      bytes: heic,
+    }),
+  );
+  const request = new Request(`http://local/api/resources/${id}/display`);
+  expect((await f.service.handle(request, "alice"))?.headers.get("content-type")).toBe(
+    "image/webp",
+  );
+}
+
+test("external Discord resources use retained bytes, keep owner authorization, and fail explicitly when missing", async () => {
+  const f = await retainedDiscordAttachment(
+    new TextEncoder().encode("hello world"),
+    "image.png",
+    "image/png",
+  );
+  const request = () => new Request(f.url);
   expect((await f.service.handle(request(), "alice"))?.status).toBe(403);
   const response = (await f.service.handle(request(), "owner"))!;
   expect(response.status).toBe(200);
   expect(await response.text()).toBe("hello world");
-  value(await f.blobs.delete(blob));
+  value(await f.blobs.delete(f.blob));
   expect((await f.service.handle(request(), "owner"))?.status).toBe(404);
 });
 

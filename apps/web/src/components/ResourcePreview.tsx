@@ -1,5 +1,6 @@
 import { useEventCallback } from "../use-event-callback";
 import { useImageFailure } from "../image-retry";
+import { fullImageUrl } from "../attachment-image";
 import { displayImageUrl } from "../http";
 import { FileIcon } from "./FileIcon";
 import { FileActions } from "./FileActions";
@@ -45,10 +46,10 @@ import "./resource-preview.css";
 
 type ResourceData = Extract<DisplayPart, { type: "data-resource" }>["data"];
 export type AttachmentKind = "image" | "video" | "audio" | "text" | "pdf";
-export function attachmentKind(mediaType: string, name = ""): AttachmentKind {
+export function attachmentKind(mediaType: string, name = "", href = ""): AttachmentKind {
   const genericType = mediaType === "" || mediaType === "application/octet-stream";
   if (mediaType === "application/pdf" || (genericType && /\.pdf$/iu.test(name))) return "pdf";
-  if (mediaType.startsWith("image/")) return "image";
+  if (fullImageUrl(href, mediaType, name) !== undefined) return "image";
   if (mediaType.startsWith("video/")) return "video";
   if (mediaType.startsWith("audio/")) return "audio";
   return "text";
@@ -63,7 +64,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
   const [imageFailed, failImage] = useImageFailure<true>();
   const failed = data.state === "failed" || !!imageFailed;
   const [preview, setPreview] = useState(false);
-  const kind = attachmentKind(data.mediaType, data.name);
+  const kind = attachmentKind(data.mediaType, data.name, href);
   return (
     <FileActions
       target={{
@@ -285,6 +286,7 @@ function TextAttachmentPreview({
 }
 
 export function AttachmentPreviewBody({
+  mediaType,
   line,
   endLine,
   actions,
@@ -294,6 +296,7 @@ export function AttachmentPreviewBody({
   text,
   fill = false,
 }: {
+  mediaType?: string;
   name: string;
   href: string;
   kind: AttachmentKind;
@@ -566,7 +569,7 @@ export function AttachmentPreviewBody({
           {kind === "image" ? (
             <img
               ref={previewImage}
-              src={href}
+              src={fullImageUrl(href, mediaType, name) ?? href}
               alt={name}
               draggable={false}
               onLoad={() => {
@@ -779,6 +782,7 @@ export function ResourcePreview({
             ) : null
           }
           key={href}
+          mediaType={target?.type === "resource" ? target.mediaType : undefined}
           name={name}
           href={href}
           kind={kind}

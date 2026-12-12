@@ -1,3 +1,4 @@
+import { heic } from "./heic-fixture";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1193,11 +1194,6 @@ function previewBitmap(): Uint8Array {
 }
 
 describe("model image previews", () => {
-  // A solid 16×16 HEIC. The runtime can decode HEIC without having an encoder installed.
-  const heic = Uint8Array.fromBase64(
-    "AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAWhtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABjAABAAAAAAAAADMAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA6GlwcnAAAADJaXBjbwAAAHVodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQApQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqrprm4CGgwIAAAAyAAAADAIRiAAEABkQBwXPBiQAAABRpc3BlAAAAAAAAAEAAAABAAAAAKGNsYXAAAAAQAAAAAQAAABAAAAAB////0AAAAAL////QAAAAAgAAABBwaXhpAAAAAAMICAgAAAAXaXBtYQAAAAAAAAABAAEEgQIEgwAAADttZGF0AAAALygBrxMhZGNA9Sci//+3nSIPtA5H9l2WFncroMFb8vrA9mSbwPOqkZ6Ah2mnMBV4",
-  );
-
   test.each(["hevc", "msf1"])("uses the HEIF decoder for the %s sequence brand", async (brand) => {
     const bytes = heic.slice();
     bytes.set(new TextEncoder().encode(brand), 8);

@@ -50,7 +50,7 @@ export function FileTargetPreview({
     <ResourcePreview
       name={file?.name ?? target.name}
       href={file?.href ?? ""}
-      kind={file ? attachmentKind(file.mediaType, file.name) : "text"}
+      kind={file ? attachmentKind(file.mediaType, file.name, file.href) : "text"}
       line={target.line}
       endLine={target.endLine}
       target={file ?? target}
@@ -77,7 +77,7 @@ export function FilePanelContent({
     if (file && tabId && viewer)
       workspace?.panels.getState().resolveFile(viewer.threadId, tabId, file);
   }, [file, tabId, viewer, workspace]);
-  const kind = file ? attachmentKind(file.mediaType, file.name) : "text";
+  const kind = file ? attachmentKind(file.mediaType, file.name, file.href) : "text";
   const loaded = useResourcePreviewText(file?.href ?? "", kind, active);
   const unresolved = error
     ? { status: "error" as const, message: error }
@@ -85,7 +85,14 @@ export function FilePanelContent({
   const text = file ? loaded : unresolved;
   const path = target.type === "path" ? target.path : (target.path ?? target.name);
   const media = file ? (
-    <AttachmentPreviewBody key={file.href} name={file.name} href={file.href} kind={kind} fill />
+    <AttachmentPreviewBody
+      key={file.href}
+      name={file.name}
+      mediaType={file.mediaType}
+      href={file.href}
+      kind={kind}
+      fill
+    />
   ) : null;
   const heading = (
     <Tooltip>

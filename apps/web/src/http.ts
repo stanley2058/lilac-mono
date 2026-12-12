@@ -299,12 +299,17 @@ export function resourceUrl(resourceId: string): string {
   return `/api/resources/${encodeURIComponent(resourceId)}`;
 }
 
+const uploadIdPattern = z.regexes.uuid();
+
 /**
- * Points a resource image URL at the server's downscaled display copy. Other URLs, such as local
+ * Points a resource image URL at the server's display copy. Other URLs, such as local
  * previews and demo assets, pass through unchanged.
  */
-export function displayImageUrl(href: string): string {
-  return /\/api\/resources\/[^/?#]+$/u.test(href) ? `${href}/display` : href;
+export function displayImageUrl(href: string, size: "thumbnail" | "full" = "thumbnail"): string {
+  const id = /\/api\/resources\/([^/?#]+)$/u.exec(href)?.[1];
+  if (!id) return href;
+  if (size === "thumbnail") return `${href}/display`;
+  return uploadIdPattern.test(id) ? `${href}/display?size=full` : href;
 }
 
 export function decodeWebVoiceTranscription(

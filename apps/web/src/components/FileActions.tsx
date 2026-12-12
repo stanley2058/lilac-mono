@@ -1,8 +1,10 @@
+import { Result } from "better-result";
 import { FileIcon } from "./FileIcon";
 import { useImageFailure } from "../image-retry";
 import { useState, type ReactNode } from "react";
 import { Copy, ImageOff, ScanEye, PanelRight } from "lucide-react";
 import { copyMessage, messageClipboardData } from "../message-clipboard";
+import { fullImageUrl } from "../attachment-image";
 import { copyPreviewImage } from "../image-clipboard";
 import type { FileTarget } from "../file-target";
 import { useFileResolution, useFileViewer } from "./file-viewer-context";
@@ -17,6 +19,23 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { toast as toastManager } from "./ui/toast";
 import { attempt } from "./ui";
+
+async function imageForCopy(target: FileTarget) {
+  if (target.type !== "resource") return;
+  const src = fullImageUrl(target.href, target.mediaType, target.name);
+  if (!src) return;
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.src = src;
+  if (target.resourceId && src !== target.href) {
+    // The server can fall back to the original HEIC. Keep the reference copyable in that case.
+    return Result.tryPromise({ try: () => image.decode(), catch: () => null }).then((decoded) =>
+      decoded.match({ ok: () => image, err: () => undefined }),
+    );
+  }
+  await image.decode();
+  return image;
+}
 
 export function FileActions({
   target,
@@ -41,11 +60,8 @@ export function FileActions({
             ],
           }
         : undefined;
-    if (target.type === "resource" && target.mediaType.startsWith("image/")) {
-      const image = new Image();
-      image.crossOrigin = "anonymous";
-      image.src = target.href;
-      await image.decode();
+    const image = await imageForCopy(target);
+    if (image) {
       const result = await copyPreviewImage(
         image,
         message && ((pngUrl) => messageClipboardData(message, pngUrl)),

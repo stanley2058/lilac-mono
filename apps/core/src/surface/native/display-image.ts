@@ -1,11 +1,12 @@
 import { Result } from "better-result";
 
+import { decodeHeic, isHeic, MAX_IMAGE_PIXELS } from "../../resource/heic";
 import { captureError } from "../../shared/error-capture";
 import { Semaphore } from "../../workflow/workflow-semaphore";
 
 /** Long edge of the web display copy: sharp in message tiles on 3x displays at about 30 KB. */
 export const DISPLAY_IMAGE_EDGE = 1024;
-const IMAGE_OPTIONS = { autoOrient: true, maxPixels: 40_000_000 };
+const IMAGE_OPTIONS = { autoOrient: true, maxPixels: MAX_IMAGE_PIXELS };
 const RESIZABLE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const RESIZABLE_FORMATS = new Set(["png", "jpeg", "webp"]);
 /** Sources are buffered before the pixel limit applies, so larger files stream as originals. */
@@ -16,7 +17,14 @@ const CACHE_ENTRY_BYTES = 1024;
 // PNG always decodes at full size, so one render can briefly hold several hundred MB.
 const RENDER_CONCURRENCY = 2;
 
-export type DisplaySource = { readonly sha256: string; readonly bytes: Uint8Array };
+export type DisplaySize = "thumbnail" | "full";
+// Identical bytes can be retained on Discord and uploaded in chat. Only uploads convert HEIC.
+type DisplayVariant = DisplaySize | "external-thumbnail";
+export type DisplaySource = {
+  readonly sha256: string;
+  readonly bytes: Uint8Array;
+  readonly mediaType?: string;
+};
 export type DisplayImage =
   | { readonly kind: "display"; readonly sha256: string; readonly body: Blob }
   | { readonly kind: "original" };
@@ -40,11 +48,12 @@ export class NativeDisplayImages {
   // Requests stop waiting when they abort, so a failed render reports here instead of to them.
   constructor(private readonly reportFatalError: (error: Error) => void) {}
 
-  cached(sha256: string): DisplayImage | undefined {
-    const hit = this.#cache.get(sha256);
+  cached(sha256: string, variant: DisplayVariant = "thumbnail"): DisplayImage | undefined {
+    const key = `${variant}:${sha256}`;
+    const hit = this.#cache.get(key);
     if (!hit) return undefined;
-    this.#cache.delete(sha256);
-    this.#cache.set(sha256, hit);
+    this.#cache.delete(key);
+    this.#cache.set(key, hit);
     return hit;
   }
 
@@ -58,15 +67,18 @@ export class NativeDisplayImages {
     uri: string,
     sha256: string | undefined,
     source: () => Promise<DisplaySource | undefined>,
+    variant: DisplayVariant = "thumbnail",
   ): Promise<DisplayImage | undefined> {
-    const cached = sha256 === undefined ? undefined : this.cached(sha256);
+    const key = `${variant}:${uri}`;
+    const cached = sha256 === undefined ? undefined : this.cached(sha256, variant);
     if (cached) return Promise.resolve(cached);
-    const existing = this.#pending.get(uri);
+    const existing = this.#pending.get(key);
     // A joiner whose shared render produced nothing, such as when its initiator lost access,
     // tries its own source.
-    if (existing) return existing.then((image) => image ?? this.render(uri, sha256, source));
+    if (existing)
+      return existing.then((image) => image ?? this.render(uri, sha256, source, variant));
     const pending = Result.tryPromise({
-      try: () => this.#renders.use(() => this.#renderSource(source)),
+      try: () => this.#renders.use(() => this.#renderSource(source, variant)),
       catch: (cause) => captureError(cause, "Display image render failed"),
     })
       .then((rendered) =>
@@ -78,8 +90,8 @@ export class NativeDisplayImages {
           },
         }),
       )
-      .finally(() => this.#pending.delete(uri));
-    this.#pending.set(uri, pending);
+      .finally(() => this.#pending.delete(key));
+    this.#pending.set(key, pending);
     return pending;
   }
 
@@ -90,18 +102,19 @@ export class NativeDisplayImages {
 
   async #renderSource(
     source: () => Promise<DisplaySource | undefined>,
+    variant: DisplayVariant,
   ): Promise<DisplayImage | undefined> {
     const read = await source();
     if (!read) return undefined;
-    const image = await renderDisplayImage(read);
-    this.#remember(read.sha256, image);
+    const image = await renderDisplayImage(read, variant);
+    this.#remember(`${variant}:${read.sha256}`, image);
     return image;
   }
 
-  #remember(sha256: string, image: DisplayImage) {
-    const replaced = this.#cache.get(sha256);
+  #remember(cacheKey: string, image: DisplayImage) {
+    const replaced = this.#cache.get(cacheKey);
     if (replaced) this.#cachedBytes -= cacheBytes(replaced);
-    this.#cache.set(sha256, image);
+    this.#cache.set(cacheKey, image);
     this.#cachedBytes += cacheBytes(image);
     for (const [key, cached] of this.#cache) {
       if (this.#cachedBytes <= CACHE_MAX_BYTES) break;
@@ -115,25 +128,43 @@ function cacheBytes(image: DisplayImage): number {
   return CACHE_ENTRY_BYTES + (image.kind === "display" ? image.body.size : 0);
 }
 
-async function renderDisplayImage(read: DisplaySource): Promise<DisplayImage> {
+async function renderDisplayImage(
+  read: DisplaySource,
+  variant: DisplayVariant,
+): Promise<DisplayImage> {
   const rendered = await Result.tryPromise({
-    try: () => resizeForDisplay(read),
+    try: () => resizeForDisplay(read, variant),
     // Undecodable images fall back to the original so the browser reports its own failure.
     catch: () => original,
   });
   return rendered.match({ ok: (image) => image, err: (image) => image });
 }
 
-async function resizeForDisplay({ sha256, bytes }: DisplaySource): Promise<DisplayImage> {
-  const metadata = await new Bun.Image(bytes, IMAGE_OPTIONS).metadata();
-  if (!RESIZABLE_FORMATS.has(metadata.format) || isAnimated(bytes, metadata.format))
-    return original;
-  if (Math.max(metadata.width, metadata.height) <= DISPLAY_IMAGE_EDGE) return original;
+async function resizeForDisplay(
+  { sha256, bytes: source, mediaType }: DisplaySource,
+  variant: DisplayVariant,
+): Promise<DisplayImage> {
+  const heic = isHeic(mediaType);
+  if (variant === "external-thumbnail" && heic) return original;
+  if (variant === "full" && !heic) return original;
+  const bytes = heic ? await decodeHeic(source) : source;
+  if (!bytes) return original;
+  if (variant === "full") {
+    const body = await new Bun.Image(bytes, IMAGE_OPTIONS).jpeg({ quality: 92 }).blob();
+    return { kind: "display", sha256, body };
+  }
+  if (!heic && !(await needsWebpResize(bytes))) return original;
   const body = await new Bun.Image(bytes, IMAGE_OPTIONS)
     .resize(DISPLAY_IMAGE_EDGE, DISPLAY_IMAGE_EDGE, { fit: "inside", withoutEnlargement: true })
     .webp({ quality: 80 })
     .blob();
   return { kind: "display", sha256, body };
+}
+
+async function needsWebpResize(bytes: Uint8Array): Promise<boolean> {
+  const { format, width, height } = await new Bun.Image(bytes, IMAGE_OPTIONS).metadata();
+  if (!RESIZABLE_FORMATS.has(format) || isAnimated(bytes, format)) return false;
+  return Math.max(width, height) > DISPLAY_IMAGE_EDGE;
 }
 
 // Bun.Image keeps only the first frame, so animated PNG and WebP files stay original.

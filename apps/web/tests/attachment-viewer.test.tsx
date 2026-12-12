@@ -1,3 +1,4 @@
+import { fullImageUrl, localImagePreview } from "../src/attachment-image";
 import { RightPanelTabs } from "../src/components/FileViewer";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -10,6 +11,33 @@ import {
 } from "../src/components/ResourcePreview";
 
 describe("attachment viewer", () => {
+  test("HEIC previews use the full JPEG while downloads keep the original URL", () => {
+    const href = `/api/resources/${crypto.randomUUID()}`;
+    expect(attachmentKind("application/octet-stream", "photo.HEIC", href)).toBe("image");
+    expect(attachmentKind("", "photo.heif", href)).toBe("image");
+    expect(
+      localImagePreview(new File(["photo"], "photo.heic", { type: "image/heic" })),
+    ).toBeUndefined();
+    const html = renderToStaticMarkup(
+      <AttachmentPreviewBody name="photo" mediaType="image/heif" href={href} kind="image" />,
+    );
+    expect(html).toContain(`src="${href}/display?size=full"`);
+    expect(html).toContain(`href="${href}"`);
+    const png = renderToStaticMarkup(
+      <AttachmentPreviewBody name="photo.png" mediaType="image/png" href={href} kind="image" />,
+    );
+    expect(png).toContain(`src="${href}"`);
+  });
+
+  test("external HEIC files with generic metadata keep the attachment reference copy path", () => {
+    for (const id of ["xf_file", "xo_file", "xu_file", "r1_file"]) {
+      const href = `/api/resources/${id}`;
+      expect(attachmentKind("application/octet-stream", "photo.heic", href)).toBe("text");
+      expect(fullImageUrl(href, "application/octet-stream", "photo.heic")).toBeUndefined();
+      expect(fullImageUrl(href, "image/heic", "photo.heic")).toBe(href);
+    }
+  });
+
   test("PDF filenames remain previewable when upload metadata has no specific media type", () => {
     expect(attachmentKind("", "notes.pdf")).toBe("pdf");
     expect(attachmentKind("application/octet-stream", "NOTES.PDF")).toBe("pdf");
