@@ -1064,14 +1064,70 @@ test("retained transcript files support previews and ranges without exposing blo
   ).toBe(404);
 });
 
-test("conversation summary hydration reads verified native upload bytes", async () => {
-  const f = await fixture();
-  const upload = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
-  f.publish(upload.id);
+function publishSummaryMessage(f: Awaited<ReturnType<typeof fixture>>, uploadId: string) {
+  f.publish(uploadId);
   const surface = new NativeSurfaceStore(f.db, f.native);
   surface.initialize().unwrap();
   const message = surface.listMessages("alice", f.thread.id, { limit: 10 }).unwrap()[0]!;
   const ref = { surface: "native" as const, channelId: f.thread.id, messageId: message.message.id };
+  return { surface, ref };
+}
+
+async function buildHeicSummaryInput(bytes: Uint8Array, mediaType = "image/heic") {
+  const f = await fixture();
+  const upload = value(
+    await f.service.ingest("alice", f.thread.id, {
+      filename: "photo.heic",
+      mediaType,
+      bytes,
+    }),
+  );
+  const { surface, ref } = publishSummaryMessage(f, upload.id);
+  const { attachments } = value(
+    await hydrateNativeConversationAttachments(
+      { store: f.native, surface, resources: f.service },
+      ref,
+      1024,
+    ),
+  );
+  const [message] = await buildThreadSummaryModelMessages({
+    previous: "",
+    promptContextSection: null,
+    omittedMessages: 0,
+    messages: [{ ...ref, ordinal: 0, userId: "alice", text: "inspect", ts: 0, attachments }],
+  });
+  if (message?.role !== "user" || typeof message.content === "string")
+    throw new Error("Expected multipart summary input");
+  return { content: message.content, service: f.service, uri: upload.resourceUri! };
+}
+
+test("native summaries use a PNG preview and preserve the original HEIC upload", async () => {
+  const { content, service, uri } = await buildHeicSummaryInput(heic);
+  const file = content.find((part) => part.type === "file");
+  expect(file?.mediaType).toBe("image/png");
+  if (!(file?.data instanceof Uint8Array)) throw new Error("Expected inline preview bytes");
+  expect(await new Bun.Image(file.data).metadata()).toMatchObject({ format: "png" });
+  expect(value(await service.readBytes("alice", uri)).bytes).toEqual(heic);
+});
+
+test("native summaries keep only metadata when HEIC conversion fails", async () => {
+  const { content } = await buildHeicSummaryInput(heic.slice(0, 48));
+  expect(content.every((part) => part.type === "text")).toBe(true);
+  expect(content).toContainEqual({
+    type: "text",
+    text: expect.stringContaining('native_attachment filename="photo.heic" mime="image/heic"'),
+  });
+});
+
+test("native summaries do not promote text uploads to images based on their bytes", async () => {
+  const { content } = await buildHeicSummaryInput(heic, "text/plain");
+  expect(content.every((part) => part.type === "text")).toBe(true);
+});
+
+test("conversation summary hydration reads verified native upload bytes", async () => {
+  const f = await fixture();
+  const upload = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+  const { surface, ref } = publishSummaryMessage(f, upload.id);
   const result = await hydrateNativeConversationAttachments(
     { store: f.native, surface, resources: f.service },
     ref,
