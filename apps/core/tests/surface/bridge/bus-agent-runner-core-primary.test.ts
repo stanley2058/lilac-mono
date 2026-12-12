@@ -1,5 +1,6 @@
 import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,6 +41,7 @@ import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-b
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
 import { getTestBlobStore } from "../../helpers/blob-store";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
+import type { ResourceAccess } from "../../../src/resource/service";
 import type { MsgRef } from "../../../src/surface/types";
 import {
   createCorePrimaryClaudeRuntime,
@@ -479,6 +481,190 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
       await rm(dataDir, { recursive: true, force: true });
     }
   });
+});
+
+describe("startBusAgentRunner reply-chain attachments", () => {
+  it.each(["heartbeat", "recall"] as const)(
+    "sends an earlier message's image when %s context is added",
+    async (generated) => {
+      const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-reply-image-"));
+      const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+      const bus = createLilacBus(createInMemoryRawBus());
+      const pluginManager = corePrimaryTestPluginManager();
+      const model = "openrouter/openai/gpt-4o";
+      const config = parseCoreConfigV2ToUniversal({
+        models: {
+          main: { model },
+          fast: { model },
+          def: {},
+          capability: {
+            forceUnknownProviders: ["openrouter"],
+            overrides: {
+              [model]: {
+                limit: { context: 100_000, output: 1_000 },
+                attachment: true,
+                modalities: { input: ["text", "image"], output: ["text"] },
+              },
+            },
+          },
+        },
+      });
+      config.surface.heartbeat.enabled = generated === "heartbeat";
+      config.conversation.thread.autoInject = {
+        ...config.conversation.thread.autoInject,
+        enabled: generated === "recall",
+        minTextUnits: 1,
+      };
+
+      const sessionId = "reply-image";
+      const requestId = `discord:${sessionId}:reply`;
+      const resourceId = "r1_00000000000000000000000000000001";
+      const uri = `resource://${resourceId}` as const;
+      const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      transcriptResultValue(
+        store.registerOrGet({
+          candidateResourceId: resourceId,
+          origin: {
+            version: 1,
+            kind: "discord-attachment",
+            channelId: sessionId,
+            messageId: "earlier",
+            ordinal: 0,
+          },
+          declaredMediaType: "image/png",
+          createdAt: 1,
+        }),
+      );
+      const manifest = buildCoreLineageManifestV2(
+        [
+          admitPrimarySurface(store, sessionId, "earlier", [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "look at this" },
+                { type: "resource", uri, mediaType: "image/png" },
+              ],
+            },
+          ]),
+          admitPrimarySurface(store, sessionId, "reply", [
+            { role: "user", content: "what is in the image?" },
+          ]),
+        ],
+        { currentSegmentIndex: 1 },
+      );
+      const resourceAccess: Pick<ResourceAccess, "describe" | "open"> = {
+        describe: () => Result.ok({ uri, detectedMediaType: "image/png" }),
+        open: async () => {
+          const blob = {
+            version: 1 as const,
+            objectId: "b1_00000000000000000000000000000001" as const,
+            sha256: createHash("sha256").update(image).digest("hex"),
+            byteLength: image.byteLength,
+          };
+          return Result.ok({
+            descriptor: { uri, detectedMediaType: "image/png" },
+            classification: { kind: "image" as const, mediaType: "image/png" },
+            blob,
+            stream: new Blob([image]).stream(),
+            completion: Promise.resolve(Result.ok(blob)),
+          });
+        },
+      };
+      const prompts: string[][] = [];
+      const runner = await startBusAgentRunner({
+        bus,
+        subscriptionId: `reply-image-${generated}`,
+        reportFatalPanic: () => undefined,
+        config,
+        pluginManager,
+        resourceAccess,
+        transcriptStore: store,
+        issueControlCapability: () => ({ capability: "test", principal: null }),
+        conversationThreads: {
+          planAutoInjectSearch: async () => autoInjectPlanForQuery("image", "Find the image."),
+          search: async () => ({
+            meta: {
+              query: "image",
+              limit: 1,
+              mode: "hybrid",
+              minScore: 0.1,
+              count: 1,
+              vectorAvailable: false,
+            },
+            results: [
+              {
+                surface: "discord" as const,
+                threadId: "recalled",
+                title: "Recalled thread",
+                brief: "An earlier picture.",
+                score: 0.9,
+              },
+            ],
+          }),
+          metadata: async () => {
+            throw new Error("not used");
+          },
+          read: async () => {
+            throw new Error("not used");
+          },
+          runSummarization: async () => {
+            throw new Error("not used");
+          },
+        },
+        createAgent: (options) =>
+          new AiSdkPiAgent({
+            ...options,
+            model: new MockLanguageModelV4({
+              modelId: "reply-image",
+              doStream: async (call) => {
+                prompts.push(
+                  call.prompt.flatMap((message) =>
+                    message.role === "user"
+                      ? message.content.map((part) =>
+                          part.type === "file" ? part.mediaType : part.text,
+                        )
+                      : [],
+                  ),
+                );
+                return level1TextStep("a picture");
+              },
+            }),
+          }),
+      });
+      const lifecycle = await observeRequestLifecycle(bus, requestId);
+      try {
+        await publishRunnerRequest({
+          bus,
+          requestId,
+          sessionId,
+          requestClient: "discord",
+          text: "what is in the image?",
+          messages: manifest.segments.flatMap((segment) => segment.canonicalMessages),
+          corePrimaryLineage: manifest,
+        });
+        await expect(lifecycle.terminal).resolves.toBe("resolved");
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toContain("image/png");
+        expect(prompts[0]?.join("\n")).not.toContain("[Conversation handoff]");
+        expect(getCorePrimaryLineageManifest(store, { requestId })?.segments.at(-1)?.atoms).toEqual(
+          [
+            expect.objectContaining({
+              kind: "synthetic",
+              source:
+                generated === "heartbeat" ? "heartbeat-context" : "conversation-thread-auto-inject",
+            }),
+          ],
+        );
+      } finally {
+        await lifecycle.stop();
+        await runner.stop();
+        await pluginManager.destroy();
+        await bus.close();
+        store.close();
+        await rm(dataDir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("startBusAgentRunner Core-primary Claude production path", () => {

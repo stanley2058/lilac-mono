@@ -2072,7 +2072,7 @@ export async function startBusAgentRunner(params: {
                   requestClient,
                   sessionId,
                   runProfile: intakeRunProfile,
-                  messages,
+                  messages: storedMessages,
                   corePrimaryLineage: deliveryData.corePrimaryLineage,
                   transcriptStore: params.transcriptStore,
                 }),
@@ -4880,6 +4880,9 @@ export async function startBusAgentRunner(params: {
             ok: (value) => () => value,
             err: (error) => () => signalBusAgentRunnerHostFailure(error),
           })();
+          // A complete lineage always has messages, so an empty projection degrades it to fresh-only.
+          const projectLineageMessages = (messages: readonly ModelMessage[]): StoredMessageV1[] =>
+            storedMessageIdentity.project(messages).unwrapOr([]);
           const materializeForBinding = async (
             storedMessages: readonly StoredMessageV1[],
             binding: BuiltModelBinding,
@@ -6787,7 +6790,7 @@ export async function startBusAgentRunner(params: {
             ) {
               next.corePrimaryLineage = appendGeneratedContextLineage({
                 lineage: next.corePrimaryLineage,
-                canonicalMessages: mergedInitial,
+                canonicalMessages: coalesced.storedMessages,
                 injectedMessages: autoInjectedThreadSearchMessages,
               });
               if (state.activeRun) state.activeRun.corePrimaryLineage = next.corePrimaryLineage;
@@ -6813,7 +6816,10 @@ export async function startBusAgentRunner(params: {
             if (runProfile !== "primary" || next.requestClient !== "discord") return;
             next.corePrimaryLineage = appendGeneratedContextLineage({
               lineage: next.corePrimaryLineage,
-              canonicalMessages: [...heartbeatAgent.state.messages, ...initialMessages],
+              canonicalMessages: projectLineageMessages([
+                ...heartbeatAgent.state.messages,
+                ...initialMessages,
+              ]),
               injectedMessages: [message],
               source: "heartbeat-context",
             });

@@ -1957,6 +1957,7 @@ export async function composeRecentChannelMessages(
           transcriptStore: opts.transcriptStore,
           discordUserAliasById: opts.discordUserAliasById,
           blobStore: opts.blobStore,
+          resourceRegistry: opts.resourceRegistry,
           attachmentCache: opts.attachmentCache,
           attachmentCacheTtl: opts.attachmentCacheTtl,
           resolvedProjections: layered.projections,

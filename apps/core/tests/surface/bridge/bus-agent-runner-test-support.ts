@@ -1002,7 +1002,7 @@ export function admitPrimarySurface(
   store: SqliteTranscriptStore,
   sessionId: string,
   messageId: string,
-  canonicalMessages: readonly ModelMessage[],
+  canonicalMessages: readonly (ModelMessage | StoredMessageV1)[],
 ) {
   const storedMessages = transcriptResultValue(projectStoredMessagesV1(canonicalMessages));
   store.admitCoreSurfaceProjection({

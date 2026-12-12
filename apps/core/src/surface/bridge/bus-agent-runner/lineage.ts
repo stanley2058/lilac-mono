@@ -21,7 +21,7 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
   requestClient: AdapterPlatform;
   sessionId?: string;
   runProfile: AgentRunProfile;
-  messages: readonly ModelMessage[];
+  messages: readonly StoredMessageV1[];
   corePrimaryLineage: unknown;
   transcriptStore?: TranscriptStore;
 }): CorePrimaryLineageV2 | undefined {
@@ -84,7 +84,8 @@ const AUTO_INJECTED_THREAD_SEARCH_LINEAGE_SOURCE = "conversation-thread-auto-inj
 
 export function appendGeneratedContextLineage(input: {
   lineage: unknown;
-  canonicalMessages: readonly ModelMessage[];
+  /** Stored form: the lineage cannot align with messages whose attachments are loaded as files. */
+  canonicalMessages: readonly StoredMessageV1[];
   injectedMessages: readonly ModelMessage[];
   source?: "conversation-thread-auto-inject" | "heartbeat-context";
 }): CorePrimaryLineageV2 {

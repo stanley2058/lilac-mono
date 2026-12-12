@@ -2738,6 +2738,61 @@ describe("request-composition active channel burst rules", () => {
     expect(assistant!.content as string).not.toContain("<LILAC_META:v1>");
   });
 
+  it("includes a replied-to message's image (active mode, mention trigger)", async () => {
+    const sessionId = "c";
+    const base = {
+      session: { platform: "discord" as const, channelId: sessionId },
+      ts: 10_000_000,
+    };
+    const image: SurfaceMessage = {
+      ...base,
+      ref: { platform: "discord", channelId: sessionId, messageId: "1" },
+      userId: "a",
+      userName: "alice",
+      text: "look at this",
+      raw: {
+        discord: {
+          attachments: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/2/photo.png",
+              filename: "photo.png",
+              mimeType: "image/png",
+            },
+          ],
+        },
+      },
+    };
+    const reply: SurfaceMessage = {
+      ...base,
+      ref: { platform: "discord", channelId: sessionId, messageId: "2" },
+      userId: "b",
+      userName: "bob",
+      text: "<@bot> what is this?",
+      ts: base.ts + 1_000,
+      raw: { reference: { messageId: "1", channelId: sessionId } },
+    };
+
+    const out = await composeRecentChannelMessages(new ListFakeAdapter([image, reply]), {
+      platform: "discord",
+      sessionId,
+      botUserId: "bot",
+      botName: "lilac",
+      limit: 20,
+      triggerMsgRef: reply.ref,
+      triggerType: "mention",
+      resourceRegistry: createRecordingResourceRegistry().registry,
+    });
+
+    expect(out.chainMessageIds).toEqual(["1", "2"]);
+    expect(
+      out.messages.flatMap((message) =>
+        Array.isArray(message.content)
+          ? message.content.filter((part) => part.type === "resource")
+          : [],
+      ),
+    ).toEqual([expect.objectContaining({ mediaType: "image/png", filename: "photo.png" })]);
+  });
+
   it("stops at >3h age cutoff (active mode, mention trigger)", async () => {
     const sessionId = "c";
     const anchorTs = 10_000_000;
