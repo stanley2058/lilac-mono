@@ -798,11 +798,45 @@
   border: 0;
   border-radius: var(--ui-radius-lg);
 }
-/* Voice input grows out of the send button it replaces, then folds back into it. */
-/* The pill keeps its controls whole; the model name truncates instead. */
+/* The recording buttons have 44px hit areas in a 36px toolbar. */
+.composer-toolbar > [data-phase="recording"] {
+  margin-block: calc(var(--ui-space-unit) * -1);
+}
+.composer-toolbar > [data-ui="recording-meter"] {
+  flex: 1 1 auto;
+  padding-left: 0;
+}
+/* Leave space for five touch targets and the two gaps beside the mode selector. */
+.composer-toolbar > [data-ui="recording-meter"] + [data-phase="recording"] {
+  width: clamp(calc(var(--ui-space-unit) * 57), 70%, calc(var(--ui-space-unit) * 72));
+}
+[data-ui="recording-meter"] + [data-phase="recording"] [data-ui="voice-mode-hint"] {
+  display: block;
+}
+@container (width < 42rem) {
+  .composer-toolbar:has(> [data-ui="recording-meter"])
+    > :not([data-ui="recording-meter"], [data-phase="recording"]) {
+    display: none;
+  }
+  .composer-toolbar > [data-ui="recording-meter"] {
+    margin-right: auto;
+  }
+}
+@container (width < 32rem) {
+  .composer-toolbar > [data-phase="error"] {
+    max-width: calc(100% - var(--ui-space-unit) * 28);
+  }
+  .composer-toolbar:has(> [data-phase="recording"]):not(:has(> [data-ui="recording-meter"])) {
+    > :not([data-phase="recording"]) {
+      display: none;
+    }
+    > [data-phase="recording"] {
+      margin-inline: auto;
+    }
+  }
+}
 .composer-toolbar > [data-ui="composer-dictation-pill"] {
   flex-shrink: 0;
-  height: calc(var(--ui-space-unit) * 9);
   animation: composer-dictation-merge var(--ui-motion-duration) ease-out;
 }
 .composer-toolbar > [data-dictation-return] {

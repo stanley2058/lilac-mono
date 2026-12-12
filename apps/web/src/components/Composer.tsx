@@ -62,8 +62,8 @@ import {
 import { isMacKeyboard } from "../keybindings";
 import { IconButton, VirtualList, attempt } from "./ui";
 import type { ComposerEditorHandle } from "./composer-editor";
-import { ComposerDictation } from "./ComposerDictation";
-import { cleanupTranscript, createDictation, keepAudioStore } from "../voice-dictation";
+import { ComposerDictation, RecordingSignal } from "./ComposerDictation";
+import { cleanupTranscript, createDictation } from "../voice-dictation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -210,10 +210,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       cleanup: (text, signal) => cleanupTranscript(dictationClient.current, text, signal),
       // Hosts that return nothing add attachments themselves; an empty list means the draft is full.
       attach: (file) => dropProps.current.onAttach([file])?.length !== 0,
-      keepAudio: () =>
-        keepAudioStore.getState().keep &&
-        !dropProps.current.attachmentDisabled &&
-        !dropProps.current.disabled,
+      canAttach: () => !dropProps.current.attachmentDisabled && !dropProps.current.disabled,
       notify: (message) => toast.add({ title: message, type: "info" }),
     })),
   );
@@ -316,6 +313,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }
 
   const answer = props.answer;
+  const hasDraft = currentText.length > 0 || attachments.length > 0;
   const empty = !currentText.trim() && attachments.length === 0;
   function submit(followup = false) {
     if (disabled || props.offline || !editorReady || props.submitting) return;
@@ -685,42 +683,47 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       </Popover>
       <div className="composer text-input-foreground rounded-3xl p-2.5">
         {props.header}
-        <Suspense
-          fallback={
-            <div role="status" aria-label="Loading editor">
-              <div className="composer-editor" />
-            </div>
-          }
-        >
-          <ComposerEditor
-            documentKey={props.documentKey}
-            replacement={props.replacement}
-            onReplacementApplied={props.onReplacementApplied}
-            loadingDraft={props.loadingDraft}
-            autoFocus={props.autoFocus}
-            typeToFocus={props.typeToFocus}
-            ref={input}
-            text={text}
-            attachments={attachments}
-            skills={skills}
-            onRemoveAttachment={props.onRemoveAttachment}
-            onRetryAttachment={props.onRetryAttachment}
-            onPasteAttachments={props.onPasteAttachments}
-            attachmentAvailable={props.attachmentAvailable}
-            attachmentDisabled={props.attachmentDisabled}
-            onText={changeText}
-            onPlainText={updatePlainText}
-            onPrefix={setPrefix}
-            onKeyDown={editorKeyDown}
-            onPaste={editorPaste}
-            onSubmit={submit}
-            placeholder={placeholder}
-            expanded={menuSize > 0}
-            activeDescendant={highlighted >= 0 ? `completion-${highlighted}` : undefined}
-            disabled={disabled}
-            formattingTarget={formatting ? formattingSlot : null}
-          />
-        </Suspense>
+        <div className="flex items-center">
+          {hasDraft ? null : <RecordingSignal dictation={dictation} />}
+          <div className="min-w-0 flex-1" data-has-draft={hasDraft}>
+            <Suspense
+              fallback={
+                <div role="status" aria-label="Loading editor">
+                  <div className="composer-editor" />
+                </div>
+              }
+            >
+              <ComposerEditor
+                documentKey={props.documentKey}
+                replacement={props.replacement}
+                onReplacementApplied={props.onReplacementApplied}
+                loadingDraft={props.loadingDraft}
+                autoFocus={props.autoFocus}
+                typeToFocus={props.typeToFocus}
+                ref={input}
+                text={text}
+                attachments={attachments}
+                skills={skills}
+                onRemoveAttachment={props.onRemoveAttachment}
+                onRetryAttachment={props.onRetryAttachment}
+                onPasteAttachments={props.onPasteAttachments}
+                attachmentAvailable={props.attachmentAvailable}
+                attachmentDisabled={props.attachmentDisabled}
+                onText={changeText}
+                onPlainText={updatePlainText}
+                onPrefix={setPrefix}
+                onKeyDown={editorKeyDown}
+                onPaste={editorPaste}
+                onSubmit={submit}
+                placeholder={placeholder}
+                expanded={menuSize > 0}
+                activeDescendant={highlighted >= 0 ? `completion-${highlighted}` : undefined}
+                disabled={disabled}
+                formattingTarget={formatting ? formattingSlot : null}
+              />
+            </Suspense>
+          </div>
+        </div>
         {/* A phone-width toolbar has no room for formatting, so it gets its own row. */}
         {narrow ? (
           <div ref={setFormattingSlot} className="composer-formatting-slot contents" />
@@ -800,6 +803,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onChange={props.onModelChange}
           />
           <span className="toolbar-spacer flex-1" />
+          {hasDraft ? <RecordingSignal dictation={dictation} /> : null}
           {/* The mic sits beside send; while dictating, its pill takes both places. */}
           <ComposerDictation
             client={client}

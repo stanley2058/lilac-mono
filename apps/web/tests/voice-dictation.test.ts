@@ -3,7 +3,12 @@ import { Result } from "better-result";
 import type { VoiceTranscriptionReply } from "@stanley2058/lilac-client-protocol";
 import type { DictationMark } from "../src/components/composer-dictation";
 import { WebRequestFailed } from "../src/http";
-import { createDictation, type DictationHost } from "../src/voice-dictation";
+import {
+  createDictation,
+  preferredVoiceMode,
+  rememberVoiceMode,
+  type DictationHost,
+} from "../src/voice-dictation";
 import type { VoiceRecordingEvents } from "../src/voice-recorder";
 
 type Reply = Result<VoiceTranscriptionReply, WebRequestFailed>;
@@ -11,7 +16,8 @@ type Reply = Result<VoiceTranscriptionReply, WebRequestFailed>;
 function harness(
   options: {
     cleanup?: boolean;
-    keepAudio?: boolean;
+    pendingStatus?: boolean;
+    attachmentDisabled?: boolean;
     draftFull?: boolean;
     micDenied?: boolean;
     editorLate?: boolean;
@@ -48,7 +54,7 @@ function harness(
       attached.push(file);
       return true;
     },
-    keepAudio: () => !!options.keepAudio,
+    canAttach: () => !options.attachmentDisabled,
     notify: (message) => log.push(`notify ${message}`),
     async record(next) {
       if (options.micDenied) return Result.err({ message: "Microphone access is blocked." });
@@ -67,7 +73,8 @@ function harness(
     },
   };
   const dictation = createDictation(() => host);
-  dictation.configure({ transcription: true, cleanup: !!options.cleanup });
+  if (!options.pendingStatus)
+    dictation.configure({ transcription: true, cleanup: !!options.cleanup });
   return {
     dictation,
     log,
@@ -81,6 +88,33 @@ function harness(
 }
 
 const flush = () => Promise.resolve().then(() => Promise.resolve());
+
+it("keeps the last mode in memory when browser storage is full", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map([["lilac-voice-keep-audio-v1", "true"]]);
+  let full = true;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (full) throw new DOMException("Storage full", "QuotaExceededError");
+        values.set(key, value);
+      },
+    },
+  });
+  try {
+    expect(preferredVoiceMode()).toBe("both");
+    rememberVoiceMode("audio");
+    expect(preferredVoiceMode()).toBe("audio");
+    full = false;
+    rememberVoiceMode("text");
+    expect(preferredVoiceMode()).toBe("text");
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
 
 describe("createDictation", () => {
   it("records, transcribes, and inserts at the placeholder", async () => {
@@ -205,16 +239,168 @@ describe("createDictation", () => {
     ]);
   });
 
-  it("attaches the recording when keep audio is on", async () => {
-    const test = harness({ keepAudio: true });
-    await test.dictation.start();
+  it("attaches the recording and transcribes it in combined mode", async () => {
+    const test = harness();
+    await test.dictation.start("both");
     test.dictation.stop();
     expect(test.attached.map((file) => file.name)).toEqual(["voice.wav"]);
+    expect(test.replies).toHaveLength(1);
+  });
+
+  it("switches to audio only without transcribing, cleaning or changing the draft text", async () => {
+    const test = harness({ cleanup: true });
+    await test.dictation.start();
+    test.dictation.selectMode("both");
+    test.dictation.selectMode("audio");
+    expect(test.dictation.store.getState()).toMatchObject({ mode: "audio", showMode: true });
+    expect(test.log.at(-1)).toBe("update Audio only pending");
+    test.dictation.stop();
+    expect(test.attached.map((file) => file.name)).toEqual(["voice.wav"]);
+    expect(test.replies).toHaveLength(0);
+    expect(test.cleanups).toHaveLength(0);
+    expect(test.log.at(-1)).toBe("remove");
+    expect(test.phase()).toBe("idle");
+  });
+
+  it("preserves the requested mode while waiting for the first voice status", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("both");
+    test.dictation.configure({ transcription: true, cleanup: false });
+    test.dictation.stop();
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(1);
+  });
+
+  it("keeps an explicit audio choice when the first status arrives", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("text");
+    test.dictation.selectMode("audio");
+    test.dictation.configure({ transcription: true, cleanup: false });
+    test.dictation.stop();
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(0);
+  });
+
+  it("uses audio when the first status confirms transcription is off", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("text");
+    test.dictation.configure({ transcription: false, cleanup: false });
+    expect(test.dictation.store.getState()).toMatchObject({ mode: "audio" });
+    test.dictation.stop();
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(0);
+  });
+
+  it.each(["text", "both"] as const)(
+    "finishes %s before the first status without losing or duplicating audio",
+    async (mode) => {
+      const test = harness({ pendingStatus: true });
+      await test.dictation.start(mode);
+      test.dictation.stop();
+      expect(test.attached).toHaveLength(0);
+      test.dictation.configure({ transcription: false, cleanup: false });
+      test.dictation.configure({ transcription: false, cleanup: true });
+      expect(test.attached).toHaveLength(1);
+      expect(test.replies).toHaveLength(0);
+      expect(test.phase()).toBe("idle");
+    },
+  );
+
+  it("resumes a finished combined recording when the first status allows transcription", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("both");
+    test.dictation.stop();
+    expect(test.replies).toHaveLength(0);
+    test.dictation.configure({ transcription: true, cleanup: false });
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(1);
+  });
+
+  it("allows attaching while waiting and ignores a later transcription response", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("text");
+    test.dictation.stop();
+    test.dictation.useAudio();
+    expect(test.attached).toHaveLength(1);
+    test.dictation.configure({ transcription: true, cleanup: false });
+    expect(test.replies).toHaveLength(0);
+    expect(test.phase()).toBe("idle");
+  });
+
+  it("discards a finished recording if canceled before the first status", async () => {
+    const test = harness({ pendingStatus: true });
+    await test.dictation.start("both");
+    test.dictation.stop();
+    test.dictation.cancel();
+    test.dictation.configure({ transcription: true, cleanup: false });
+    expect(test.attached).toHaveLength(0);
+    expect(test.replies).toHaveLength(0);
+    expect(test.phase()).toBe("idle");
+  });
+
+  it("holds a recording for retry when transcription turns off", async () => {
+    const test = harness();
+    await test.dictation.start("both");
+    test.dictation.configure({ transcription: false, cleanup: false });
+    test.dictation.stop();
+    expect(test.phase()).toBe("error");
+    test.dictation.retry();
+    expect(test.replies).toHaveLength(0);
+    test.dictation.configure({ transcription: true, cleanup: false });
+    test.dictation.retry();
+    expect(test.replies).toHaveLength(1);
+    expect(test.attached).toHaveLength(1);
+  });
+
+  it("keeps audio only while attachments are temporarily disabled", async () => {
+    const options = { attachmentDisabled: true };
+    const test = harness(options);
+    await test.dictation.start("audio");
+    test.dictation.stop();
+    expect(test.phase()).toBe("error");
+    options.attachmentDisabled = false;
+    test.dictation.retry();
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(0);
+  });
+
+  it("records without configured transcription and uses audio at the time limit", async () => {
+    const test = harness();
+    test.dictation.configure({ transcription: false, cleanup: false });
+    await test.dictation.start("both");
+    test.dictation.selectMode("text");
+    expect(test.dictation.store.getState()).toMatchObject({ mode: "audio" });
+    test.events()!.onEnded("limit");
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(0);
+  });
+
+  it("retries attaching the same audio without sending it to transcription", async () => {
+    const options = { draftFull: true };
+    const test = harness(options);
+    await test.dictation.start("audio");
+    test.dictation.stop();
+    expect(test.phase()).toBe("error");
+    options.draftFull = false;
+    test.dictation.retry();
+    expect(test.phase()).toBe("idle");
+    expect(test.attached).toHaveLength(1);
+    expect(test.replies).toHaveLength(0);
+  });
+
+  it("keeps text mode when attachments are disabled", async () => {
+    const test = harness({ attachmentDisabled: true });
+    await test.dictation.start("both");
+    test.dictation.selectMode("audio");
+    expect(test.dictation.store.getState()).toMatchObject({ mode: "text" });
+    test.dictation.stop();
+    expect(test.attached).toHaveLength(0);
+    expect(test.replies).toHaveLength(1);
   });
 
   it("says so when a full draft has no room for the recording", async () => {
-    const test = harness({ keepAudio: true, draftFull: true });
-    await test.dictation.start();
+    const test = harness({ draftFull: true });
+    await test.dictation.start("both");
     test.dictation.stop();
     expect(test.log).toContain(
       "notify The recording couldn't be attached, so only the transcript will be added.",

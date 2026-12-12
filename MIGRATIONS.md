@@ -43,10 +43,11 @@ browser caches the selected themes under `lilac-theme-cache-v1`. No stored data 
 Config v3 adds an optional `voice` section. `voice.transcription.model` turns on composer dictation;
 cleanup defaults to the `fast` slot. Older builds ignore the section with an unknown-key warning.
 Core adds the `voice.status` and `voice.cleanup` procedures and the
-`POST /api/voice/transcriptions` gateway route, so deploy Core and web together. A newer web client
-on an older Core shows the microphone button as unavailable. The browser keeps the attach-recording
-choice under `lilac-voice-keep-audio-v1`. Stored audio attachments on a model without audio input
-now include `resource.materialize` guidance after their placeholder. No stored data changes.
+`POST /api/voice/transcriptions` gateway route, so deploy Core and web together. Audio only works without
+transcription. The browser saves the selected mode under `lilac-voice-mode-v1`. Until a user picks
+a mode, the old `lilac-voice-keep-audio-v1` value of `true` selects Text and audio, otherwise Text
+only is the default. Older clients keep using the old preference. Stored audio attachments on a
+model without audio input include `resource.materialize` guidance after their placeholder.
 
 ### Anthropic prompt caching
 

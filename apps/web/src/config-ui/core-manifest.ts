@@ -1238,12 +1238,12 @@ export const coreManifest: Manifest<P> = {
         },
         {
           title: "Voice input",
-          help: "Lets the web composer record speech and insert it as text.",
+          help: "Choose how Lilac transcribes and cleans up voice recordings.",
           entries: [
             {
               path: "voice.transcription.model",
               label: "Speech-to-text model",
-              help: "Model that transcribes recordings, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>` for a local server. Leave blank to turn voice input off.",
+              help: "Model that transcribes recordings, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>` for a local server. Leave blank for audio only.",
             },
             {
               path: "voice.transcription.language",

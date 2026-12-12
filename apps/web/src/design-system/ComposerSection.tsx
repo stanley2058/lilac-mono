@@ -6,7 +6,7 @@ import { useStore } from "zustand";
 import { createPanelStore, defaultPanelTabs } from "../panel-store";
 import { FileDownload, RightPanelTabs } from "../components/FileViewer";
 import { FileSource } from "../components/FileSource";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import logo from "../assets/logo.svg";
 import type { Attachment } from "../types";
@@ -19,8 +19,8 @@ import { Button } from "../components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Markdown } from "../components/Markdown";
 import { Composer } from "../components/Composer";
-import { DictationPill } from "../components/ComposerDictation";
-import type { DictationPhase } from "../voice-dictation";
+import { DictationPill, RecordingMeter } from "../components/ComposerDictation";
+import { VOICE_MODE_HINT_MS, type DictationPhase, type VoiceMode } from "../voice-dictation";
 import { noop, Section, Specimen } from "./shared";
 import { editorDemoPaths } from "./SettingsDemos";
 import { MESSAGE_TEXT_LIMIT } from "../pasted-file";
@@ -224,7 +224,11 @@ export function ComposerSpecimen() {
 }
 const voiceInputPhases: { label: string; phase: DictationPhase }[] = [
   { label: "Starting", phase: { phase: "starting" } },
-  { label: "Recording", phase: { phase: "recording", startedAt: Date.now() - 83_000 } },
+  {
+    label: "Recording",
+    phase: { phase: "recording", mode: "text", startedAt: Date.now() - 83_000 },
+  },
+  { label: "Waiting", phase: { phase: "waiting", mode: "text" } },
   { label: "Transcribing", phase: { phase: "transcribing" } },
   { label: "Cleaning up", phase: { phase: "cleaning" } },
   {
@@ -248,23 +252,39 @@ function demoLevels(listener: (level: number) => void) {
 }
 
 function VoiceInputDemo() {
-  const [keepAudio, setKeepAudio] = useState(false);
+  const [selection, setSelection] = useState<{ mode: VoiceMode; showMode: boolean }>({
+    mode: "text",
+    showMode: false,
+  });
+  useEffect(() => {
+    if (!selection.showMode) return;
+    const timer = setTimeout(
+      () => setSelection({ ...selection, showMode: false }),
+      VOICE_MODE_HINT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [selection]);
   return (
     <div className="grid gap-2">
       {voiceInputPhases.map(({ label, phase }) => (
-        <div key={label} className="flex items-center gap-3">
+        <div key={label} className="flex flex-wrap items-center gap-3">
           <span className="w-32 shrink-0 text-xs text-muted-foreground">{label}</span>
-          <DictationPill
-            phase={phase}
-            keepAudio={keepAudio}
-            keepAudioDisabled={false}
-            subscribeLevel={demoLevels}
-            onKeepAudio={setKeepAudio}
-            onStop={noop}
-            onCancel={noop}
-            onRetry={noop}
-            onSkip={noop}
-          />
+          <div className="composer-toolbar @container flex min-w-0 flex-1 basis-64 items-center gap-1 py-1">
+            {phase.phase === "recording" ? (
+              <RecordingMeter startedAt={phase.startedAt} subscribe={demoLevels} />
+            ) : null}
+            <DictationPill
+              phase={phase.phase === "recording" ? { ...phase, ...selection } : phase}
+              transcription
+              attachmentDisabled={false}
+              onMode={(mode) => setSelection({ mode, showMode: true })}
+              onStop={noop}
+              onUseAudio={noop}
+              onCancel={noop}
+              onRetry={noop}
+              onSkip={noop}
+            />
+          </div>
         </div>
       ))}
     </div>

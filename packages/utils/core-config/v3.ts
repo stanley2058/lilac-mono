@@ -520,7 +520,7 @@ const voiceSchemaV3 = z
           .optional()
           .meta(configUi({ kind: "model" }))
           .describe(
-            "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off.",
+            "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit for audio only.",
           ),
         language: z
           .string()
@@ -587,7 +587,7 @@ export const coreConfigInputSchemaV3 = coreConfigInputSchemaV2.extend({
   ),
   telemetry: telemetryConfigSchema,
   voice: voiceSchemaV3.describe(
-    "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text.",
+    "Web voice input. The browser can attach recordings directly. For text input, Core transcribes recordings with voice.transcription.model and optionally cleans up the text.",
   ),
   configVersion: z
     .literal(V3_CORE_CONFIG_VERSION)

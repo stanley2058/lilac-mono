@@ -113,6 +113,10 @@
   color: var(--ui-danger);
 }
 
+/* Keep the insertion point without reflowing the draft around recording status. */
+[data-has-draft="true"] .composer-dictation {
+  display: none;
+}
 .composer-dictation {
   display: inline-block;
   margin-inline: 0.15em;

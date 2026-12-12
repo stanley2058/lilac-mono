@@ -244,7 +244,7 @@ export type UniversalCoreConfig = {
     config: Record<string, unknown>;
   };
 
-  /** Config v3 only; earlier versions leave voice input off. */
+  /** Earlier config versions support audio attachments only. */
   voice?: VoiceConfig;
 
   conversation: {

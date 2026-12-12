@@ -6721,7 +6721,7 @@
           "markdownDescription": "Optional base prompt prepended to the prompt files under DATA_DIR/prompts."
         },
         "voice": {
-          "description": "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text.",
+          "description": "Web voice input. The browser can attach recordings directly. For text input, Core transcribes recordings with voice.transcription.model and optionally cleans up the text.",
           "default": {},
           "type": "object",
           "properties": {
@@ -6732,10 +6732,10 @@
               "properties": {
                 "model": {
                   "x-lilac": { "kind": "model" },
-                  "description": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off.",
+                  "description": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit for audio only.",
                   "type": "string",
                   "minLength": 1,
-                  "markdownDescription": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit to turn voice input off."
+                  "markdownDescription": "Speech-to-text model: a models.def alias or provider/model, such as `groq/whisper-large-v3-turbo`, `openrouter/openai/whisper-large-v3`, or `openai-compatible/<server>/<model>`. Supported providers: openai, groq, xai, google, vercel, openrouter, and openai-compatible. Omit for audio only."
                 },
                 "language": {
                   "description": "ISO-639-1 language hint, such as `en`. Omit to let the model detect the language.",
@@ -6786,7 +6786,7 @@
             }
           },
           "additionalProperties": false,
-          "markdownDescription": "Web voice input. The browser records audio, Core transcribes it with voice.transcription.model, and optionally cleans up the text."
+          "markdownDescription": "Web voice input. The browser can attach recordings directly. For text input, Core transcribes recordings with voice.transcription.model and optionally cleans up the text."
         }
       },
       "additionalProperties": false,
