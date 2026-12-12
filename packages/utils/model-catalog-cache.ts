@@ -14,7 +14,8 @@ import {
 } from "./model-catalog-schema";
 import { errorMessage, settlePromiseResult, settleSyncResult } from "./runtime-utils";
 
-const DAY = 24 * 60 * 60 * 1000;
+const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+const RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const BUSY_TIMEOUT_MS = 10_000;
 // The store is a rebuildable cache: a different version discards it and reseeds from the snapshot.
 // Bump this when a change to the catalog schemas could make stored rows fail to decode.
@@ -72,6 +73,10 @@ function replaceCatalog(db: Database, registry: ModelsDevRegistry, fetchedAt: nu
       insertModel.run(providerId, modelId, JSON.stringify(model));
     }
   }
+  recordFetch(db, fetchedAt);
+}
+
+function recordFetch(db: Database, fetchedAt: number): void {
   db.query("INSERT OR REPLACE INTO catalog_meta (id, fetched_at) VALUES (1, ?)").run(fetchedAt);
 }
 
@@ -105,7 +110,7 @@ function rebuildStore(db: Database, seed: () => ModelsDevRegistry): void {
 function openStore(filename: string, seed: () => ModelsDevRegistry): Database {
   const db = new Database(filename);
   // This store keeps the rollback journal. Enabling WAL does not wait on the busy timeout, so
-  // isolates opening a new store together can fail, and one daily writer does not need WAL.
+  // isolates opening a new store together can fail, and one hourly writer does not need WAL.
   db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   if (storeVersion(db) !== STORE_VERSION) {
     // Isolates can open a new store together. The write lock makes one seed it and the rest wait.
@@ -134,7 +139,9 @@ export function bundledCodexAstra(): ModelsDevModel | undefined {
 export class ModelCatalogCache {
   private store: { db: Database; catalog: ModelCatalog } | undefined;
   private pending: Promise<void> | undefined;
-  private checkedAt: number | undefined;
+  private nextRefreshAt: number | undefined;
+  // Kept in memory so it always describes the response this isolate last stored.
+  private etag: string | undefined;
   private reportFatalError: ((error: Error) => void) | undefined;
 
   // Supervising marks this isolate as the store's only fetcher; other isolates only read it.
@@ -161,15 +168,20 @@ export class ModelCatalogCache {
     return () => this.listeners.delete(listener);
   }
 
+  /** Resolves once the refresh in progress, if any, has finished. */
+  async settled(): Promise<void> {
+    await this.pending;
+  }
+
   async read(): Promise<ModelCatalog> {
     const { db, catalog } = this.connect();
     if (!this.reportFatalError || this.pending) return catalog;
     const now = (this.options.now ?? Date.now)();
-    this.checkedAt ??=
-      db.query<{ fetched_at: number }, []>("SELECT fetched_at FROM catalog_meta").get()
-        ?.fetched_at ?? 0;
-    if (now - this.checkedAt < DAY) return catalog;
-    this.checkedAt = now;
+    this.nextRefreshAt ??=
+      (db.query<{ fetched_at: number }, []>("SELECT fetched_at FROM catalog_meta").get()
+        ?.fetched_at ?? 0) + REFRESH_INTERVAL_MS;
+    if (now < this.nextRefreshAt) return catalog;
+    this.nextRefreshAt = now + RETRY_INTERVAL_MS;
     this.pending = this.refreshInBackground(this.reportFatalError, now);
     return catalog;
   }
@@ -220,22 +232,39 @@ export class ModelCatalogCache {
   }
 
   private async refresh(fetchedAt: number): Promise<void> {
+    const etag = this.etag;
     const fetched = await settlePromiseResult(async () => {
       const response = await (this.options.fetch ?? fetch)("https://models.dev/api.json", {
+        headers: etag ? { "If-None-Match": etag } : {},
         signal: AbortSignal.timeout(15_000),
       });
-      return response.ok ? await response.json() : null;
+      if (etag && response.status === 304) return { kind: "unchanged" as const };
+      if (!response.ok) return null;
+      return {
+        kind: "changed" as const,
+        body: await response.json(),
+        etag: response.headers.get("etag") ?? undefined,
+      };
     });
     if (fetched.kind === "panic") signalCatalogDefect(fetched.panic);
-    if (fetched.kind !== "value") return;
-    const registry = decodeModelsDevRegistry(fetched.value);
-    if (!registry) return;
+    if (fetched.kind !== "value" || !fetched.value) return;
+    const reply = fetched.value;
+    const registry = reply.kind === "changed" ? decodeModelsDevRegistry(reply.body) : undefined;
+    if (reply.kind === "changed" && !registry) return;
     const { db } = this.connect();
     const written = settleSyncResult(() =>
-      db.transaction(() => replaceCatalog(db, registry, fetchedAt)).immediate(),
+      db
+        .transaction(() => {
+          if (registry) replaceCatalog(db, registry, fetchedAt);
+          else recordFetch(db, fetchedAt);
+        })
+        .immediate(),
     );
     if (written.kind === "panic") signalCatalogDefect(written.panic);
     if (written.kind !== "value") return;
+    this.nextRefreshAt = fetchedAt + REFRESH_INTERVAL_MS;
+    if (reply.kind === "unchanged") return;
+    this.etag = reply.etag;
     for (const listener of this.listeners) listener();
   }
 }

@@ -35,7 +35,11 @@ import {
   type NativeOutputEvent,
 } from "@stanley2058/lilac-event-bus";
 import { discoverSkills, type DiscoveredSkill } from "@stanley2058/lilac-utils/skills";
-import { toDurableResolvedModelPlan, type CoreConfig } from "@stanley2058/lilac-utils";
+import {
+  modelCatalogCache,
+  toDurableResolvedModelPlan,
+  type CoreConfig,
+} from "@stanley2058/lilac-utils";
 import type { CustomCommandManager } from "../../custom-commands/manager";
 import type { ConversationThreadToolService } from "../../conversation/thread-service";
 import type { McpRegistryApi } from "../../mcp/registry-types";
@@ -461,6 +465,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   let sendOutput: NativeOutputSubscription | undefined;
   let outputStopping = false;
   let unsubscribe: (() => void) | undefined;
+  let stopModelCatalog: (() => void) | undefined;
   const nativeAdapterForContext: NonNullable<CoreToolPluginRuntime["nativeAdapterForContext"]> = (
     context,
   ) => {
@@ -867,6 +872,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       const operatorAddress = operatorGateway ? yield* operatorGateway.start() : undefined;
       const address = publicAddress ?? operatorAddress ?? { url: nativeConfig.publicUrl };
       unsubscribe = store.subscribeChanges(kick);
+      stopModelCatalog = modelCatalogCache.subscribe(() => catalogs.modelsRefreshed());
       push.start();
       if (operator) operatorTimer = setInterval(tickOperator, 1000);
       return Result.ok(address);
@@ -876,6 +882,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   async function stopIngress() {
     await titles.stop();
     stopAgentIdentity();
+    stopModelCatalog?.();
+    stopModelCatalog = undefined;
     unsubscribe?.();
     unsubscribe = undefined;
     clearInterval(operatorTimer);

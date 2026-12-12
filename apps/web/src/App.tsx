@@ -40,6 +40,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  refreshModelCatalog,
   updateComposerDraft,
   profileOptions,
   searchOptions,
@@ -538,6 +539,7 @@ function Workspace(props: AppProps) {
             queries.setQueryData(["profile"], event.bootstrap.viewer);
             void queries.invalidateQueries({ queryKey: ["participants"] });
             void queries.invalidateQueries({ queryKey: ["users"] });
+            void refreshModelCatalog(queries);
             threadListRequest.current = { loading: false };
             setLoadingThreads(false);
             setThreadListError(false);
@@ -567,6 +569,7 @@ function Workspace(props: AppProps) {
             return;
           case "catalog":
             setCatalog(client.catalogs.get(props.scope));
+            void refreshModelCatalog(queries);
             return;
           case "connection":
             return;

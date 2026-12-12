@@ -99,3 +99,18 @@ it("projects custom command arguments for composer completion", () => {
     ],
   });
 });
+
+it("a model refresh notifies watchers without changing the display catalog revision", () => {
+  const service = new NativeCatalogService({
+    config: parseCoreConfigV2ToUniversal({ models: { main: { model: "openai/demo" } } }),
+    skills: [],
+    commands: [],
+  });
+  const first = service.get({ key: "owner" });
+  if (first.kind !== "catalog") throw new Error("Expected catalog");
+  let updates = 0;
+  service.subscribe(() => updates++);
+  service.modelsRefreshed();
+  expect(updates).toBe(1);
+  expect(service.get({ key: "owner" }, first.catalog.revision).kind).toBe("unchanged");
+});

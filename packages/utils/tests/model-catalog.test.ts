@@ -83,7 +83,8 @@ test("rules merge in order, replace arrays, preserve null, and unset inherited k
   });
 });
 
-const DAY = 24 * 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 
 function supervised(cache: ModelCatalogCache): ModelCatalogCache {
   cache.supervise((error) => {
@@ -141,7 +142,7 @@ test("a stale store is returned while its refresh continues, and readers share t
       snapshot: {},
       cachePath,
       fetch: () => response.promise,
-      now: () => Date.now() + 2 * DAY,
+      now: () => Date.now() + 2 * HOUR,
     }),
   );
 
@@ -215,7 +216,7 @@ test("the store keeps the rollback journal so concurrent opens wait instead of f
   await rm(dir, { recursive: true, force: true });
 });
 
-test("a restarted fetcher waits a day after the last fetch", async () => {
+test("a restarted fetcher waits an hour after the last fetch", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-restart-"));
   const cachePath = path.join(dir, "catalog.sqlite");
   const start = Date.now();
@@ -240,10 +241,73 @@ test("a restarted fetcher waits a day after the last fetch", async () => {
   await refreshed.promise;
   expect(calls).toBe(1);
 
-  await open(start + DAY - 1).read();
+  await open(start + HOUR - 1).read();
   expect(calls).toBe(1);
-  await open(start + DAY).read();
+  await open(start + HOUR).read();
   expect(calls).toBe(2);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("an unchanged catalog is revalidated by ETag without rewriting or notifying", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-etag-"));
+  let now = Date.now();
+  const sent: (string | null)[] = [];
+  const cache = supervised(
+    new ModelCatalogCache({
+      snapshot: {},
+      cachePath: path.join(dir, "catalog.sqlite"),
+      now: () => now,
+      fetch: async (_url, init) => {
+        const etag = new Headers(init?.headers).get("if-none-match");
+        sent.push(etag);
+        return etag === '"v1"'
+          ? new Response(null, { status: 304 })
+          : Response.json(registry, { headers: { etag: '"v1"' } });
+      },
+    }),
+  );
+  let updates = 0;
+  cache.subscribe(() => updates++);
+  await cache.read();
+  await cache.settled();
+  now += HOUR;
+  await cache.read();
+  await cache.settled();
+  await cache.read();
+  expect(sent).toEqual([null, '"v1"']);
+  expect(updates).toBe(1);
+  expect(cache.current().providerIds()).toEqual(["anthropic"]);
+
+  now += HOUR - 1;
+  await cache.read();
+  expect(sent).toHaveLength(2);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a failed refresh retries sooner than a successful one", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-retry-"));
+  let now = Date.now();
+  let calls = 0;
+  const cache = supervised(
+    new ModelCatalogCache({
+      snapshot: registry,
+      cachePath: path.join(dir, "catalog.sqlite"),
+      now: () => now,
+      fetch: async () => {
+        calls++;
+        return new Response("unavailable", { status: 503 });
+      },
+    }),
+  );
+  await cache.read();
+  await cache.settled();
+  now += 15 * MINUTE - 1;
+  await cache.read();
+  expect(calls).toBe(1);
+  now += 1;
+  await cache.read();
+  expect(calls).toBe(2);
+  await cache.settled();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -257,6 +321,7 @@ test("empty refresh cannot erase the catalog", async () => {
     }),
   );
   const catalog = await cache.read();
+  await cache.settled();
   expect(catalog.providerIds()).toEqual(["anthropic"]);
   await rm(dir, { recursive: true, force: true });
 });

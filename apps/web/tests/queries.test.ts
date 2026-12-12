@@ -3,6 +3,8 @@ import { InfiniteQueryObserver, QueryObserver, QueryClient } from "@tanstack/rea
 import { NativeClient, type CacheScope } from "@stanley2058/lilac-client";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
 import {
+  MODEL_CATALOG_KEY,
+  refreshModelCatalog,
   participantOptions,
   threadOptions,
   configOptions,
@@ -446,5 +448,30 @@ test("subagent polling retains successful data on disconnect and refreshes throu
   expect((await queries.fetchQuery(options)).agent.title).toBe("Replacement connection");
   expect(signals).toHaveLength(2);
   expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+  queries.clear();
+});
+
+test("a catalog refresh during a picker's first load replaces the obsolete response", async () => {
+  const queries = cache();
+  const pending = Promise.withResolvers<string>();
+  let requests = 0;
+  let closed = 0;
+  await queries.fetchQuery({
+    queryKey: [MODEL_CATALOG_KEY, "config", ""],
+    queryFn: () => ++closed,
+  });
+  const picker = new QueryObserver(queries, {
+    queryKey: [MODEL_CATALOG_KEY, "list", "", "6.3", null],
+    queryFn: () => (++requests === 1 ? pending.promise : "new"),
+  });
+  const stop = picker.subscribe(() => {});
+  const refreshed = refreshModelCatalog(queries);
+  pending.resolve("old");
+  await refreshed;
+  expect(requests).toBe(2);
+  expect(picker.getCurrentResult().data).toBe("new");
+  expect(closed).toBe(1);
+  expect(queries.getQueryState([MODEL_CATALOG_KEY, "config", ""])?.isInvalidated).toBe(true);
+  stop();
   queries.clear();
 });

@@ -23,14 +23,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui";
 import { ProviderIcon, providerName } from "../ProviderIcon";
-import { queryNativeRPC, useNativeOnline } from "../../queries";
+import { MODEL_CATALOG_KEY, queryNativeRPC, useNativeOnline } from "../../queries";
 import { useWorkspace } from "../../workspace-context";
 import { useConfigValue } from "../../config-ui/draft-store";
 import { useConfigScope, useInheritedValue } from "./use-config-field";
 import { useYamlText, type ControlProps } from "./config-controls";
 import { SortableChip, SortableChips, occurrenceKeys } from "./SortableChips";
 
-type Choice = { id: string; title: string; detail?: string; provider?: string };
+type Choice = { key: string; id: string; title: string; detail?: string; provider?: string };
+
+/** A typed or saved reference shares its key with the catalog model, which can arrive later. */
+const modelKey = (id: string) => `model:${id}`;
 
 const BUILT_IN = new Set(["main", "fast"]);
 
@@ -44,16 +47,19 @@ function useAliases(): Choice[] {
       isConfigObject(value) && typeof value.model === "string" ? value.model : undefined;
     return [
       {
+        key: "slot:main",
         id: "main",
         title: "main",
         detail: target(record.main) ?? "Main model",
       },
       {
+        key: "slot:fast",
         id: "fast",
         title: "fast",
         detail: target(record.fast) ?? "Fast model",
       },
       ...Object.entries(def).map(([name, value]) => ({
+        key: `alias:${name}`,
         id: name,
         title: name,
         detail: target(value),
@@ -101,12 +107,13 @@ export function ModelPicker({
   const online = useNativeOnline(client);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  // `null` follows the current value until the keyboard or pointer moves the highlight.
-  const [activeOverride, setActive] = useState<number | null>(null);
+  // `null` follows the typed reference, the current value or the first result until results load.
+  // Keyed by choice so a catalog refresh cannot move the highlight to another model.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const query = useDeferredValue(search.trim());
   const aliases = useAliases();
   const catalog = useQuery({
-    queryKey: ["config-model-catalog", query],
+    queryKey: [MODEL_CATALOG_KEY, "config", query],
     queryFn: ({ signal }) =>
       queryNativeRPC(client, (rpc) => rpc.catalogs.models({ search: query }, { signal })),
     enabled: open && online,
@@ -123,6 +130,7 @@ export function ModelPicker({
   const choices: Choice[] = [
     ...matchingAliases,
     ...catalogModels.map((model) => ({
+      key: modelKey(model.id),
       id: model.id,
       title: model.label,
       detail: model.id,
@@ -136,11 +144,14 @@ export function ModelPicker({
   const current =
     listed && value && !choices.some((choice) => choice.id === value) ? value : undefined;
   let all = choices;
-  if (custom) all = [{ id: custom, title: `Use “${custom}”` }, ...choices];
-  if (current) all = [{ id: current, title: current }, ...choices];
-  // Clamped because the list can shrink or arrive after the highlight moved.
-  const wanted = activeOverride ?? all.findIndex((choice) => choice.id === value);
-  const active = wanted < 0 ? 0 : Math.min(wanted, all.length - 1);
+  if (custom) all = [{ key: modelKey(custom), id: custom, title: `Use “${custom}”` }, ...choices];
+  if (current) all = [{ key: modelKey(current), id: current, title: current }, ...choices];
+  const moved = activeKey ? all.findIndex((choice) => choice.key === activeKey) : -1;
+  const initial = all.findIndex((choice) => choice.id === (search.trim() || value));
+  const active = Math.max(0, moved < 0 ? initial : moved);
+  // Pinned once results load, so a later refresh cannot change what Enter picks.
+  const settled = open && catalog.isSuccess && query === search.trim();
+  if (settled && moved < 0 && all[active]) setActiveKey(all[active].key);
   const list = useRef<HTMLDivElement | null>(null);
   const revealed = useRef(false);
   // Scrolls the current value into view once per opening. The list mounts after the popover
@@ -159,16 +170,20 @@ export function ModelPicker({
     setOpen(false);
     setSearch("");
   }
+  function moveTo(index: number) {
+    const choice = all[index];
+    if (choice) setActiveKey(choice.key);
+  }
   function onKeyDown(event: KeyboardEvent) {
     // Moving on an empty list would pin the highlight before the current value arrives.
     if (all.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActive(Math.min(all.length - 1, active + 1));
+      moveTo(Math.min(all.length - 1, active + 1));
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActive(Math.max(0, active - 1));
+      moveTo(Math.max(0, active - 1));
     }
     if (event.key === "Enter") {
       event.preventDefault();
@@ -182,7 +197,7 @@ export function ModelPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        setActive(null);
+        setActiveKey(null);
         revealed.current = false;
         if (!next) setSearch("");
       }}
@@ -223,7 +238,7 @@ export function ModelPicker({
             spellCheck={false}
             onChange={(event) => {
               setSearch(event.target.value);
-              setActive(event.target.value.trim() ? 0 : null);
+              setActiveKey(null);
             }}
             onKeyDown={onKeyDown}
           />
@@ -241,7 +256,7 @@ export function ModelPicker({
             else if (index === first + aliasCount && choice.provider) heading = "Catalog";
             const selected = choice.id === value;
             return (
-              <div key={`${choice.id}-${index}`}>
+              <div key={choice.key}>
                 {heading ? (
                   <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
                     {heading}
@@ -255,7 +270,7 @@ export function ModelPicker({
                     "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
                     index === active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                   )}
-                  onMouseEnter={() => setActive(index)}
+                  onMouseMove={() => moveTo(index)}
                   onClick={() => pick(choice.id)}
                 >
                   {choice.provider ? (

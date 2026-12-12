@@ -24,7 +24,7 @@ import type {
 } from "@stanley2058/lilac-client-protocol";
 import { Brain, Check, ChevronDown, ChevronLeft, ChevronRight, Search, Star } from "lucide-react";
 import { readMotionDuration } from "../theme/motion";
-import { queryNativeRPC, useNativeOnline } from "../queries";
+import { MODEL_CATALOG_KEY, queryNativeRPC, useNativeOnline } from "../queries";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui";
@@ -110,7 +110,7 @@ function ConnectedSelector(props: Props & { client: NativeClient }) {
   });
   const ids = favorites.data ?? EMPTY_FAVORITES;
   const providers = useQuery({
-    queryKey: ["model-catalog-providers"],
+    queryKey: [MODEL_CATALOG_KEY, "providers"],
     queryFn: ({ signal }) =>
       queryNativeRPC(client, (rpc) => rpc.catalogs.models({ ids: [] }, { signal })),
     select: (page) => page.providers,
@@ -121,7 +121,7 @@ function ConnectedSelector(props: Props & { client: NativeClient }) {
   // Search spans every provider, so the tab only scopes an empty query.
   const scope = deferredSearch ? "" : tab;
   const catalog = useInfiniteQuery({
-    queryKey: ["model-catalog", scope, deferredSearch, scope === FAVORITES ? ids : null],
+    queryKey: [MODEL_CATALOG_KEY, "list", scope, deferredSearch, scope === FAVORITES ? ids : null],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
       queryNativeRPC(client, (rpc) =>
@@ -143,7 +143,7 @@ function ConnectedSelector(props: Props & { client: NativeClient }) {
   });
   const selectedId = props.modelId ?? props.models?.[0]?.id;
   const selected = useQuery({
-    queryKey: ["model-catalog-selection", selectedId],
+    queryKey: [MODEL_CATALOG_KEY, "selection", selectedId],
     queryFn: ({ signal }) =>
       queryNativeRPC(client, (rpc) =>
         rpc.catalogs.models({ ids: selectedId ? [selectedId] : [] }, { signal }),
@@ -195,7 +195,9 @@ function ConnectedSelector(props: Props & { client: NativeClient }) {
       onSearchChange={setSearch}
       onFavorite={(id) => favorite.mutate({ modelId: id, favorite: !ids.includes(id) })}
       favoritePending={favorite.isPending}
-      loadMore={catalog.hasNextPage ? () => void catalog.fetchNextPage() : undefined}
+      loadMore={
+        catalog.hasNextPage ? () => void catalog.fetchNextPage({ cancelRefetch: false }) : undefined
+      }
       loading={catalog.isPending || catalog.isFetchingNextPage}
       error={favorite.error?.message ?? catalog.error?.message}
     />
@@ -247,7 +249,14 @@ export function ModelSelectorView({
   const [localSearch, setLocalSearch] = useState("");
   const [legacyOpen, setLegacyOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
-  const setOpen = onOpenChange ?? setLocalOpen;
+  // A catalog refresh can reclassify a listed model. Rows focused since opening keep their group,
+  // because moving one between groups remounts it and drops keyboard focus.
+  const [focusedLegacy, setFocusedLegacy] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const isLegacy = (model: CatalogModelChoice) => focusedLegacy.get(model.id) ?? model.legacy;
+  function setOpen(next: boolean) {
+    if (next) setFocusedLegacy(new Map());
+    (onOpenChange ?? setLocalOpen)(next);
+  }
   const provider = controlledProvider ?? localProvider;
   const setProvider = onProviderChange ?? setLocalProvider;
   const search = controlledSearch ?? localSearch;
@@ -261,8 +270,8 @@ export function ModelSelectorView({
     return model.provider === provider;
   }
   const grouped = !query && provider !== FAVORITES;
-  const regular = grouped ? visible.filter((model) => !model.legacy) : visible;
-  const legacy = grouped ? visible.filter((model) => model.legacy) : [];
+  const regular = grouped ? visible.filter((model) => !isLegacy(model)) : visible;
+  const legacy = grouped ? visible.filter(isLegacy) : [];
   function select(model: CatalogModelChoice) {
     onChange(model.id, model.defaultReasoning ?? "provider-default");
     setOpen(false);
@@ -273,6 +282,10 @@ export function ModelSelectorView({
     return (
       <div
         key={model.id}
+        onFocus={() => {
+          if (!focusedLegacy.has(model.id))
+            setFocusedLegacy(new Map(focusedLegacy).set(model.id, model.legacy));
+        }}
         className={`group/model flex items-center rounded-md ${active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"}`}
       >
         <button
