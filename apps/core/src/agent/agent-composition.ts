@@ -481,13 +481,19 @@ export function resolveStoredResourceProviderTarget(input: {
   readonly capability: Pick<ModelCapabilityInfo, "attachment" | "modalities"> | null;
 }): StoredResourceProviderTarget {
   if (input.provider === "claude-code") {
-    return { family: "claude-code", supportsImage: true, supportsPdf: false };
+    return {
+      family: "claude-code",
+      supportsImage: true,
+      supportsStaticGif: true,
+      supportsPdf: false,
+    };
   }
   const supportsAttachments = input.capability?.attachment === true;
   const inputModalities = input.capability?.modalities?.input ?? [];
   return {
     family: "ai-sdk",
     supportsImage: supportsAttachments && inputModalities.includes("image"),
+    supportsStaticGif: ["codex", "openai", "anthropic", "openrouter"].includes(input.provider),
     // The Codex backend rejects PDF input files even when the model catalog lists PDF input.
     supportsPdf:
       input.provider !== "codex" && supportsAttachments && inputModalities.includes("pdf"),

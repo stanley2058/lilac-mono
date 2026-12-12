@@ -51,6 +51,7 @@ export type StoredMessageMaterializationFailure =
 export type StoredResourceProviderTarget = {
   readonly family: "ai-sdk" | "claude-code";
   readonly supportsImage: boolean;
+  readonly supportsStaticGif?: boolean;
   readonly supportsPdf: boolean;
   readonly supportsAudio?: boolean;
   readonly audioMediaType?: (mediaType: string) => string | undefined;
@@ -896,6 +897,7 @@ async function materializeStoredResource(input: {
         ? RESOURCE_MEDIA_INLINE_MAX_BYTES
         : RESOURCE_MODEL_INLINE_MAX_BYTES,
       modelImage: input.target.supportsImage,
+      supportsStaticGif: input.target.supportsStaticGif,
       expected: "any",
     }),
   );
@@ -965,15 +967,21 @@ async function materializeStoredResource(input: {
     type: "file" as const,
     data,
     mediaType: verifiedMediaType,
-    ...(input.part.filename === undefined ? {} : { filename: input.part.filename }),
+    ...(input.part.filename === undefined || read.imagePreview
+      ? {}
+      : { filename: input.part.filename }),
   };
   if (!read.imagePreview) return [marker, file];
   const preview = read.imagePreview;
+  const label =
+    preview.originalWidth === preview.width && preview.originalHeight === preview.height
+      ? `Converted preview (${preview.mediaType})`
+      : `Resized preview (${preview.originalWidth}×${preview.originalHeight} → ${preview.width}×${preview.height})`;
   return [
     marker,
     {
       type: "text",
-      text: `Resized preview (${preview.originalWidth}×${preview.originalHeight} → ${preview.width}×${preview.height}). Small text and fine details may be lost. Use resource.materialize with ${input.part.uri} to access the original if needed.`,
+      text: `${label}. Small text and fine details may be lost. Use resource.materialize with ${input.part.uri} to access the original if needed.`,
     },
     file,
   ];

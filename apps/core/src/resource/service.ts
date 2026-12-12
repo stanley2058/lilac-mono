@@ -18,7 +18,6 @@ import { Panic, Result, type Result as ResultType } from "better-result";
 
 import {
   createResourceId,
-  RESOURCE_IMAGE_INLINE_MAX_BYTES,
   type ResourceImagePreview,
   DEFAULT_RESOURCE_LIMITS,
   formatResourceUri,
@@ -73,6 +72,7 @@ export type VerifiedResourceRead = {
 
 export type ResourceOpenOptions = {
   readonly modelImage?: boolean;
+  readonly supportsStaticGif?: boolean;
   readonly maxBytes: number;
   readonly expected?: "text" | "image" | "pdf" | "any";
   readonly signal?: AbortSignal;
@@ -470,18 +470,23 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     });
     if (openedDecision.kind === "error") return Result.err(openedDecision.error);
     const classified = await this.#classifyOpened(openedDecision.value, options);
-    const decision = classified.match<
-      { kind: "read"; read: VerifiedResourceRead } | { kind: "error"; error: ResourceAccessError }
-    >({ ok: (read) => ({ kind: "read", read }), err: (error) => ({ kind: "error", error }) });
-    if (decision.kind === "error") return Result.err(decision.error);
-    if (
-      options.modelImage &&
-      decision.read.classification.kind === "image" &&
-      decision.read.blob.byteLength > RESOURCE_IMAGE_INLINE_MAX_BYTES
-    ) {
-      return this.#imagePreviews.open(decision.read, record);
-    }
-    return Result.ok(decision.read);
+    if (classified.isErr()) return Result.err(classified.error);
+    if (!options.modelImage || classified.value.classification.kind !== "image") return classified;
+    const image = await this.#imagePreviews.open(
+      classified.value,
+      record,
+      options.supportsStaticGif,
+    );
+    if (image.isErr()) return Result.err(image.error);
+    const tooLarge = reportedSizeFailure({
+      uri,
+      reportedBytes: image.value.blob.byteLength,
+      maxBytes: options.maxBytes,
+      resourceMaxBytes: this.#limits.maxBytes,
+    });
+    if (!tooLarge) return image;
+    await cancelVerifiedResourceRead(image.value);
+    return Result.err(tooLarge);
   }
 
   async materialize(

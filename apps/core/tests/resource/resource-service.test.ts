@@ -1193,6 +1193,72 @@ function previewBitmap(): Uint8Array {
 }
 
 describe("model image previews", () => {
+  // A solid 16×16 HEIC. The runtime can decode HEIC without having an encoder installed.
+  const heic = Uint8Array.fromBase64(
+    "AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAWhtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABjAABAAAAAAAAADMAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA6GlwcnAAAADJaXBjbwAAAHVodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQApQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqrprm4CGgwIAAAAyAAAADAIRiAAEABkQBwXPBiQAAABRpc3BlAAAAAAAAAEAAAABAAAAAKGNsYXAAAAAQAAAAAQAAABAAAAAB////0AAAAAL////QAAAAAgAAABBwaXhpAAAAAAMICAgAAAAXaXBtYQAAAAAAAAABAAEEgQIEgwAAADttZGF0AAAALygBrxMhZGNA9Sci//+3nSIPtA5H9l2WFncroMFb8vrA9mSbwPOqkZ6Ah2mnMBV4",
+  );
+
+  test.each(["hevc", "msf1"])("uses the HEIF decoder for the %s sequence brand", async (brand) => {
+    const bytes = heic.slice();
+    bytes.set(new TextEncoder().encode(brand), 8);
+    const f = await fixture({ bytes, filename: "sequence.heic" });
+    const read = success(
+      await f.service.open(f.descriptor.uri, { modelImage: true, maxBytes: 1024 }),
+    );
+    expect(read.imagePreview?.mediaType).toBe("image/png");
+    success(await consumeVerifiedResourceRead(read));
+    await closeFixture(f.service, f.blobStore);
+  });
+
+  test("omits an undecodable small image without reporting a size error", async () => {
+    const f = await fixture({ bytes: heic.slice(0, 48), filename: "broken.heic" });
+    const opened = await f.service.open(f.descriptor.uri, { modelImage: true, maxBytes: 1024 });
+    expect(failure(opened)._tag).toBe("ResourceUnsupportedClassification");
+    expect(f.uploadCount()).toBe(1);
+    await closeFixture(f.service, f.blobStore);
+  });
+
+  const still = Uint8Array.fromBase64(
+    "R0lGODlhAgACAPAAAAAA/wAAACH5BAAAAAAALAAAAAACAAIAAAIChFEAOw==",
+  );
+
+  test("checks the caller's byte limit when a preview expands on conversion and replay", async () => {
+    const f = await fixture({ bytes: still, filename: "image.gif" });
+    const options = { modelImage: true, maxBytes: still.length };
+    expect(failure(await f.service.open(f.descriptor.uri, options))._tag).toBe("ResourceTooLarge");
+    const cached = success(await f.service.open(f.descriptor.uri, { ...options, maxBytes: 1024 }));
+    expect(success(await consumeVerifiedResourceRead(cached)).length).toBeGreaterThan(still.length);
+    expect(failure(await f.service.open(f.descriptor.uri, options))._tag).toBe("ResourceTooLarge");
+    expect(f.uploadCount()).toBe(2);
+    await closeFixture(f.service, f.blobStore);
+  });
+
+  test("only passes through a GIF when it is static and the provider supports it", async () => {
+    const animated = Uint8Array.fromBase64(
+      "R0lGODlhAgACAPAAAAAA/wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAgACAAACAoRRACH5BAAAAAAALAAAAAACAAIAgP8AAAAAAAIChFEAOw==",
+    );
+    for (const bytes of [still, animated]) {
+      const f = await fixture({ bytes, filename: "image.gif" });
+      for (const supportsStaticGif of [false, true]) {
+        const read = success(
+          await f.service.open(f.descriptor.uri, {
+            maxBytes: 1024,
+            modelImage: true,
+            supportsStaticGif,
+          }),
+        );
+        const result = success(await consumeVerifiedResourceRead(read));
+        if (bytes === still && supportsStaticGif) {
+          expect(result).toEqual(still);
+          expect(read.imagePreview).toBeUndefined();
+          continue;
+        }
+        expect((await new Bun.Image(result).metadata()).format).toBe("png");
+      }
+      await closeFixture(f.service, f.blobStore);
+    }
+  });
+
   test("fits an image, shares concurrent conversion, reuses the blob, and preserves original reads", async () => {
     const bytes = previewBitmap();
     const f = await fixture({ bytes, filename: "wide.bmp", declaredMediaType: "image/bmp" });
@@ -1245,56 +1311,62 @@ describe("model image previews", () => {
     await closeFixture(f.service, f.blobStore);
   });
 
-  test("includes a concise preview note for every model family and preserves canonical resource identity", async () => {
-    const { materializeStoredMessagesV1, createStoredMessageIdentityProjectionV1 } =
-      await import("../../src/transcript/stored-message-materialization");
-    const f = await fixture({
-      bytes: previewBitmap(),
-      filename: "wide.bmp",
-      declaredMediaType: "image/bmp",
-    });
-    const messages = [
-      {
-        role: "user" as const,
-        content: [{ type: "resource" as const, uri: f.descriptor.uri, mediaType: "image/bmp" }],
-      },
-    ];
-    for (const family of ["ai-sdk", "claude-code"] as const) {
-      const identityProjection = createStoredMessageIdentityProjectionV1();
-      const materialized = success(
+  test.each([
+    ["image/heic", "photo.heic", "Converted preview (image/png)"],
+    ["image/bmp", "wide.bmp", "Resized preview"],
+  ] as const)(
+    "replays a cached %s preview and preserves the original resource",
+    async (mediaType, filename, note) => {
+      const { materializeStoredMessagesV1, createStoredMessageIdentityProjectionV1 } =
+        await import("../../src/transcript/stored-message-materialization");
+      const bytes = mediaType === "image/heic" ? heic : previewBitmap();
+      const f = await fixture({ bytes, filename, declaredMediaType: mediaType });
+      const messages = [
+        {
+          role: "user" as const,
+          content: [{ type: "resource" as const, uri: f.descriptor.uri, mediaType, filename }],
+        },
+      ];
+      for (const family of ["ai-sdk", "claude-code"] as const) {
+        const identityProjection = createStoredMessageIdentityProjectionV1();
+        const materialized = success(
+          await materializeStoredMessagesV1({
+            messages,
+            blobStore: f.blobStore,
+            resourceAccess: f.service,
+            resourceTarget: { family, supportsImage: true, supportsPdf: false },
+            identityProjection,
+          }),
+        );
+        expect(materialized[0]?.content).toContainEqual({
+          type: "text",
+          text: expect.stringContaining(note),
+        });
+        expect(materialized[0]?.content).toContainEqual({
+          type: "file",
+          mediaType: expect.stringMatching(/^image\/(jpeg|png)$/),
+          data: expect.any(Uint8Array),
+        });
+        expect(success(identityProjection.project(materialized))).toEqual(messages);
+      }
+      expect(f.uploadCount()).toBe(2);
+      const original = success(await f.service.open(f.descriptor.uri, { maxBytes: bytes.length }));
+      expect(success(await consumeVerifiedResourceRead(original))).toEqual(bytes);
+      const unsupported = success(
         await materializeStoredMessagesV1({
           messages,
           blobStore: f.blobStore,
           resourceAccess: f.service,
-          resourceTarget: { family, supportsImage: true, supportsPdf: false },
-          identityProjection,
+          resourceTarget: { family: "ai-sdk", supportsImage: false, supportsPdf: false },
         }),
       );
-      expect(materialized[0]?.content).toContainEqual({
-        type: "text",
-        text: expect.stringContaining("Small text and fine details may be lost."),
-      });
-      expect(materialized[0]?.content).toContainEqual({
-        type: "file",
-        mediaType: expect.stringMatching(/^image\/(jpeg|png)$/),
-        data: expect.any(Uint8Array),
-      });
-      expect(success(identityProjection.project(materialized))).toEqual(messages);
-    }
-    const unsupported = success(
-      await materializeStoredMessagesV1({
-        messages,
-        blobStore: f.blobStore,
-        resourceAccess: f.service,
-        resourceTarget: { family: "ai-sdk", supportsImage: false, supportsPdf: false },
-      }),
-    );
-    expect(JSON.stringify(unsupported)).not.toContain("Resized preview");
-    expect(JSON.stringify(unsupported)).toContain("unsupported_provider");
-    await closeFixture(f.service, f.blobStore);
-  });
+      expect(JSON.stringify(unsupported)).not.toContain(note);
+      expect(JSON.stringify(unsupported)).toContain("unsupported_provider");
+      await closeFixture(f.service, f.blobStore);
+    },
+  );
 
-  test("returns resize guidance when decoding fails and leaves small images unchanged", async () => {
+  test("returns resize guidance when oversized image decoding fails", async () => {
     const { materializeStoredMessagesV1 } =
       await import("../../src/transcript/stored-message-materialization");
     const invalid = new Uint8Array(1024 * 1024 + 1);
@@ -1320,19 +1392,29 @@ describe("model image previews", () => {
     expect(JSON.stringify(materialized)).toContain("resize a copy");
     expect(JSON.stringify(materialized)).not.toContain('"type":"file"');
     await closeFixture(f.service, f.blobStore);
-    const bytes = await new Bun.Image(previewBitmap()).resize(100).png().bytes();
-    const small = await fixture({ bytes, filename: "small.png" });
-    const read = success(
-      await small.service.open(small.descriptor.uri, {
-        maxBytes: 25 * 1024 * 1024,
-        modelImage: true,
-      }),
-    );
-    expect(read.imagePreview).toBeUndefined();
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
-    expect(small.uploadCount()).toBe(1);
-    await closeFixture(small.service, small.blobStore);
   });
+
+  test.each(["png", "jpeg", "webp"] as const)(
+    "preserves small %s bytes without a preview",
+    async (format) => {
+      const bytes = await new Bun.Image(previewBitmap()).resize(100)[format]().bytes();
+      const small = await fixture({
+        bytes,
+        filename: "misleading.heic",
+        declaredMediaType: "image/heic",
+      });
+      const read = success(
+        await small.service.open(small.descriptor.uri, {
+          maxBytes: 25 * 1024 * 1024,
+          modelImage: true,
+        }),
+      );
+      expect(read.imagePreview).toBeUndefined();
+      expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+      expect(small.uploadCount()).toBe(1);
+      await closeFixture(small.service, small.blobStore);
+    },
+  );
 });
 
 test("expired image previews regenerate and decoding respects source and pixel limits", async () => {

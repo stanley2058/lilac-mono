@@ -48,7 +48,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y fd-find ripgrep ffmpeg
+        sudo apt-get install -y fd-find ripgrep ffmpeg imagemagick libheif-plugin-libde265
         sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
     # GitHub has no Debian runners. Match the GNU coreutils in the Debian images.

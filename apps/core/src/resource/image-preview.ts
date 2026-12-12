@@ -8,7 +8,12 @@ import {
   type ResourceImagePreview,
   type ResourceRecordV1,
 } from "./contracts";
-import { ResourceCacheUnavailable, ResourceTooLarge, type ResourceAccessError } from "./errors";
+import {
+  ResourceCacheUnavailable,
+  ResourceTooLarge,
+  ResourceUnsupportedClassification,
+  type ResourceAccessError,
+} from "./errors";
 import {
   cancelVerifiedResourceRead,
   consumeVerifiedResourceRead,
@@ -25,7 +30,89 @@ type FittedImage = Omit<ResourceImagePreview, "blob" | "sourceSha256" | "policyV
   readonly bytes: Uint8Array;
 };
 
-async function fitImage(bytes: Uint8Array): Promise<FittedImage | null> {
+const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function gifColorTableSize(flags: number): number {
+  return flags & 0x80 ? 3 * (2 << (flags & 7)) : 0;
+}
+
+// Frame separators can also occur inside color tables and compressed data. Walk the GIF blocks.
+function isStaticGif(bytes: Uint8Array): boolean {
+  let offset = 13 + gifColorTableSize(bytes[10]!);
+  let frame = false;
+  while (offset < bytes.length) {
+    const block = bytes[offset++];
+    if (block === 0x3b) return frame;
+    if (block === 0x21) {
+      offset++;
+    } else if (block === 0x2c && !frame) {
+      frame = true;
+      offset += 9 + gifColorTableSize(bytes[offset + 8]!) + 1;
+    } else {
+      return false;
+    }
+    while (offset < bytes.length && bytes[offset]) offset += 1 + bytes[offset]!;
+    offset++;
+  }
+  return false;
+}
+
+// Bun on Linux can lack an HEIC decoder. Request only the primary still because ImageMagick
+// can decode a sequence frame before checking its pixel cache limit.
+async function decodeHeic(source: Uint8Array): Promise<Uint8Array | null> {
+  // ImageMagick spills at the area threshold. Disabling disk makes it a hard pixel limit.
+  const limits = [
+    "-limit",
+    "area",
+    String(MAX_PIXELS + 1),
+    "-limit",
+    "memory",
+    "2GiB",
+    "-limit",
+    "map",
+    "0",
+    "-limit",
+    "disk",
+    "0",
+    "-limit",
+    "thread",
+    "2",
+  ];
+  const child = Bun.spawn(
+    [
+      "magick",
+      ...limits,
+      "-define",
+      "heic:primary-image=true",
+      "heic:-[0]",
+      "-auto-orient",
+      "-strip",
+      "-depth",
+      "8",
+      "png:-",
+    ],
+    { stdin: source, stdout: "pipe", stderr: "ignore", timeout: 15_000, killSignal: "SIGKILL" },
+  );
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of child.stdout) {
+    size += chunk.byteLength;
+    // Allow four channels plus PNG framing. Bun's maxBuffer can overshoot on piped output.
+    if (size > MAX_PIXELS * 5) {
+      child.kill("SIGKILL");
+      await child.exited;
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return (await child.exited) === 0 ? Buffer.concat(chunks, size) : null;
+}
+
+async function fitImage(source: Uint8Array, mediaType?: string): Promise<FittedImage | null> {
+  const bytes = /^image\/hei[cf](?:-sequence)?$/u.test(mediaType ?? "")
+    ? await decodeHeic(source)
+    : source;
+  if (!bytes) return null;
   const original = await new Bun.Image(bytes, IMAGE_OPTIONS).metadata();
   for (const edge of [3072, 2560, 2048, 1600, 1280, 1024, 768, 512]) {
     const pipeline = new Bun.Image(bytes, IMAGE_OPTIONS).resize(edge, edge, {
@@ -92,6 +179,29 @@ export class ResourceImagePreviews {
   async open(
     read: VerifiedResourceRead,
     record: ResourceRecordV1,
+    supportsStaticGif = false,
+  ): Promise<ResultType<VerifiedResourceRead, ResourceAccessError>> {
+    const mediaType = read.classification.mediaType;
+    const small = read.blob.byteLength <= RESOURCE_IMAGE_INLINE_MAX_BYTES;
+    if (small && mediaType && INLINE_IMAGES.has(mediaType)) return Result.ok(read);
+    if (small && mediaType === "image/gif" && supportsStaticGif) return this.#openGif(read, record);
+    return this.#openPreview(read, record);
+  }
+
+  async #openGif(
+    read: VerifiedResourceRead,
+    record: ResourceRecordV1,
+  ): Promise<ResultType<VerifiedResourceRead, ResourceAccessError>> {
+    const consumed = await consumeVerifiedResourceRead(read);
+    if (consumed.isErr()) return Result.err(consumed.error);
+    const source = { ...read, stream: imageStream(consumed.value) };
+    if (isStaticGif(consumed.value)) return Result.ok(source);
+    return this.#openPreview(source, record);
+  }
+
+  async #openPreview(
+    read: VerifiedResourceRead,
+    record: ResourceRecordV1,
   ): Promise<ResultType<VerifiedResourceRead, ResourceAccessError>> {
     const cached = await this.#readCached(read, record.imagePreview);
     if (cached) return reusePreview(read, Result.ok(cached));
@@ -134,34 +244,19 @@ export class ResourceImagePreviews {
         message: "Image preview cache is unavailable",
       });
     const consumed = await consumeVerifiedResourceRead(read);
-    const decision = consumed.match<
-      { kind: "source"; bytes: Uint8Array } | { kind: "error"; error: ResourceAccessError }
-    >({ ok: (bytes) => ({ kind: "source", bytes }), err: (error) => ({ kind: "error", error }) });
-    if (decision.kind === "error") return Result.err(decision.error);
-    const source = decision.bytes;
-    const rendered = await Result.tryPromise({ try: () => fitImage(source), catch: captureError });
+    if (consumed.isErr()) return Result.err(consumed.error);
+    const source = consumed.value;
+    const rendered = await Result.tryPromise({
+      try: () => fitImage(source, read.classification.mediaType),
+      catch: captureError,
+    });
     if (rendered.isErr()) {
       if (Panic.is(rendered.error.cause))
         return adaptToolResultToHost(Result.err(rendered.error.cause));
-      return Result.err(
-        new ResourceTooLarge({
-          uri,
-          limit: RESOURCE_IMAGE_INLINE_MAX_BYTES,
-          limitKind: "operation",
-          message: "Image could not be converted to a preview",
-        }),
-      );
+      return previewFailure(read);
     }
     const image = rendered.value;
-    if (!image)
-      return Result.err(
-        new ResourceTooLarge({
-          uri,
-          limit: RESOURCE_IMAGE_INLINE_MAX_BYTES,
-          limitKind: "operation",
-          message: "Image preview exceeds the inline limit",
-        }),
-      );
+    if (!image) return previewFailure(read);
     const expiresAt = this.dependencies.now() + PREVIEW_TTL_MS;
     return Result.gen(
       async function* (this: ResourceImagePreviews) {
@@ -196,17 +291,42 @@ export class ResourceImagePreviews {
   }
 }
 
+function previewFailure(read: VerifiedResourceRead): ResultType<never, ResourceAccessError> {
+  const uri = read.descriptor.uri;
+  if (read.blob.byteLength <= RESOURCE_IMAGE_INLINE_MAX_BYTES)
+    return Result.err(
+      new ResourceUnsupportedClassification({
+        uri,
+        expected: "image",
+        detectedMediaType: read.classification.mediaType,
+        message: "Image could not be converted to a supported format",
+      }),
+    );
+  return Result.err(
+    new ResourceTooLarge({
+      uri,
+      limit: RESOURCE_IMAGE_INLINE_MAX_BYTES,
+      limitKind: "operation",
+      message: "Image could not be converted to a preview",
+    }),
+  );
+}
+
+function imageStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
 function previewRead(source: VerifiedResourceRead, content: PreviewContent): VerifiedResourceRead {
   return {
     descriptor: source.descriptor,
     classification: { kind: "image", mediaType: content.preview.mediaType },
     blob: content.preview.blob,
-    stream: new ReadableStream({
-      start(controller) {
-        controller.enqueue(content.bytes);
-        controller.close();
-      },
-    }),
+    stream: imageStream(content.bytes),
     completion: Promise.resolve(
       Result.ok({ sha256: content.preview.blob.sha256, byteLength: content.bytes.byteLength }),
     ),

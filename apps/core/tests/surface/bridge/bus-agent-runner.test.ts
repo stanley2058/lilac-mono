@@ -556,8 +556,12 @@ describe("subagent model selection", () => {
       modalities: { input: ["text" as const, "image" as const] },
     };
 
+    expect(
+      resolveStoredResourceProviderTarget({ provider: "openrouter", capability }).supportsStaticGif,
+    ).toBe(true);
     expect(resolveStoredResourceProviderTarget({ provider: "openai", capability })).toEqual({
       family: "ai-sdk",
+      supportsStaticGif: true,
       supportsImage: true,
       supportsPdf: false,
       supportsAudio: false,
@@ -591,6 +595,7 @@ describe("subagent model selection", () => {
       }),
     ).toEqual({
       family: "claude-code",
+      supportsStaticGif: true,
       supportsImage: true,
       supportsPdf: false,
     });
@@ -601,6 +606,7 @@ describe("subagent model selection", () => {
       resolveModelViewMediaTarget({ provider: "openai-compatible", capability: null }),
     ).toEqual({
       family: "ai-sdk",
+      supportsStaticGif: false,
       supportsImage: true,
       supportsPdf: true,
       supportsAudio: true,
