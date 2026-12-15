@@ -55,9 +55,12 @@ async function fixture() {
     }
     await core.waitForCommit(received[count - 1]!.id, "cmd.request");
   };
-  const fetch = async () =>
-    requireBusOk(await bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 100 }))
-      .messages;
+  // The bus trims acknowledged entries in the background, so count every entry ever added.
+  const publishedCount = async () => {
+    const stream = `${core.keyPrefix}:v2:cmd.request`;
+    const info = z.array(z.unknown()).parse(await core.redis.xinfo("STREAM", stream));
+    return z.number().parse(info[info.indexOf("entries-added") + 1]);
+  };
   const deleted: number[] = [];
   let sha = "head-1";
   const api: typeof githubWebhookApi = {
@@ -105,7 +108,7 @@ async function fixture() {
     core,
     received,
     waitReceived,
-    fetch,
+    publishedCount,
     deleted,
     api,
     session,
@@ -146,7 +149,7 @@ describe("GitHub webhook real bus contracts", () => {
     const ack = getGithubAck(newer.requestId!);
     expect((await f.run("issue_comment", f.comment, "first")).requestId).toBe(first.requestId);
     await f.waitReceived(2);
-    expect(await f.fetch()).toHaveLength(2);
+    expect(await f.publishedCount()).toBe(2);
     expect(getGithubLatestRequestForSession(f.session)).toBe(newer.requestId);
     expect(getGithubRequestMeta(newer.requestId!)?.superseded).not.toBe(true);
     expect(getGithubAck(newer.requestId!)).toEqual(ack);
@@ -185,7 +188,7 @@ describe("GitHub webhook real bus contracts", () => {
     expect(getGithubAck(second.requestId!)).toBeUndefined();
     expect(getGithubAck(replacement.requestId!)?.reactionId).toBe(42);
     await f.run("pull_request", sync, "synchronize");
-    expect(await f.fetch()).toHaveLength(4);
+    expect(await f.publishedCount()).toBe(4);
   });
 
   it("keeps missing delivery headers valid and independent", async () => {
@@ -211,13 +214,13 @@ describe("GitHub webhook real bus contracts", () => {
     });
     publish.mockRestore();
     expect(result.isErr()).toBe(true);
-    expect(await f.fetch()).toHaveLength(0);
+    expect(await f.publishedCount()).toBe(0);
     expect(f.deleted).toEqual([43]);
     expect(getGithubLatestRequestForSession(f.session)).toBeUndefined();
     expect(getGithubAck(`github:${f.session}:123`)).toBeUndefined();
     await f.run("issue_comment", f.comment, "retry-mention");
     await f.waitReceived(1);
-    expect(await f.fetch()).toHaveLength(1);
+    expect(await f.publishedCount()).toBe(1);
   });
 
   for (const failureStage of ["before-write", "after-write"] as const) {
@@ -246,7 +249,7 @@ describe("GitHub webhook real bus contracts", () => {
       });
       publish.mockRestore();
       expect(failed.isErr()).toBe(true);
-      expect(await f.fetch()).toHaveLength(failureStage === "before-write" ? 2 : 3);
+      expect(await f.publishedCount()).toBe(failureStage === "before-write" ? 2 : 3);
       const replacementId = getGithubLatestRequestForSession(f.session)!;
       cleanups.push(async () => clearGithubRequest(replacementId));
       expect(replacementId).not.toBe(original.requestId);
@@ -261,17 +264,18 @@ describe("GitHub webhook real bus contracts", () => {
         ).toBe(1);
       }
       await f.run("pull_request", sync, "synchronize");
-      expect((await f.fetch()).map(({ msg }) => msg.data.queue)).toEqual([
+      await f.waitReceived(3);
+      expect(f.received.map((message) => message.data.queue)).toEqual([
         "prompt",
         "prompt",
         "interrupt",
       ]);
-      await f.waitReceived(3);
+      expect(await f.publishedCount()).toBe(3);
       expect(f.received[2]!.headers?.request_id).toBe(original.requestId);
       expect(getGithubLatestRequestForSession(f.session)).toBe(replacementId);
       expect(getGithubAck(replacementId)?.reactionId).toBe(42);
       await f.run("pull_request", sync, "synchronize");
-      expect(await f.fetch()).toHaveLength(3);
+      expect(await f.publishedCount()).toBe(3);
     });
   }
 });
