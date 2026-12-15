@@ -175,6 +175,9 @@ export const nativeSendGroupSchema = z.strictObject({
 });
 export type NativeSendGroup = z.infer<typeof nativeSendGroupSchema>;
 
+// A stored message can span multiple replay pages, including when read separately from its turn.
+const storedMessageSchema = displayMessageSchema.extend({ parts: z.array(displayPartSchema) });
+
 export const nativeRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("send-group"), value: nativeSendGroupSchema }),
   z.strictObject({
@@ -187,7 +190,7 @@ export const nativeRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("turn"),
     value: readyTurnSlotSchema.extend({
-      messages: z.array(displayMessageSchema.extend({ parts: z.array(displayPartSchema) })),
+      messages: z.array(storedMessageSchema),
     }),
     projection: nativeOutputProjectionStateSchema.optional(),
   }),
@@ -195,7 +198,7 @@ export const nativeRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("upload"), value: nativeUploadRecordSchema }),
   z.strictObject({ kind: z.literal("command"), value: commandSchema }),
   z.strictObject({ kind: z.literal("replay"), value: liveUpdateSchema }),
-  z.strictObject({ kind: z.literal("message"), value: displayMessageSchema }),
+  z.strictObject({ kind: z.literal("message"), value: storedMessageSchema }),
   z.strictObject({
     kind: z.literal("path"),
     value: z.strictObject({ id, threadId: id, path: z.string(), cwd: z.string().optional() }),
