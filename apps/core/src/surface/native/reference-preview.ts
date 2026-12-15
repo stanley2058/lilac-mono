@@ -83,19 +83,26 @@ function quoted(text: string): string {
 }
 
 function messageText(message: DisplayMessage): string {
-  return message.parts
-    .flatMap((part) => {
-      if (part.type === "text") return [part.text];
-      if (part.type !== "data-resource") return [];
-      const resource = part.data;
-      const handle = /^r1_[a-f0-9]{32}$/.test(resource.resourceId)
-        ? ` | resource://${resource.resourceId}`
-        : "";
-      return [
-        `[Attachment: ${resource.name} | ${resource.mediaType}${handle} | contents not included${resource.state !== "ready" ? ` | ${resource.state}` : ""}]`,
-      ];
-    })
-    .join("\n");
+  const blocks: string[] = [];
+  let previousWasText = false;
+  for (const part of message.parts) {
+    if (part.type === "text") {
+      if (previousWasText) blocks[blocks.length - 1] += part.text;
+      else blocks.push(part.text);
+      previousWasText = true;
+      continue;
+    }
+    previousWasText = false;
+    if (part.type !== "data-resource") continue;
+    const resource = part.data;
+    const handle = /^r1_[a-f0-9]{32}$/.test(resource.resourceId)
+      ? ` | resource://${resource.resourceId}`
+      : "";
+    blocks.push(
+      `[Attachment: ${resource.name} | ${resource.mediaType}${handle} | contents not included${resource.state !== "ready" ? ` | ${resource.state}` : ""}]`,
+    );
+  }
+  return blocks.join("\n");
 }
 
 function formatMessage(

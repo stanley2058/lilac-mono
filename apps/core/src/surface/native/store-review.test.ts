@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { Result } from "better-result";
 import { replayReplySchema, turnPageSchema } from "@stanley2058/lilac-client-protocol";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import type { NativeInput, ReadyTurnSlot, TurnPage } from "@stanley2058/lilac-client-protocol";
+import { projectNativeOutput } from "./output-projection";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore } from "./store-surface";
 import { wireActivityPart } from "./activity-text";
@@ -81,6 +83,70 @@ describe("native store adversarial regressions", () => {
     const message = surface.readMessage("owner", thread.id, "reply").unwrap();
     expect(message?.message.parts).toEqual(parts);
     reopened.close();
+  });
+
+  test("editing a coalesced streamed message clears stale text segment offsets before rollback", () => {
+    const { store, thread, submit, start, turns } = fixture();
+    const receipt = submit("edit-coalesced");
+    const started = start(receipt.inputId);
+    const turnId = receipt.turnId!;
+    const project = (
+      eventId: string,
+      ordinal: number,
+      payload: Parameters<typeof projectNativeOutput>[1]["payload"],
+      attemptId = "a",
+    ) =>
+      store
+        .projectTurn(thread.id, 0, eventId, turnId, (slot, projection) =>
+          Result.ok(
+            projectNativeOutput(
+              slot,
+              {
+                threadId: thread.id,
+                turnId,
+                generation: 0,
+                requestId: started.requestId,
+                attemptId,
+                sequence: ordinal,
+                ordinal,
+                eventId,
+                occurredAt: 100,
+                payload,
+              },
+              projection,
+            ),
+          ),
+        )
+        .unwrap();
+
+    project("e1", 1, {
+      type: "text",
+      partId: "p1",
+      stepId: "s1",
+      position: 1,
+      phase: "commentary",
+      text: "hello",
+      incomplete: false,
+    });
+    project("e2", 2, {
+      type: "text",
+      partId: "p1",
+      stepId: "s1",
+      position: 1,
+      phase: "commentary",
+      text: " world",
+      incomplete: false,
+    });
+    const streamed = turns()[0]!.messages[1]!;
+    store
+      .updateSurfaceMessage("owner", thread.id, streamed.id, {
+        ...streamed,
+        parts: [{ type: "text", text: "edited message" }],
+      })
+      .unwrap();
+    project("e3", 2, { type: "reset", previousAttemptId: "a", retainThroughOrdinal: 1 }, "b");
+    expect(turns()[0]!.messages[1]?.parts).toEqual([{ type: "text", text: "edited message" }]);
+    store.close();
   });
 
   for (const oversized of [false, true]) {

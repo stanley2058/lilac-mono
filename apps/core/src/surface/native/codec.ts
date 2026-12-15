@@ -175,7 +175,6 @@ export const nativeSendGroupSchema = z.strictObject({
 });
 export type NativeSendGroup = z.infer<typeof nativeSendGroupSchema>;
 
-// A stored message can span multiple replay pages, including when read separately from its turn.
 const storedMessageSchema = displayMessageSchema.extend({ parts: z.array(displayPartSchema) });
 
 export const nativeRecordSchema = z.discriminatedUnion("kind", [

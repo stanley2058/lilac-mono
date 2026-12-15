@@ -5,12 +5,18 @@ import {
 } from "@stanley2058/lilac-client-protocol/replay";
 import { z } from "zod";
 
+const textSegmentProvenanceSchema = z.strictObject({
+  ordinal: revisionSchema,
+  length: revisionSchema,
+  incomplete: z.boolean().optional(),
+});
 const partProvenanceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("text"),
     partIndex: revisionSchema,
     createdOrdinal: revisionSchema,
     incomplete: z.boolean().optional(),
+    segments: z.array(textSegmentProvenanceSchema).min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal("data"),

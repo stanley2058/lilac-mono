@@ -33,6 +33,54 @@ describe("terminal display", () => {
       messageText({ id: "m", role: "assistant", parts: [{ type: "text", text: source }] }),
     ).toBe(`assistant:\n${source}`);
   });
+  test("joins adjacent text parts verbatim while separating non-text parts with newlines", () => {
+    expect(
+      messageText({
+        id: "m",
+        role: "assistant",
+        parts: [
+          { type: "text", text: "first\n\nl" },
+          { type: "text", text: "ine" },
+          {
+            type: "data-resource",
+            id: "r1",
+            data: {
+              resourceId: "r1",
+              name: "note.txt",
+              mediaType: "text/plain",
+              size: 4,
+              state: "ready",
+            },
+          },
+          { type: "text", text: "tail" },
+          {
+            type: "data-workflow",
+            id: "w1",
+            data: {
+              name: "wf",
+              description: "d",
+              status: "running",
+              startedAt: 1,
+              progress: {
+                completed: 0,
+                queued: 0,
+                active: 1,
+                waiting: 0,
+                failed: 0,
+                cancelled: 0,
+                total: 1,
+              },
+              phases: [],
+              steps: [],
+              agents: { used: 0, active: 0, queued: 0 },
+              sensitive: false,
+            },
+          },
+          { type: "text", text: "after" },
+        ],
+      }),
+    ).toBe("assistant:\nfirst\n\nline\n[File: note.txt, ready]\ntail\nafter");
+  });
   test("bounds rendered lines and clamps scrolling", () => {
     const view = textWindow("x".repeat(10000), 20, 10, 100000);
     expect(view.lines).toHaveLength(10);

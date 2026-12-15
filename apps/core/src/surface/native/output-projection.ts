@@ -134,11 +134,49 @@ function updatePart(
   };
 }
 
+function appendTextPart(
+  projection: ProjectedTurn,
+  messageId: string,
+  partIndex: number,
+  text: string,
+): ProjectedTurn {
+  const index = projection.slot.messages.findIndex((message) => message.id === messageId);
+  const message = projection.slot.messages[index];
+  const part = message?.parts[partIndex];
+  if (!message || part?.type !== "text") return projection;
+  return {
+    slot: {
+      ...projection.slot,
+      messages: projection.slot.messages.with(index, {
+        ...message,
+        parts: message.parts.with(partIndex, { ...part, text: part.text + text }),
+      }),
+    },
+    changes: [
+      ...projection.changes,
+      {
+        kind: "append-text",
+        turnId: projection.slot.turnId,
+        position: projection.slot.position,
+        messageId,
+        partIndex,
+        text,
+      },
+    ],
+  };
+}
+
 function textSliceEnd(text: string, available: number): number {
   const end = Math.min(text.length, available);
   if (end === text.length || end === 0) return end;
   const character = text.charCodeAt(end - 1);
   return character >= 0xd800 && character <= 0xdbff ? end - 1 : end;
+}
+
+function appendableTextEnd(message: DisplayMessage, remaining: string): number {
+  const lastPart = message.parts.at(-1);
+  if (lastPart?.type !== "text" || lastPart.text.length >= TEXT_PART_LIMIT) return 0;
+  return textSliceEnd(remaining, TEXT_PART_LIMIT - lastPart.text.length);
 }
 
 function projectText(projection: ProjectedTurn, messageId: string, text: string): ProjectedTurn {
@@ -147,12 +185,14 @@ function projectText(projection: ProjectedTurn, messageId: string, text: string)
   while (remaining.length > 0) {
     const message = projected.slot.messages.find((item) => item.id === messageId);
     if (!message) return projected;
-    const freshEnd = textSliceEnd(remaining, TEXT_PART_LIMIT);
-    projected = updatePart(projected, messageId, message.parts.length, {
-      type: "text",
-      text: remaining.slice(0, freshEnd),
-    });
-    remaining = remaining.slice(freshEnd);
+    const appendEnd = appendableTextEnd(message, remaining);
+    const end = appendEnd > 0 ? appendEnd : textSliceEnd(remaining, TEXT_PART_LIMIT);
+    const chunk = remaining.slice(0, end);
+    projected =
+      appendEnd > 0
+        ? appendTextPart(projected, messageId, message.parts.length - 1, chunk)
+        : updatePart(projected, messageId, message.parts.length, { type: "text", text: chunk });
+    remaining = remaining.slice(end);
   }
   return projected;
 }
@@ -338,8 +378,72 @@ function recordPart(
   ];
 }
 
+function recordAppendText(
+  parts: NativePartProvenance[],
+  partIndex: number,
+  priorLength: number,
+  appendedLength: number,
+  ordinal: number,
+  incomplete: boolean,
+): NativePartProvenance[] {
+  const previous = parts.find((entry) => entry.partIndex === partIndex);
+  if (previous?.kind !== "text") return parts;
+  const baseSegments = previous.segments ?? [
+    {
+      ordinal: previous.createdOrdinal,
+      length: priorLength,
+      ...(previous.incomplete ? { incomplete: true } : {}),
+    },
+  ];
+  const segments = [
+    ...baseSegments,
+    { ordinal, length: appendedLength, ...(incomplete ? { incomplete: true } : {}) },
+  ];
+  const anyIncomplete = previous.incomplete === true || incomplete;
+  return [
+    ...parts.filter((entry) => entry.partIndex !== partIndex),
+    {
+      kind: "text",
+      partIndex,
+      createdOrdinal: previous.createdOrdinal,
+      ...(anyIncomplete ? { incomplete: true } : {}),
+      segments,
+    },
+  ];
+}
+
+function recordAppendTextChange(
+  messages: NativeOutputProjectionState["messages"],
+  priorSlot: ReadyTurnSlot,
+  change: Extract<LiveUpdate["changes"][number], { kind: "append-text" }>,
+  ordinal: number,
+  incomplete: boolean,
+): NativeOutputProjectionState["messages"] {
+  const priorPart = priorSlot.messages.find((item) => item.id === change.messageId)?.parts[
+    change.partIndex
+  ];
+  const priorLength = priorPart?.type === "text" ? priorPart.text.length : 0;
+  return messages.map((message) =>
+    message.messageId === change.messageId
+      ? {
+          ...message,
+          createdOrdinal: Math.min(message.createdOrdinal, ordinal),
+          parts: recordAppendText(
+            message.parts,
+            change.partIndex,
+            priorLength,
+            change.text.length,
+            ordinal,
+            incomplete,
+          ),
+        }
+      : message,
+  );
+}
+
 function recordProjection(
   prior: NativeOutputProjectionState,
+  priorSlot: ReadyTurnSlot,
   changes: LiveUpdate["changes"],
   event: NativeOutputEvent,
 ): NativeOutputProjectionState {
@@ -364,11 +468,16 @@ function recordProjection(
       messages = messages.filter((message) => message.messageId !== change.messageId);
       continue;
     }
+    if (change.kind === "append-text") {
+      messages = recordAppendTextChange(messages, priorSlot, change, ordinal, incomplete);
+      continue;
+    }
     if (change.kind !== "set-part") continue;
     messages = messages.map((message) =>
       message.messageId === change.messageId
         ? {
             ...message,
+            createdOrdinal: Math.min(message.createdOrdinal, ordinal),
             parts: recordPart(message.parts, change.partIndex, change.part, ordinal, incomplete),
           }
         : message,
@@ -381,10 +490,62 @@ function retainedPart(
   part: NativePartProvenance,
   ordinal: number,
 ): NativePartProvenance | undefined {
-  if (part.kind === "text") return part.createdOrdinal <= ordinal ? part : undefined;
+  if (part.kind === "text") {
+    if (!part.segments) return part.createdOrdinal <= ordinal ? part : undefined;
+    const segments = part.segments.filter((segment) => segment.ordinal <= ordinal);
+    const first = segments[0];
+    if (!first) return undefined;
+    const incomplete = segments.some((segment) => segment.incomplete === true);
+    return {
+      kind: "text",
+      partIndex: part.partIndex,
+      createdOrdinal: first.ordinal,
+      ...(incomplete ? { incomplete: true } : {}),
+      ...(segments.length > 1 ? { segments } : {}),
+    };
+  }
   const versions = part.versions.filter((version) => version.ordinal <= ordinal);
   if (versions.length === 0) return undefined;
   return { ...part, versions };
+}
+
+function sliceRetainedText(
+  text: string,
+  segments: NonNullable<Extract<NativePartProvenance, { kind: "text" }>["segments"]>,
+  ordinal: number,
+): string | undefined {
+  let offset = 0;
+  let dropped = false;
+  let kept = "";
+  for (const segment of segments) {
+    const end = offset + segment.length;
+    if (segment.ordinal <= ordinal) kept += text.slice(offset, end);
+    else dropped = true;
+    offset = end;
+  }
+  return dropped ? kept : undefined;
+}
+
+function rollbackRetainedPart(
+  output: ProjectedTurn,
+  message: DisplayMessage,
+  provenance: NativeOutputProjectionState["messages"][number],
+  part: NativePartProvenance,
+  ordinal: number,
+): ProjectedTurn {
+  const previous = provenance.parts.find((entry) => entry.partIndex === part.partIndex);
+  if (part.kind === "text") {
+    if (previous?.kind !== "text" || !previous.segments) return output;
+    const current = message.parts[part.partIndex];
+    if (current?.type !== "text") return output;
+    const retainedText = sliceRetainedText(current.text, previous.segments, ordinal);
+    if (retainedText === undefined || retainedText === current.text) return output;
+    return updatePart(output, message.id, part.partIndex, { type: "text", text: retainedText });
+  }
+  const last = part.versions.at(-1);
+  if (!last) return output;
+  if (previous?.kind === "data" && previous.versions.length === part.versions.length) return output;
+  return updatePart(output, message.id, part.partIndex, last.part);
 }
 
 function rollbackToFrontier(
@@ -440,12 +601,7 @@ function rollbackToFrontier(
       };
     }
     for (const part of parts) {
-      if (part.kind !== "data") continue;
-      const last = part.versions.at(-1);
-      if (!last) continue;
-      const previous = provenance.parts.find((entry) => entry.partIndex === part.partIndex);
-      if (previous?.kind === "data" && previous.versions.length === part.versions.length) continue;
-      output = updatePart(output, message.id, part.partIndex, last.part);
+      output = rollbackRetainedPart(output, message, provenance, part, ordinal);
     }
     output = updateMetadata(output, message.id, {
       ...(provenance.initialPhase ? { phase: provenance.initialPhase } : {}),
@@ -575,5 +731,5 @@ export function projectNativeOutput(
     output = updateMetadata(output, messageIdentity(event, event.payload), { incomplete: true });
   if (event.payload.type === "terminal" && event.payload.state === "complete")
     output = normalizeFinalPhase(output, prior);
-  return { ...output, projection: recordProjection(prior, output.changes, event) };
+  return { ...output, projection: recordProjection(prior, slot, output.changes, event) };
 }

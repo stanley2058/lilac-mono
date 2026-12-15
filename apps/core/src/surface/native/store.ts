@@ -3933,10 +3933,16 @@ export class NativeStore {
           return [];
         });
         const slot = { ...record.value, messages };
-        this.writeRecord(slot.turnId, { ...record, value: slot }, thread.id, slot.position);
-        const changes: LiveUpdate["changes"] = [];
         const index = record.value.messages.findIndex((entry) => entry.id === messageId);
         const previous = record.value.messages[index];
+        const projection = clearEditedTextSegments(record.projection, messageId, previous, message);
+        this.writeRecord(
+          slot.turnId,
+          { ...record, value: slot, ...(projection ? { projection } : {}) },
+          thread.id,
+          slot.position,
+        );
+        const changes: LiveUpdate["changes"] = [];
         if (
           message &&
           previous &&
@@ -4567,8 +4573,50 @@ function streamExchanges(messages: readonly DisplayMessage[]): DisplayMessage[][
   return exchanges;
 }
 
+function clearEditedTextSegments(
+  projection: NativeOutputProjectionState | undefined,
+  messageId: string,
+  previous: DisplayMessage | undefined,
+  next: DisplayMessage | null,
+): NativeOutputProjectionState | undefined {
+  if (!projection || !previous || !next) return projection;
+  return {
+    ...projection,
+    messages: projection.messages.map((entry) => {
+      if (entry.messageId !== messageId) return entry;
+      return {
+        ...entry,
+        parts: entry.parts.map((part) => {
+          if (part.kind !== "text" || !part.segments) return part;
+          const prevPart = previous.parts[part.partIndex];
+          const nextPart = next.parts[part.partIndex];
+          if (
+            prevPart?.type === "text" &&
+            nextPart?.type === "text" &&
+            prevPart.text === nextPart.text
+          )
+            return part;
+          const { segments: _segments, ...withoutSegments } = part;
+          return withoutSegments;
+        }),
+      };
+    }),
+  };
+}
+
 function messageText(message: DisplayMessage) {
-  return message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+  const blocks: string[] = [];
+  let previousWasText = false;
+  for (const part of message.parts) {
+    if (part.type === "text") {
+      if (previousWasText) blocks[blocks.length - 1] += part.text;
+      else blocks.push(part.text);
+      previousWasText = true;
+      continue;
+    }
+    previousWasText = false;
+  }
+  return blocks.join("\n");
 }
 
 function finalAssistantText(messages: readonly DisplayMessage[]) {

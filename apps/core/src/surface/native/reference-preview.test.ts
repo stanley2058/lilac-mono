@@ -73,3 +73,42 @@ test("an oversized latest message keeps its identity and tail within budget", as
     result.indexOf("displayMessageId: latest"),
   );
 });
+
+test("preview joins adjacent text parts verbatim while separating attachments", async () => {
+  const message: DisplayMessage = {
+    id: "split",
+    role: "assistant",
+    parts: [
+      { type: "text", text: "first\n\nl" },
+      { type: "text", text: "ine" },
+      {
+        type: "data-resource",
+        id: "file",
+        data: {
+          resourceId: `r1_${"b".repeat(32)}`,
+          name: "log.txt",
+          mediaType: "text/plain",
+          size: 8,
+          state: "ready",
+        },
+      },
+      { type: "text", text: "before" },
+      {
+        type: "data-activity",
+        id: "tool",
+        data: { kind: "tool", label: "step", state: "complete" },
+      },
+      { type: "text", text: "after" },
+    ],
+  };
+  const result = (
+    await renderReferencePreview(
+      async () => Result.ok({ title: "Thread", messageFound: true, messages: [message] }),
+      { surface: "native", sessionId: "thread" },
+      "/?ref=native:thread",
+      12000,
+    )
+  ).unwrap();
+  expect(result).toContain("first\n\nline\n[Attachment: log.txt");
+  expect(result).toContain("before\nafter");
+});

@@ -325,7 +325,11 @@ The new fixed `evt.native.output` topic uses nonexpiring managed durable deliver
 carry a publication ordinal separate from their original display position. Native recovery publishes a
 reset through the saved ordinal, retaining the checkpointed projection prefix and removing abandoned
 output. Recovery from accepted work without a checkpoint retains no prior output. Private native
-projection provenance supports this rollback and never enters client payloads.
+projection provenance supports this rollback and never enters client payloads. Coalesced text parts
+record an optional `segments` list on that provenance so rollback trims appended text accurately.
+Existing stored turn records decode unchanged with no schema or protocol migration; downgrading to a
+build without `segments` support requires restoring a pre-upgrade native database because older strict
+turn decoders reject the new field.
 
 Drain native runs before downgrading to a build without this contract. Older strict WAL readers may
 reject native checkpoints containing the new field and restart from accepted input. At-least-once
