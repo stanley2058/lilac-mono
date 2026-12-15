@@ -4,10 +4,12 @@ import { replayReplySchema, turnPageSchema } from "@stanley2058/lilac-client-pro
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import type { NativeInput, ReadyTurnSlot, TurnPage } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "./store";
+import { NativeSurfaceStore } from "./store-surface";
 import { wireActivityPart } from "./activity-text";
 
 function fixture() {
-  const store = new NativeStore(new Database(":memory:"));
+  const db = new Database(":memory:");
+  const store = new NativeStore(db);
   store.initialize().unwrap();
   store
     .upsertUser({
@@ -50,10 +52,37 @@ function fixture() {
     if (reply.kind !== "window") throw new Error("Expected initial window");
     return reply.slots.filter((slot): slot is ReadyTurnSlot => slot.kind === "ready");
   }
-  return { store, thread, submit, start, turns };
+  return { db, store, thread, submit, start, turns };
 }
 
 describe("native store adversarial regressions", () => {
+  test("startup can read linked assistant messages larger than one replay page", () => {
+    const { db, store, thread, submit } = fixture();
+    const receipt = submit("large-reply");
+    const parts = Array.from({ length: 130 }, (_, index) => ({
+      type: "text" as const,
+      text: `part ${index}`,
+    }));
+    store
+      .appendMessage(thread.id, 0, receipt.turnId!, {
+        id: "reply",
+        role: "assistant",
+        metadata: { authorId: "lilac", createdAt: 1000 },
+        parts,
+      })
+      .unwrap();
+
+    const reopened = new NativeStore(db);
+    reopened.initialize().unwrap();
+    const surface = new NativeSurfaceStore(db, reopened);
+    surface.initialize().unwrap();
+    const [link] = reopened.listProjectedMessageLinks().unwrap();
+    expect(link?.messageIds).toEqual(["reply"]);
+    const message = surface.readMessage("owner", thread.id, "reply").unwrap();
+    expect(message?.message.parts).toEqual(parts);
+    reopened.close();
+  });
+
   for (const oversized of [false, true]) {
     test(
       oversized
