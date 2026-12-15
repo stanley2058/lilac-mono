@@ -39,6 +39,9 @@ function buildAutoInjectedThreadSearchToolCallId(requestId: string): string {
 
 const AUTO_INJECTED_THREAD_SEARCH_TOOL_NAME = "conversation_thread_search";
 
+const AUTO_INJECTED_THREAD_NOTE =
+  "auto-injected after long user input. To expand an entry, run `tools conversation.thread.read <threadId> --offset=<offset>` with its full threadId; omit --offset if the entry has none.";
+
 export const AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH = 320;
 
 const AUTO_INJECTED_THREAD_BRIEF_FULL_THRESHOLD = Math.floor(
@@ -127,7 +130,7 @@ export function buildAutoInjectedThreadSearchMessages(params: {
       // Entry ids, so another subject of the same thread can still be recalled later.
       threadIds: params.entries.map((entry) => entry.entryId ?? entry.threadId),
       content: JSON.stringify({
-        note: params.note ?? "auto-injected after long user input",
+        note: params.note ?? AUTO_INJECTED_THREAD_NOTE,
         ...payload,
       }),
     }),
