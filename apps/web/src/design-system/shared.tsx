@@ -33,7 +33,7 @@ export const now = new Date("2026-09-19T09:00:00Z").getTime();
 export const directThreadBase = {
   id: "demo-dm",
   kind: "dm",
-  title: "Chat with Lilac",
+  title: "Lilac DM",
   starterId: "demo",
   archived: false,
   revision: 0,

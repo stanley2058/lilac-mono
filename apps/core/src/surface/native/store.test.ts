@@ -436,6 +436,17 @@ test("DM is unique per user, private, permanent, and outside ordinary queues", (
   store.close();
 });
 
+test("DM title follows the agent name without counting as activity", () => {
+  const { store } = fixture();
+  const dm = store.ensureDirectThread("alice").unwrap();
+  expect(dm.title).toBe("lilac DM");
+  store.setAgentIdentity("owner", { displayName: "Garden" }).unwrap();
+  const renamed = store.ensureDirectThread("alice").unwrap();
+  expect(renamed).toEqual({ ...dm, title: "Garden DM" });
+  expect(store.getThread("alice", dm.id).unwrap().title).toBe("Garden DM");
+  store.close();
+});
+
 test("DM summary previews its latest text message", () => {
   const { store } = fixture();
   const dm = store.ensureDirectThread("alice").unwrap();
