@@ -20,6 +20,7 @@ import { ThinkingIndicator } from "../components/Timeline";
 import { WorkflowRunBadge, WorkflowRunChip } from "../components/WorkflowRunChip";
 import { workflowRunSamples, markdownAttachment, Section, Specimen } from "./shared";
 import { FileTabsDemo } from "./ComposerSection";
+import { referenceSamples } from "./reference-samples";
 import { WorkspaceEditorDemo } from "./SettingsDemos";
 
 export function Attachments() {
@@ -113,6 +114,9 @@ export function Attachments() {
         <Specimen title="Right panel tabs">
           <div className="flex flex-wrap gap-2 mb-3">
             <ConversationBadge target={{ surface: "native", sessionId: "example-thread" }} />
+            {referenceSamples.map(({ target }) => (
+              <ConversationBadge key={target.messageId} target={target} />
+            ))}
             <WorkflowRunBadge run={workflowRunSamples[0]!} onClick={() => {}} />
             <WorkflowRunBadge run={workflowRunSamples[2]!} onClick={() => {}} />
             <WorkflowRunChip runId="wfrun:unknown-run" />

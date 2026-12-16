@@ -1,9 +1,9 @@
 import {
-  olderReferencePage,
-  newerReferencePage,
+  referenceContent,
+  referenceMessagesOptions,
+  referencePreviewOptions,
   updateReferencePages,
   type ReferencePages,
-  type ReferenceCursor,
 } from "../reference-pages";
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,31 +31,22 @@ export function ThreadReferenceView({
   const key = referenceHref(target);
   const [watchError, setWatchError] = useState<{ key: string; message: string }>();
   const read = useInfiniteQuery({
-    queryKey: ["reference-messages", key],
-    initialPageParam: undefined as ReferenceCursor,
-    queryFn: ({ pageParam, signal }) =>
-      client.rpc!.references.read({ target, ...pageParam }, { signal }),
-    getNextPageParam: olderReferencePage,
-    getPreviousPageParam: newerReferencePage,
+    ...referenceMessagesOptions(client, target),
     enabled: active && online && !!client.rpc,
   });
   const error = watchError?.key === key ? watchError.message : read.error?.message;
   const loaded = !!read.data;
-  const messages = useMemo(() => {
-    const byId = new Map(
-      (
-        (!error ? read.data : undefined)?.pages.toReversed().flatMap((page) => page.messages) ?? []
-      ).map((message) => [message.id, message]),
-    );
-    return [...byId.values()];
-  }, [read.data, error]);
+  const { messages, turns } = useMemo(
+    () => referenceContent(error ? undefined : read.data?.pages),
+    [read.data, error],
+  );
   const page = error ? undefined : read.data?.pages[0];
   const found = !target.messageId || read.data?.pages.some((page) => page.messageFound);
   useEffect(() => {
     if (!loaded || !active || !online || target.surface !== "native" || target.range || !client.rpc)
       return;
     const controller = new AbortController();
-    const queryKey = ["reference-messages", key];
+    const { queryKey } = referenceMessagesOptions(client, target);
     setWatchError(undefined);
     async function reset() {
       const page = await client.rpc!.references.read({ target }, { signal: controller.signal });
@@ -77,6 +68,9 @@ export function ThreadReferenceView({
           if (controller.signal.aborted) return;
           if (event.kind === "revoked" || event.kind === "deleted") {
             queries.setQueryData<ReferencePages>(queryKey, { pages: [], pageParams: [] });
+            void queries.resetQueries({
+              queryKey: referencePreviewOptions(client, target).queryKey,
+            });
             setWatchError({ key, message: "Conversation unavailable" });
             return;
           }
@@ -173,22 +167,12 @@ export function ThreadReferenceView({
             Open in {target.surface === "discord" ? "Discord" : "GitHub"}
           </Button>
         ) : null}
-        {read.hasPreviousPage ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={read.isFetching}
-            onClick={() => {
-              void read.fetchPreviousPage({ cancelRefetch: false });
-            }}
-          >
-            Load newer messages
-          </Button>
-        ) : null}
-        <div className={`flex flex-1 min-h-0 flex-col ${panel ? "px-3" : ""}`}>
+        <div className="flex flex-1 min-h-0 flex-col">
           <ExternalMessages
             key={key}
             messages={messages}
+            turns={turns}
+            hasNewer={read.hasPreviousPage}
             resourceUrl={resourceUrl}
             loadDirection="start"
             padded={!panel}
@@ -203,6 +187,19 @@ export function ThreadReferenceView({
             }}
           />
         </div>
+        {read.hasPreviousPage ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="my-1.5 self-center text-muted-foreground"
+            disabled={read.isFetching}
+            onClick={() => {
+              void read.fetchPreviousPage({ cancelRefetch: false });
+            }}
+          >
+            Load newer messages
+          </Button>
+        ) : null}
       </section>
     </ConversationContext>
   );

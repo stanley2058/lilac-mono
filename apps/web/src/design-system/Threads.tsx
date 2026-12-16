@@ -21,6 +21,7 @@ import {
   workflowTrackRowClass,
 } from "../components/WorkflowBoard";
 import { WorkflowCard } from "../components/WorkflowCard";
+import { linkedConversation, referenceSamples } from "./reference-samples";
 import { MessageServicesContext } from "../components/message-services";
 import {
   now,
@@ -296,6 +297,23 @@ export function Threads() {
                 ]}
                 resourceUrl={(id) => id}
                 loadDirection="start"
+                hasMore={false}
+                loading={false}
+                onLoadMore={noop}
+              />
+            </div>
+          </ConversationContext>
+        </Specimen>
+        <Specimen title="Linked conversation">
+          <ConversationContext value={referenceSamples[1]!.target}>
+            <div className="flex h-80 flex-col">
+              <ExternalMessages
+                messages={linkedConversation.messages}
+                turns={linkedConversation.turns}
+                targetMessageId={referenceSamples[1]!.target.messageId}
+                resourceUrl={(id) => id}
+                loadDirection="start"
+                padded={false}
                 hasMore={false}
                 loading={false}
                 onLoadMore={noop}

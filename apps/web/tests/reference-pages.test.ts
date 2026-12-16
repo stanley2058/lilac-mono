@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import { QueryClient, InfiniteQueryObserver } from "@tanstack/react-query";
+import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
 import {
+  linkedMessageId,
   newerReferencePage,
   olderReferencePage,
+  referenceContent,
+  referenceRows,
   updateReferencePages,
   type ReferencePages,
   type ReferencePage,
@@ -100,4 +104,156 @@ test("streaming patches cached reference messages without refetching or replayin
       1,
     ),
   ).toBeUndefined();
+});
+
+const turn = (position: number, state: "running" | "complete" = "complete") => ({
+  turnId: `turn-${position}`,
+  position,
+  state,
+  startedAt: 1_000,
+  ...(state === "complete" ? { settledAt: 5_000 } : {}),
+});
+
+test("a turn split across pages becomes one row and keeps its timing", () => {
+  const page = (ids: [string, number][], positions: number[]): ReferencePage => ({
+    title: "Thread",
+    messages: ids.map(([id, position]) => message(id, position)),
+    turns: positions.map((position) => turn(position)),
+    messageFound: true,
+    checkpoint,
+  });
+  const { messages, turns } = referenceContent([
+    page(
+      [
+        ["answer", 1],
+        ["next", 2],
+      ],
+      [1, 2],
+    ),
+    page(
+      [
+        ["older", 0],
+        ["question", 1],
+      ],
+      [0, 1],
+    ),
+  ]);
+  const rows = referenceRows(messages, turns);
+  expect(rows.map((row) => row.messages.map((item) => item.id))).toEqual([
+    ["older"],
+    ["question", "answer"],
+    ["next"],
+  ]);
+  expect(rows[1]).toMatchObject({
+    kind: "turn",
+    key: "turn-1",
+    slot: { turnId: "turn-1", state: "complete", startedAt: 1_000, settledAt: 5_000 },
+  });
+});
+
+test("messages without a known turn keep separate rows", () => {
+  const external = { ...message("external"), metadata: { externalRunId: "run" } };
+  expect(referenceRows([external, message("first", 1), message("second", 1)])).toMatchObject([
+    { kind: "message", key: "external" },
+    { kind: "message", key: "first" },
+    { kind: "message", key: "second" },
+  ]);
+});
+
+test("a turn that settles while it is shown folds its work", () => {
+  const data: ReferencePages = {
+    pageParams: [undefined],
+    pages: [
+      {
+        title: "Thread",
+        messages: [message("work", 1)],
+        turns: [turn(1, "running")],
+        messageFound: true,
+        checkpoint,
+      },
+    ],
+  };
+  const next = updateReferencePages(
+    data,
+    {
+      checkpoint: { ...checkpoint, projectionRevision: 2, cursor: "revision2" },
+      changes: [
+        {
+          kind: "turn-state",
+          turnId: "turn-1",
+          position: 1,
+          state: "complete",
+          settledAt: 9_000,
+        },
+        {
+          kind: "insert",
+          slot: {
+            kind: "ready",
+            slotId: "turn-2",
+            turnId: "turn-2",
+            position: 2,
+            state: "pending",
+            messages: [message("prompt", 2)],
+          },
+        },
+      ],
+    },
+    1,
+  )!;
+  expect(next.pages[0]?.turns).toMatchObject([
+    { turnId: "turn-1", state: "complete", startedAt: 1_000, settledAt: 9_000 },
+    { turnId: "turn-2", state: "pending" },
+  ]);
+  expect(data.pages[0]?.turns?.[0]?.state).toBe("running");
+});
+
+test("a link to a folded message points at the one that shows it", () => {
+  const tool = (id: string): DisplayMessage => ({
+    ...message(id, 1),
+    parts: [
+      {
+        type: "data-activity",
+        id: `${id}-part`,
+        data: { kind: "tool", label: id, state: "complete" },
+      },
+    ],
+  });
+  const image: DisplayMessage = {
+    ...message("image", 1),
+    parts: [
+      {
+        type: "data-resource",
+        id: "image-part",
+        data: {
+          resourceId: "image",
+          name: "plot.png",
+          mediaType: "image/png",
+          size: 1,
+          state: "ready",
+        },
+      },
+    ],
+  };
+  const answer: DisplayMessage = {
+    ...message("answer", 1),
+    metadata: { position: 1, phase: "final" },
+  };
+  const messages = [tool("search"), tool("read"), image, answer];
+  const complete = referenceRows(messages, [turn(1)]);
+  expect(linkedMessageId(complete, "read")).toBe("search");
+  expect(linkedMessageId(complete, "image")).toBe("answer");
+  expect(linkedMessageId(complete, "answer")).toBe("answer");
+  expect(linkedMessageId(complete, "missing")).toBeUndefined();
+
+  const incoming: DisplayMessage = {
+    ...message("incoming", 1),
+    metadata: { position: 1, phase: "final", inputId: "input" },
+  };
+  const delivered = referenceRows([incoming, image], [turn(1)]);
+  expect(linkedMessageId(delivered, "image")).toBe("image");
+  expect(linkedMessageId(delivered, "incoming")).toBe("incoming");
+
+  const running = referenceRows(messages, [turn(1, "running")]);
+  expect(linkedMessageId(running, "read")).toBe("search");
+  expect(linkedMessageId(running, "image")).toBe("image");
 });

@@ -52,6 +52,14 @@ export type ThreadOutline = z.infer<typeof threadOutlineSchema>;
 export type ContextWindowOutline = z.infer<typeof contextWindowOutlineSchema>;
 export type TurnPreview = z.infer<typeof turnPreviewSchema>;
 
+/** A message's opening words on one line, or its attachment's name when it has no text. */
+export function messageSnippet(message: DisplayMessage, limit: number): string | undefined {
+  const text = compact(messageText(message), limit);
+  if (text) return text;
+  const resource = message.parts.find((part) => part.type === "data-resource");
+  return resource ? compact(resource.data.name, limit) : undefined;
+}
+
 function messageText(message: DisplayMessage): string {
   return message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" ");
 }

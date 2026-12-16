@@ -11,6 +11,17 @@ export const isIncoming = (message: DisplayMessage) =>
 /** A first message that renders above the turn's response, and so above its load button. */
 export const isTurnLeadIn = (message: DisplayMessage) => isPrompt(message) || isIncoming(message);
 
+/** The messages that render above a turn's response, and the ones that make up the response. */
+export function splitTurnLeadIn(messages: readonly DisplayMessage[]) {
+  const prompt = messages.find(isPrompt);
+  const incoming = messages.find(isIncoming);
+  return {
+    prompt,
+    incoming,
+    response: messages.filter((message) => message !== prompt && message !== incoming),
+  };
+}
+
 /**
  * Where a partly loaded turn's missing messages belong. Core sends a long turn's first message with
  * its newest ones, and cuts only a newest message too large to send whole, so a break in message

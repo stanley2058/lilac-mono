@@ -1,3 +1,5 @@
+import { referenceOptions, referencePreviewOptions } from "./reference-pages";
+import { linkedConversation, referenceSamples } from "./design-system/reference-samples";
 import "./design-system.css";
 import { AppearanceSettings } from "./components/AppearanceSettings";
 import { ReconnectionDemo } from "./components/ReconnectionDemo";
@@ -81,6 +83,13 @@ export default function DesignSystem() {
       detail: "bash env | sort",
       output: deferredOutput,
     });
+    for (const { target, snippet } of referenceSamples) {
+      client.setQueryData(referenceOptions(undefined, target).queryKey, {
+        title: linkedConversation.title,
+        snippet,
+      });
+      client.setQueryData(referencePreviewOptions(undefined, target).queryKey, linkedConversation);
+    }
     return client;
   });
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "system");

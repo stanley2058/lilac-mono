@@ -2,6 +2,15 @@ const MAX_FRAMES = 180;
 const STABLE_FRAMES = 5;
 const GAP_PX = 8;
 
+export function workflowCardSelector(messageId: string) {
+  return `[data-workflow-card="${CSS.escape(messageId)}"]`;
+}
+
+/** A workflow post renders as a bare card with no message element. */
+export function messageSelector(messageId: string) {
+  return `[data-message-id="${CSS.escape(messageId)}"], ${workflowCardSelector(messageId)}`;
+}
+
 /**
  * Keeps a message or workflow card at the top of the viewport while the rows above it measure and
  * hydrate. Stops once the position holds, or at the viewer's first input.

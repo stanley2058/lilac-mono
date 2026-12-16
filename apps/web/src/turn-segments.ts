@@ -1,4 +1,5 @@
 import type { DisplayMessage, DisplayPart } from "@stanley2058/lilac-client-protocol";
+import { splitTurnLeadIn } from "./turn-gap";
 
 export type ResourcePart = Extract<DisplayPart, { type: "data-resource" }>;
 
@@ -309,6 +310,28 @@ export function partitionTurnMessages(
       durationMs,
     };
   });
+}
+
+/** The message a turn displays in place of one it merged into a neighbor or a final reply. */
+export function displayedMessageId(
+  messages: readonly DisplayMessage[],
+  completed: boolean,
+  message: DisplayMessage,
+): string | undefined {
+  const { prompt, incoming, response } = splitTurnLeadIn(messages);
+  if (message === prompt || message === incoming) return message.id;
+  const holds = (parts: readonly DisplayPart[] | undefined) =>
+    !!parts?.some((part) => message.parts.includes(part));
+  if (!completed) return groupActivityMessages(response).find((shown) => holds(shown.parts))?.id;
+  for (const segment of partitionTurnMessages(response)) {
+    const shown = segment.messages.find(
+      (item) =>
+        holds(item.parts) ||
+        (segment.kind === "visible" && holds(segment.trailingAttachments.get(item.id))),
+    );
+    if (shown) return shown.id;
+  }
+  return undefined;
 }
 
 export function workSegmentKeyForMessage(

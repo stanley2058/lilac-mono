@@ -1,6 +1,7 @@
 import type {
   ConversationReference,
   DisplayMessage,
+  ReferenceTurn,
   ReplayCheckpoint,
 } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
@@ -10,6 +11,7 @@ import { nativeFailure } from "./errors";
 export type ReferencePage = {
   title: string;
   messages: DisplayMessage[];
+  turns?: ReferenceTurn[];
   messageFound: boolean;
   nextCursor?: string;
   nextAfter?: string;

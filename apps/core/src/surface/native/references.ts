@@ -3,6 +3,8 @@ import { nativeFailure } from "./errors";
 import {
   referencedConversations,
   referenceHref,
+  messageSnippet,
+  REFERENCE_SNIPPET_LENGTH,
   type ConversationReference,
 } from "@stanley2058/lilac-client-protocol";
 import type { NativeStore, NativeStoreResult } from "./store";
@@ -24,19 +26,47 @@ export class NativeReferences {
 
   resolve(userId: string, target: ConversationReference) {
     if (target.surface !== "native") return this.external.describeReference(userId, target);
-    return this.store
-      .authorizeThread(userId, target.sessionId)
-      .map((thread) => ({ title: thread.title, conversationThreadId: `native:${thread.id}` }));
+    return Result.gen(function* () {
+      const thread = yield* this.store.authorizeThread(userId, target.sessionId);
+      const messageId = target.messageId ?? target.range?.startMessageId;
+      const row = messageId
+        ? yield* this.surface.readMessage(userId, target.sessionId, messageId)
+        : null;
+      const snippet = row ? messageSnippet(row.message, REFERENCE_SNIPPET_LENGTH) : undefined;
+      return Result.ok({
+        title: thread.title,
+        conversationThreadId: `native:${thread.id}`,
+        ...(snippet ? { snippet } : {}),
+      });
+    }, this);
   }
 
+  /** A page of messages with the native turns they belong to, so readers can fold finished work. */
   async read(
+    userId: string,
+    input: { target: ConversationReference; cursor?: string; direction?: "before" | "after" },
+  ): Promise<NativeStoreResult<ReferencePage>> {
+    const page = await this.readPage(userId, input);
+    if (input.target.surface !== "native") return page;
+    return page.andThen((value) => {
+      const positions = new Set<number>();
+      for (const message of value.messages) {
+        if (message.metadata?.position !== undefined) positions.add(message.metadata.position);
+      }
+      return this.store
+        .listTurns(userId, input.target.sessionId, [...positions])
+        .map((turns) => ({ ...value, turns }));
+    });
+  }
+
+  private async readPage(
     userId: string,
     input: { target: ConversationReference; cursor?: string; direction?: "before" | "after" },
   ): Promise<NativeStoreResult<ReferencePage>> {
     if (input.target.range) {
       const target = { surface: input.target.surface, sessionId: input.target.sessionId };
       return readReferenceRange(
-        (cursor) => this.read(userId, { target, cursor }),
+        (cursor) => this.readPage(userId, { target, cursor }),
         input.target.range,
         input.cursor,
         input.direction,
@@ -102,7 +132,7 @@ export class NativeReferences {
     return Result.gen(async function* () {
       if (!target.messageId || target.range)
         return Result.err(nativeFailure("invalid", "A discussion range requires a message anchor"));
-      const initial = yield* Result.await(this.read(userId, { target }));
+      const initial = yield* Result.await(this.readPage(userId, { target }));
       if (!initial.messageFound)
         return Result.err(nativeFailure("not-found", "Message is unavailable"));
       let first = initial.messages[0];
@@ -114,7 +144,7 @@ export class NativeReferences {
           if (seen.has(cursor))
             return Result.err(nativeFailure("conflict", "Conversation pagination did not advance"));
           seen.add(cursor);
-          const page = yield* Result.await(this.read(userId, { target, cursor, direction }));
+          const page = yield* Result.await(this.readPage(userId, { target, cursor, direction }));
           if (!page.messageFound)
             return Result.err(nativeFailure("not-found", "Message is unavailable"));
           if (direction === "before") first = page.messages[0] ?? first;
@@ -150,7 +180,7 @@ export class NativeReferences {
         break;
       }
       const preview = await renderReferencePreview(
-        (cursor) => this.read(userId, { target, cursor }),
+        (cursor) => this.readPage(userId, { target, cursor }),
         target,
         origin ? new URL(referenceHref(target), origin).href : referenceHref(target),
         budget,

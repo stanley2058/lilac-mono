@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const REFERENCE_SNIPPET_LENGTH = 80;
+
 const messageIdSchema = z
   .string()
   .min(1)

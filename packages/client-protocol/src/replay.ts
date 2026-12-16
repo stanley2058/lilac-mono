@@ -239,6 +239,16 @@ export const readyTurnSlotSchema = z.strictObject({
   partsCursor: identitySchema.optional(),
 });
 
+/** A turn without its messages, sent beside the messages of a conversation reference. */
+export const referenceTurnSchema = readyTurnSlotSchema.pick({
+  turnId: true,
+  position: true,
+  state: true,
+  startedAt: true,
+  settledAt: true,
+});
+export type ReferenceTurn = z.infer<typeof referenceTurnSchema>;
+
 export const deferredTurnSlotSchema = z
   .strictObject({
     kind: z.literal("deferred"),

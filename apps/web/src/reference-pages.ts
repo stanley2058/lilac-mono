@@ -1,10 +1,16 @@
-import type { InfiniteData } from "@tanstack/react-query";
-import { updateDisplayMessage } from "@stanley2058/lilac-client";
-import type {
-  DisplayMessage,
-  LiveUpdate,
-  NativeRpcOutputs,
+import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
+import { updateDisplayMessage, type NativeClient } from "@stanley2058/lilac-client";
+import {
+  referenceHref,
+  type ConversationReference,
+  type DisplayMessage,
+  type LiveUpdate,
+  type NativeRpcOutputs,
+  type ReadyTurnSlot,
+  type ReferenceTurn,
 } from "@stanley2058/lilac-client-protocol";
+
+import { displayedMessageId } from "./turn-segments";
 
 export type ReferencePage = NativeRpcOutputs["references"]["read"];
 export type ReferenceCursor = { cursor: string; direction: "before" | "after" } | undefined;
@@ -13,6 +19,121 @@ export const olderReferencePage = (page: ReferencePage): ReferenceCursor =>
   page.nextCursor ? { cursor: page.nextCursor, direction: "before" } : undefined;
 export const newerReferencePage = (page: ReferencePage): ReferenceCursor =>
   page.nextAfter ? { cursor: page.nextAfter, direction: "after" } : undefined;
+
+type ReferenceClient = Pick<NativeClient, "rpc"> | undefined;
+
+export function referenceOptions(client: ReferenceClient, target: ConversationReference) {
+  return queryOptions({
+    queryKey: ["reference", referenceHref(target)],
+    queryFn: ({ signal }) => client!.rpc!.references.resolve(target, { signal }),
+    enabled: !!client?.rpc,
+    retry: false,
+  });
+}
+
+/** Kept apart from the panel's pages, whose refetch can start past the message and miss its removal. */
+export function referencePreviewOptions(client: ReferenceClient, target: ConversationReference) {
+  return queryOptions({
+    queryKey: ["reference-preview", referenceHref(target)],
+    queryFn: ({ signal }) => client!.rpc!.references.read({ target }, { signal }),
+    enabled: !!client?.rpc,
+  });
+}
+
+export function referenceMessagesOptions(client: ReferenceClient, target: ConversationReference) {
+  return infiniteQueryOptions({
+    queryKey: ["reference-messages", referenceHref(target)],
+    initialPageParam: undefined as ReferenceCursor,
+    queryFn: ({ pageParam, signal }) =>
+      client!.rpc!.references.read({ target, ...pageParam }, { signal }),
+    getNextPageParam: olderReferencePage,
+    getPreviousPageParam: newerReferencePage,
+    enabled: !!client?.rpc,
+  });
+}
+
+/** Loaded messages and turns from oldest to newest, without the overlap between pages. */
+export function referenceContent(loaded: readonly ReferencePage[] | undefined) {
+  const pages = loaded?.toReversed() ?? [];
+  const messages = new Map<string, DisplayMessage>();
+  const turns = new Map<number, ReferenceTurn>();
+  for (const page of pages) {
+    for (const message of page.messages) messages.set(message.id, message);
+    for (const turn of page.turns ?? []) turns.set(turn.position, turn);
+  }
+  return { messages: [...messages.values()], turns: [...turns.values()] };
+}
+
+export type ReferenceRow =
+  | { kind: "message"; key: string; messages: [DisplayMessage] }
+  | { kind: "turn"; key: string; messages: DisplayMessage[]; slot: ReadyTurnSlot };
+
+/** Rebuilds turns from their messages. Messages without a known turn keep a row of their own. */
+export function referenceRows(
+  messages: readonly DisplayMessage[],
+  turns: readonly ReferenceTurn[] = [],
+): ReferenceRow[] {
+  const byPosition = new Map(turns.map((turn) => [turn.position, turn]));
+  const rows: ReferenceRow[] = [];
+  for (const message of messages) {
+    const turn = byPosition.get(message.metadata?.position ?? -1);
+    if (!turn) {
+      rows.push({ kind: "message", key: message.id, messages: [message] });
+      continue;
+    }
+    const previous = rows.at(-1);
+    if (previous?.kind === "turn" && previous.slot.turnId === turn.turnId) {
+      previous.messages.push(message);
+      continue;
+    }
+    const turnMessages = [message];
+    rows.push({
+      kind: "turn",
+      key: turn.turnId,
+      messages: turnMessages,
+      slot: { kind: "ready", slotId: turn.turnId, ...turn, messages: turnMessages },
+    });
+  }
+  return rows;
+}
+
+/** The rendered message that shows the one a reference points at. */
+export function linkedMessageId(rows: readonly ReferenceRow[], targetMessageId: string) {
+  for (const row of rows) {
+    const message = row.messages.find(
+      (item) =>
+        item.id === targetMessageId || item.metadata?.reference?.messageId === targetMessageId,
+    );
+    if (!message) continue;
+    if (row.kind === "message") return message.id;
+    return displayedMessageId(row.messages, row.slot.state === "complete", message) ?? message.id;
+  }
+  return undefined;
+}
+
+function changeTurns(
+  turns: readonly ReferenceTurn[],
+  change: LiveUpdate["changes"][number],
+  newest: boolean,
+): readonly ReferenceTurn[] {
+  if (change.kind === "remove") return turns.filter((turn) => turn.position !== change.position);
+  if (change.kind === "insert") {
+    if (!newest) return turns;
+    const { turnId, position, state, startedAt, settledAt } = change.slot;
+    return [...turns, { turnId, position, state, startedAt, settledAt }];
+  }
+  if (change.kind !== "turn-state") return turns;
+  return turns.map((turn) =>
+    turn.position === change.position
+      ? {
+          ...turn,
+          state: change.state,
+          startedAt: change.startedAt ?? turn.startedAt,
+          settledAt: change.state === "running" ? undefined : (change.settledAt ?? turn.settledAt),
+        }
+      : turn,
+  );
+}
 
 function positioned(message: DisplayMessage, position: number): DisplayMessage {
   return { ...message, metadata: { ...message.metadata, position } };
@@ -23,7 +144,9 @@ function changePage(
   changes: LiveUpdate["changes"],
 ): ReferencePage | undefined {
   let messages = page.messages;
+  let turns: readonly ReferenceTurn[] | undefined = page.turns;
   for (const change of changes) {
+    turns = turns && changeTurns(turns, change, !page.nextAfter);
     if (change.kind === "turn-state") continue;
     if (change.kind === "remove") {
       messages = messages.filter((message) => message.metadata?.position !== change.position);
@@ -64,7 +187,7 @@ function changePage(
     if (!updated) return;
     messages = messages.with(index, updated);
   }
-  return { ...page, messages };
+  return { ...page, messages, ...(turns ? { turns: [...turns] } : {}) };
 }
 
 export function updateReferencePages(

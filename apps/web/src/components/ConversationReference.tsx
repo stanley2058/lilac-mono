@@ -1,7 +1,16 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MessageSquare, Link2, ExternalLink, Check } from "lucide-react";
 import { referenceHref, type ConversationReference } from "@stanley2058/lilac-client-protocol";
+import { referenceOptions } from "../reference-pages";
 import { useOptionalWorkspace } from "../workspace-context";
 import { useFileViewer } from "./file-viewer-context";
 import {
@@ -13,7 +22,11 @@ import {
 import { Button } from "./ui/button";
 import { attempt, IconButton } from "./ui";
 import { toast } from "./ui/toast";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
+import { SkeletonLines } from "./ui/skeleton";
+
+// The preview renders messages, whose own links render these badges.
+const ReferencePreview = lazy(() => import("./ReferencePreview"));
 
 export const ConversationContext = createContext<ConversationReference | undefined>(undefined);
 export const useConversation = () => useContext(ConversationContext);
@@ -141,12 +154,8 @@ export function ReferenceActions({
 export function ConversationBadge({ target }: { target: ConversationReference }) {
   const workspace = useOptionalWorkspace();
   const viewer = useFileViewer();
-  const query = useQuery({
-    queryKey: ["reference", referenceHref(target)],
-    queryFn: ({ signal }) => workspace!.client.rpc!.references.resolve(target, { signal }),
-    enabled: !!workspace?.client.rpc,
-    retry: false,
-  });
+  const query = useQuery(referenceOptions(workspace?.client, target));
+  const snippet = query.error ? undefined : query.data?.snippet;
   const title = (!query.error && query.data?.title) || target.sessionId;
   const sourceUrl =
     query.data?.sourceUrl ??
@@ -154,9 +163,10 @@ export function ConversationBadge({ target }: { target: ConversationReference })
       ? `https://discord.com/channels/@me/${target.sessionId}${target.messageId ? `/${target.messageId}` : ""}`
       : undefined);
   return (
-    <ReferenceActions target={target} sourceUrl={sourceUrl}>
-      <Tooltip>
-        <TooltipTrigger
+    <HoverCard>
+      <ReferenceActions target={target} sourceUrl={sourceUrl}>
+        <HoverCardTrigger
+          delay={300}
           render={
             <Button
               variant="reference"
@@ -179,25 +189,32 @@ export function ConversationBadge({ target }: { target: ConversationReference })
               }}
             >
               <ConversationIcon surface={target.surface} />
-              <span className="truncate">{title}</span>
-              {target.messageId || target.range ? <Link2 className="size-3 shrink-0" /> : null}
+              <span className={snippet ? "max-w-32 truncate" : "truncate"}>{title}</span>
+              {snippet ? (
+                <span className="max-w-64 truncate text-muted-foreground">{snippet}</span>
+              ) : null}
+              {!snippet && (target.messageId || target.range) ? (
+                <Link2 className="size-3 shrink-0" />
+              ) : null}
             </Button>
           }
         />
-        <TooltipContent className="max-w-sm">
-          <div className="min-w-0 space-y-1 break-words">
-            <div className="font-medium">{title}</div>
-            <div>{{ native: "Native", discord: "Discord", github: "GitHub" }[target.surface]}</div>
-            <div className="break-all">Conversation: {target.sessionId}</div>
-            {target.messageId ? <div className="break-all">Message: {target.messageId}</div> : null}
-            {target.range ? (
-              <div className="break-all">
-                Range: {target.range.startMessageId} to {target.range.endMessageId}
-              </div>
-            ) : null}
-          </div>
-        </TooltipContent>
-      </Tooltip>
-    </ReferenceActions>
+      </ReferenceActions>
+      {/* React bubbles the preview's events to the message or composer that holds the badge. */}
+      <HoverCardContent
+        className="flex h-88 w-104 flex-col overflow-hidden p-0 [--ui-text-base:var(--ui-text-sm)]"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center gap-2 px-3 py-2 font-medium">
+          <ConversationIcon surface={target.surface} />
+          <span className="min-w-0 truncate">{title}</span>
+        </div>
+        <Suspense fallback={<SkeletonLines label="Loading preview" lines={3} className="p-3" />}>
+          <ReferencePreview target={target} />
+        </Suspense>
+      </HoverCardContent>
+    </HoverCard>
   );
 }

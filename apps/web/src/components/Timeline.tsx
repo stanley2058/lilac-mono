@@ -47,7 +47,7 @@ import {
   setRevealingMessage,
   type MessageTarget,
 } from "../message-target-store";
-import { revealMessage } from "./reveal-message";
+import { messageSelector, revealMessage, workflowCardSelector } from "./reveal-message";
 import { copyAssistantSelection } from "../markdown-copy";
 import { Button } from "./ui/button";
 import { Marker, MarkerContent, MarkerIcon } from "./ui/marker";
@@ -78,10 +78,9 @@ function showsMessage(slot: ReadyTurnSlot, messageId: string) {
 }
 
 function jumpTargetSelector(target: JumpTarget) {
-  const id = CSS.escape(target.messageId);
-  const card = `[data-workflow-card="${id}"]`;
-  // A workflow post folded into another turn renders as a bare card with no message element.
-  return target.element === "workflow-card" ? card : `[data-message-id="${id}"], ${card}`;
+  return target.element === "workflow-card"
+    ? workflowCardSelector(target.messageId)
+    : messageSelector(target.messageId);
 }
 
 export function useLatestReadableTurn(store: NativeThreadStore) {

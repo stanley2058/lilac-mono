@@ -1,6 +1,10 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { referenceHref } from "@stanley2058/lilac-client-protocol";
+import {
+  referenceHref,
+  REFERENCE_SNIPPET_LENGTH,
+  type ConversationReference,
+} from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore } from "./store-surface";
 import { NativeReferences } from "./references";
@@ -221,4 +225,54 @@ test("complete discussion endpoints are resolved on the server across both pagin
   expect(
     (await f.references.range("owner", { surface: "native", sessionId: f.thread.id })).isErr(),
   ).toBe(true);
+});
+
+test("a linked message resolves to its own opening text", async () => {
+  using f = fixture();
+  for (const [id, text] of [
+    ["first", "> **Quoted** opening\n\nMore detail"],
+    ["second", `${"long ".repeat(60)}`],
+  ] as const)
+    f.store
+      .postMessage("owner", f.thread.id, {
+        id,
+        role: "assistant",
+        parts: [{ type: "text", text }],
+      })
+      .unwrap();
+  const target = { surface: "native" as const, sessionId: f.thread.id };
+  const snippet = async (reference: ConversationReference) =>
+    (await f.references.resolve("owner", reference)).unwrap().snippet;
+  expect(await snippet({ ...target, messageId: "first" })).toBe("Quoted opening More detail");
+  expect((await snippet({ ...target, messageId: "second" }))?.length).toBeLessThanOrEqual(
+    REFERENCE_SNIPPET_LENGTH,
+  );
+  expect(
+    await snippet({ ...target, range: { startMessageId: "first", endMessageId: "second" } }),
+  ).toBe("Quoted opening More detail");
+  expect(await snippet(target)).toBeUndefined();
+  expect(await snippet({ ...target, messageId: "missing" })).toBeUndefined();
+});
+
+test("a native page names the turns its messages belong to", async () => {
+  using f = fixture();
+  for (const id of ["first", "second", "third"])
+    f.store
+      .postMessage("owner", f.thread.id, {
+        id,
+        role: "assistant",
+        parts: [{ type: "text", text: id }],
+      })
+      .unwrap();
+  const target = { surface: "native" as const, sessionId: f.thread.id };
+  for (const reference of [
+    target,
+    { ...target, range: { startMessageId: "second", endMessageId: "third" } },
+  ]) {
+    const page = (await f.references.read("owner", { target: reference })).unwrap();
+    expect(page.turns?.map((turn) => turn.position)).toEqual(
+      page.messages.map((message) => message.metadata!.position!),
+    );
+    expect(page.turns?.every((turn) => turn.state === "complete")).toBe(true);
+  }
 });

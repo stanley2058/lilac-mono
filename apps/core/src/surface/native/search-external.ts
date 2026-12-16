@@ -1,5 +1,9 @@
 import { matchesReferenceMessage } from "./reference-preview";
-import type { ConversationReference } from "@stanley2058/lilac-client-protocol";
+import {
+  messageSnippet,
+  REFERENCE_SNIPPET_LENGTH,
+  type ConversationReference,
+} from "@stanley2058/lilac-client-protocol";
 import {
   decodeSentAttachmentMetadata,
   decodeSentAttachmentStdout,
@@ -687,19 +691,53 @@ export class NativeExternalThreads {
   async describeReference(userId: string, target: ConversationReference) {
     return Result.gen(async function* () {
       const resolved = yield* this.resolveReference(userId, target);
-      const run = retainedRunsInChannel(
-        this.params.transcripts,
-        target.surface,
-        target.sessionId,
-      )[0];
+      const runs = retainedRunsInChannel(this.params.transcripts, target.surface, target.sessionId);
+      const run = runs[0];
       if (!run) return Result.err(nativeFailure("not-found", "Conversation is unavailable"));
       const display = this.display(run, await this.sessions());
       const sourceUrl =
         display.sourceUrl && target.messageId
           ? `${display.sourceUrl}/${target.messageId}`
           : display.sourceUrl;
-      return Result.ok({ title: display.title, ...resolved, ...(sourceUrl ? { sourceUrl } : {}) });
+      const snippet = await this.referenceSnippet(userId, target, runs);
+      return Result.ok({
+        title: display.title,
+        ...resolved,
+        ...(snippet ? { snippet } : {}),
+        ...(sourceUrl ? { sourceUrl } : {}),
+      });
     }, this);
+  }
+
+  private async referenceSnippet(
+    userId: string,
+    target: ConversationReference,
+    runs: readonly RetainedRun[],
+  ): Promise<string | undefined> {
+    const messageId = target.messageId ?? target.range?.startMessageId;
+    if (!messageId || target.surface === "native") return undefined;
+    // Looking for an unknown message reads every transcript in the channel, so only known ones do.
+    const projectedRun = /^xm_([a-f0-9]{64})_/.exec(messageId)?.[1];
+    const run = runs.find(
+      (item) =>
+        item.record.surfaceRefs.some((ref) => ref.messageId === messageId) ||
+        runId(item.record.requestId) === projectedRun,
+    );
+    if (!run && !this.params.history?.getMessagePosition(target.sessionId, messageId))
+      return undefined;
+    const page = await this.readPage(userId, {
+      threadId: externalThreadId(target.surface, target.sessionId),
+      messageId,
+      anchorOnly: { requestId: run?.record.requestId },
+    });
+    // The title still identifies the conversation when its transcript cannot be read.
+    return page.match({
+      ok: ({ messages, anchorMessageId }) => {
+        const message = messages.find((item) => item.id === anchorMessageId);
+        return message && messageSnippet(message, REFERENCE_SNIPPET_LENGTH);
+      },
+      err: () => undefined,
+    });
   }
 
   async read(userId: string, input: { threadId: string; cursor?: string }) {
@@ -742,6 +780,8 @@ export class NativeExternalThreads {
       cursor?: string;
       messageId?: string;
       direction?: "before" | "after";
+      /** Return the linked message alone, looking only in the run that holds it when that is known. */
+      anchorOnly?: { requestId?: string };
     },
   ): Promise<
     ResultType<
@@ -763,7 +803,9 @@ export class NativeExternalThreads {
       const newest = runs[0];
       if (!newest) return Result.err(nativeFailure("not-found", "Conversation is unavailable"));
       const cursor = input.cursor ? /^([a-f0-9]{64})_(\d+)$/.exec(input.cursor) : null;
-      let index = cursor ? runs.findIndex((run) => runId(run.record.requestId) === cursor[1]) : 0;
+      const firstRun =
+        cursor?.[1] ?? (input.anchorOnly?.requestId && runId(input.anchorOnly.requestId));
+      let index = firstRun ? runs.findIndex((run) => runId(run.record.requestId) === firstRun) : 0;
       if ((input.cursor && !cursor) || index < 0)
         return Result.err(nativeFailure("invalid", "Invalid conversation cursor"));
       let end = cursor ? Number(cursor[2]) : undefined;
@@ -831,6 +873,8 @@ export class NativeExternalThreads {
       }
       for (; index >= 0 && index < runs.length; index += forward ? -1 : 1) {
         const run = runs[index]!;
+        const onlyRun = input.anchorOnly?.requestId;
+        if (onlyRun && run.record.requestId !== onlyRun) break;
         const group = yield* conversationGroup(
           this.params.transcripts,
           run.record.requestId,
@@ -889,6 +933,10 @@ export class NativeExternalThreads {
             projected.find(
               (message) => message.role === "assistant" && message.metadata?.reference?.messageId,
             )?.id;
+          if (input.anchorOnly) {
+            messages.push(...projected.filter((message) => message.id === anchorMessageId));
+            break;
+          }
           targetGroup = group;
           if (anchor >= 0) end = Math.min(projected.length, anchor + 21);
         }

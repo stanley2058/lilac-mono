@@ -2,7 +2,7 @@ import { modelReasoningSchema, modelCatalogPageSchema } from "./domain";
 import { themeCatalogSchema } from "./appearance.ts";
 import { voiceCleanupInputSchema, voiceCleanupReplySchema, voiceStatusSchema } from "./voice.ts";
 import { nativeQuestionSchema } from "./questions.ts";
-import { conversationReferenceSchema } from "./references.ts";
+import { conversationReferenceSchema, REFERENCE_SNIPPET_LENGTH } from "./references.ts";
 import {
   outlinePreviewInputSchema,
   outlinePreviewsSchema,
@@ -16,6 +16,7 @@ import {
   hydrationSchema,
   identitySchema,
   liveUpdateSchema,
+  referenceTurnSchema,
   replayCheckpointSchema,
   replayReplySchema,
   revisionSchema,
@@ -560,6 +561,8 @@ export const nativeContract = {
       z.strictObject({
         title: z.string().max(512),
         conversationThreadId: z.string().max(512).optional(),
+        /** Opening text of the linked message, or of the first message in a linked range. */
+        snippet: z.string().max(REFERENCE_SNIPPET_LENGTH).optional(),
         sourceUrl: z.url().optional(),
       }),
     ),
@@ -575,6 +578,8 @@ export const nativeContract = {
         z.strictObject({
           title: z.string().max(512),
           messages: z.array(displayMessageSchema).max(128),
+          /** The native turns these messages belong to, matched by message position. */
+          turns: z.array(referenceTurnSchema).max(128).optional(),
           nextCursor: identitySchema.optional(),
           messageFound: z.boolean(),
           checkpoint: replayCheckpointSchema.optional(),

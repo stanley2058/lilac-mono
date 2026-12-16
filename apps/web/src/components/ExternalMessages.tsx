@@ -1,10 +1,22 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
+import type { DisplayMessage, ReferenceTurn } from "@stanley2058/lilac-client-protocol";
 import { ArrowUpToLine, ArrowDownToLine } from "lucide-react";
 import { CopyReferenceButton, useConversation } from "./ConversationReference";
 import { useOptionalWorkspace } from "../workspace-context";
-import { Message } from "./Timeline";
+import { linkedMessageId, referenceRows } from "../reference-pages";
+import { LinkedMessageContext, MessageServicesContext } from "./message-services";
+import { messageSelector, revealMessage } from "./reveal-message";
+import { Message, Turn } from "./Timeline";
+import { useMessageServicesValue } from "./timeline-context";
 import { Skeleton } from "./ui/skeleton";
 
 function noop() {}
@@ -69,35 +81,52 @@ function ConversationDivider({
 
 export function ExternalMessages({
   messages,
+  turns,
   resourceUrl,
   loadDirection,
   hasMore,
   loading,
   onLoadMore,
+  hasNewer = false,
   targetMessageId,
   padded = true,
 }: {
   messages: readonly DisplayMessage[];
+  /** Turns the messages belong to, which group them and fold their finished work. */
+  turns?: readonly ReferenceTurn[];
   resourceUrl: (id: string) => string;
   loadDirection: "start" | "end";
   hasMore: boolean;
   loading: boolean;
   onLoadMore: () => void;
+  /** Newer messages exist past the last one shown, so appended pages must not move the reader. */
+  hasNewer?: boolean;
   targetMessageId?: string;
   padded?: boolean;
 }) {
   const navigated = useRef<string>(undefined);
   const parent = useRef<HTMLDivElement>(null);
   const [positioning, setPositioning] = useState(0);
-  const getItemKey = useCallback((index: number) => messages[index]!.id, [messages]);
+  const rows = useMemo(() => referenceRows(messages, turns), [messages, turns]);
+  const services = useMessageServicesValue({
+    canEdit: false,
+    resourceUrl,
+    onAction: noop,
+    onReaction: noop,
+  });
+  const linked = useMemo(
+    () => (targetMessageId ? linkedMessageId(rows, targetMessageId) : undefined),
+    [rows, targetMessageId],
+  );
+  const getItemKey = useCallback((index: number) => rows[index]!.key, [rows]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
-    count: messages.length,
+    count: rows.length,
     getItemKey,
     getScrollElement: () => parent.current,
     estimateSize: () => 160,
     overscan: 3,
     anchorTo: "end",
-    followOnAppend: true,
+    followOnAppend: !hasNewer,
     // Measure the tail before positioning the normal virtual window at the bottom.
     rangeExtractor: (range) => {
       if (positioning > 0) return defaultRangeExtractor(range);
@@ -111,20 +140,37 @@ export function ExternalMessages({
     virtual.scrollToEnd();
     setPositioning((value) => value + 1);
   });
-  useLayoutEffect(() => {
-    if (!targetMessageId || positioning < 2 || navigated.current === targetMessageId) return;
-    const index = messages.findIndex(
-      (message) =>
-        message.id === targetMessageId ||
-        message.metadata?.reference?.messageId === targetMessageId,
-    );
-    if (index < 0) return;
-    virtual.scrollToIndex(index, { align: "center" });
-    const element = parent.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
-    if (!element) return;
-    element.scrollIntoView({ block: "center" });
-    navigated.current = targetMessageId;
+  const seek = useEffectEvent(() => {
+    const index = rows.findIndex((row) => row.messages.some((message) => message.id === linked));
+    if (index >= 0) virtual.scrollToIndex(index, { align: "start" });
   });
+  // The virtualizer keeps correcting toward its last target for seconds, which would pull back a
+  // reader who scrolls away, so a finished reveal hands it the position already on screen.
+  const release = useEffectEvent(() => {
+    if (parent.current) virtual.scrollToOffset(parent.current.scrollTop);
+  });
+  const positioned = positioning >= 2;
+  useLayoutEffect(() => {
+    const viewport = parent.current;
+    if (!linked || !positioned || !viewport || navigated.current === targetMessageId) return;
+    let replaced = false;
+    seek();
+    const stop = revealMessage({
+      viewport,
+      selector: messageSelector(linked),
+      topInset: 0,
+      seek: () => seek(),
+      onStop: () => {
+        if (!replaced) navigated.current = targetMessageId;
+        release();
+      },
+    });
+    return () => {
+      // A load can fold the linked message into another one mid-reveal, which then takes over.
+      replaced = true;
+      stop();
+    };
+  }, [linked, targetMessageId, positioned]);
   const total = virtual.getTotalSize();
   const offset = virtual.scrollOffset ?? 0;
   const remaining = total - offset - (virtual.scrollRect?.height ?? 0);
@@ -147,35 +193,59 @@ export function ExternalMessages({
         className="external-messages overflow-auto min-h-0 flex-1 relative [overflow-anchor:none]"
         role="log"
         aria-label="External conversation"
+        data-compact={!padded || undefined}
         aria-busy={loading || undefined}
       >
         <div className="relative w-full" style={{ height: total }}>
-          {virtual.getVirtualItems().map((row) => (
-            <div
-              key={row.key}
-              ref={virtual.measureElement}
-              data-index={row.index}
-              className={`absolute top-0 left-0 w-full ${targetMessageId && (messages[row.index]!.id === targetMessageId || messages[row.index]!.metadata?.reference?.messageId === targetMessageId) ? "bg-accent" : ""}`}
-              style={{ transform: `translateY(${row.start}px)` }}
-            >
-              {row.index > 0 &&
-              messages[row.index]!.metadata?.externalRunId !==
-                messages[row.index - 1]!.metadata?.externalRunId ? (
-                <ConversationDivider messages={messages} index={row.index} />
-              ) : null}
-              <div
-                className={`mx-auto max-w-[var(--ui-chat-width)] ${padded ? "px-6 max-workspace:px-4" : ""}`}
-              >
-                <Message
-                  message={messages[row.index]!}
-                  canEdit={false}
-                  resourceUrl={resourceUrl}
-                  onAction={noop}
-                  onReaction={noop}
-                />
-              </div>
-            </div>
-          ))}
+          <MessageServicesContext value={services}>
+            <LinkedMessageContext value={linked ?? null}>
+              {virtual.getVirtualItems().map((item) => {
+                const row = rows[item.index]!;
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtual.measureElement}
+                    data-index={item.index}
+                    className="virtual-row absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    {row.kind === "turn" ? (
+                      <div className="mx-auto max-w-[var(--ui-chat-width)]">
+                        <Turn
+                          slot={row.slot}
+                          animateArrivals={false}
+                          onRewind={noop}
+                          onLoadMore={noop}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        {item.index > 0 &&
+                        row.messages[0].metadata?.externalRunId !==
+                          rows[item.index - 1]!.messages.at(-1)!.metadata?.externalRunId ? (
+                          <ConversationDivider
+                            messages={messages}
+                            index={messages.indexOf(row.messages[0])}
+                          />
+                        ) : null}
+                        <div
+                          className={`mx-auto max-w-[var(--ui-chat-width)] ${padded ? "px-6 max-workspace:px-4" : "px-3"}`}
+                        >
+                          <Message
+                            message={row.messages[0]}
+                            canEdit={false}
+                            resourceUrl={resourceUrl}
+                            onAction={noop}
+                            onReaction={noop}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </LinkedMessageContext>
+          </MessageServicesContext>
         </div>
       </div>
       {loading ? (

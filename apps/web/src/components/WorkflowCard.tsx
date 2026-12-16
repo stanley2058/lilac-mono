@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   Ban,
   Bot,
@@ -31,7 +31,7 @@ import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-spinner";
 import { toast } from "./ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { useMessageServices } from "./message-services";
+import { LinkedMessageContext, useMessageServices } from "./message-services";
 import {
   workflowSegments,
   workflowStatuses,
@@ -79,6 +79,7 @@ export function WorkflowCard({
   runId?: string;
   selected?: boolean;
 }) {
+  const linked = useContext(LinkedMessageContext) === messageId;
   const ended = card.endedAt !== undefined;
   const now = useNow(!ended);
   const elapsed = (card.endedAt ?? now) - card.startedAt;
@@ -88,7 +89,7 @@ export function WorkflowCard({
       data-ui="workflow-card"
       data-workflow-card={messageId}
       data-status={card.status}
-      data-selected={selected || undefined}
+      data-selected={selected || linked || undefined}
       aria-label={`Workflow ${card.name}, ${status.label}`}
       className="workflow-card flex w-full min-w-0 flex-col gap-3 rounded-xl bg-muted px-4 py-3 transition-shadow data-[selected]:ring-2 data-[selected]:ring-primary data-[selected]:ring-inset"
     >

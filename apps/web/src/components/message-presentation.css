@@ -418,6 +418,76 @@
   }
 }
 
+/* Read-only conversations sit in narrow panels and previews, so they keep the phone layout at
+   every width. */
+.external-messages[data-compact] .turn {
+  padding-inline: calc(var(--ui-space-unit) * 3);
+}
+.external-messages .agent-response,
+.external-messages .agent-work-section {
+  position: relative;
+}
+.external-messages
+  :is(.agent-response, .agent-work-section):has(
+    > [data-slot="message-avatar"] + :is([data-ui="work-summary"], [data-slot="collapsible"])
+  )
+  > [data-slot="message-avatar"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.external-messages
+  :is(.agent-response, .agent-work-section)
+  > [data-slot="message-avatar"]
+  + [data-ui="work-summary"],
+.external-messages
+  :is(.agent-response, .agent-work-section)
+  > [data-slot="message-avatar"]
+  + [data-slot="collapsible"]
+  > [data-ui="work-summary"] {
+  padding-left: calc(var(--ui-space-unit) * 9);
+}
+.external-messages .turn [data-slot="message-avatar"] [data-slot="avatar"] {
+  width: calc(var(--ui-space-unit) * 7);
+  height: calc(var(--ui-space-unit) * 7);
+}
+@media (hover: hover) {
+  .external-messages .turn .native-message > .message-controls {
+    position: absolute;
+    top: 100%;
+    padding-top: calc(var(--ui-space-unit) * 0.5);
+    right: 0;
+    z-index: 2;
+  }
+  .external-messages .turn .native-message[data-align="start"] > .message-controls {
+    right: auto;
+    left: 0;
+  }
+  .external-messages .virtual-row:has(.native-message:hover) {
+    z-index: 1;
+  }
+}
+
+/* The linked message: a ring follows a bubble, and a bar in the gutter marks a reply, which has no
+   shape of its own. */
+.native-message[data-linked][data-align="end"] .message-bubble > [data-slot="bubble-content"],
+.native-message[data-linked].message-user .message-bubble > [data-slot="bubble-content"] {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ui-primary) 70%, transparent);
+}
+.native-message[data-linked].message-assistant > [data-slot="message-content"] {
+  position: relative;
+}
+.native-message[data-linked].message-assistant > [data-slot="message-content"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--ui-space-unit) * -2);
+  width: calc(var(--ui-space-unit) * 0.5);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-primary);
+  pointer-events: none;
+}
+
 /* An empty conversation centers its greeting and composer, then settles at the bottom. */
 .timeline-centered {
   display: flex;

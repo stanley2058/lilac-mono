@@ -4,7 +4,7 @@ import type { DisplayMessage, ReadyTurnSlot } from "@stanley2058/lilac-client-pr
 import { partitionTurnMessages, workSegmentKeyForMessage } from "../src/turn-segments";
 import { Turn } from "../src/components/Timeline";
 import { MessageIdentityContext } from "../src/components/message-identity";
-import { MessageServicesContext } from "../src/components/message-services";
+import { LinkedMessageContext, MessageServicesContext } from "../src/components/message-services";
 
 const t0 = 1_760_000_000_000;
 
@@ -270,4 +270,26 @@ describe("partitionTurnMessages", () => {
       expect(segments[1].messages.map((m) => m.id)).toEqual(["r1"]);
     }
   });
+});
+
+test("only the linked message of a turn is marked", () => {
+  const slot: ReadyTurnSlot = {
+    kind: "ready",
+    slotId: "linked-turn",
+    turnId: "linked-turn",
+    position: 0,
+    state: "complete",
+    messages: [commentaryMsg("note", "Checking the log", 0), finalMsg("answer", "Done", 1_000)],
+  };
+  const markup = renderToStaticMarkup(
+    <MessageServicesContext
+      value={{ canEdit: false, resourceUrl: (id) => id, onAction: () => {}, onReaction: () => {} }}
+    >
+      <LinkedMessageContext value="answer">
+        <Turn slot={slot} animateArrivals={false} onRewind={() => {}} onLoadMore={() => {}} />
+      </LinkedMessageContext>
+    </MessageServicesContext>,
+  );
+  expect(markup.match(/data-linked="true"/g)).toHaveLength(1);
+  expect(markup).toMatch(/data-message-id="answer"[^>]*data-linked="true"/);
 });

@@ -30,6 +30,7 @@ import { copyMessage, messageClipboard } from "../message-clipboard";
 import { LiveMessageContext, useMessageArrival } from "./message-arrivals";
 import {
   DisplayStreamContext,
+  LinkedMessageContext,
   MessageServicesContext,
   useMessageServices,
 } from "./message-services";
@@ -62,7 +63,7 @@ import {
   type DisplayPart,
 } from "@stanley2058/lilac-client-protocol";
 import { rewindRestrictionReason, rewindTooltipText } from "../rewind-policy";
-import { aroundTurnGap, isIncoming, isPrompt, isTurnLeadIn, unloadedPlace } from "../turn-gap";
+import { aroundTurnGap, isTurnLeadIn, splitTurnLeadIn, unloadedPlace } from "../turn-gap";
 import { IconButton, attempt } from "./ui";
 import { WorkVerb, useSettledWorkVerb } from "./WorkVerb";
 import { ResourceAttachment } from "./ResourceAttachment";
@@ -157,17 +158,13 @@ export function AgentTurn(props: TurnProps) {
     () => (slot.partsCursor ? aroundTurnGap(slot.messages, isTurnLeadIn) : slot.messages),
     [slot.messages, slot.partsCursor],
   );
-  const firstUser = messages.find(isPrompt);
-  const incomingMessage = messages.find(isIncoming);
+  const {
+    prompt: firstUser,
+    incoming: incomingMessage,
+    response: rawRemaining,
+  } = useMemo(() => splitTurnLeadIn(messages), [messages]);
   const settled = slot.state === "complete" || slot.state === "failed" || slot.state === "canceled";
   const completed = slot.state === "complete";
-  const rawRemaining = useMemo(
-    () =>
-      messages.filter(
-        (message) => message.id !== firstUser?.id && message.id !== incomingMessage?.id,
-      ),
-    [messages, firstUser?.id, incomingMessage?.id],
-  );
   // Start times never change, so one stable map keeps streaming updates from rerendering every row.
   const [times] = useState(() => new Map<string, number>());
   recordActivityTimes(times, messages);
@@ -199,14 +196,23 @@ export function AgentTurn(props: TurnProps) {
       ? state.revealing
       : undefined,
   );
+  const linkedMessage = useContext(LinkedMessageContext);
+  // Jumps and citations belong to the main timeline, which may show this turn beside a read-only view.
   // A citation stays active for seconds, so a later search jump must win the expansion.
-  const shownMessage = revealingMessage ?? citedMessage;
+  const shownMessage =
+    linkedMessage === undefined ? (revealingMessage ?? citedMessage) : linkedMessage;
+  const shownSegment =
+    shownMessage && completedSegments
+      ? workSegmentKeyForMessage(completedSegments, shownMessage)
+      : undefined;
+  // Depends on the segment's key because loading more of a conversation rebuilds its segments, which
+  // must not reopen one the reader closed.
   useEffect(() => {
-    if (!shownMessage || !completedSegments) return;
-    const key = workSegmentKeyForMessage(completedSegments, shownMessage);
-    if (!key) return;
-    setExpandedSegments((current) => (current.has(key) ? current : new Set([...current, key])));
-  }, [shownMessage, completedSegments]);
+    if (!shownSegment) return;
+    setExpandedSegments((current) =>
+      current.has(shownSegment) ? current : new Set([...current, shownSegment]),
+    );
+  }, [shownMessage, shownSegment]);
   // Live/failed/canceled turns stay unfolded in arrival order; trailing finals still drive thinkingAfter.
   const lastIntermediate = completed
     ? -1
@@ -1102,6 +1108,7 @@ export const MessageBody = memo(function MessageBody(
   const conversation = useConversation();
   const timeline = useContext(TimelineContext);
   const displayStream = useContext(DisplayStreamContext);
+  const linked = useContext(LinkedMessageContext) === message.id;
   const reference =
     message.metadata?.reference ??
     (timeline
@@ -1240,6 +1247,7 @@ export const MessageBody = memo(function MessageBody(
               align={self ? "end" : "start"}
               className={`message leading-normal ${conversational ? "py-0.5" : "py-0"} px-0 wrap-anywhere message-${message.role} native-message text-base${props.className ? ` ${props.className}` : ""}`}
               data-message-id={message.id}
+              data-linked={linked || undefined}
               data-citation-source={
                 message.role === "assistant" &&
                 reference?.surface === "native" &&

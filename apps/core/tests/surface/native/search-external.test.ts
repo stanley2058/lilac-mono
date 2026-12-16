@@ -746,6 +746,8 @@ test("message links retain Discord coordinates and restrict previews to the cont
     conversationThreadId: "first-thread",
   });
   expect(service.resolveReference("participant", target).isErr()).toBe(true);
+  const described = (await service.describeReference("owner", target)).unwrap();
+  expect(described).toMatchObject({ snippet: "First answer" });
   const page = (await service.readReference("owner", { target })).unwrap();
   expect(page.messageFound).toBe(true);
   expect(
@@ -775,6 +777,36 @@ test("message links retain Discord coordinates and restrict previews to the cont
   ).unwrap();
   expect(missing.messageFound).toBe(false);
 });
+
+test.each(["discord", "github"] as const)(
+  "a %s badge snippet reads only the run that holds the linked message",
+  async (surface) => {
+    const runs = ["first", "second", "third"].map((id, index) => ({
+      ...snapshot(id, index, [{ role: "assistant", content: `${id} answer` }]),
+      requestClient: surface,
+    }));
+    const f = fixture(runs);
+    const target = { surface, sessionId: "123", messageId: "reply-first" };
+    expect((await f.service.describeReference("owner", target)).unwrap().snippet).toBe(
+      "first answer",
+    );
+    expect(f.reads()).toBe(1);
+
+    const page = (await f.service.readReference("owner", { target })).unwrap();
+    const projected = page.messages.find((message) => message.role === "assistant")!.id;
+    const before = f.reads();
+    const described = await f.service.describeReference("owner", {
+      ...target,
+      messageId: projected,
+    });
+    expect(described.unwrap().snippet).toBe("first answer");
+    expect(f.reads()).toBe(before + 1);
+
+    const stale = { ...target, messageId: projected.replace(/_\d+$/, "_99") };
+    expect((await f.service.describeReference("owner", stale)).unwrap().snippet).toBeUndefined();
+    expect(f.reads()).toBe(before + 2);
+  },
+);
 
 test("a link to a later Discord output chunk highlights the assistant, not its input", async () => {
   const header = formatSurfaceMetadataLine({
