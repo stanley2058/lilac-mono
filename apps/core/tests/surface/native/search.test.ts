@@ -85,6 +85,81 @@ describe("native search authority", () => {
       expect.objectContaining(location),
     ]);
   });
+  test("a per-thread cap leaves room for other threads and keeps text matches", () => {
+    const quiet = thread("alice", "quiet", "older needle");
+    const busy = thread("alice", "needle log", "the needle itself");
+    for (let n = 1; n <= 5; n += 1)
+      db.query("INSERT INTO native_records VALUES ('turn', ?, ?, ?, 1001, 1, ?)").run(
+        `turn_${n}`,
+        busy.id,
+        n,
+        JSON.stringify({
+          version: 1,
+          value: {
+            turnId: `turn_${n}`,
+            messages: [
+              {
+                id: `m_${n}`,
+                role: "user",
+                parts: [{ type: "text", text: "unrelated" }],
+                metadata: { createdAt: Date.now() + n * 1_000 },
+              },
+            ],
+          },
+        }),
+      );
+    const texts = (perThread?: number, query = "needle") =>
+      search
+        .memoryMessages({ query, limit: 3, ...(perThread ? { perThread } : {}) })
+        .unwrap()
+        .map((row) => [row.threadId, row.text]);
+    expect(texts()).toEqual(Array(3).fill([busy.id, "unrelated"]));
+    // Messages that contain the word come first, then the newest one that matches by title.
+    expect(texts(2).slice(0, 2)).toEqual(
+      expect.arrayContaining([
+        [busy.id, "the needle itself"],
+        [quiet.id, "older needle"],
+      ]),
+    );
+    expect(texts(2)[2]).toEqual([busy.id, "unrelated"]);
+    for (const query of ["log needle", "needle log"])
+      expect(texts(1, query)).toEqual([[busy.id, "the needle itself"]]);
+  });
+  test("memory search covers every retained thread, whoever owns it", () => {
+    const mine = thread("alice", "mine", "needle one");
+    const theirs = thread("bob", "theirs", "needle two");
+    const deleted = thread("bob", "deleted", "needle three");
+    const rewinding = thread("bob", "rewinding", "needle four");
+    const set = (id: string, field: string, literal: string) =>
+      db
+        .query(
+          `UPDATE native_records SET data_json=json_set(data_json,'$.value.${field}',json(?)) WHERE kind='thread' AND id=?`,
+        )
+        .run(literal, id);
+    set(deleted.id, "deleted", "true");
+    set(rewinding.id, "mutationPending", "true");
+
+    const found = () =>
+      search
+        .memoryMessages({ query: "needle", limit: 10 })
+        .unwrap()
+        .map((row) => row.threadId)
+        .sort();
+    const retained = [mine.id, theirs.id].sort();
+    expect(found()).toEqual(retained);
+    expect(search.userMessages("alice", { query: "needle", limit: 10 }).unwrap()).toHaveLength(1);
+    expect(search.canRead("alice", theirs.id)).toBe(false);
+
+    // A malformed turn sends the query through the projection that reads stored JSON directly.
+    db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
+      mine.id,
+      JSON.stringify({
+        version: 1,
+        value: { turnId: "turn_bad", messages: [{ id: "m_bad", role: "user", parts: [1] }] },
+      }),
+    );
+    expect(found()).toEqual(retained);
+  });
   test("share removal revokes content, metadata, and reads immediately", () => {
     const hidden = thread("alice", "secret", "needle");
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: "read" }).unwrap();

@@ -248,3 +248,55 @@ test("thread control follows the caller's native access", async () => {
     await f.close();
   }
 });
+
+test("a read opens around a message, with cursors for both directions", async () => {
+  const { f, client, target, port, caller } = await setup();
+  try {
+    for (const text of ["One", "Two", "Three"]) {
+      const receipt = await submit(client, target.id, text);
+      await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
+    }
+    const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
+    const all = value(await port.read(caller, target.id, read)).items;
+    expect(all).toHaveLength(6);
+
+    const middle = value(
+      await port.read(caller, target.id, { ...read, limit: 3, around: all[2]!.id }),
+    );
+    expect(middle.items).toEqual(all.slice(1, 4));
+    expect(middle).toMatchObject({ before: all[1]!.id, after: all[3]!.id });
+    const older = value(await port.read(caller, target.id, { ...read, before: middle.before }));
+    expect(older.items).toEqual(all.slice(0, 1));
+    const newer = value(await port.read(caller, target.id, { ...read, after: middle.after }));
+    expect(newer.items).toEqual(all.slice(4));
+
+    const first = value(
+      await port.read(caller, target.id, { ...read, limit: 3, around: all[0]!.id }),
+    );
+    expect(first.items).toEqual(all.slice(0, 3));
+    expect(first.before).toBeUndefined();
+
+    expect((await port.read(caller, target.id, { ...read, around: "missing" })).isErr()).toBe(true);
+
+    const single = value(
+      await port.read(caller, target.id, { ...read, limit: 1, around: all[0]!.id }),
+    );
+    expect(single.items).toEqual(all.slice(0, 1));
+    expect(single.before).toBeUndefined();
+    expect(newer.before).toBe(all[4]!.id);
+
+    // Without a caller the read is agent memory's: messages only, and only retained threads.
+    expect(value(await port.read(null, target.id, read)).items).toEqual(all);
+    expect((await port.read(null, target.id, { ...read, view: "activity" })).isErr()).toBe(true);
+    const item = { id: `${all[1]!.id}:part`, textOffset: 0 };
+    expect((await port.read(null, target.id, { ...read, item })).isErr()).toBe(true);
+    await client.threads.delete({
+      commandId: crypto.randomUUID(),
+      threadId: target.id,
+      historyGeneration: 0,
+    });
+    expect((await port.read(null, target.id, read)).isErr()).toBe(true);
+  } finally {
+    await f.close();
+  }
+});

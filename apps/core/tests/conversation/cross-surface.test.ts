@@ -803,6 +803,8 @@ test("a thread with several subjects is recalled per entry and points at each st
   expect(await search("billing")).toMatchObject([
     { threadId: ref, entryId: `${ref}#1`, offset: 1, title: "billing invoice" },
   ]);
+  const { messages } = (await service.read({ threadId: ref })).unwrap();
+  expect((await search("billing"))[0]!.anchors?.subjectMessageId).toBe(messages[1]!.messageId);
   const [staleBilling] = index.search({ query: "billing" }).unwrap();
   // An ordinal outside the transcript leaves the entry pointing at the thread start.
   expect(await search("vacation")).toMatchObject([{ threadId: ref, entryId: `${ref}#2` }]);

@@ -135,7 +135,7 @@ export function discordRelayFromRow(
 
 /**
  * The `LILAC_META` fields for a relay message. The author is the agent itself; `relay` names the
- * trigger and the native thread the channel's agent may read with `orchestrate`.
+ * trigger and the native thread the channel's agent may read with `context`.
  */
 export function discordRelayMetadata(relay: DiscordRelayRaw) {
   return {

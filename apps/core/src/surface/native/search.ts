@@ -1,4 +1,4 @@
-import { Panic, Result } from "better-result";
+import { Result } from "better-result";
 import type { ConversationThreadToolService } from "../../conversation/thread-service";
 import {
   resolveTimeWindow,
@@ -9,10 +9,13 @@ import {
   type DiscoverySearchResult,
 } from "../../discovery/discovery-service";
 import type { RequestContext } from "../../tool-server/types";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import { NativeStore, type NativeStoreResult, type NativeStoreError } from "./store";
-import { NativeSearchStore, type NativeSearchMessage } from "./store-search";
+import {
+  NativeSearchStore,
+  type NativeSearchInput,
+  type NativeSearchMessage,
+} from "./store-search";
 import { nativeThreadId } from "./native-protocol";
 import { nativeFailure } from "./errors";
 
@@ -29,13 +32,6 @@ export type NativeThreadListing = {
   readonly title: string;
   readonly updatedAt: number;
   readonly active: boolean;
-};
-
-export type NativeSummaryHit = {
-  readonly threadId: string;
-  readonly title: string;
-  readonly brief: string;
-  readonly updatedAt?: string;
 };
 
 function discoveryGroupKey(
@@ -120,50 +116,21 @@ export class NativeSearchService {
       });
   }
 
-  /** Summary search over the native threads a user can read. */
-  async summaries(
-    userId: string,
-    input: { query: string; limit: number },
-  ): Promise<NativeStoreResult<NativeSummaryHit[]>> {
-    const service = this.params.conversationThreads;
-    if (!service) return Result.ok([]);
-    const searched = await Result.tryPromise({
-      try: () =>
-        service.search({
-          surface: "native",
-          query: input.query,
-          limit: input.limit,
-          verbose: true,
-        }),
-      // A defect keeps its identity; any other rejection is an ordinary search failure.
-      catch: (cause) =>
-        Panic.is(cause)
-          ? cause
-          : nativeFailure(
-              "invalid",
-              cause instanceof Error ? cause.message : "Conversation search failed",
-            ),
-    });
-    return searched
-      .mapError((error) => (Panic.is(error) ? preserveToolPanic(error) : error))
-      .map((result) =>
-        result.results.flatMap((hit) => {
-          const threadId = hit.session?.channelId;
-          if (!threadId) return [];
-          const readable = this.params.store
-            .authorizeThread(userId, threadId)
-            .match({ ok: () => true, err: () => false });
-          if (!readable) return [];
-          return [
-            {
-              threadId,
-              title: hit.title,
-              brief: hit.brief,
-              ...(hit.timeRange ? { updatedAt: hit.timeRange.end } : {}),
-            },
-          ];
-        }),
-      );
+  /** Whether a user may read a thread through their own access. */
+  canRead(userId: string, threadId: string): boolean {
+    return this.params.store
+      .authorizeThread(userId, threadId)
+      .match({ ok: () => true, err: () => false });
+  }
+
+  /** Exact-word message matches in every thread conversation memory covers, newest first. */
+  memoryMessages(input: NativeSearchInput): NativeStoreResult<NativeSearchMessage[]> {
+    return this.params.searchStore.searchMemoryMessages(input);
+  }
+
+  /** Exact-word message matches in the threads a user may read, newest first. */
+  userMessages(userId: string, input: NativeSearchInput): NativeStoreResult<NativeSearchMessage[]> {
+    return this.params.searchStore.searchMessages(userId, input);
   }
 
   forThread(threadId: string): ConversationThreadToolService {

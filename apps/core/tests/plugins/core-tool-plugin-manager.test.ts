@@ -538,6 +538,7 @@ describe("core tool plugin manager", () => {
 
     expect([...restrictedTools.specs.keys()].sort()).toEqual([
       "bash",
+      "context",
       "read",
       "read_video",
       "skip_reply",

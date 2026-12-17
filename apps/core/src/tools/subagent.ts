@@ -558,7 +558,9 @@ export function subagentTools(params: {
   config: CoreConfig;
   modelPresets?: Readonly<Record<string, AgentSelectableModelPreset>>;
   delegatePromptOverlay?: string;
-  /** The run also has the orchestrate tool for reading, messaging, and stopping children. */
+  /** The run also has the context tool for reading children. */
+  contextAvailable?: boolean;
+  /** The run also has the orchestrate tool for messaging and stopping children. */
   orchestrateAvailable?: boolean;
   onDelegate?: (registration: SubagentDelegationRegistration) => Promise<SubagentDelegationHandle>;
 }) {
@@ -589,10 +591,13 @@ export function subagentTools(params: {
     "When no such work remains, call skip_reply with the reason you are waiting.",
     ...(params.orchestrateAvailable
       ? [
-          "The result's workflowRunId identifies this assignment. Pass it to orchestrate to read the subagent's progress, send it a message, or interrupt it.",
-          "When new work builds on what a finished subagent already read or changed, continue that subagent with orchestrate send and its id, so it keeps its context. This tool always starts a new subagent with empty context; use it when the work needs a fresh read, such as a review of another subagent's work.",
+          "The result's workflowRunId identifies this assignment. Pass it as ref to orchestrate to send the subagent a message or interrupt it.",
+          "When new work builds on what a finished subagent already read or changed, continue that subagent with orchestrate send and its ref, so it keeps its context. This tool always starts a new subagent with empty context; use it when the work needs a fresh read, such as a review of another subagent's work.",
         ]
       : ["Do not call tools only to wait or check the subagent status."]),
+    ...(params.contextAvailable
+      ? ["Pass workflowRunId as ref to context read to see the subagent's progress."]
+      : []),
     "The runtime keeps the request open. It resumes you when a subagent_result arrives.",
     "Wait for all deferred results before you send the final response to the user.",
     "Use all relevant subagent results in the final response.",

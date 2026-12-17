@@ -20,8 +20,8 @@ describe("coreConfigSchema agent.subagents", () => {
     expect(parsed.agent.subagents.defaultPermissions).toBe("full");
     expect(parsed.agent.subagents.permissions.restricted).toEqual({
       level1: {
-        tools: ["bash", "read", "glob", "grep", "fuzzy_search"],
-        plugins: ["builtin-local-tools"],
+        tools: ["bash", "read", "glob", "grep", "fuzzy_search", "context"],
+        plugins: ["builtin-local-tools", "builtin-context"],
       },
       level2: expect.objectContaining({ plugins: expect.arrayContaining(["web", "skills"]) }),
       network: true,

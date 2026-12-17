@@ -99,8 +99,8 @@ and data authority. Human author attribution remains separate.
 
 Invite only people trusted to use this Core installation. Thread sharing controls native UI access
 and modification, but agent conversation search and automatic recall can read other retained native
-threads and allowlisted Discord conversations. Restricted tool access does not make conversation
-memory private between users. See [Surface tools](#surface-tools) for the retrieval scope.
+threads and allowlisted Discord conversations. Runs in restricted safety mode search and recall only
+their own conversation, but a trusted run can still read what a restricted user wrote. See [Surface tools](#surface-tools) for the retrieval scope.
 
 ## Settings and updates
 
@@ -413,6 +413,10 @@ Discord conversations. Native ownership and sharing grants do not restrict these
 they still control native UI access and conversation modification. Deleted, rewound, pending-mutation,
 and ephemeral native content is excluded. Explicit `participantId` filters remain available; automatic
 participant filtering applies only within Discord when the request originates there.
+
+Agents search and read the same content through the `context` tool, which also covers exact message
+text. In restricted safety mode, `context` and automatic recall stay within the run's own
+conversation.
 
 Search supports lexical, semantic, and hybrid retrieval with shared ranking and `minScore` behavior.
 Use `surface: native` or `surface: discord` to restrict a search. Compact results, metadata, reads, and

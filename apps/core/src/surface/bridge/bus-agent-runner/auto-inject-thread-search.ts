@@ -26,6 +26,8 @@ import {
   type DecisionAutoInjectEvaluator,
   type DecisionAutoInjectUnavailable,
 } from "../../../conversation/thread-auto-inject-decision";
+import { shouldAllowDiscordChannel } from "../../discord/discord-tool-targets";
+import { formatThreadRef } from "../../thread-ref";
 import { getParticipantUserIdsFromRaw, type AgentRunnerRaw } from "./raw";
 import { latestUserInput, shouldRunAutoInjectedThreadSearch } from "./text-units";
 import { type BusAgentRunnerErrorProjection, projectBusAgentRunnerError } from "./errors";
@@ -39,6 +41,10 @@ function buildAutoInjectedThreadSearchToolCallId(requestId: string): string {
 
 const AUTO_INJECTED_THREAD_SEARCH_TOOL_NAME = "conversation_thread_search";
 
+const AUTO_INJECTED_REF_NOTE =
+  "auto-injected after long user input. To expand an entry, pass its ref to context read. To look for more, use context search.";
+
+/** For runs without the context tool. */
 const AUTO_INJECTED_THREAD_NOTE =
   "auto-injected after long user input. To expand an entry, run `tools conversation.thread.read <threadId> --offset=<offset>` with its full threadId; omit --offset if the entry has none.";
 
@@ -48,21 +54,30 @@ const AUTO_INJECTED_THREAD_BRIEF_FULL_THRESHOLD = Math.floor(
   AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH * 1.1,
 );
 
-export type AutoInjectedThreadSearchPayload = {
-  entries: Array<{
-    surface: "discord" | "native";
-    threadId: string;
-    /** The `conversation.thread.read` offset where the recalled subject starts. */
-    offset?: number;
-    title: string;
-    brief?: string;
-    timeRange?: string;
-  }>;
+type AutoInjectedThreadSubject = {
+  title: string;
+  brief?: string;
+  timeRange?: string;
 };
 
-type AutoInjectedThreadSearchEntry = AutoInjectedThreadSearchPayload["entries"][number] & {
-  entryId?: string;
+type AutoInjectedThreadLocation = {
+  surface: "discord" | "native";
+  threadId: string;
+  /** The `conversation.thread.read` offset where the recalled subject starts. */
+  offset?: number;
 };
+
+export type AutoInjectedThreadSearchPayload = {
+  /** A run with the context tool gets a ref; any other gets `conversation.thread.read` arguments. */
+  entries: Array<AutoInjectedThreadSubject & ({ ref: string } | AutoInjectedThreadLocation)>;
+};
+
+type AutoInjectedThreadSearchEntry = AutoInjectedThreadSubject &
+  AutoInjectedThreadLocation & {
+    entryId?: string;
+    /** Where the recalled subject starts, as the context tool opens it. */
+    ref?: string;
+  };
 
 type AutoInjectedThreadRankingDiagnostic = {
   threadId: string;
@@ -107,16 +122,28 @@ type AutoInjectToolStatusUpdate = {
   output?: string;
 };
 
+function autoInjectedThreadLocation(
+  entry: AutoInjectedThreadSearchEntry,
+): AutoInjectedThreadLocation {
+  return {
+    threadId: entry.threadId,
+    surface: entry.surface,
+    ...(entry.offset ? { offset: entry.offset } : {}),
+  };
+}
+
 export function buildAutoInjectedThreadSearchMessages(params: {
   toolCallId: string;
   entries: readonly AutoInjectedThreadSearchEntry[];
+  /** The run can open refs with the context tool. */
+  contextAvailable?: boolean;
   note?: string;
 }): ModelMessage[] {
+  const useRefs =
+    params.contextAvailable === true && params.entries.every((entry) => entry.ref !== undefined);
   const payload: AutoInjectedThreadSearchPayload = {
     entries: params.entries.map((entry) => ({
-      threadId: entry.threadId,
-      surface: entry.surface,
-      ...(entry.offset ? { offset: entry.offset } : {}),
+      ...(useRefs && entry.ref ? { ref: entry.ref } : autoInjectedThreadLocation(entry)),
       title: entry.title,
       ...(entry.brief ? { brief: entry.brief } : {}),
       ...(entry.timeRange ? { timeRange: entry.timeRange } : {}),
@@ -130,7 +157,7 @@ export function buildAutoInjectedThreadSearchMessages(params: {
       // Entry ids, so another subject of the same thread can still be recalled later.
       threadIds: params.entries.map((entry) => entry.entryId ?? entry.threadId),
       content: JSON.stringify({
-        note: params.note ?? AUTO_INJECTED_THREAD_NOTE,
+        note: params.note ?? (useRefs ? AUTO_INJECTED_REF_NOTE : AUTO_INJECTED_THREAD_NOTE),
         ...payload,
       }),
     }),
@@ -156,12 +183,39 @@ function formatAutoInjectedThreadBrief(brief: string): string | undefined {
   return `${trimmed.slice(0, AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH).trimEnd()} ...(${trimmed.length - AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH} remaining)`;
 }
 
+/**
+ * Memory also keeps threads under an allowlisted parent channel, which the context tool, like
+ * every Discord reader, opens only when the thread itself or its guild is allowlisted.
+ */
+function isOpenableByRef(
+  cfg: CoreConfig,
+  result: ConversationThreadSearchResult["results"][number],
+): boolean {
+  if (result.surface !== "discord" || !result.session) return true;
+  const { channelId, guildId } = result.session;
+  return shouldAllowDiscordChannel({ cfg, channelId, guildId }).match({
+    ok: (allowed) => allowed,
+    err: () => false,
+  });
+}
+
 function formatAutoInjectedThreadSearchResult(
+  cfg: CoreConfig,
   result: ConversationThreadSearchResult["results"][number],
 ): AutoInjectedThreadSearchEntry {
   const timeRange = result.timeRange ? formatInjectedThreadTimeRange(result.timeRange) : undefined;
   const brief = formatAutoInjectedThreadBrief(result.brief);
+  const channelId = result.session?.channelId;
   return {
+    ...(channelId && isOpenableByRef(cfg, result)
+      ? {
+          ref: formatThreadRef(
+            result.surface,
+            channelId,
+            result.anchors?.subjectMessageId ?? result.anchors?.startMessageId,
+          ),
+        }
+      : {}),
     threadId: result.threadId,
     entryId: result.entryId ?? result.threadId,
     surface: result.surface,
@@ -275,6 +329,10 @@ type AutoInjectedThreadSearchParams = {
   requestId: string;
   /** Session of the request; for native requests this is also the current conversation thread id. */
   sessionId?: string;
+  /** The run has the context tool, so recalled threads are named by the refs it opens. */
+  contextAvailable?: boolean;
+  /** Recall only from the request's own session, for a run restricted to its conversation. */
+  ownSessionOnly?: boolean;
   raw?: AgentRunnerRaw;
   previousMessages?: readonly ModelMessage[];
   userMessages: readonly ModelMessage[];
@@ -437,6 +495,7 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
   const autoInject = params.cfg.conversation.thread.autoInject;
   if (!autoInject.enabled) return [];
   if (!params.conversationThreads) return [];
+  if (params.ownSessionOnly && !params.sessionId) return [];
   const conversationThreads = params.conversationThreads;
   const autoInjectUsage =
     params.autoInjectUsage ??
@@ -531,6 +590,9 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
               ...(participantIds.length > 0
                 ? { participantIdsAny: participantIds, participantSurface: params.surface }
                 : {}),
+              ...(params.ownSessionOnly
+                ? { sessionId: params.sessionId, surface: params.surface }
+                : {}),
             }),
           ),
         );
@@ -586,7 +648,7 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
         autoInjectUsage.recordTiming("ranking", performance.now() - rankingStartedAt);
         const rankedEntries = rankingResult.selected;
         const entries = rankedEntries.map((candidate) =>
-          formatAutoInjectedThreadSearchResult(candidate.result),
+          formatAutoInjectedThreadSearchResult(params.cfg, candidate.result),
         );
 
         await publishToolStatusBestEffort({
@@ -643,7 +705,11 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
             );
           }
         }
-        return buildAutoInjectedThreadSearchMessages({ toolCallId, entries });
+        return buildAutoInjectedThreadSearchMessages({
+          toolCallId,
+          entries,
+          contextAvailable: params.contextAvailable,
+        });
       },
       catch: captureError,
     });

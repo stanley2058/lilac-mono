@@ -1,6 +1,7 @@
 import { skipReplyTool } from "../../tools/skip-reply";
 import { markBoundedBuiltinOutput } from "../types";
 import type { CoreToolPlugin } from "../types";
+import { createBuiltinContextPlugin } from "./context";
 import { createBuiltinJobPlugin } from "./job";
 import { createBuiltinLocalToolsPlugin } from "./local-tools";
 import { createBuiltinOrchestratePlugin } from "./orchestrate";
@@ -43,6 +44,7 @@ export function createBuiltinCoreToolPlugins(
     },
     createBuiltinQuestionPlugin(),
     createBuiltinJobPlugin(),
+    createBuiltinContextPlugin(),
     createBuiltinOrchestratePlugin(),
     createBuiltinWebPlugin(),
     createBuiltinSkillsPlugin(),

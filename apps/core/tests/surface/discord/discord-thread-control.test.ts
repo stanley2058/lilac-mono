@@ -186,6 +186,16 @@ describe("Discord thread control", () => {
     });
   });
 
+  it("opens a channel around a message, even a deleted one", async () => {
+    const { port, listed } = control([]);
+    await port.read(null, "#ops", { ...READ, limit: 5, around: "100" });
+    expect(listed.map((entry) => entry.opts)).toEqual([
+      { limit: 3, beforeMessageId: "100" },
+      { limit: 5, afterMessageId: "99" },
+    ]);
+    expect((await port.read(null, "#ops", { ...READ, around: "x" })).isErr()).toBe(true);
+  });
+
   it("orders messages that share a timestamp by snowflake id", async () => {
     const { port } = control([
       message("1300000000000000002", { userId: "user-1", text: "second", ts: 50 }),

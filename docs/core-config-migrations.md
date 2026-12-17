@@ -82,7 +82,8 @@ New v3 fields:
 - `agent.subagents.permissions.full`: always present. Defaults to every tool and callable, network,
   workspace writes, native Bash, and delegation. A delegation without a named profile uses `full`
   when the caller may grant it, and the caller's own profile otherwise.
-- `agent.subagents.permissions.restricted`: always present. Defaults to the former `explore` authority.
+- `agent.subagents.permissions.restricted`: always present. Defaults to the former `explore` authority
+  plus the read-only `context` tool.
 - `agent.subagents.permissions.<name>`: custom profiles. Names are lowercase slugs of at most 32
   characters, other than `primary`. Omitted fields use the `restricted` defaults.
 

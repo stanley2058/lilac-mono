@@ -396,7 +396,7 @@ function parseEpochMs(value: number): ResultType<number, DiscoveryTimeInputError
   return Result.ok(value < 1_000_000_000_000 ? value * 1000 : value);
 }
 
-function resolveOffsetTimeMs(
+export function resolveOffsetTimeMs(
   input: string | number | undefined,
   nowMs: number,
 ): ResultType<number, DiscoveryTimeInputError> {

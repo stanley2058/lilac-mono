@@ -96,6 +96,38 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
     ]);
   });
 
+  it("names entries by ref for runs with the context tool", () => {
+    const entry = {
+      surface: "discord" as const,
+      threadId: "discord:channel:1:2",
+      ref: "discord:1#5",
+      offset: 12,
+      title: "Second subject",
+    };
+    const withContext = readGeneratedPayload(
+      buildAutoInjectedThreadSearchMessages({
+        toolCallId: "auto-thread-3",
+        entries: [entry],
+        contextAvailable: true,
+      }),
+    );
+    expect(withContext.entries).toEqual([{ ref: "discord:1#5", title: "Second subject" }]);
+    expect(withContext.note).toContain("context read");
+
+    const without = readGeneratedPayload(
+      buildAutoInjectedThreadSearchMessages({ toolCallId: "auto-thread-4", entries: [entry] }),
+    );
+    expect(without.entries).toEqual([
+      {
+        surface: "discord",
+        threadId: "discord:channel:1:2",
+        offset: 12,
+        title: "Second subject",
+      },
+    ]);
+    expect(without.note).toContain("tools conversation.thread.read");
+  });
+
   it("appends one deterministic unsliceable synthetic segment after the current boundary", () => {
     const sourceMessages = [
       { role: "user", content: "historical" },
@@ -1676,6 +1708,85 @@ describe("maybeBuildAutoInjectedThreadSearchMessages", () => {
     expect(messages).toHaveLength(1);
     expect(plannerCalls).toBe(1);
     expect(searchCalls).toBe(1);
+  });
+
+  it("recalls only a restricted run's own conversation", async () => {
+    const cfg = parseCoreConfigV2ToUniversal({});
+    cfg.conversation.thread.autoInject = {
+      ...cfg.conversation.thread.autoInject,
+      enabled: true,
+      minTextUnits: 1,
+      filterCurrentParticipants: false,
+    };
+    const searches: Parameters<ConversationThreadToolService["search"]>[0][] = [];
+    let session: { platform: "native" | "discord"; channelId: string; parentChannelId?: string } = {
+      platform: "native",
+      channelId: "t1",
+    };
+    const recall = (input: { ownSessionOnly: boolean; sessionId?: string }) =>
+      maybeBuildAutoInjectedThreadSearchMessages({
+        cfg,
+        surface: "native",
+        requestId: "request-restricted",
+        contextAvailable: true,
+        ...input,
+        raw: {},
+        userMessages: [{ role: "user", content: "A sufficiently meaningful message" }],
+        conversationThreads: {
+          planAutoInjectSearch: async () =>
+            autoInjectPlanForQuery("meaningful message", "Find meaningful message threads."),
+          search: async (search) => {
+            searches.push(search);
+            return {
+              meta: {
+                query: "meaningful message",
+                limit: 3,
+                mode: "hybrid",
+                minScore: 0.1,
+                count: 1,
+                vectorAvailable: false,
+              },
+              results: [
+                {
+                  surface: session.platform,
+                  threadId: `${session.platform}:${session.channelId}`,
+                  title: "Related thread",
+                  brief: "",
+                  session,
+                  anchors: { startMessageId: "m1", endMessageId: "m9", subjectMessageId: "m4" },
+                },
+              ],
+            };
+          },
+          metadata: async () => ({ threads: [], missing: [] }),
+          read: async () => {
+            throw new Error("not used");
+          },
+          runSummarization: async () => {
+            throw new Error("not used");
+          },
+        },
+        publishToolStatus: async () => {},
+        onError: () => {},
+      });
+
+    const messages = await recall({ ownSessionOnly: true, sessionId: "native:t1" });
+    expect(searches[0]).toMatchObject({ sessionId: "native:t1", surface: "native" });
+    expect(readGeneratedPayload(messages).entries).toEqual([
+      { ref: "native:t1#m4", title: "Related thread" },
+    ]);
+
+    expect(await recall({ ownSessionOnly: true })).toEqual([]);
+    expect(searches).toHaveLength(1);
+
+    await recall({ ownSessionOnly: false, sessionId: "native:t1" });
+    expect(searches[1]).not.toHaveProperty("sessionId");
+
+    // Memory also covers threads under an allowlisted parent, which no ref can open.
+    session = { platform: "discord", channelId: "c9", parentChannelId: "c1" };
+    expect(readGeneratedPayload(await recall({ ownSessionOnly: false })).entries).toEqual([
+      { threadId: "discord:c9", surface: "discord", title: "Related thread" },
+    ]);
   });
 
   it("continues injecting metadata when optional status publishing fails", async () => {

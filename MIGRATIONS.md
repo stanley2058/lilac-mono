@@ -118,6 +118,30 @@ Config files need `configVersion: 3` to configure permission profiles; see
 parsing. There is no database migration. Deploy Core and web together so the web client accepts
 profile names other than the three former roles.
 
+### Context tool and orchestrate actions
+
+The Level 1 `context` tool takes over the `list`, `search`, and `read` actions of `orchestrate`, which
+keeps `send`, `interrupt`, and `create`. Both tools name targets with `ref` (`native:<threadId>`,
+`discord:<channelId>`, `wfrun:…`) in place of `id` and `client`. The change is one step: there are no
+aliases for the old arguments, and stored transcripts keep the old calls as history.
+
+- A custom subagent profile whose `level1.tools` lists `orchestrate` but not `context` loses those
+  reads. Add `context` to `level1.tools`, and `builtin-context` to `level1.plugins` if that list is
+  explicit.
+- The v3 `restricted` profile, and custom profiles that omit the matching `level1` fields, gain
+  `context`. A custom profile that sets both lists and may delegate needs `context` before it can
+  delegate to `restricted`, because a caller cannot grant a tool it lacks. Frozen v1 and v2 defaults
+  do not change.
+- Runs in restricted safety mode gain `context` for their own conversation only. Automatic recall in
+  those runs no longer brings in other conversations.
+- Automatic recall entries carry a `ref` that `context read` opens when the run has `context`. If any
+  entry is a Discord thread `context` cannot open, the whole batch keeps the `conversation.thread.read`
+  form.
+- A customized `TOOLS.md` in the data directory is not rewritten. Update any text that tells agents to
+  read or search with `orchestrate`.
+- The telemetry proxy Worker drops the `context` tool name and its argument keys until it is
+  redeployed.
+
 ### Config v3 retired tools and settings
 
 `content.inspect`, `surface.messages.search`, and `attachment.download` are removed without aliases
@@ -498,7 +522,7 @@ options finish or cancel them, or restore the pre-upgrade workflow database.
 ### Workflow schema 29: runs by origin user
 
 Core upgrades workflow schema 28 to 29 online. It adds an index on
-`(origin_client, origin_user_id, created_at DESC, run_id DESC)` so `orchestrate list` can page the
+`(origin_client, origin_user_id, created_at DESC, run_id DESC)` so `context list` can page the
 runs one surface user started. Existing records are unchanged. Older builds reject schema 29; restore
 the pre-upgrade workflow database to roll back.
 
@@ -736,7 +760,7 @@ runtime.
 ### Discord relay records
 
 The Discord surface store creates `discord_relay_messages`, `discord_relay_refs`, and `discord_relay_results` on first start. No
-existing data changes. A native `orchestrate send` with `client: discord` writes a relay row before it
+existing data changes. A native `orchestrate send` to a Discord ref writes a relay row before it
 posts, and the Discord router links the consuming request's output messages to it. Relay messages carry
 `raw.discord.relay` on adapter events and a `relay` object in their `LILAC_META` line. A rollback leaves
 the tables unused: the older build treats a relay as ordinary bot output, so it no longer routes it, and

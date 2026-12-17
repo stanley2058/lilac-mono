@@ -83,6 +83,7 @@ const coreToolRequestMetadataSchema = z
     readFileDirectAudioSupported: z.boolean().optional(),
     readFileDirectVideoSupported: z.boolean().optional(),
     controlCapability: z.string().optional(),
+    heartbeat: z.boolean().optional(),
     onSubagentDelegate: z.custom<DelegateHandler>(isDelegateHandler).optional(),
     onActivity: z.custom<AgentActivityHandler>(isAgentActivityHandler).optional(),
   })
@@ -524,6 +525,7 @@ export const BUILTIN_LEVEL1_TOOLS = {
         config: runtime.config,
         modelPresets: runtime.config.models.def,
         delegatePromptOverlay: runtime.config.agent.subagents.delegatePromptOverlay,
+        contextAvailable: getLevel1ToolSpecs().has("context"),
         orchestrateAvailable: getLevel1ToolSpecs().has("orchestrate"),
         onDelegate: requestContext ? getDelegateHandler(requestContext) : undefined,
       }).subagent_delegate;

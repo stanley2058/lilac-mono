@@ -107,16 +107,16 @@ describe("subagent permission profile prompts", () => {
       baseSystemPrompt: "base",
       profile: "full",
       profileConfig,
-      conversation: { threadId: "thread-1" },
+      conversation: { threadRef: "native:thread-1" },
     });
-    expect(direct).toContain("The user's conversation thread id is thread-1.");
+    expect(direct).toContain("The user's conversation thread is native:thread-1.");
     expect(direct).not.toContain("delegated this task");
 
     const nested = buildSystemPromptForProfile({
       baseSystemPrompt: "base",
       profile: "full",
       profileConfig,
-      conversation: { threadId: "thread-1", parentRunId: "wfrun:subagent:parent" },
+      conversation: { threadRef: "native:thread-1", parentRunId: "wfrun:subagent:parent" },
     });
     expect(nested).toContain("The subagent run that delegated this task is wfrun:subagent:parent.");
   });
@@ -149,16 +149,16 @@ describe("subagent permission profile prompts", () => {
       resolveSubagentConversation({
         workflows,
         runId,
-        threadId: "thread-1",
+        threadRef: "native:thread-1",
         onReadError: (error) => errors.push(error),
       });
 
     expect(resolve("wfrun:subagent:child")).toEqual({
-      threadId: "thread-1",
+      threadRef: "native:thread-1",
       parentRunId: "wfrun:subagent:parent",
     });
-    expect(resolve("wfrun:subagent:direct")).toEqual({ threadId: "thread-1" });
-    expect(resolve("wfrun:subagent:scripted-child")).toEqual({ threadId: "thread-1" });
+    expect(resolve("wfrun:subagent:direct")).toEqual({ threadRef: "native:thread-1" });
+    expect(resolve("wfrun:subagent:scripted-child")).toEqual({ threadRef: "native:thread-1" });
     expect(errors).toEqual([]);
   });
 
@@ -178,10 +178,10 @@ describe("subagent permission profile prompts", () => {
       resolveSubagentConversation({
         workflows,
         runId: "wfrun:subagent:child",
-        threadId: "thread-1",
+        threadRef: "native:thread-1",
         onReadError: (error) => errors.push(error),
       }),
-    ).toEqual({ threadId: "thread-1" });
+    ).toEqual({ threadRef: "native:thread-1" });
     expect(errors).toEqual([failure]);
   });
 });

@@ -313,6 +313,8 @@ export type ConversationThreadSearchResult = {
     anchors?: {
       startMessageId: string;
       endMessageId: string;
+      /** The message where this entry's subject starts. */
+      subjectMessageId?: string;
     };
     derivedState?: {
       summarized: boolean;
@@ -3487,6 +3489,7 @@ export class ConversationThreadService {
             anchors: {
               startMessageId: hit.startMessageId,
               endMessageId: hit.endMessageId,
+              ...(hit.anchorMessageId ? { subjectMessageId: hit.anchorMessageId } : {}),
             },
             derivedState: {
               summarized: hit.summarized,

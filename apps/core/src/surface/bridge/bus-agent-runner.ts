@@ -192,6 +192,7 @@ import { isPossibleNoReplyPrefix, resolveReplyDeliveryFromFinalText } from "./re
 import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "./bridge-log";
 import { recordRequestLatencyStage } from "./request-latency-trace";
 import {
+  conversationThreadRef,
   resolveSubagentConversation,
   selectWorkspaceSystemPrompt,
   type SubagentConversation,
@@ -4160,7 +4161,10 @@ export async function startBusAgentRunner(params: {
               subagentConversation = resolveSubagentConversation({
                 workflows: params.durableWorkflowStore,
                 runId: authorized.policy.runId,
-                threadId: trustedFallbackSurface.sessionId,
+                threadRef: conversationThreadRef(
+                  trustedFallbackSurface.platform,
+                  trustedFallbackSurface.sessionId,
+                ),
                 onReadError: (error) =>
                   logger.warn("subagent conversation ids unavailable", {
                     requestId: next.requestId,
@@ -4798,6 +4802,7 @@ export async function startBusAgentRunner(params: {
               currentTurnMessageRef,
               metadata: {
                 controlCapability: controlCapability ?? undefined,
+                heartbeat: heartbeatAuthority,
                 readFileDirectImageSupported: resourceProviderTarget.supportsImage,
                 readFileDirectPdfSupported: resourceProviderTarget.supportsPdf,
                 ...(resourceProviderTarget.supportsAudio
@@ -6728,6 +6733,8 @@ export async function startBusAgentRunner(params: {
                           : params.conversationThreads,
                       requestId: headers.request_id,
                       sessionId: headers.session_id,
+                      contextAvailable: activeBinding.toolset.specs.has("context"),
+                      ownSessionOnly: runSafetyMode !== "trusted",
                       raw: next.raw,
                       previousMessages: agent.state.messages,
                       userMessages: mergedInitial,

@@ -18,6 +18,8 @@ Keep a compact existence map for tools hidden behind the `tools` CLI. Add detail
 - `mcp.*` manages configured MCP servers. Load the `mcp-management` skill before changing them.
 - Programmatic and scheduled workflows are documented by `workflow-authoring`; load it before using those APIs.
 
+To look something up in earlier conversations, use the `context` tool. `discovery.search`, `conversation.thread.*`, and `surface.*` return conversation data to scripts and cover what `context` does not, such as participants and reactions.
+
 ## Local conventions
 
 - JavaScript and TypeScript: prefer `bun` and `bunx` over `node`, `npm`, and `npx` unless the project requires otherwise.
@@ -28,4 +30,4 @@ Keep a compact existence map for tools hidden behind the `tools` CLI. Add detail
 
 ## Conversation links
 
-Use conversation tools first for Lilac reference links (`/?ref=...`, including absolute links on this installation) and Discord message URLs. Load `surface.help` for URL parsing and retrieval rules.
+Open native and Discord conversation links with `context` before trying `fetch` or a browser. `/?ref=<surface>:<id>&message=<messageId>`, including absolute links on this installation, is `context` ref `<surface>:<id>#<messageId>`. `https://discord.com/channels/<guildId>/<channelId>/<messageId>` is `discord:<channelId>#<messageId>`. For GitHub and other reference links, or without `context`, load `surface.help` for the URL parsing and retrieval rules.

@@ -23,6 +23,7 @@ const hit = z.object({
   threadId: z.string(),
   entryOrdinal: z.number().int().nonnegative(),
   anchorOrdinal: z.number().int().nonnegative().optional(),
+  anchorMessageId: z.string().optional(),
   summaryUpdatedAt: z.number(),
   channelId: z.string(),
   guildId: z.string().optional(),

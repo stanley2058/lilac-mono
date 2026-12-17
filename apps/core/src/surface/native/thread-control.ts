@@ -23,7 +23,7 @@ import {
 } from "../thread-control";
 import { nativeSurfaceError } from "./adapter";
 import { nativeThreadId } from "./native-protocol";
-import { NativeStoreFailure } from "./errors";
+import { nativeFailure, NativeStoreFailure } from "./errors";
 import { NATIVE_AUTO_STEER_COMMAND_PREFIX, type NativeStore } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 
@@ -104,6 +104,39 @@ export function createNativeThreadControl(
       );
   }
 
+  /**
+   * The thread a read opens and whose access it uses. Without a caller the read is agent memory's:
+   * any retained thread, and only its messages.
+   */
+  function openForRead(caller: ThreadControlCaller | null, id: string, input: ThreadReadInput) {
+    return Result.gen(function* () {
+      if (caller) {
+        yield* authorizeCaller(caller, "list-messages");
+        const thread = yield* store
+          .authorizeThread(caller.userId, id)
+          .mapError((error) => nativeSurfaceError("list-messages", error));
+        return Result.ok({ thread, userId: caller.userId });
+      }
+      const namesActivity = input.item && timelineItemMessageId(input.item.id) !== input.item.id;
+      if (input.view === "activity" || namesActivity)
+        return Result.err(
+          new SurfacePermissionDenied({
+            platform: "native",
+            operation: "list-messages",
+            message: "Agent memory holds only the messages of a thread, not its tool calls",
+          }),
+        );
+      const thread = yield* store
+        .getThreadRecord(id)
+        .mapError((error) => nativeSurfaceError("list-messages", error));
+      if (thread.deleted || thread.ephemeral || thread.mutationPending)
+        return Result.err(
+          nativeSurfaceError("list-messages", nativeFailure("not-found", "Thread is unavailable")),
+        );
+      return Result.ok({ thread, userId: thread.starterId });
+    });
+  }
+
   /** Reports a message's input outcome unless it was simply admitted. */
   function inputStateOf(message: DisplayMessage): string | undefined {
     const inputId = message.metadata?.inputId;
@@ -132,6 +165,46 @@ export function createNativeThreadControl(
       });
   }
 
+  /** A page with the named message in it, and the messages on either side. */
+  function listAround(userId: string, threadId: string, itemId: string, limit: number) {
+    return Result.gen(function* () {
+      const messageId = timelineItemMessageId(itemId);
+      const target = yield* surface.readMessage(userId, threadId, messageId);
+      if (!target)
+        return Result.err(nativeFailure("not-found", `No message ${messageId} in this thread`));
+      const olderLimit = Math.floor((limit - 1) / 2);
+      // One more than the page holds shows whether older messages remain.
+      const olderAndOne = yield* surface.listMessages(userId, threadId, {
+        beforeMessageId: messageId,
+        limit: olderLimit + 1,
+      });
+      const hasMore = olderAndOne.length > olderLimit;
+      const older = hasMore ? olderAndOne.slice(1) : olderAndOne;
+      const newerLimit = limit - 1 - older.length;
+      const newer = newerLimit
+        ? yield* surface.listMessages(userId, threadId, {
+            afterMessageId: messageId,
+            limit: newerLimit,
+          })
+        : [];
+      return Result.ok({ rows: [...older, target, ...newer], hasMore });
+    });
+  }
+
+  function listPage(userId: string, threadId: string, input: ThreadReadInput) {
+    if (input.around) return listAround(userId, threadId, input.around, input.limit);
+    return (
+      surface
+        .listMessages(userId, threadId, {
+          limit: input.limit,
+          ...(input.before ? { beforeMessageId: input.before } : {}),
+          ...(input.after ? { afterMessageId: input.after } : {}),
+        })
+        // The message an `after` cursor names is itself older than the page.
+        .map((rows) => ({ rows, hasMore: Boolean(input.after) || rows.length >= input.limit }))
+    );
+  }
+
   function otherThread(caller: ThreadControlCaller, threadId: string, operation: SurfaceOperation) {
     const id = nativeThreadId(threadId);
     if (id === nativeThreadId(caller.sourceThreadId))
@@ -142,24 +215,17 @@ export function createNativeThreadControl(
   return {
     async read(caller, threadId, input) {
       return Result.gen(function* () {
-        yield* authorizeCaller(caller, "list-messages");
         const id = nativeThreadId(threadId);
-        const thread = yield* store
-          .authorizeThread(caller.userId, id)
-          .mapError((error) => nativeSurfaceError("list-messages", error));
+        const { thread, userId } = yield* openForRead(caller, id, input);
         const header = {
           threadId: id,
           title: thread.title,
           activeRunId: thread.activeRunId ?? null,
         };
-        if (input.item) return readItem(caller.userId, header, input.item, input.maxCharsPerItem);
-        const rows = yield* surface
-          .listMessages(caller.userId, id, {
-            limit: input.limit,
-            ...(input.before ? { beforeMessageId: input.before } : {}),
-            ...(input.after ? { afterMessageId: input.after } : {}),
-          })
-          .mapError((error) => nativeSurfaceError("list-messages", error));
+        if (input.item) return readItem(userId, header, input.item, input.maxCharsPerItem);
+        const { rows, hasMore } = yield* listPage(userId, id, input).mapError((error) =>
+          nativeSurfaceError("list-messages", error),
+        );
         const first = rows[0]?.message.id;
         const last = rows.at(-1)?.message.id ?? input.after;
         return Result.ok({
@@ -170,8 +236,8 @@ export function createNativeThreadControl(
             input.maxCharsPerItem,
             inputStateOf,
           ),
-          hasMore: Boolean(first && rows.length >= input.limit),
-          ...(first && rows.length >= input.limit ? { before: first } : {}),
+          hasMore: Boolean(first && hasMore),
+          ...(first && hasMore ? { before: first } : {}),
           ...(last ? { after: last } : {}),
         });
       });

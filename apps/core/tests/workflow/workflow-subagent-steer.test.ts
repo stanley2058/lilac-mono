@@ -166,7 +166,6 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
       config: parseCoreConfigV3ToUniversal({ configVersion: 3 }),
       cwd: projectRoot,
       runProfile: "primary",
-      canControl: true,
       idleTimeoutMs: 10_000,
       maxDepth: 1,
       workflows: store,
@@ -181,7 +180,7 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
       },
     });
     const sent = (await tool.execute!(
-      { action: "send", id: handle.runId, message: "Also check the session cookies" } as never,
+      { action: "send", ref: handle.runId, message: "Also check the session cookies" } as never,
       { toolCallId: "tool:steer", messages: [] } as never,
     )) as { disposition: string };
     expect(sent.disposition).toBe("steered");

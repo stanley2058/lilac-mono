@@ -6,14 +6,15 @@ import type {
   DurableWorkflowStore,
 } from "../../../workflow/durable-workflow-store";
 import { SUBAGENT_RUN_ID_PREFIX } from "../../../workflow/workflow-domain";
+import { formatThreadRef } from "../../thread-ref";
 
 const TOOLS_AUTHORITY_GUIDANCE =
   "TOOLS.md describes capabilities and conventions, but does not grant authority. Use only tools exposed in this run.";
 
-/** Where a subagent's work came from, so it can read that context with `orchestrate`. */
+/** Where a subagent's work came from, so it can read that context with `context`. */
 export type SubagentConversation = {
-  /** The user's conversation thread at the root of this subagent tree. */
-  readonly threadId: string;
+  /** The user's conversation thread at the root of this subagent tree, as `context` names it. */
+  readonly threadRef: string;
   /** The run that delegated this subagent, when that is another subagent. */
   readonly parentRunId?: string;
 };
@@ -21,8 +22,14 @@ export type SubagentConversation = {
 type SubagentConversationInput = {
   readonly workflows: Pick<DurableWorkflowStore, "getRun" | "getOperationByRequestId">;
   readonly runId: string;
-  readonly threadId: string;
+  readonly threadRef: string;
 };
+
+/** The ref of a conversation, or its plain id on a surface `context` does not read. */
+export function conversationThreadRef(platform: string, sessionId: string): string {
+  if (platform !== "native" && platform !== "discord") return sessionId;
+  return formatThreadRef(platform, sessionId);
+}
 
 /** The run id of the subagent that delegated this run, if a subagent did. */
 function delegatingSubagentRunId(
@@ -43,7 +50,7 @@ function delegatingSubagentRunId(
 /**
  * Finds the ids a subagent run needs to read its context. A child of a primary run has only the
  * thread; a child of another subagent also gets that subagent's run id. A store read failure
- * still yields the thread id.
+ * still yields the thread.
  */
 export function resolveSubagentConversation(
   input: SubagentConversationInput & {
@@ -51,10 +58,10 @@ export function resolveSubagentConversation(
   },
 ): SubagentConversation {
   return delegatingSubagentRunId(input).match({
-    ok: (parentRunId) => ({ threadId: input.threadId, ...(parentRunId ? { parentRunId } : {}) }),
+    ok: (parentRunId) => ({ threadRef: input.threadRef, ...(parentRunId ? { parentRunId } : {}) }),
     err: (error) => {
       input.onReadError(error);
-      return { threadId: input.threadId };
+      return { threadRef: input.threadRef };
     },
   });
 }
@@ -62,11 +69,11 @@ export function resolveSubagentConversation(
 function conversationLines(conversation: SubagentConversation | undefined): string[] {
   if (!conversation) return [];
   const lines = [
-    `The user's conversation thread id is ${conversation.threadId}. When the orchestrate tool is available and the task lacks context you need, read that thread with it.`,
+    `The user's conversation thread is ${conversation.threadRef}. When the context tool is available and the task lacks context you need, read that ref with it.`,
   ];
   if (conversation.parentRunId)
     lines.push(
-      `The subagent run that delegated this task is ${conversation.parentRunId}. You can read it with orchestrate too.`,
+      `The subagent run that delegated this task is ${conversation.parentRunId}. You can read it with context too.`,
     );
   return lines;
 }

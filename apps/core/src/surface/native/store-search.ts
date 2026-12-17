@@ -30,12 +30,50 @@ export type NativeSearchInput = {
   afterTs?: number;
   beforeTs?: number;
   direction?: "asc" | "desc";
+  /**
+   * Keep at most this many matches from each thread. Messages with a query word in their text then
+   * come before ones that match only by thread title, ahead of `direction`.
+   */
+  perThread?: number;
 };
+
+/**
+ * Who a search reads as: one user's own access, or agent memory, which covers every retained
+ * thread whatever its owner and grants.
+ */
+type SearchReader =
+  | { readonly kind: "user"; readonly role: string; readonly id: string }
+  | { readonly kind: "memory" };
+
+type ReaderClause = { readonly sql: string; readonly values: readonly string[] };
 
 const THREAD_VISIBILITY_SQL =
   "t.deleted = 0 AND t.ephemeral IS NULL AND ((? = 'owner' AND t.thread_kind IS NULL) OR t.starter_id = ? OR (t.thread_kind IS NULL AND EXISTS(SELECT 1 FROM main.native_grants g WHERE g.thread_id = t.thread_id AND g.user_id = ?)))";
 
-const LEGACY_MESSAGE_PROJECTION = `WITH messages AS (
+/** Matches the threads conversation memory indexes. */
+const MEMORY_VISIBILITY_SQL = "t.deleted = 0 AND t.ephemeral IS NULL AND t.mutation_pending = 0";
+
+const LEGACY_VISIBILITY_SQL =
+  "((?='owner' AND json_extract(t.data_json,'$.value.kind') IS NULL) OR json_extract(t.data_json,'$.value.starterId')=? OR (json_extract(t.data_json,'$.value.kind') IS NULL AND EXISTS(SELECT 1 FROM native_grants g WHERE g.thread_id=t.id AND g.user_id=?)))";
+
+function visibility(reader: SearchReader): ReaderClause {
+  if (reader.kind === "memory") return { sql: MEMORY_VISIBILITY_SQL, values: [] };
+  return { sql: THREAD_VISIBILITY_SQL, values: [reader.role, reader.id, reader.id] };
+}
+
+function legacyMessageProjection(reader: SearchReader): ReaderClause {
+  if (reader.kind === "memory")
+    return {
+      sql: legacyMessageProjectionSql("json_extract(t.data_json,'$.value.mutationPending')=0"),
+      values: [],
+    };
+  return {
+    sql: legacyMessageProjectionSql(LEGACY_VISIBILITY_SQL),
+    values: [reader.role, reader.id, reader.id],
+  };
+}
+
+const legacyMessageProjectionSql = (visibilitySql: string) => `WITH messages AS (
   SELECT t.id AS threadId, json_extract(t.data_json,'$.value.title') AS title,
     json_extract(r.data_json,'$.value.turnId') AS turnId,
     json_extract(m.value,'$.id') AS messageId,
@@ -47,7 +85,7 @@ const LEGACY_MESSAGE_PROJECTION = `WITH messages AS (
   FROM native_records t JOIN native_records r ON r.thread_id=t.id AND r.kind='turn'
   JOIN json_each(r.data_json,'$.value.messages') m
   WHERE t.kind='thread' AND json_extract(t.data_json,'$.value.deleted')=0 AND json_extract(t.data_json,'$.value.ephemeral') IS NULL
-    AND ((?='owner' AND json_extract(t.data_json,'$.value.kind') IS NULL) OR json_extract(t.data_json,'$.value.starterId')=? OR (json_extract(t.data_json,'$.value.kind') IS NULL AND EXISTS(SELECT 1 FROM native_grants g WHERE g.thread_id=t.id AND g.user_id=?)))
+    AND ${visibilitySql}
 )`;
 
 const AUTHOR_EXPR_SQL =
@@ -84,13 +122,14 @@ function threadProjectionInsertSql(params: {
 }): string {
   const fromPart = params.fromClause ? ` ${params.fromClause}` : "";
   return `INSERT OR REPLACE INTO temp.native_search_threads(
-      thread_id, title, deleted, ephemeral, thread_kind, starter_id, created_at
+      thread_id, title, deleted, ephemeral, mutation_pending, thread_kind, starter_id, created_at
     )
     SELECT
       ${params.idExpr},
       json_extract(${params.dataJsonExpr}, '$.value.title'),
       json_extract(${params.dataJsonExpr}, '$.value.deleted'),
       json_extract(${params.dataJsonExpr}, '$.value.ephemeral'),
+      json_extract(${params.dataJsonExpr}, '$.value.mutationPending'),
       json_extract(${params.dataJsonExpr}, '$.value.kind'),
       json_extract(${params.dataJsonExpr}, '$.value.starterId'),
       json_extract(${params.dataJsonExpr}, '$.value.createdAt')${fromPart}
@@ -272,6 +311,7 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
       title,
       deleted,
       ephemeral,
+      mutation_pending,
       thread_kind,
       starter_id,
       created_at
@@ -321,8 +361,7 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
 
 function selectSearchCandidateSource(params: {
   db: Database;
-  userRole: string;
-  userId: string;
+  reader: SearchReader;
   threadId?: string;
   trigramTerms: readonly string[];
 }): {
@@ -339,11 +378,12 @@ function selectSearchCandidateSource(params: {
     };
   }
 
+  const visible = visibility(params.reader);
   const threadIdClause = params.threadId ? " AND t.thread_id = ?" : "";
   const titleCountQuery = params.db.query<{ count: number }, (string | number)[]>(
     `SELECT COUNT(*) AS count
      FROM temp.native_search_threads t
-     WHERE ${THREAD_VISIBILITY_SQL}${threadIdClause}
+     WHERE ${visible.sql}${threadIdClause}
        AND instr(lower(t.title), lower(?)) > 0`,
   );
 
@@ -351,7 +391,7 @@ function selectSearchCandidateSource(params: {
   let bestTitleFallback: { term: string; count: number } | undefined;
 
   for (const term of params.trigramTerms) {
-    const queryValues: (string | number)[] = [params.userRole, params.userId, params.userId];
+    const queryValues: (string | number)[] = [...visible.values];
     if (params.threadId) queryValues.push(params.threadId);
     queryValues.push(term);
     const count = titleCountQuery.get(...queryValues)?.count ?? 0;
@@ -379,12 +419,7 @@ function selectSearchCandidateSource(params: {
   }
 
   const chosen = bestTitleFallback!;
-  const values: (string | number)[] = [
-    quoteFtsTrigram(chosen.term),
-    params.userRole,
-    params.userId,
-    params.userId,
-  ];
+  const values: (string | number)[] = [quoteFtsTrigram(chosen.term), ...visible.values];
   if (params.threadId) values.push(params.threadId);
   values.push(chosen.term);
 
@@ -396,7 +431,7 @@ function selectSearchCandidateSource(params: {
         SELECT s.id
         FROM temp.native_search_messages s
         JOIN temp.native_search_threads t ON t.thread_id = s.thread_id
-        WHERE ${THREAD_VISIBILITY_SQL}${threadIdClause}
+        WHERE ${visible.sql}${threadIdClause}
           AND instr(lower(t.title), lower(?)) > 0
       )`,
     ],
@@ -407,8 +442,7 @@ function selectSearchCandidateSource(params: {
 
 function hasVisibleInvalidRecords(params: {
   db: Database;
-  userRole: string;
-  userId: string;
+  reader: SearchReader;
   threadId?: string;
 }): boolean {
   const anyInvalid = params.db
@@ -429,19 +463,20 @@ function hasVisibleInvalidRecords(params: {
     );
   }
 
+  const visible = visibility(params.reader);
   return (
     params.db
-      .query<{ found: number }, [string, string, string]>(
+      .query<{ found: number }, string[]>(
         `SELECT 1 AS found
          FROM temp.native_search_invalid_records inv
          WHERE inv.kind = 'thread'
             OR (inv.kind = 'turn' AND EXISTS (
               SELECT 1 FROM temp.native_search_threads t
-              WHERE t.thread_id = inv.thread_id AND ${THREAD_VISIBILITY_SQL}
+              WHERE t.thread_id = inv.thread_id AND ${visible.sql}
             ))
          LIMIT 1`,
       )
-      .get(params.userRole, params.userId, params.userId) !== null
+      .get(...visible.values) !== null
   );
 }
 
@@ -505,13 +540,13 @@ export class NativeSearchStore {
   }
 
   private searchMessagesLegacy(params: {
-    userRole: string;
-    userId: string;
+    reader: SearchReader;
     terms: readonly string[];
     input: NativeSearchInput;
   }): NativeStoreResult<NativeSearchHitRow[]> {
+    const projection = legacyMessageProjection(params.reader);
     const filters: string[] = [];
-    const values: (string | number)[] = [params.userRole, params.userId, params.userId];
+    const values: (string | number)[] = [...projection.values];
     for (const term of params.terms) {
       filters.push("(instr(lower(text),lower(?))>0 OR instr(lower(title),lower(?))>0)");
       values.push(term, term);
@@ -539,7 +574,7 @@ export class NativeSearchStore {
     return decodeSearchRows(
       this.params.db
         .query(
-          `${LEGACY_MESSAGE_PROJECTION} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
+          `${projection.sql} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
         )
         .all(...values),
       searchHitRowSchema,
@@ -632,8 +667,7 @@ export class NativeSearchStore {
 
   private readThreadLegacy(params: {
     thread: NativeThreadRecord;
-    userRole: string;
-    userId: string;
+    reader: SearchReader;
     threadId: string;
     offset?: number;
     limit?: number;
@@ -645,14 +679,15 @@ export class NativeSearchStore {
     endMessageId: string | null;
   }> {
     return Result.gen(function* () {
-      const args = [params.userRole, params.userId, params.userId, params.threadId];
+      const projection = legacyMessageProjection(params.reader);
       const messages = yield* decodeSearchRows(
         this.params.db
           .query(
-            `${LEGACY_MESSAGE_PROJECTION} SELECT * FROM messages WHERE threadId=? ORDER BY ordinal LIMIT ? OFFSET ?`,
+            `${projection.sql} SELECT * FROM messages WHERE threadId=? ORDER BY ordinal LIMIT ? OFFSET ?`,
           )
           .all(
-            ...args,
+            ...projection.values,
+            params.threadId,
             Math.min(200, Math.max(1, params.limit ?? 50)),
             Math.max(0, params.offset ?? 0),
           ),
@@ -661,9 +696,9 @@ export class NativeSearchStore {
       const bounds = yield* decodeSearchCount(
         this.params.db
           .query(
-            `${LEGACY_MESSAGE_PROJECTION} SELECT count(*) AS total, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal LIMIT 1) AS startMessageId, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal DESC LIMIT 1) AS endMessageId FROM messages WHERE threadId=?`,
+            `${projection.sql} SELECT count(*) AS total, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal LIMIT 1) AS startMessageId, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal DESC LIMIT 1) AS endMessageId FROM messages WHERE threadId=?`,
           )
-          .get(...args.slice(0, 3), params.threadId, params.threadId, params.threadId),
+          .get(...projection.values, params.threadId, params.threadId, params.threadId),
       );
       return Result.ok({ thread: params.thread, messages, ...bounds });
     }, this);
@@ -681,63 +716,75 @@ export class NativeSearchStore {
             nativeFailure("forbidden", "Service users cannot browse conversations"),
           );
         if (input.threadId) yield* this.params.store.authorizeThread(userId, input.threadId);
-        const terms = input.query.trim().split(/\s+/u).filter(Boolean).slice(0, 32);
-        if (terms.length === 0)
-          return Result.err(nativeFailure("invalid", "Search query is required"));
+        return this.searchAs({ kind: "user", role: user.role, id: user.id }, input);
+      }, this),
+    );
+  }
 
-        this.ensureSearchIndex();
-        if (
-          hasVisibleInvalidRecords({
-            db: this.params.db,
-            userRole: user.role,
-            userId: user.id,
-            threadId: input.threadId,
-          })
-        ) {
-          return this.searchMessagesLegacy({ userRole: user.role, userId: user.id, terms, input });
-        }
+  /** Searches every thread conversation memory covers, without a user's access. */
+  searchMemoryMessages(input: NativeSearchInput): NativeStoreResult<NativeSearchHitRow[]> {
+    return nativeStoreTransaction(this.params.db, () => this.searchAs({ kind: "memory" }, input));
+  }
 
-        const trigramTerms = terms.filter(isTrigramEligible);
-        const source = selectSearchCandidateSource({
-          db: this.params.db,
-          userRole: user.role,
-          userId: user.id,
-          threadId: input.threadId,
-          trigramTerms,
-        });
+  private searchAs(
+    reader: SearchReader,
+    input: NativeSearchInput,
+  ): NativeStoreResult<NativeSearchHitRow[]> {
+    const terms = input.query.trim().split(/\s+/u).filter(Boolean).slice(0, 32);
+    if (terms.length === 0) return Result.err(nativeFailure("invalid", "Search query is required"));
 
-        const filters: string[] = [];
-        const values: (string | number)[] = [...source.values];
-        if (source.extraWhereSql) filters.push(source.extraWhereSql);
-        filters.push(THREAD_VISIBILITY_SQL);
-        values.push(user.role, user.id, user.id);
+    this.ensureSearchIndex();
+    if (hasVisibleInvalidRecords({ db: this.params.db, reader, threadId: input.threadId }))
+      return this.searchMessagesLegacy({ reader, terms, input });
 
-        if (input.threadId) {
-          filters.push("s.thread_id = ?");
-          values.push(input.threadId);
-        }
-        if (input.authorId) {
-          filters.push(`${AUTHOR_EXPR_SQL} = ?`);
-          values.push(input.authorId);
-        }
-        if (input.afterTs !== undefined) {
-          filters.push(`${CREATED_AT_EXPR_SQL} >= ?`);
-          values.push(input.afterTs);
-        }
-        if (input.beforeTs !== undefined) {
-          filters.push(`${CREATED_AT_EXPR_SQL} <= ?`);
-          values.push(input.beforeTs);
-        }
-        for (const term of terms) {
-          filters.push("(instr(lower(s.text),lower(?))>0 OR instr(lower(t.title),lower(?))>0)");
-          values.push(term, term);
-        }
-        values.push(Math.min(500, Math.max(1, input.limit)), Math.max(0, input.offset ?? 0));
+    const trigramTerms = terms.filter(isTrigramEligible);
+    const source = selectSearchCandidateSource({
+      db: this.params.db,
+      reader,
+      threadId: input.threadId,
+      trigramTerms,
+    });
 
-        const directionSql = input.direction === "asc" ? "ASC" : "DESC";
-        const cteSections = [
-          ...source.cteParts,
-          `matched AS (
+    const filters: string[] = [];
+    const values: (string | number)[] = [...source.values];
+    if (source.extraWhereSql) filters.push(source.extraWhereSql);
+    const visible = visibility(reader);
+    filters.push(visible.sql);
+    values.push(...visible.values);
+
+    if (input.threadId) {
+      filters.push("s.thread_id = ?");
+      values.push(input.threadId);
+    }
+    if (input.authorId) {
+      filters.push(`${AUTHOR_EXPR_SQL} = ?`);
+      values.push(input.authorId);
+    }
+    if (input.afterTs !== undefined) {
+      filters.push(`${CREATED_AT_EXPR_SQL} >= ?`);
+      values.push(input.afterTs);
+    }
+    if (input.beforeTs !== undefined) {
+      filters.push(`${CREATED_AT_EXPR_SQL} <= ?`);
+      values.push(input.beforeTs);
+    }
+    for (const term of terms) {
+      filters.push("(instr(lower(s.text),lower(?))>0 OR instr(lower(t.title),lower(?))>0)");
+      values.push(term, term);
+    }
+    const perThread = input.perThread ?? Number.MAX_SAFE_INTEGER;
+    values.push(
+      ...terms,
+      perThread,
+      Math.min(500, Math.max(1, input.limit)),
+      Math.max(0, input.offset ?? 0),
+    );
+
+    const directionSql = input.direction === "asc" ? "ASC" : "DESC";
+    const textMatchFirst = input.perThread === undefined ? "" : "textMatch DESC, ";
+    const cteSections = [
+      ...source.cteParts,
+      `candidates AS (
             SELECT
               s.id AS rowId,
               s.thread_id AS threadId,
@@ -752,20 +799,35 @@ export class NativeSearchStore {
             ${source.fromSql}
             JOIN temp.native_search_threads t ON t.thread_id = s.thread_id
             WHERE ${filters.join(" AND ")}
-            ORDER BY createdAt ${directionSql}, threadId, s.turn_position DESC, s.msg_index DESC
+          )`,
+      `scored AS (
+            SELECT *, (${terms.map(() => "instr(lower(text), lower(?)) > 0").join(" OR ")}) AS textMatch
+            FROM candidates
+          )`,
+      `ranked AS (
+            SELECT *, row_number() OVER (
+              PARTITION BY threadId
+              ORDER BY textMatch DESC, createdAt ${directionSql}, turn_position DESC, msg_index DESC
+            ) AS threadRank
+            FROM scored
+          )`,
+      `matched AS (
+            SELECT * FROM ranked
+            WHERE threadRank <= ?
+            ORDER BY ${textMatchFirst}createdAt ${directionSql}, threadId, turn_position DESC, msg_index DESC
             LIMIT ? OFFSET ?
           )`,
-          `thread_ordinals AS (
+      `thread_ordinals AS (
             SELECT
               id,
               row_number() OVER (PARTITION BY thread_id ORDER BY turn_position ASC, msg_index ASC) - 1 AS ordinal
             FROM temp.native_search_messages
             WHERE thread_id IN (SELECT DISTINCT threadId FROM matched)
           )`,
-        ];
-        const rows = this.params.db
-          .query(
-            `WITH ${cteSections.join(", ")}
+    ];
+    const rows = this.params.db
+      .query(
+        `WITH ${cteSections.join(", ")}
             SELECT
               matched.threadId,
               matched.title,
@@ -778,12 +840,10 @@ export class NativeSearchStore {
               matched.turn_position AS turnPosition
             FROM matched
             JOIN thread_ordinals ON thread_ordinals.id = matched.rowId
-            ORDER BY matched.createdAt ${directionSql}, matched.threadId, matched.turn_position DESC, matched.msg_index DESC`,
-          )
-          .all(...values);
-        return decodeSearchRows(rows, searchHitRowSchema);
-      }, this),
-    );
+            ORDER BY ${textMatchFirst}matched.createdAt ${directionSql}, matched.threadId, matched.turn_position DESC, matched.msg_index DESC`,
+      )
+      .all(...values);
+    return decodeSearchRows(rows, searchHitRowSchema);
   }
 
   readThread(
@@ -806,20 +866,13 @@ export class NativeSearchStore {
       Result.gen(function* () {
         const thread = yield* this.params.store.authorizeThread(userId, threadId);
         const user = yield* this.params.store.getUser(userId);
+        const reader: SearchReader = { kind: "user", role: user.role, id: user.id };
         this.ensureSearchIndex();
 
-        if (
-          hasVisibleInvalidRecords({
-            db: this.params.db,
-            userRole: user.role,
-            userId: user.id,
-            threadId,
-          })
-        ) {
+        if (hasVisibleInvalidRecords({ db: this.params.db, reader, threadId })) {
           return this.readThreadLegacy({
             thread,
-            userRole: user.role,
-            userId: user.id,
+            reader,
             threadId,
             offset: input.offset,
             limit: input.limit,

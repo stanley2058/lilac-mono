@@ -13,6 +13,7 @@ import { formatDiscordMessageRequestId } from "../bridge/request-ids";
 import { nativeThreadId } from "../native/native-protocol";
 import {
   boundTimelineText,
+  pageTimeline,
   projectThreadTimeline,
   sliceTimelineItem,
   type SurfaceThreadControlPort,
@@ -23,7 +24,7 @@ import {
   type ThreadTimelineItem,
 } from "../thread-control";
 import type { SurfaceToolTargetRouting } from "../protocol";
-import type { SurfaceMessage } from "../types";
+import type { SessionRef, SurfaceMessage } from "../types";
 import {
   bestEffortAliasForDiscordChannelId,
   discordToolTargetRouting,
@@ -56,37 +57,6 @@ function invalidRead(message: string) {
       message,
     }),
   );
-}
-
-/** Pages a composed thread by item position; cursors are positions, oldest first. */
-function pagePositions(total: number, read: Pick<ThreadReadInput, "before" | "after" | "limit">) {
-  const position = (cursor: string | undefined) => {
-    if (cursor === undefined) return undefined;
-    const value = Number(cursor);
-    return Number.isSafeInteger(value) && value >= 0 ? value : null;
-  };
-  const before = position(read.before);
-  const after = position(read.after);
-  if (before === null || after === null) return invalidRead("Cursor is not from this thread");
-  let start = Math.max(0, total - read.limit);
-  let end = total;
-  if (after !== undefined) {
-    start = Math.min(after, total);
-    end = Math.min(total, start + read.limit);
-  }
-  if (before !== undefined) {
-    end = Math.min(before, total);
-    start = Math.max(0, end - read.limit);
-  }
-  return Result.ok({
-    start,
-    end,
-    cursors: {
-      hasMore: start > 0,
-      ...(start > 0 ? { before: String(start) } : {}),
-      after: String(end),
-    },
-  });
 }
 
 function invalidSend(field: string, message: string) {
@@ -169,6 +139,45 @@ export function createDiscordThreadControl(input: {
     });
   }
 
+  /** A page with the named message in it; a deleted message still marks the place. */
+  async function listAround(sessionRef: SessionRef, messageId: string, limit: number) {
+    return Result.gen(async function* () {
+      if (!/^\d+$/u.test(messageId)) return invalidRead(`No Discord message ${messageId}`);
+      const olderLimit = Math.floor((limit - 1) / 2);
+      // One more than the page holds shows whether older messages remain.
+      const olderAndOne = yield* Result.await(
+        adapter.listMsg(sessionRef, { limit: olderLimit + 1, beforeMessageId: messageId }),
+      );
+      const older = [...olderAndOne]
+        .sort(bySnowflake)
+        .slice(Math.max(0, olderAndOne.length - olderLimit));
+      const newer = yield* Result.await(
+        adapter.listMsg(sessionRef, {
+          limit: limit - older.length,
+          afterMessageId: String(BigInt(messageId) - 1n),
+        }),
+      );
+      return Result.ok({
+        messages: [...older, ...newer],
+        hasMore: olderAndOne.length > olderLimit,
+      });
+    });
+  }
+
+  async function listPage(sessionRef: SessionRef, read: ThreadReadInput) {
+    if (read.around) return await listAround(sessionRef, read.around, read.limit);
+    const listed = await adapter.listMsg(sessionRef, {
+      limit: read.limit,
+      ...(read.before ? { beforeMessageId: read.before } : {}),
+      ...(read.after ? { afterMessageId: read.after } : {}),
+    });
+    // The message an `after` cursor names is itself older than the page.
+    return listed.map((messages) => ({
+      messages,
+      hasMore: Boolean(read.after) || messages.length >= read.limit,
+    }));
+  }
+
   async function selfUserId() {
     const self = await Result.tryPromise({
       try: () => adapter.getSelf(),
@@ -223,9 +232,12 @@ export function createDiscordThreadControl(input: {
         const items = sliceTimelineItem(full, read.item, read.maxCharsPerItem);
         return Result.ok({ ...header, items, hasMore: false });
       }
-      const items = projectThreadTimeline(display, read.view, read.maxCharsPerItem);
-      const page = yield* pagePositions(items.length, read);
-      return Result.ok({ ...header, items: items.slice(page.start, page.end), ...page.cursors });
+      const page = pageTimeline(
+        projectThreadTimeline(display, read.view, read.maxCharsPerItem),
+        read,
+      );
+      if (!page) return invalidRead("The cursor or message is not from this thread");
+      return Result.ok({ ...header, ...page });
     });
   }
 
@@ -242,13 +254,7 @@ export function createDiscordThreadControl(input: {
         if (messageTarget)
           return await readThread({ ...messageTarget, channelId, title: header.title }, read);
         if (read.item) return await readItem(channelId, header, read.item, read.maxCharsPerItem);
-        const messages = yield* Result.await(
-          adapter.listMsg(target.sessionRef, {
-            limit: read.limit,
-            ...(read.before ? { beforeMessageId: read.before } : {}),
-            ...(read.after ? { afterMessageId: read.after } : {}),
-          }),
-        );
+        const { messages, hasMore } = yield* Result.await(listPage(target.sessionRef, read));
         const self = yield* Result.await(selfUserId());
         // Discord returns pages newest first; agents read oldest first, as on native.
         const ordered = [...messages].sort(bySnowflake);
@@ -261,8 +267,8 @@ export function createDiscordThreadControl(input: {
           items: ordered.flatMap(
             (message) => timelineItem(message, self, read.maxCharsPerItem) ?? [],
           ),
-          hasMore: Boolean(first && messages.length >= read.limit),
-          ...(first && messages.length >= read.limit ? { before: first } : {}),
+          hasMore: Boolean(first && hasMore),
+          ...(first && hasMore ? { before: first } : {}),
           ...(last ? { after: last } : {}),
         });
       });

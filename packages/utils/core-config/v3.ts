@@ -43,8 +43,8 @@ const FULL_PERMISSIONS_DEFAULT: SubagentPermissionProfileConfig = {
 
 const RESTRICTED_PERMISSIONS_DEFAULT: SubagentPermissionProfileConfig = {
   level1: {
-    tools: ["bash", "read", "glob", "grep", "fuzzy_search"],
-    plugins: ["builtin-local-tools"],
+    tools: ["bash", "read", "glob", "grep", "fuzzy_search", "context"],
+    plugins: ["builtin-local-tools", "builtin-context"],
   },
   level2: {
     callables: [
