@@ -1,8 +1,9 @@
 import { captureError } from "../shared/error-capture.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   auth,
+  MCPClientOAuthError,
   UnauthorizedError,
   type OAuthAuthorizationServerInformation,
   type OAuthClientInformation,
@@ -10,10 +11,18 @@ import {
   type OAuthClientProvider,
   type OAuthTokens,
 } from "@ai-sdk/mcp";
+import {
+  logOAuthFailure,
+  requestOAuthRefresh,
+  shareOAuthRefresh,
+  startOAuthRefreshDeadline,
+  waitForOAuthRefresh,
+} from "@stanley2058/lilac-utils/oauth-refresh";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import {
   readMcpOAuthCredentialFile,
+  resolveMcpOAuthCredentialPath,
   updateMcpOAuthCredentialFile,
   type McpOAuthClientInformation,
   type McpOAuthCredential,
@@ -42,6 +51,17 @@ const MAX_PENDING_AUTHORIZATIONS = 32;
 const PENDING_AUTHORIZATION_TTL_MS = 15 * 60 * 1000;
 
 type OAuthFetchFunction = NonNullable<Parameters<typeof auth>[1]["fetchFn"]>;
+
+type RefreshTokens = NonNullable<OAuthClientProvider["refreshTokens"]>;
+const pendingRefreshes = new Map<string, Promise<boolean>>();
+const rejectedRefreshes = new Set<string>();
+
+function sameGeneration(current: OAuthTokens | undefined, expected: OAuthTokens): boolean {
+  return (
+    current?.access_token === expected.access_token &&
+    current.refresh_token === expected.refresh_token
+  );
+}
 
 type PendingAuthorization = {
   readonly state: string;
@@ -140,6 +160,7 @@ async function captureOAuthAttempt<T>(options: {
       ({ cause }) =>
       () => {
         rethrowPanic(cause);
+        logOAuthFailure({ provider: "mcp", serverId: options.serverId }, "authorization");
         return Result.err(oauthProviderError(options.serverId, options.operation, cause));
       },
   })();
@@ -208,9 +229,102 @@ export class McpOAuthProvider implements OAuthClientProvider {
     await this.updateCredential((credential) => ({ ...credential, tokens }));
   }
 
-  async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier"): Promise<void> {
+  refreshTokens(
+    tokens: OAuthTokens,
+    refresh: Parameters<RefreshTokens>[1],
+    client: OAuthClientInformation,
+  ): Promise<boolean> {
+    const path = resolveMcpOAuthCredentialPath({ dataDir: this.dataDir, serverId: this.serverId });
+    const key = createHash("sha256")
+      .update(JSON.stringify([path, this.serverUrl, tokens.refresh_token]))
+      .digest("hex");
+    // Corrected client credentials can recover from invalid_client while sharing any pending refresh.
+    const clientKey = createHash("sha256")
+      .update(JSON.stringify([key, client.client_id, client.client_secret]))
+      .digest("hex");
+    if (rejectedRefreshes.has(key) || rejectedRefreshes.has(clientKey))
+      return Promise.resolve(false);
+    return shareOAuthRefresh(pendingRefreshes, key, () =>
+      this.refreshCurrentTokens(key, tokens, refresh, clientKey),
+    );
+  }
+
+  private async refreshCurrentTokens(
+    key: string,
+    tokens: OAuthTokens,
+    refresh: Parameters<RefreshTokens>[1],
+    clientKey: string,
+  ): Promise<boolean> {
+    const current = await this.tokens();
+    if (!current)
+      throw new MCPClientOAuthError({ message: "MCP OAuth credentials removed during refresh" });
+    if (!sameGeneration(current, tokens)) return true;
+    const context = { provider: "mcp" as const, serverId: this.serverId };
+    using deadline = startOAuthRefreshDeadline(context);
+    let rejectionKey = key;
+    const request = async (send: (signal?: AbortSignal) => Promise<Response>) => {
+      const { response, code } = await requestOAuthRefresh(context, send, deadline);
+      deadline.signal.throwIfAborted();
+      if (code === "invalid_client") rejectionKey = clientKey;
+      return response;
+    };
+    const result = await Result.tryPromise({
+      try: () =>
+        waitForOAuthRefresh<OAuthTokens | undefined>(
+          refresh(request),
+          deadline.signal,
+          () => undefined,
+        ),
+      catch: captureError,
+    });
+    const status = deadline.status;
+    if (status === 400 || status === 401 || status === 403) rejectedRefreshes.add(rejectionKey);
+    const outcome = result.match({
+      ok: (tokens) => ({ tokens, cause: deadline.signal.reason }),
+      err: ({ cause }) => ({ tokens: undefined, cause }),
+    });
+    const rotated = outcome.tokens;
+    if (!rotated) {
+      if (status !== undefined && status >= 200 && status < 300) {
+        rejectedRefreshes.add(key);
+        logOAuthFailure(context, "invalid_response", status);
+      }
+      throw outcome.cause;
+    }
+    let hasTokens = false;
+    const saved = await Result.tryPromise({
+      try: () =>
+        this.updateCredential((credential) => {
+          hasTokens = credential.tokens !== undefined;
+          if (sameGeneration(credential.tokens, tokens)) return { ...credential, tokens: rotated };
+          if (
+            credential.tokens?.refresh_token === tokens.refresh_token &&
+            rotated.refresh_token !== tokens.refresh_token
+          ) {
+            rejectedRefreshes.add(key);
+          }
+          return undefined;
+        }),
+      catch: captureError,
+    });
+    if (saved.isErr()) {
+      rejectedRefreshes.add(key);
+      logOAuthFailure(context, "storage");
+      throw saved.error.cause;
+    }
+    if (!hasTokens)
+      throw new MCPClientOAuthError({ message: "MCP OAuth credentials removed during refresh" });
+    return true;
+  }
+
+  async invalidateCredentials(
+    scope: "all" | "client" | "tokens" | "verifier",
+    context?: { tokens: OAuthTokens },
+  ): Promise<void> {
     if (scope === "verifier") return;
-    await this.updateCredential((credential) => this.invalidateCredential(credential, scope));
+    await this.updateCredential((credential) =>
+      this.invalidateCredential(credential, scope, context?.tokens),
+    );
   }
 
   redirectToAuthorization(_authorizationUrl: URL): void {
@@ -488,6 +602,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
       redirectUrl: this.redirectUrl,
       clientMetadata: this.clientMetadata,
       tokens: () => this.attemptTokens(pending),
+      refreshTokens: this.refreshTokens.bind(this),
       saveTokens: async (tokens: OAuthTokens) => {
         this.assertActive(pending, "complete");
         const staged = pending.stagedClient;
@@ -499,11 +614,14 @@ export class McpOAuthProvider implements OAuthClientProvider {
           tokens,
         }));
       },
-      invalidateCredentials: async (scope: "all" | "client" | "tokens" | "verifier") => {
+      invalidateCredentials: async (
+        scope: "all" | "client" | "tokens" | "verifier",
+        context?: { tokens: OAuthTokens },
+      ) => {
         this.assertActive(pending, "complete");
         if (scope === "verifier") return;
         await this.updateCredentialForAttempt(pending, "complete", (credential) =>
-          this.invalidateCredential(credential, scope),
+          this.invalidateCredential(credential, scope, context?.tokens),
         );
       },
       redirectToAuthorization: (authorizationUrl: URL) => {
@@ -605,7 +723,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   private async updateCredential(
-    update: (credential: McpOAuthCredential) => McpOAuthCredential,
+    update: (credential: McpOAuthCredential) => McpOAuthCredential | undefined,
   ): Promise<void> {
     await updateMcpOAuthCredentialFile({
       dataDir: this.dataDir,
@@ -618,7 +736,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   private async updateCredentialForAttempt(
     pending: PendingAuthorization,
     operation: "start" | "complete",
-    update: (credential: McpOAuthCredential) => McpOAuthCredential,
+    update: (credential: McpOAuthCredential) => McpOAuthCredential | undefined,
   ): Promise<void> {
     await updateMcpOAuthCredentialFile({
       dataDir: this.dataDir,
@@ -634,7 +752,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
   private invalidateCredential(
     credential: McpOAuthCredential,
     scope: "all" | "client" | "tokens",
-  ): McpOAuthCredential {
+    expected?: OAuthTokens,
+  ): McpOAuthCredential | undefined {
+    if (expected && !sameGeneration(credential.tokens, expected)) return undefined;
     const { clientInformation, tokens, ...retained } = credential;
     if (scope === "tokens") {
       return clientInformation ? { ...retained, clientInformation } : retained;

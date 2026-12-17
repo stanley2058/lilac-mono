@@ -23,6 +23,7 @@ export function createCodexConnectionOptions(
       return Result.err(
         new AgentAdapterFailure({
           reason: "unavailable",
+          preventTransportFallback: true,
           replaySafety: "safe",
           message: "Codex OAuth authorization failed",
           cause: authorization.error,

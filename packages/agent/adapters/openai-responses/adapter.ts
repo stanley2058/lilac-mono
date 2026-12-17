@@ -421,6 +421,7 @@ class OpenAIResponsesExecution implements AgentExecution {
     if (boundary === "stop") return Result.ok(undefined);
     const connected = resultOutcome(await this.options.connect(signal, this.diagnostics));
     if (!connected.ok) {
+      if (connected.error.preventTransportFallback) return Result.err(connected.error);
       if (this.options.transport === "auto" && this.options.fallback && !signal.aborted)
         return await this.runFallback(connected.error);
       return Result.err(connected.error);

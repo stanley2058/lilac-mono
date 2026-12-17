@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { isNetworkFailure } from "@stanley2058/lilac-utils/oauth-refresh";
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { extractAiErrorLogDetails } from "@stanley2058/lilac-utils/ai-error";
 import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
@@ -66,6 +67,15 @@ function hasTransientModelErrorHint(value: unknown, seen: Set<unknown>, depth: n
     return value.some((item) => hasTransientModelErrorHint(item, seen, depth + 1));
   }
 
+  if (
+    isRecord(value) &&
+    value._tag === "CodexOAuthRequestFailed" &&
+    value.operation === "refresh"
+  ) {
+    const status = readNumber(value.status);
+    if (status !== undefined) return status >= 500 && status < 600;
+    return value.cause instanceof Error && isNetworkFailure(value.cause);
+  }
   if (value instanceof Error) {
     if (TRANSIENT_MODEL_ERROR_PATTERN.test(value.message)) return true;
     if (value.cause !== undefined && hasTransientModelErrorHint(value.cause, seen, depth + 1)) {

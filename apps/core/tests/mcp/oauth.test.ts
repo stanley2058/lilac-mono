@@ -1,15 +1,16 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { UnauthorizedError } from "@ai-sdk/mcp";
+import { auth, UnauthorizedError } from "@ai-sdk/mcp";
 
 import {
   createMcpOAuthControl,
   mcpOAuthCallbackResponse,
   MCP_OAUTH_CALLBACK_URL,
   McpOAuthCallbackService,
+  type McpOAuthProvider,
   McpOAuthProviderService,
   readMcpOAuthCredentialFile,
   resolveMcpOAuthCallbackUrl,
@@ -125,6 +126,45 @@ async function startFlow() {
   const callbacks = new McpOAuthCallbackService({ providers });
   callbackServices.push(callbacks);
   return { dataDir, tokenRequests, providers, providerBefore, start, state, callbacks };
+}
+
+function observeRefresh(provider: McpOAuthProvider): Promise<void> {
+  const joined = Promise.withResolvers<void>();
+  const original = provider.refreshTokens.bind(provider);
+  provider.refreshTokens = (...args) => {
+    const result = original(...args);
+    joined.resolve();
+    return result;
+  };
+  return joined.promise;
+}
+
+async function refreshFixture(
+  send: (init?: RequestInit) => Promise<Response>,
+  onDiscovery?: () => Promise<void>,
+) {
+  const flow = await startFlow();
+  const provider = flow.providerBefore!;
+  await provider.completeAuthorization("initial-code", flow.state);
+  const base = oauthFetch({ tokenRequests: [] });
+  const fetchFn = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.href === `${ISSUER}/token`) return send(init);
+      if (url.href === `${ISSUER}/.well-known/oauth-authorization-server`) await onDiscovery?.();
+      return base(input, init);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const providers = new McpOAuthProviderService({ dataDir: flow.dataDir, fetchFn });
+  providers.reconcile(oauthConfig());
+  return {
+    provider,
+    providers,
+    dataDir: flow.dataDir,
+    explicit: providers.getProvider("docs")!,
+    runtime: () => auth(provider, { serverUrl: SERVER_URL, fetchFn }),
+  };
 }
 
 afterEach(async () => {
@@ -526,6 +566,261 @@ describe("Core-owned MCP OAuth", () => {
     providers.reconcile(oauthConfig(["changed-scope"]));
 
     expect(providers.getProviderForState(state)).toBeUndefined();
+  });
+
+  it("shares a refresh and retry between a runtime transport and explicit authorization", async () => {
+    let calls = 0;
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    const { provider, explicit, runtime } = await refreshFixture(async () => {
+      calls++;
+      if (calls === 1) return new Response(null, { status: 503 });
+      started.resolve();
+      return release.promise;
+    });
+    const joined = observeRefresh(explicit);
+    const first = runtime();
+    await started.promise;
+    const second = explicit.startAuthorization();
+    await joined;
+    release.resolve(
+      Response.json({ access_token: "new", refresh_token: "rotated", token_type: "Bearer" }),
+    );
+    expect(await first).toBe("AUTHORIZED");
+    expect(await second).toEqual({ status: "authorized" });
+    expect(calls).toBe(2);
+    expect(await provider.tokens()).toMatchObject({
+      access_token: "new",
+      refresh_token: "rotated",
+    });
+  });
+
+  it("releases all waiters and aborts the MCP token request at the shared deadline", async () => {
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const stalled = Promise.withResolvers<Response>();
+    let calls = 0;
+    const { runtime, explicit } = await refreshFixture(async (init) => {
+      if (++calls > 1) return Response.json({ access_token: "recovered", token_type: "Bearer" });
+      started.resolve(init?.signal ?? undefined);
+      return stalled.promise;
+    });
+    const joined = observeRefresh(explicit);
+    jest.useFakeTimers({ now: 0 });
+    try {
+      const first = runtime().catch((error: unknown) => error);
+      const signal = await started.promise;
+      const second = explicit.startAuthorization();
+      await joined;
+      jest.advanceTimersByTime(45_000);
+      expect(await first).toBeInstanceOf(UnauthorizedError);
+      expect((await second).status).toBe("authorization_required");
+      expect(signal?.aborted).toBe(true);
+      expect(calls).toBe(1);
+      expect(await runtime()).toBe("AUTHORIZED");
+      expect(calls).toBe(2);
+    } finally {
+      stalled.resolve(new Response(null, { status: 401 }));
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([401, 200])("does not replay a refresh after a stalled %d body", async (status) => {
+    const started = Promise.withResolvers<void>();
+    let calls = 0;
+    const { runtime } = await refreshFixture(async () => {
+      if (++calls > 1) return new Response(null, { status: 403 });
+      return Object.assign(new Response(null, { status }), {
+        json: () => {
+          started.resolve();
+          return new Promise<never>(() => {});
+        },
+      });
+    });
+    jest.useFakeTimers({ now: 0 });
+    try {
+      const first = runtime().catch((error: unknown) => error);
+      await started.promise;
+      jest.advanceTimersByTime(45_000);
+      expect(await first).toBeInstanceOf(UnauthorizedError);
+      await expect(runtime()).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(calls).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("persists an explicit refresh shared with a runtime caller across config changes", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    const { providers, provider, explicit, runtime } = await refreshFixture(async () => {
+      started.resolve();
+      return release.promise;
+    });
+    const joined = observeRefresh(provider);
+    const first = explicit.startAuthorization();
+    await started.promise;
+    const second = runtime();
+    await joined;
+    providers.reconcile(oauthConfig(["changed"]));
+    release.resolve(
+      Response.json({ access_token: "new", refresh_token: "rotated", token_type: "Bearer" }),
+    );
+    expect(await first).toEqual({ status: "authorized" });
+    expect(await second).toBe("AUTHORIZED");
+    expect(await providers.getProvider("docs")?.tokens()).toMatchObject({
+      refresh_token: "rotated",
+    });
+  });
+
+  it("leaves credentials for a replacement server untouched after a late refresh", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    const { dataDir, explicit } = await refreshFixture(async () => {
+      started.resolve();
+      return release.promise;
+    });
+    const first = explicit.startAuthorization();
+    await started.promise;
+    const credential = {
+      version: 1 as const,
+      serverUrl: "https://replacement.example.test/mcp",
+      tokens: { access_token: "replacement", token_type: "Bearer" },
+    };
+    await writeMcpOAuthCredentialFileAtomic({ dataDir, serverId: "docs", credential });
+    release.resolve(
+      Response.json({ access_token: "old", refresh_token: "rotated", token_type: "Bearer" }),
+    );
+    await expect(first).rejects.toThrow("credentials removed");
+    expect(await readMcpOAuthCredentialFile({ dataDir, serverId: "docs" })).toEqual(credential);
+  });
+
+  it("permits a corrected client ID after invalid_client without retrying the rejected client", async () => {
+    const seen: (string | null)[] = [];
+    const { providers } = await refreshFixture(async (init) => {
+      const client = new URLSearchParams(String(init?.body)).get("client_id");
+      seen.push(client);
+      if (client === "correct") return Response.json({ access_token: "new", token_type: "Bearer" });
+      return Response.json({ error: "invalid_client" }, { status: 401 });
+    });
+    function configure(clientId: string) {
+      const config = oauthConfig();
+      const transport = config.servers.docs!.transportConfig;
+      if (transport.transport !== "http" || !transport.auth) throw new Error("Expected OAuth");
+      transport.auth.client = { type: "static", clientId };
+      providers.reconcile(config);
+    }
+    configure("wrong");
+    expect((await providers.startAuthorizationResult("docs")).isErr()).toBe(true);
+    expect((await providers.startAuthorization("docs")).status).toBe("authorization_required");
+    configure("also-wrong");
+    expect((await providers.startAuthorizationResult("docs")).isErr()).toBe(true);
+    configure("wrong");
+    expect((await providers.startAuthorization("docs")).status).toBe("authorization_required");
+    configure("correct");
+    expect(await providers.startAuthorization("docs")).toEqual({ status: "authorized" });
+    expect(seen).toEqual(["wrong", "also-wrong", "correct"]);
+  });
+
+  it.each([401, 403])("does not resubmit a refresh rejected with %d", async (status) => {
+    let calls = 0;
+    const { runtime, provider, explicit } = await refreshFixture(async () => {
+      calls++;
+      return new Response("not JSON", { status });
+    });
+    await expect(runtime()).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(runtime()).rejects.toBeInstanceOf(UnauthorizedError);
+    expect((await explicit.startAuthorization()).status).toBe("authorization_required");
+    expect(calls).toBe(1);
+    await provider.saveTokens({
+      access_token: "replacement",
+      refresh_token: "another",
+      token_type: "Bearer",
+    });
+    await expect(runtime()).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(calls).toBe(2);
+  });
+
+  it("retries a network failure once and retains an omitted refresh token", async () => {
+    let calls = 0;
+    const { runtime, provider } = await refreshFixture(async () => {
+      if (++calls === 1) throw new TypeError("fetch failed");
+      return Response.json({ access_token: "new", token_type: "Bearer" });
+    });
+    expect(await runtime()).toBe("AUTHORIZED");
+    expect(calls).toBe(2);
+    expect(await provider.tokens()).toMatchObject({
+      access_token: "new",
+      refresh_token: "saved-refresh-token",
+    });
+  });
+
+  it("ignores late writes and invalidation for an older generation", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    const { runtime, provider } = await refreshFixture(async () => {
+      started.resolve();
+      return release.promise;
+    });
+    const old = (await provider.tokens())!;
+    const first = runtime();
+    await started.promise;
+    const replacement = { ...old, access_token: "replacement" };
+    await provider.saveTokens(replacement);
+    release.resolve(
+      Response.json({ access_token: "stale", refresh_token: "stale", token_type: "Bearer" }),
+    );
+    expect(await first).toBe("AUTHORIZED");
+    await provider.invalidateCredentials("tokens", { tokens: old });
+    expect(await provider.tokens()).toEqual(replacement);
+    await expect(runtime()).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  it.each([401, 403])("reuses a newer login after a late %d invalid_grant", async (status) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<Response>();
+    let calls = 0;
+    const { runtime, provider } = await refreshFixture(async () => {
+      if (++calls > 1) return Response.json({ access_token: "unexpected", token_type: "Bearer" });
+      started.resolve();
+      return release.promise;
+    });
+    const first = runtime();
+    await started.promise;
+    const replacement = {
+      ...(await provider.tokens())!,
+      access_token: "replacement",
+      refresh_token: "new-grant",
+    };
+    await provider.saveTokens(replacement);
+    release.resolve(Response.json({ error: "invalid_grant" }, { status }));
+    expect(await first).toBe("AUTHORIZED");
+    expect(calls).toBe(1);
+    expect(await provider.tokens()).toEqual(replacement);
+  });
+
+  it.each(["login", "logout"])("observes a %s during recovery discovery", async (change) => {
+    let calls = 0;
+    const { provider, explicit } = await refreshFixture(
+      async () => {
+        calls++;
+        if (change === "logout") await provider.saveTokens(replacement);
+        return Response.json({ error: "invalid_grant" }, { status: 401 });
+      },
+      async () => {
+        if (!calls) return;
+        if (change === "login") return provider.saveTokens(replacement);
+        await provider.invalidateCredentials("tokens");
+      },
+    );
+    const replacement = {
+      ...(await provider.tokens())!,
+      access_token: "replacement",
+      refresh_token: "new-grant",
+    };
+    const result = await explicit.startAuthorization();
+    expect(result.status).toBe(change === "login" ? "authorized" : "authorization_required");
+    expect(calls).toBe(1);
+    expect(await provider.tokens()).toEqual(change === "login" ? replacement : undefined);
   });
 
   it("clears a rejected refresh token when explicit mcp.auth restarts authorization", async () => {

@@ -4,6 +4,13 @@ import path from "node:path";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
+import {
+  requestOAuthRefresh,
+  startOAuthRefreshDeadline,
+  logOAuthFailure,
+  shareOAuthRefresh,
+  waitForOAuthRefresh,
+} from "./oauth-refresh";
 import { env } from "./env";
 import type { DecodedPersistedValue } from "./persistence";
 import {
@@ -20,7 +27,6 @@ export const CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const CODEX_OAUTH_ISSUER = "https://auth.openai.com";
 export const CODEX_OAUTH_PORT = 1455;
 export const CODEX_OAUTH_REDIRECT_URI = `http://localhost:${CODEX_OAUTH_PORT}/auth/callback`;
-const CODEX_OAUTH_REFRESH_TIMEOUT_MS = 45_000;
 
 const codexOAuthTokensSchema = z
   .object({
@@ -498,19 +504,50 @@ export async function readCodexTokens(
   return resolved.value;
 }
 
+type CodexWriteResult<T = void> = ResultType<
+  T,
+  | CodexTokensWriteInvalid
+  | CodexTokensWriteFailed
+  | CodexTokensCleanupFailed
+  | CodexTokensWriteAndCleanupFailed
+>;
+
+let tokenStoreUnlocked = Promise.resolve();
+
+async function lockCodexTokenStore() {
+  const previous = tokenStoreUnlocked;
+  const lock = Promise.withResolvers<void>();
+  tokenStoreUnlocked = lock.promise;
+  await previous;
+  return { [Symbol.dispose]: () => lock.resolve() };
+}
+
+export async function saveRotatedCodexTokens(
+  expected: CodexOAuthTokens,
+  next: CodexOAuthTokens,
+): Promise<CodexWriteResult<CodexOAuthTokens | null>> {
+  using lock = await lockCodexTokenStore();
+  const latest = await readCodexTokens();
+  if (latest?.refresh !== expected.refresh || latest.access !== expected.access)
+    return Result.ok(latest);
+  const saved = await writeValidatedCodexTokens(next, STORAGE_PATH, CODEX_SECRET_FILE_OPERATIONS);
+  return saved.map(() => next);
+}
+
 export async function writeCodexTokensResult(
   tokens: CodexOAuthTokens,
   storagePath: string = STORAGE_PATH,
   operations: CodexSecretFileOperations = CODEX_SECRET_FILE_OPERATIONS,
-): Promise<
-  ResultType<
-    void,
-    | CodexTokensWriteInvalid
-    | CodexTokensWriteFailed
-    | CodexTokensCleanupFailed
-    | CodexTokensWriteAndCleanupFailed
-  >
-> {
+): Promise<CodexWriteResult> {
+  using lock = await lockCodexTokenStore();
+  return await writeValidatedCodexTokens(tokens, storagePath, operations);
+}
+
+async function writeValidatedCodexTokens(
+  tokens: CodexOAuthTokens,
+  storagePath: string,
+  operations: CodexSecretFileOperations,
+): Promise<CodexWriteResult> {
   const validated = codexOAuthTokensSchema.safeParse(tokens);
   if (!validated.success) {
     return Result.err(
@@ -561,6 +598,7 @@ export async function clearCodexTokensResult(
     | CodexTokensWriteAndCleanupFailed
   >
 > {
+  using lock = await lockCodexTokenStore();
   const file = Bun.file(storagePath);
   const inspectOutcome = await settlePromiseResult(() => file.exists());
   if (inspectOutcome.kind === "panic") throw inspectOutcome.panic;
@@ -576,7 +614,7 @@ export async function clearCodexTokensResult(
   }
   const exists = inspectOutcome.value;
   if (!exists) return Result.ok(undefined);
-  return writeSecretFileResult(storagePath, "{}\n");
+  return await writeSecretFileResult(storagePath, "{}\n");
 }
 
 function projectLegacyCodexTokenWriteFailure(
@@ -690,6 +728,7 @@ export async function exchangeCodeForTokensResult(options: {
   const requestOutcome = captureResultOutcome(requested);
   if (!requestOutcome.ok && isPanic(requestOutcome.error)) throw requestOutcome.error;
   if (!requestOutcome.ok) {
+    logOAuthFailure({ provider: "codex" }, "authorization");
     return Result.err(
       new CodexOAuthRequestFailed({
         operation: "exchange",
@@ -700,6 +739,7 @@ export async function exchangeCodeForTokensResult(options: {
   }
   const response = requestOutcome.value;
   if (!response.ok) {
+    logOAuthFailure({ provider: "codex" }, "authorization", response.status);
     return Result.err(
       new CodexOAuthRequestFailed({
         operation: "exchange",
@@ -753,95 +793,77 @@ export async function exchangeCodeForTokens(options: {
   return resolved.value;
 }
 
+type RefreshResult = ResultType<
+  RefreshTokenResponse,
+  CodexOAuthRequestFailed | CodexOAuthResponseInvalid
+>;
+const pendingExchanges = new WeakMap<CodexOAuthFetch, Map<string, Promise<RefreshResult>>>();
+
 export async function refreshAccessTokenResult(
   refreshToken: string,
   fetchFn: CodexOAuthFetch = fetch,
   signal?: AbortSignal,
-): Promise<ResultType<RefreshTokenResponse, CodexOAuthRequestFailed | CodexOAuthResponseInvalid>> {
-  const timeoutController = new AbortController();
-  const timeout = setTimeout(() => {
-    timeoutController.abort(
-      new DOMException("Codex OAuth token refresh timed out after 45 seconds", "TimeoutError"),
+): Promise<RefreshResult> {
+  const cancelled = (): RefreshResult =>
+    Result.err(
+      new CodexOAuthRequestFailed({
+        operation: "refresh",
+        cause: signal?.reason,
+        message: "Token refresh request failed",
+      }),
     );
-  }, CODEX_OAUTH_REFRESH_TIMEOUT_MS);
-  const requestSignal = signal
-    ? AbortSignal.any([signal, timeoutController.signal])
-    : timeoutController.signal;
-  const abortedRefresh = Symbol("aborted-refresh");
-  const settleRefreshSync = <T>(effect: () => T): CapturedSettlement<T> =>
-    Result.try({
-      try: () => ({ value: effect() }),
-      catch: (cause: unknown) => ({ restoreCause: () => cause }),
-    }).match<CapturedSettlement<T>>({
-      ok: ({ value }) => ({ kind: "value", value }),
-      err: ({ restoreCause }) => {
-        const cause = restoreCause();
-        return isPanic(cause) ? { kind: "panic", panic: cause } : { kind: "failure", restoreCause };
-      },
-    });
-  const waitForRefresh = async <T>(
-    request: Promise<T>,
-  ): Promise<CapturedSettlement<T | typeof abortedRefresh>> => {
-    let removeAbortListener = () => {};
-    const aborted = new Promise<typeof abortedRefresh>((resolve) => {
-      const onAbort = () => resolve(abortedRefresh);
-      removeAbortListener = () => requestSignal.removeEventListener("abort", onAbort);
-      if (requestSignal.aborted) onAbort();
-      else requestSignal.addEventListener("abort", onAbort, { once: true });
-    });
-    const raced = await settlePromiseResult(() => Promise.race([request, aborted]));
-    const removed = settleRefreshSync(removeAbortListener);
-    return removed.kind === "value" ? raced : removed;
-  };
-  const requestStarted = settleRefreshSync(() =>
-    fetchFn(`${CODEX_OAUTH_ISSUER}/oauth/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-        client_id: CODEX_OAUTH_CLIENT_ID,
-      }).toString(),
-      signal: requestSignal,
-    }),
+  if (signal?.aborted) return cancelled();
+  const pending = pendingExchanges.get(fetchFn) ?? new Map<string, Promise<RefreshResult>>();
+  pendingExchanges.set(fetchFn, pending);
+  const exchange = shareOAuthRefresh(pending, refreshToken, () =>
+    exchangeRefreshToken(refreshToken, fetchFn),
   );
-  if (requestStarted.kind !== "value") {
-    clearTimeout(timeout);
-    if (requestStarted.kind === "panic") throw requestStarted.panic;
+  return signal ? waitForOAuthRefresh(exchange, signal, cancelled) : exchange;
+}
+
+async function exchangeRefreshToken(
+  refreshToken: string,
+  fetchFn: CodexOAuthFetch,
+): Promise<RefreshResult> {
+  using deadline = startOAuthRefreshDeadline({ provider: "codex" });
+  const requestSignal = deadline.signal;
+  const abortedRefresh = Symbol("aborted-refresh");
+  const waitForRefresh = <T>(request: Promise<T>) =>
+    settlePromiseResult(() =>
+      waitForOAuthRefresh<T | typeof abortedRefresh>(request, requestSignal, () => abortedRefresh),
+    );
+  const request = requestOAuthRefresh(
+    { provider: "codex" },
+    () =>
+      fetchFn(`${CODEX_OAUTH_ISSUER}/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: CODEX_OAUTH_CLIENT_ID,
+        }).toString(),
+        signal: requestSignal,
+      }),
+    deadline,
+  );
+  const requestOutcome = await waitForRefresh(request);
+  if (requestOutcome.kind === "panic") throw requestOutcome.panic;
+  if (requestOutcome.kind === "failure" || requestOutcome.value === abortedRefresh) {
     return Result.err(
       new CodexOAuthRequestFailed({
         operation: "refresh",
-        cause: requestStarted.restoreCause(),
-        message: "Token refresh request failed",
+        status: deadline.status,
+        cause:
+          requestOutcome.kind === "failure" ? requestOutcome.restoreCause() : requestSignal.reason,
+        message: deadline.status
+          ? `Token refresh failed: ${deadline.status}`
+          : "Token refresh request failed",
       }),
     );
   }
-  const requestOutcome = await waitForRefresh(requestStarted.value);
-  if (requestOutcome.kind !== "value") {
-    clearTimeout(timeout);
-    if (requestOutcome.kind === "panic") throw requestOutcome.panic;
-    return Result.err(
-      new CodexOAuthRequestFailed({
-        operation: "refresh",
-        cause: requestOutcome.restoreCause(),
-        message: "Token refresh request failed",
-      }),
-    );
-  }
-  const fetched = requestOutcome.value;
-  if (fetched === abortedRefresh) {
-    clearTimeout(timeout);
-    return Result.err(
-      new CodexOAuthRequestFailed({
-        operation: "refresh",
-        cause: requestSignal.reason,
-        message: "Token refresh request failed",
-      }),
-    );
-  }
-  const response = fetched;
+  const { response } = requestOutcome.value;
   if (!response.ok) {
-    clearTimeout(timeout);
     return Result.err(
       new CodexOAuthRequestFailed({
         operation: "refresh",
@@ -851,10 +873,10 @@ export async function refreshAccessTokenResult(
     );
   }
 
-  const responseStarted = settleRefreshSync(() => response.json());
+  const responseStarted = settleSyncResult(() => response.json());
   if (responseStarted.kind !== "value") {
-    clearTimeout(timeout);
     if (responseStarted.kind === "panic") throw responseStarted.panic;
+    logOAuthFailure({ provider: "codex" }, "invalid_response");
     return Result.err(
       new CodexOAuthResponseInvalid({
         operation: "refresh",
@@ -864,30 +886,22 @@ export async function refreshAccessTokenResult(
     );
   }
   const responseOutcome = await waitForRefresh(responseStarted.value);
-  if (responseOutcome.kind !== "value") {
-    clearTimeout(timeout);
-    if (responseOutcome.kind === "panic") throw responseOutcome.panic;
+  if (responseOutcome.kind === "panic") throw responseOutcome.panic;
+  if (responseOutcome.kind === "failure" || responseOutcome.value === abortedRefresh) {
+    logOAuthFailure({ provider: "codex" }, "invalid_response");
     return Result.err(
       new CodexOAuthResponseInvalid({
         operation: "refresh",
-        cause: responseOutcome.restoreCause(),
+        cause:
+          responseOutcome.kind === "failure"
+            ? responseOutcome.restoreCause()
+            : requestSignal.reason,
         message: "Token refresh response was not valid JSON",
       }),
     );
   }
-  const payload = responseOutcome.value;
-  if (payload === abortedRefresh) {
-    clearTimeout(timeout);
-    return Result.err(
-      new CodexOAuthRequestFailed({
-        operation: "refresh",
-        cause: requestSignal.reason,
-        message: "Token refresh request failed",
-      }),
-    );
-  }
-  const parsed = refreshTokenResponseSchema.safeParse(payload);
-  clearTimeout(timeout);
+  const parsed = refreshTokenResponseSchema.safeParse(responseOutcome.value);
+  if (!parsed.success) logOAuthFailure({ provider: "codex" }, "invalid_response");
   return parsed.success
     ? Result.ok(parsed.data)
     : Result.err(

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { AgentPreparedContext } from "../../agent-adapter";
 import { CodexAgentAdapter, codexRequestCodec, withCodexAudioInput } from "./adapter";
+import { AgentExecutor } from "../../agent-executor";
+import { createCodexConnectionOptions } from "./connection";
 import { MockLanguageModelV4 } from "ai/test";
 import type { AgentExecutionHost } from "../../agent-execution-host";
 import { normalizeCodexWebSocketRequest } from "./compatibility";
@@ -259,3 +261,44 @@ test.each(["sse", "websocket"] as const)(
     });
   },
 );
+
+test("an OAuth rejection in auto mode never switches to SSE", async () => {
+  const events: string[] = [];
+  const model = "gpt-6.3-astra";
+  const diagnostics = createResponsesDiagnostics({ provider: "codex", model }, (_level, event) =>
+    events.push(event),
+  );
+  const adapter = new CodexAgentAdapter(
+    { model: new MockLanguageModelV4(), system: "" },
+    {
+      model,
+      transport: "auto",
+      diagnostics,
+      resolveConnection: createCodexConnectionOptions({
+        responsesTransport: "auto",
+        readTokens: async () => ({
+          type: "oauth",
+          access: "expired",
+          refresh: "fixture",
+          expires: 0,
+        }),
+        writeTokens: async () => {},
+      }),
+    },
+  );
+  const agent = new AgentExecutor({ system: "test", adapter });
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async (_input, _init) => {
+    calls++;
+    return new Response(null, { status: 401 });
+  }) as typeof fetch;
+  try {
+    await expect(agent.prompt("test")).rejects.toThrow();
+    expect(calls).toBe(1);
+  } finally {
+    globalThis.fetch = original;
+  }
+  expect(events).toContain("execution.finished");
+  expect(events).not.toContain("execution.fallback");
+});

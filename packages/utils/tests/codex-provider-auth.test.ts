@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { Panic } from "better-result";
 import {
   clearCodexTokensResult,
   readCodexTokens,
+  saveRotatedCodexTokens,
   writeCodexTokens,
   type CodexOAuthTokens,
 } from "../codex-oauth";
-import { createCodexOAuthAuthorization } from "../codex-provider-auth";
+import { createCodexOAuthAuthorization, refreshCodexOAuthTokens } from "../codex-provider-auth";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -126,4 +127,163 @@ test("default native and fallback factories share one refresh while callers canc
 test("injected authorization stores retain isolated refresh coordinators", () => {
   const options = { readTokens: async () => expired, writeTokens: async () => {} };
   expect(createCodexOAuthAuthorization(options)).not.toBe(createCodexOAuthAuthorization(options));
+});
+
+test.each([400, 401, 403])(
+  "rejects a failed generation once (%d) and accepts a new login",
+  async (status) => {
+    let current = expired;
+    let count = 0;
+    globalThis.fetch = (async (_input, _init) => {
+      count++;
+      if (count === 1)
+        return Response.json({ error: { code: "refresh_token_reused" } }, { status });
+      return Response.json({ access_token: "fresh" });
+    }) as typeof fetch;
+    const store = {
+      readTokens: async () => current,
+      writeTokens: async (value: CodexOAuthTokens) => {
+        current = value;
+      },
+    };
+    const native = createCodexOAuthAuthorization(store);
+    const fallback = createCodexOAuthAuthorization(store);
+    await expect(native()).rejects.toThrow(`Token refresh failed: ${status}`);
+    await expect(fallback()).rejects.toThrow(`Token refresh failed: ${status}`);
+    expect(count).toBe(1);
+    current = { ...expired, refresh: "replacement" };
+    expect(await fallback()).toMatchObject({ authorization: "Bearer fresh" });
+    expect(count).toBe(2);
+  },
+);
+
+test("shares one retry and one write across providers through credential persistence", async () => {
+  let current = expired;
+  const saving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let requests = 0;
+  let writes = 0;
+  globalThis.fetch = (async (_input, _init) => {
+    requests++;
+    if (requests === 1) return new Response(null, { status: 503 });
+    return Response.json({ access_token: "fresh", refresh_token: "rotated" });
+  }) as typeof fetch;
+  const store = {
+    readTokens: async () => current,
+    writeTokens: async (value: CodexOAuthTokens) => {
+      writes++;
+      saving.resolve();
+      await release.promise;
+      current = value;
+    },
+  };
+  const first = createCodexOAuthAuthorization(store)();
+  await saving.promise;
+  const second = createCodexOAuthAuthorization(store)();
+  release.resolve();
+  expect(await Promise.all([first, second])).toEqual([
+    expect.objectContaining({ authorization: "Bearer fresh" }),
+    expect.objectContaining({ authorization: "Bearer fresh" }),
+  ]);
+  expect(requests).toBe(2);
+  expect(writes).toBe(1);
+});
+
+test("a delayed Codex refresh cannot replace a new sign-in", async () => {
+  let current = expired;
+  globalThis.fetch = (async (_input, _init) => {
+    current = {
+      ...expired,
+      access: "new-login",
+      refresh: "replacement",
+      expires: Number.MAX_SAFE_INTEGER,
+    };
+    return Response.json({ access_token: "obsolete", refresh_token: "old-rotation" });
+  }) as typeof fetch;
+  const authorize = createCodexOAuthAuthorization({
+    readTokens: async () => current,
+    writeTokens: async (value) => {
+      current = value;
+    },
+  });
+  expect(await authorize()).toMatchObject({ authorization: "Bearer new-login" });
+  expect(current.refresh).toBe("replacement");
+});
+
+test.each([401, 403, 200])("a stalled %d body cannot cause a replay", async (status) => {
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  const options = {
+    readTokens: async () => expired,
+    writeTokens: async () => {},
+    fetch: async () => {
+      calls++;
+      return Object.assign(new Response(null, { status }), {
+        json: () => {
+          started.resolve();
+          return new Promise<never>(() => {});
+        },
+      });
+    },
+  };
+  jest.useFakeTimers({ now: 0 });
+  try {
+    const first = refreshCodexOAuthTokens(expired, options).catch((error: unknown) => error);
+    await started.promise;
+    jest.advanceTimersByTime(45_000);
+    const error = await first;
+    if (status !== 200) expect(error).toMatchObject({ status });
+    await expect(refreshCodexOAuthTokens(expired, options)).rejects.toBe(error);
+    expect(calls).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a late Codex failure cannot forget a newer rejection", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Response>();
+  let current = expired;
+  let calls = 0;
+  const options = {
+    readTokens: async () => current,
+    writeTokens: async () => {},
+    fetch: async () => {
+      if (++calls > 1) return new Response(null, { status: 403 });
+      started.resolve();
+      return release.promise;
+    },
+  };
+  const first = refreshCodexOAuthTokens(current, options);
+  await started.promise;
+  current = { ...expired, refresh: "replacement" };
+  await expect(refreshCodexOAuthTokens(current, options)).rejects.toThrow("403");
+  release.resolve(new Response(null, { status: 401 }));
+  await expect(first).rejects.toThrow("401");
+  await expect(refreshCodexOAuthTokens(current, options)).rejects.toThrow("403");
+  expect(calls).toBe(2);
+});
+
+test("a stale caller saves the rotation of the latest expired access token", async () => {
+  let current = { ...expired, access: "newer" };
+  await refreshCodexOAuthTokens(expired, {
+    readTokens: async () => current,
+    writeTokens: async (tokens) => {
+      current = tokens;
+    },
+    fetch: async () => Response.json({ access_token: "fresh", refresh_token: "rotated" }),
+  });
+  expect(current.refresh).toBe("rotated");
+});
+
+test("a rotation and logout commit in order under the same credential lock", async () => {
+  await writeCodexTokens(expired);
+  const rotated = { ...expired, access: "fresh", refresh: "rotated" };
+  const saving = saveRotatedCodexTokens(expired, rotated);
+  const logout = clearCodexTokensResult();
+  expect((await saving).unwrap()).toEqual(rotated);
+  expect((await logout).isOk()).toBe(true);
+  expect(await readCodexTokens()).toBeNull();
+  expect((await saveRotatedCodexTokens(expired, rotated)).unwrap()).toBeNull();
+  expect(await readCodexTokens()).toBeNull();
 });

@@ -113,6 +113,31 @@ describe("transient model retry", () => {
     ).toBe(false);
   });
 
+  it("applies the model retry policy only to network and server refresh failures", async () => {
+    const controller = createTransientModelRetryController({
+      retry: { enabled: true, maxRetries: 1, baseDelayMs: 0, maxDelayMs: 0 },
+      logger: createLogger({ module: "agent-runtime-controls-test" }),
+      requestId: "request-1",
+      sessionId: "session-1",
+      modelSpec: "codex/test",
+      advanceModel: async () => ({ ok: true, modelSpec: "backup" }),
+    });
+    const context = { phase: "model-call" as const, retrySafety: { canRetry: true } as const };
+    const failure = { _tag: "CodexOAuthRequestFailed", operation: "refresh" };
+    const network = Object.assign(new Error("socket"), { code: "ECONNREFUSED" });
+    for (const status of [400, 401, 403, 429]) {
+      expect(await controller.handler({ ...failure, status, cause: network }, context)).toBe(
+        "fail",
+      );
+    }
+    expect(await controller.handler({ ...failure, cause: new Error("local") }, context)).toBe(
+      "fail",
+    );
+    expect(await controller.handler({ ...failure, status: 503 }, context)).toBe("retry");
+    expect(await controller.handler({ ...failure, cause: network }, context)).toBe("retry");
+    expect(isRetryableTransientModelError({ ...failure, status: 599 })).toBe(true);
+  });
+
   it("computes capped exponential backoff", () => {
     expect(
       computeTransientRetryDelayMs({ attempt: 1, baseDelayMs: 2_000, maxDelayMs: 30_000 }),

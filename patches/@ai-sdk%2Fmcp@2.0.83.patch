@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index ff29f87cca04f619bce54091849ab3d63b053874..2dc92bb0d48cfc0e1313799d1e7855572b99e9a0 100644
+index ff29f87cca04f619bce54091849ab3d63b053874..d206ded9bd6311b5c8d746aae927f86562c845f2 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -227,6 +227,10 @@ declare const CallToolResultSchema: z.ZodUnion<[z.ZodUnion<[z.ZodObject<{
@@ -36,8 +36,21 @@ index ff29f87cca04f619bce54091849ab3d63b053874..2dc92bb0d48cfc0e1313799d1e785557
    }, z.core.$loose>, z.ZodObject<{
      type: z.ZodLiteral<"resource">;
      resource: z.ZodUnion<readonly [z.ZodObject<{
+@@ -861,6 +874,12 @@ interface OAuthClientProvider {
+    */
+   tokens(): OAuthTokens | undefined | Promise<OAuthTokens | undefined>;
+   saveTokens(tokens: OAuthTokens): void | Promise<void>;
++  /** Coordinate the validated refresh and persist its result across transports. */
++  refreshTokens?(
++    tokens: OAuthTokens,
++    refresh: (request: (send: (signal?: AbortSignal) => Promise<Response>) => Promise<Response>) => Promise<OAuthTokens>,
++    client: OAuthClientInformation,
++  ): Promise<boolean>;
+   redirectToAuthorization(authorizationUrl: URL): void | Promise<void>;
+   saveCodeVerifier(codeVerifier: string): void | Promise<void>;
+   codeVerifier(): string | Promise<string>;
 diff --git a/dist/index.js b/dist/index.js
-index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4ec7be421 100644
+index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..8fc36ba522caf48064102679eecceb7eef744fe0 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -140,6 +140,7 @@ const CallToolResultWithContentSchema = ResultSchema.extend({
@@ -60,7 +73,41 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  })).pipe(CallToolResultWithContentSchema);
  const CallToolResultSchema = CallToolResultWithContentSchema.or(CallToolResultWithStructuredContentSchema).or(ResultSchema.extend({ toolResult: z.unknown().nonoptional() }));
  const ResourceTemplateSchema = z.object({
-@@ -2301,33 +2299,46 @@ function waitForAbort(promise, signal) {
+@@ -1210 +1208 @@ async function exchangeAuthorization(authorizationServerUrl, { metadata, clientI
+-async function refreshAuthorization(authorizationServerUrl, { metadata, clientInformation, refreshToken, resource, addClientAuthentication, fetchFn }) {
++async function refreshAuthorization(authorizationServerUrl, { metadata, clientInformation, refreshToken, resource, addClientAuthentication, fetchFn, request = send => send() }) {
+@@ -1230 +1228 @@ async function refreshAuthorization(authorizationServerUrl, { metadata, clientIn
+-	const response = await fetchWithValidatedEndpoint({
++	const response = await request(signal => fetchWithValidatedEndpoint({
+@@ -1232,0 +1231 @@ async function refreshAuthorization(authorizationServerUrl, { metadata, clientIn
++			signal,
+@@ -1239 +1238 @@ async function refreshAuthorization(authorizationServerUrl, { metadata, clientIn
+-	});
++	}));
+@@ -1314,0 +1314 @@ async function authInternal(provider, { serverUrl, authorizationCode, callbackSt
++	const startingTokens = provider.refreshTokens && refreshAttempt && authorizationCode === void 0 ? await provider.tokens() : void 0;
+@@ -1362 +1362 @@ async function authInternal(provider, { serverUrl, authorizationCode, callbackSt
+-	const tokens = authorizationCode === void 0 ? await provider.tokens() : void 0;
++	const tokens = provider.refreshTokens && refreshAttempt ? startingTokens : authorizationCode === void 0 ? await provider.tokens() : void 0;
+@@ -1378,0 +1379 @@ async function authInternal(provider, { serverUrl, authorizationCode, callbackSt
++		if (provider.refreshTokens && !refreshAttempt && storedAuthorizationServerInformation && tokens?.access_token) return "AUTHORIZED";
+@@ -1442 +1443 @@ async function authInternal(provider, { serverUrl, authorizationCode, callbackSt
+-				const newTokens = await refreshAuthorization(authorizationServerUrl, {
++				const refresh = async request => addAuthorizationServerInformationToTokens(await refreshAuthorization(authorizationServerUrl, {
+@@ -1448,4 +1449,8 @@ async function authInternal(provider, { serverUrl, authorizationCode, callbackSt
+-					fetchFn
+-				});
+-				await provider.saveTokens(addAuthorizationServerInformationToTokens(newTokens, currentAuthorizationServerInformation));
+-				return "AUTHORIZED";
++					fetchFn,
++					request
++				}), currentAuthorizationServerInformation);
++				if (!provider.refreshTokens) {
++					await provider.saveTokens(await refresh());
++					return "AUTHORIZED";
++				}
++				if (await provider.refreshTokens(tokens, refresh, clientInformation)) return "AUTHORIZED";
+@@ -2301,33 +2306,46 @@ function waitForAbort(promise, signal) {
  		});
  	});
  }
@@ -128,7 +175,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  }
  async function createMCPClient(config) {
  	const client = new DefaultMCPClient(config);
-@@ -2388,7 +2399,6 @@ var DefaultMCPClient = class {
+@@ -2388,7 +2406,6 @@ var DefaultMCPClient = class {
  		this.transport.onmessage = (message) => {
  			if ("method" in message) {
  				if ("id" in message) this.onRequestMessage(message);
@@ -136,7 +183,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  				return;
  			}
  			this.onResponse(message);
-@@ -2510,7 +2520,7 @@ var DefaultMCPClient = class {
+@@ -2510,7 +2527,7 @@ var DefaultMCPClient = class {
  	applyInitializeResult(result) {
  		if (!SUPPORTED_PROTOCOL_VERSIONS.includes(result.protocolVersion)) throw new MCPClientError({ message: `Server's protocol version is not supported: ${result.protocolVersion}` });
  		this.serverCapabilities = result.capabilities;
@@ -145,7 +192,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  		this.protocolVersion = result.protocolVersion;
  		this._serverInfo = result.serverInfo;
  		this._initializeResult = result;
-@@ -2638,6 +2648,7 @@ var DefaultMCPClient = class {
+@@ -2638,6 +2655,7 @@ var DefaultMCPClient = class {
  		});
  	}
  	async listTools({ params, options } = {}) {
@@ -153,7 +200,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  		const result = await this.request({
  			request: {
  				method: "tools/list",
-@@ -2654,7 +2665,7 @@ var DefaultMCPClient = class {
+@@ -2654,7 +2672,7 @@ var DefaultMCPClient = class {
  		const tools = definitions.tools.filter((toolDefinition) => {
  			const result = getMCPToolHeaderBindings(toolDefinition.inputSchema);
  			if (!result.success) {
@@ -162,7 +209,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  				return false;
  			}
  			this.toolHeaderBindings.set(toolDefinition.name, result.bindings);
-@@ -2839,11 +2850,7 @@ var DefaultMCPClient = class {
+@@ -2839,11 +2857,7 @@ var DefaultMCPClient = class {
  					description,
  					title: resolvedTitle,
  					metadata,
@@ -175,7 +222,7 @@ index 18b4e84ac38f31b94fd77d43846437ebd5f9d1f3..beb29c8e8106290830888442c4bca7a4
  					execute,
  					toModelOutput: mcpToModelOutput
  				}) : tool({
-@@ -3014,7 +3021,7 @@ var DefaultMCPClient = class {
+@@ -3014,7 +3028,7 @@ var DefaultMCPClient = class {
  		}
  		const messageId = Number(response.id);
  		const handler = this.responseHandlers.get(messageId);
@@ -319,6 +366,80 @@ index 2c9de8d1ca4db92c7dae9ba32e44e4d33cc25c7f..4687eedddb8aa076009efd6ac5669ff1
  
      this.responseHandlers.delete(messageId);
  
+diff --git a/src/tool/oauth.ts b/src/tool/oauth.ts
+index 83167ce05079645b837546ea236b45f7ad5d76b9..69c4b3894c87165569bc5a9abbef91dd7cd23bc4 100644
+--- a/src/tool/oauth.ts
++++ b/src/tool/oauth.ts
+@@ -51,0 +52,6 @@ export interface OAuthClientProvider {
++  /** Coordinate the validated refresh and persist its result across transports. */
++  refreshTokens?(
++    tokens: OAuthTokens,
++    refresh: (request: (send: (signal?: AbortSignal) => Promise<Response>) => Promise<Response>) => Promise<OAuthTokens>,
++    client: OAuthClientInformation,
++  ): Promise<boolean>;
+@@ -1120,0 +1127 @@ export async function refreshAuthorization(
++    request = send => send(),
+@@ -1127,0 +1135 @@ export async function refreshAuthorization(
++    request?: (send: (signal?: AbortSignal) => Promise<Response>) => Promise<Response>;
+@@ -1183 +1191 @@ export async function refreshAuthorization(
+-  const response = await fetchWithValidatedEndpoint({
++  const response = await request(signal => fetchWithValidatedEndpoint({
+@@ -1185,0 +1194 @@ export async function refreshAuthorization(
++      signal,
+@@ -1192 +1201 @@ export async function refreshAuthorization(
+-  });
++  }));
+@@ -1390,0 +1400,5 @@ async function authInternal(
++  // Snapshot the initial grant only. Recovery must see sign-ins and removals during discovery.
++  const startingTokens = provider.refreshTokens && refreshAttempt && authorizationCode === undefined
++    ? await provider.tokens()
++    : undefined;
++
+@@ -1487 +1501 @@ async function authInternal(
+-  const tokens =
++  const tokens = provider.refreshTokens && refreshAttempt ? startingTokens :
+@@ -1525,0 +1540,6 @@ async function authInternal(
++    // Recovery has already invalidated the rejected grant. Reuse a concurrent sign-in
++    // after validating its server binding, without sending a second refresh.
++    if (provider.refreshTokens && !refreshAttempt && storedAuthorizationServerInformation && tokens?.access_token) {
++      return 'AUTHORIZED';
++    }
++
+@@ -1651,11 +1671,2 @@ async function authInternal(
+-        // Attempt to refresh the token
+-        const newTokens = await refreshAuthorization(authorizationServerUrl, {
+-          metadata,
+-          clientInformation,
+-          refreshToken: tokens.refresh_token,
+-          resource,
+-          addClientAuthentication: provider.addClientAuthentication,
+-          fetchFn,
+-        });
+-
+-        await provider.saveTokens(
++        const refreshToken = tokens.refresh_token;
++        const refresh = async (request?: (send: (signal?: AbortSignal) => Promise<Response>) => Promise<Response>) =>
+@@ -1663 +1674,9 @@ async function authInternal(
+-            newTokens,
++            await refreshAuthorization(authorizationServerUrl, {
++              metadata,
++              clientInformation,
++              refreshToken,
++              resource,
++              addClientAuthentication: provider.addClientAuthentication,
++              fetchFn,
++              request,
++            }),
+@@ -1665,3 +1684,6 @@ async function authInternal(
+-          ),
+-        );
+-        return 'AUTHORIZED';
++          );
++        if (!provider.refreshTokens) {
++          await provider.saveTokens(await refresh());
++          return 'AUTHORIZED';
++        }
++        if (await provider.refreshTokens(tokens, refresh, clientInformation)) return 'AUTHORIZED';
 diff --git a/src/tool/types.ts b/src/tool/types.ts
 index 6dfda915804b39717c751f932876613f53bd45ea..b684aa29441705f4cc98cf2806c1b919b33bbcf2 100644
 --- a/src/tool/types.ts

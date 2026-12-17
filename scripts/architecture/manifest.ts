@@ -1929,6 +1929,14 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "persistence",
       },
       {
+        identity: { module: "oauth-refresh.ts", exportName: "isNetworkFailure" },
+        category: "projection",
+      },
+      {
+        identity: { module: "oauth-refresh.ts", exportName: "requestOAuthRefresh" },
+        category: "wire",
+      },
+      {
         identity: { module: "codex-oauth.ts", exportName: "parseJwtClaims" },
         category: "wire",
       },
@@ -1941,9 +1949,9 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       ...[
         "decodeCodexTokens",
-        "writeCodexTokensResult",
+        "writeValidatedCodexTokens",
         "exchangeCodeForTokensResult",
-        "refreshAccessTokenResult",
+        "exchangeRefreshToken",
       ].map((exportName) => ({
         identity: { module: "codex-oauth.ts", exportName },
         category: "wire" as const,
@@ -5361,7 +5369,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "43715d58c51d820c44d7d4b6dfe013b49e9bf81790b6e21282ac4ad5b8d7d8c0";
+  "7eebfa1b329a1a408f260c69a3fc0c924dc11544db5b5869324a58d93b515b46";
 
 export const architectureManifest = {
   version: 1,

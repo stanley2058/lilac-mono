@@ -378,7 +378,7 @@ export function updateMcpOAuthCredentialFileResult(options: {
   readonly dataDir: string;
   readonly serverId: string;
   readonly serverUrl: string;
-  readonly update: (credential: McpOAuthCredential) => McpOAuthCredential;
+  readonly update: (credential: McpOAuthCredential) => McpOAuthCredential | undefined;
 }): Promise<ResultType<void, McpOAuthCredentialWriteError>> {
   const resolvedPath = resolveMcpOAuthCredentialPathResult(options);
   return resolvedPath.match({
@@ -406,7 +406,7 @@ export function updateMcpOAuthCredentialFileResult(options: {
                   cause,
                 } as const),
         }).match<
-          | { readonly kind: "success"; readonly credential: McpOAuthCredential }
+          | { readonly kind: "success"; readonly credential: McpOAuthCredential | undefined }
           | { readonly kind: "panic"; readonly panic: Panic }
           | { readonly kind: "failure"; readonly cause: unknown }
         >({
@@ -419,6 +419,7 @@ export function updateMcpOAuthCredentialFileResult(options: {
         if (updated.kind === "failure") {
           return Result.err(credentialError(credentialPath, "update", updated.cause));
         }
+        if (!updated.credential) return Result.ok(undefined);
         return writeMcpOAuthCredentialFileAtomicResult({
           ...options,
           credential: updated.credential,
@@ -447,7 +448,7 @@ export async function updateMcpOAuthCredentialFile(options: {
   readonly dataDir: string;
   readonly serverId: string;
   readonly serverUrl: string;
-  readonly update: (credential: McpOAuthCredential) => McpOAuthCredential;
+  readonly update: (credential: McpOAuthCredential) => McpOAuthCredential | undefined;
 }): Promise<void> {
   const updated = await updateMcpOAuthCredentialFileResult(options);
   updated.match({

@@ -1,8 +1,11 @@
-import { Panic, Result } from "better-result";
+import { createHash } from "node:crypto";
+import { logOAuthFailure, shareOAuthRefresh, waitForOAuthRefresh } from "./oauth-refresh";
+import { settlePromiseResult } from "./runtime-utils";
 import {
   extractAccountId,
   readCodexTokens,
-  refreshAccessToken,
+  refreshAccessTokenResult,
+  saveRotatedCodexTokens,
   writeCodexTokens,
   type CodexOAuthFetch,
   type CodexOAuthTokens,
@@ -15,69 +18,112 @@ export function shouldRefreshCodexOAuthTokens(tokens: CodexOAuthTokens, now = Da
 }
 
 export type RefreshCodexOAuthTokensOptions = {
+  readTokens?: () => Promise<CodexOAuthTokens | null>;
   fetch?: CodexOAuthFetch;
   writeTokens?: (tokens: CodexOAuthTokens) => Promise<void>;
   now?: () => number;
   signal?: AbortSignal;
 };
 
+type CodexStore = NonNullable<RefreshCodexOAuthTokensOptions["writeTokens"]>;
+const refreshes = new WeakMap<CodexStore, Map<string, Promise<CodexOAuthTokens>>>();
+const rejected = new WeakMap<CodexStore, Map<string, Error>>();
+
 export async function refreshCodexOAuthTokens(
   current: CodexOAuthTokens,
   options: RefreshCodexOAuthTokensOptions = {},
 ): Promise<CodexOAuthTokens> {
-  const tokens = await refreshAccessToken(current.refresh, options.fetch, options.signal);
+  options.signal?.throwIfAborted();
+  const write = options.writeTokens ?? writeCodexTokens;
+  const key = createHash("sha256").update(current.refresh).digest("hex");
+  const failures = rejected.get(write) ?? new Map<string, Error>();
+  rejected.set(write, failures);
+  const failure = failures.get(key);
+  if (failure) throw failure;
+  const pending = refreshes.get(write) ?? new Map<string, Promise<CodexOAuthTokens>>();
+  refreshes.set(write, pending);
+  const work = shareOAuthRefresh(pending, key, () =>
+    rotateCodexTokens(current, options, write, (error) => failures.set(key, error)),
+  );
+  const signal = options.signal;
+  if (!signal) return work;
+  const outcome = await waitForOAuthRefresh<CodexOAuthTokens | undefined>(
+    work,
+    signal,
+    () => undefined,
+  );
+  if (!outcome) throw signal.reason;
+  return outcome;
+}
+
+async function rotateCodexTokens(
+  current: CodexOAuthTokens,
+  options: RefreshCodexOAuthTokensOptions,
+  write: CodexStore,
+  rejectGrant: (error: Error) => void,
+): Promise<CodexOAuthTokens> {
+  const read = options.readTokens ?? (options.writeTokens ? undefined : readCodexTokens);
+  const expected = read ? await read() : current;
+  if (!expected)
+    throw new Error("Codex OAuth not configured. Complete a Codex OAuth login to authenticate.");
+  if (expected.refresh !== current.refresh || (read && !shouldRefreshCodexOAuthTokens(expected)))
+    return expected;
+  const result = await refreshAccessTokenResult(current.refresh, options.fetch);
+  if (result.isErr()) {
+    const error = result.error;
+    if (error._tag === "CodexOAuthResponseInvalid") {
+      const invalid = new Error(
+        "Invalid Codex OAuth refresh response. Complete a new Codex OAuth login.",
+      );
+      rejectGrant(invalid);
+      throw invalid;
+    }
+    if (error.status === 401 || error.status === 403 || error.status === 400) {
+      rejectGrant(error);
+    }
+    throw error;
+  }
+  const tokens = result.value;
   const next: CodexOAuthTokens = {
     type: "oauth",
     refresh: tokens.refresh_token ?? current.refresh,
     access: tokens.access_token,
     expires: (options.now ?? Date.now)() + (tokens.expires_in ?? 3600) * 1000,
-    accountId: extractAccountId(tokens) ?? current.accountId,
-    idToken: tokens.id_token ?? current.idToken,
+    accountId: extractAccountId(tokens) ?? expected.accountId,
+    idToken: tokens.id_token ?? expected.idToken,
   };
-  await (options.writeTokens ?? writeCodexTokens)(next);
-  return next;
+  const saved = await settlePromiseResult(async () => {
+    if (write === writeCodexTokens && read === readCodexTokens) {
+      const result = await saveRotatedCodexTokens(expected, next);
+      return result.match({ ok: (value) => value, err: () => undefined });
+    }
+    const latest = read ? await read() : expected;
+    if (latest?.refresh !== expected.refresh || latest.access !== expected.access) return latest;
+    await write(next);
+    return next;
+  });
+  if (saved.kind === "panic") throw saved.panic;
+  if (saved.kind === "failure" || saved.value === undefined) {
+    logOAuthFailure({ provider: "codex" }, "storage");
+    const error = new Error(
+      "Could not save rotated Codex credentials. Complete a new Codex OAuth login.",
+    );
+    rejectGrant(error);
+    throw error;
+  }
+  if (!saved.value) throw new Error("Codex OAuth credentials removed during refresh");
+  if (saved.value.refresh === expected.refresh && next.refresh !== expected.refresh) {
+    rejectGrant(
+      new Error("Codex refresh token already rotated. Complete a new Codex OAuth login."),
+    );
+  }
+  return saved.value;
 }
 
 export type CodexOAuthAuthorizationOptions = {
   readTokens?: () => Promise<CodexOAuthTokens | null>;
   writeTokens?: (tokens: CodexOAuthTokens) => Promise<void>;
 };
-
-const CODEX_REFRESH_CALLER_ABORTED = Symbol("codex-refresh-caller-aborted");
-
-type CapturedCodexRefreshFailure =
-  | { readonly kind: "panic"; readonly panic: import("better-result").Panic }
-  | { readonly kind: "defect"; readonly error: Error };
-type CodexRefreshOutcome = { readonly kind: "success" } | CapturedCodexRefreshFailure;
-
-function captureCodexRefreshFailure(restoreCause: () => unknown): CapturedCodexRefreshFailure {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  if (panic) return { kind: "panic", panic };
-  return {
-    kind: "defect",
-    error: cause instanceof Error ? cause : new Error("Codex OAuth token refresh failed"),
-  };
-}
-
-async function waitForCodexRefresh(
-  refresh: Promise<CodexRefreshOutcome>,
-  signal: AbortSignal,
-): Promise<CodexRefreshOutcome | typeof CODEX_REFRESH_CALLER_ABORTED> {
-  if (signal.aborted) return CODEX_REFRESH_CALLER_ABORTED;
-  let removeAbortListener = () => {};
-  const aborted = new Promise<typeof CODEX_REFRESH_CALLER_ABORTED>((resolve) => {
-    const onAbort = () => resolve(CODEX_REFRESH_CALLER_ABORTED);
-    removeAbortListener = () => signal.removeEventListener("abort", onAbort);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  const outcome = await Promise.race([refresh, aborted]);
-  removeAbortListener();
-  return outcome;
-}
 
 type CodexOAuthAuthorization = (signal?: AbortSignal) => Promise<Record<string, string>>;
 let defaultAuthorization: CodexOAuthAuthorization | undefined;
@@ -92,51 +138,19 @@ export function createCodexOAuthAuthorization(
     });
     return defaultAuthorization;
   }
-  let refreshInFlight: Promise<CodexRefreshOutcome> | null = null;
   const readTokens = options.readTokens ?? readCodexTokens;
   const writeTokens = options.writeTokens ?? writeCodexTokens;
-
-  const refreshIfNeeded = async (): Promise<CodexRefreshOutcome> => {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        const latest = await readTokens();
-        if (!latest) {
-          return {
-            kind: "defect" as const,
-            error: new Error(
-              "Codex OAuth not configured. Complete a Codex OAuth login to authenticate.",
-            ),
-          };
-        }
-        if (!shouldRefreshCodexOAuthTokens(latest)) return { kind: "success" as const };
-        await refreshCodexOAuthTokens(latest, { writeTokens });
-        return { kind: "success" as const };
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-    refreshInFlight = null;
-    return captured.match<CodexRefreshOutcome>({
-      ok: (outcome) => outcome,
-      err: ({ restoreCause }) => captureCodexRefreshFailure(restoreCause),
-    });
-  };
 
   return async (signal?: AbortSignal): Promise<Record<string, string>> => {
     signal?.throwIfAborted();
     let auth = await readTokens();
     signal?.throwIfAborted();
     if (!auth) {
+      logOAuthFailure({ provider: "codex" }, "authorization");
       throw new Error("Codex OAuth not configured. Complete a Codex OAuth login to authenticate.");
     }
     if (shouldRefreshCodexOAuthTokens(auth)) {
-      refreshInFlight ??= refreshIfNeeded();
-      const outcome = signal
-        ? await waitForCodexRefresh(refreshInFlight, signal)
-        : await refreshInFlight;
-      if (outcome === CODEX_REFRESH_CALLER_ABORTED) throw signal?.reason;
-      if (outcome.kind === "panic") throw outcome.panic;
-      if (outcome.kind === "defect") throw outcome.error;
-      auth = await readTokens();
+      auth = await refreshCodexOAuthTokens(auth, { readTokens, writeTokens, signal });
       if (!auth?.access) {
         throw new Error("Codex OAuth token refresh failed. Complete a new Codex OAuth login.");
       }
