@@ -152,7 +152,7 @@ function createContextInputSchema(actions: readonly [ContextAction, ...ContextAc
       .max(100)
       .optional()
       .describe(
-        `read, list: items per page, default ${DEFAULT_LIMIT}. search: results, default ${DEFAULT_SEARCH_LIMIT}, at most ${MAX_SEARCH_LIMIT}.`,
+        `read, list: items returned per page, default ${DEFAULT_LIMIT}. search: results, default ${DEFAULT_SEARCH_LIMIT}, at most ${MAX_SEARCH_LIMIT}.`,
       ),
     maxCharsPerItem: z
       .number()

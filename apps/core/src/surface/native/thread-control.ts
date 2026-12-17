@@ -24,6 +24,7 @@ import {
 import { nativeSurfaceError } from "./adapter";
 import { nativeThreadId } from "./native-protocol";
 import { nativeFailure, NativeStoreFailure } from "./errors";
+import { withReadableFiles } from "./readable-files";
 import { NATIVE_AUTO_STEER_COMMAND_PREFIX, type NativeStore } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 
@@ -137,6 +138,26 @@ export function createNativeThreadControl(
     });
   }
 
+  /**
+   * Only a read with a user's own access gets URIs; agent memory's shows names and types. A relayed
+   * read covers one thread, so it gets URIs for that thread's files alone.
+   */
+  function readableBy(caller: ThreadControlCaller | null, threadId: string) {
+    const resourceUri = caller
+      ? (uploadId: string) =>
+          store.readUpload(caller.userId, uploadId).match({
+            ok: (upload) => {
+              // Files no message sent expire, though their records stay ready.
+              if (upload.state !== "ready" || !upload.published) return undefined;
+              if (caller.relayed && upload.threadId !== threadId) return undefined;
+              return upload.resourceUri;
+            },
+            err: () => undefined,
+          })
+      : null;
+    return (message: DisplayMessage) => withReadableFiles(message, resourceUri);
+  }
+
   /** Reports a message's input outcome unless it was simply admitted. */
   function inputStateOf(message: DisplayMessage): string | undefined {
     const inputId = message.metadata?.inputId;
@@ -153,50 +174,74 @@ export function createNativeThreadControl(
     header: Pick<ThreadReadResult, "threadId" | "title" | "activeRunId">,
     item: NonNullable<ThreadReadInput["item"]>,
     maxChars: number,
+    readable: (message: DisplayMessage) => DisplayMessage,
   ) {
     return surface
       .readMessage(userId, header.threadId, timelineItemMessageId(item.id))
       .mapError((error) => nativeSurfaceError("list-messages", error))
       .map((row) => {
         const full = row
-          ? projectThreadTimeline([row.message], "activity", Number.MAX_SAFE_INTEGER, inputStateOf)
+          ? projectThreadTimeline(
+              [readable(row.message)],
+              "activity",
+              Number.MAX_SAFE_INTEGER,
+              inputStateOf,
+            )
           : [];
         return { ...header, items: sliceTimelineItem(full, item, maxChars), hasMore: false };
       });
   }
 
   /** A page with the named message in it, and the messages on either side. */
-  function listAround(userId: string, threadId: string, itemId: string, limit: number) {
+  function listAround(
+    userId: string,
+    threadId: string,
+    itemId: string,
+    { limit, view }: Pick<ThreadReadInput, "limit" | "view">,
+  ) {
     return Result.gen(function* () {
       const messageId = timelineItemMessageId(itemId);
-      const target = yield* surface.readMessage(userId, threadId, messageId);
-      if (!target)
+      const anchor = yield* surface.readMessage(userId, threadId, messageId);
+      if (!anchor)
         return Result.err(nativeFailure("not-found", `No message ${messageId} in this thread`));
-      const olderLimit = Math.floor((limit - 1) / 2);
-      // One more than the page holds shows whether older messages remain.
-      const olderAndOne = yield* surface.listMessages(userId, threadId, {
+      // A place in a tool call still opens the page there when the view hides the call itself.
+      const shown = yield* surface.readMessage(userId, threadId, messageId, view);
+      const target = shown ? [shown] : [];
+      const room = limit - target.length;
+      // One more than the page can hold shows whether older messages remain.
+      const before = yield* surface.listMessages(userId, threadId, {
         beforeMessageId: messageId,
-        limit: olderLimit + 1,
+        limit: room + 1,
+        view,
       });
-      const hasMore = olderAndOne.length > olderLimit;
-      const older = hasMore ? olderAndOne.slice(1) : olderAndOne;
-      const newerLimit = limit - 1 - older.length;
-      const newer = newerLimit
+      const after = room
         ? yield* surface.listMessages(userId, threadId, {
             afterMessageId: messageId,
-            limit: newerLimit,
+            limit: room,
+            view,
           })
         : [];
-      return Result.ok({ rows: [...older, target, ...newer], hasMore });
+      // Each side gets half the room, and whatever the other side cannot fill.
+      const olderCount = Math.min(
+        before.length,
+        Math.max(Math.floor(room / 2), room - after.length),
+      );
+      const older = before.slice(before.length - olderCount);
+      const newer = after.slice(0, room - olderCount);
+      return Result.ok({
+        rows: [...older, ...target, ...newer],
+        hasMore: before.length > olderCount,
+      });
     });
   }
 
   function listPage(userId: string, threadId: string, input: ThreadReadInput) {
-    if (input.around) return listAround(userId, threadId, input.around, input.limit);
+    if (input.around) return listAround(userId, threadId, input.around, input);
     return (
       surface
         .listMessages(userId, threadId, {
           limit: input.limit,
+          view: input.view,
           ...(input.before ? { beforeMessageId: input.before } : {}),
           ...(input.after ? { afterMessageId: input.after } : {}),
         })
@@ -222,7 +267,9 @@ export function createNativeThreadControl(
           title: thread.title,
           activeRunId: thread.activeRunId ?? null,
         };
-        if (input.item) return readItem(userId, header, input.item, input.maxCharsPerItem);
+        const readable = readableBy(caller, id);
+        if (input.item)
+          return readItem(userId, header, input.item, input.maxCharsPerItem, readable);
         const { rows, hasMore } = yield* listPage(userId, id, input).mapError((error) =>
           nativeSurfaceError("list-messages", error),
         );
@@ -231,7 +278,7 @@ export function createNativeThreadControl(
         return Result.ok({
           ...header,
           items: projectThreadTimeline(
-            rows.map((row) => row.message),
+            rows.map((row) => readable(row.message)),
             input.view,
             input.maxCharsPerItem,
             inputStateOf,

@@ -142,7 +142,10 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     const source = sources.find((candidate) => candidate.threadId === threadId);
     const port = source ? resolver?.resolve(source.platform) : null;
     if (!source || !port) return null;
-    return { port, caller: { userId: source.userId, sourceThreadId: source.threadId } };
+    return {
+      port,
+      caller: { userId: source.userId, sourceThreadId: source.threadId, relayed: true },
+    };
   }
 
   async function requireThreadAccess(

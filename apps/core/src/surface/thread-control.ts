@@ -10,6 +10,8 @@ export type ThreadControlCaller = {
   readonly sourceThreadId: string;
   /** Set when the run is on another surface: its own user, who owns `sourceThreadId`. */
   readonly source?: { readonly platform: "native"; readonly userId: string };
+  /** Set when a run on another surface reads this one thread through a relay, as its user. */
+  readonly relayed?: boolean;
 };
 
 /** A thread on another surface whose run posted into this surface's thread. */

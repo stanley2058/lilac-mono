@@ -470,7 +470,10 @@ describe("context tool", () => {
       await call(discordRun, { action: "read", ref: "native:web-thread", view: "activity" }),
     ).toMatchObject({ kind: "thread", ref: "native:web-thread" });
     expect(reads).toEqual([
-      { caller: { userId: "owner", sourceThreadId: "web-thread" }, threadId: "web-thread" },
+      {
+        caller: { userId: "owner", sourceThreadId: "web-thread", relayed: true },
+        threadId: "web-thread",
+      },
     ]);
     await expect(call(discordRun, { action: "read", ref: "native:other-thread" })).rejects.toThrow(
       /cannot read native:other-thread/u,
