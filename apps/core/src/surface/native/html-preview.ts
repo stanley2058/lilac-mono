@@ -11,6 +11,7 @@ import type { Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { SessionSafetyMode } from "../session-policy";
 import { nativeFailure } from "./errors";
+import { isCostlyMarkdown } from "./markdown-cost";
 import type { NativeLiveFileService } from "./resources-live";
 import type { NativeResourceService } from "./resources";
 import type { NativeStore } from "./store";
@@ -27,6 +28,7 @@ function fencePath(node: Root | RootContent): string | undefined {
   return htmlPreviewPath(node.value);
 }
 
+/** The pages these messages preview. Markdown that would stall Core to parse has none. */
 export function htmlPreviewPaths(texts: readonly string[]): string[] {
   const paths = new Set<string>();
   function inspect(node: Root | RootContent): void {
@@ -34,7 +36,7 @@ export function htmlPreviewPaths(texts: readonly string[]): string[] {
     if (path !== undefined) paths.add(path);
     if ("children" in node) for (const child of node.children) inspect(child);
   }
-  for (const text of texts) inspect(fromMarkdown(text));
+  for (const text of texts) if (!isCostlyMarkdown(text)) inspect(fromMarkdown(text));
   return [...paths];
 }
 

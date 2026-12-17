@@ -403,6 +403,7 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
       );
     const uri = linked.resourceUri;
     const encoded = url.replace("-", "&#45;");
+    // Parsing this would stall Core, so its links stay as written.
     const nested = ">".repeat(32_000);
     const cases = [
       [`[a](${url} "${url}")`, `[a](${uri} "${url}")`],
@@ -414,7 +415,7 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
       [`[a][f] ![b][f]\n\n[f]: ${url}`, `[a][f] ![b][f]\n\n[f]: ${uri}`],
       [`[a][f]\n\n[f]: /api/resources/${missing}`, `a\n\n[f]: /api/resources/${missing}`],
       [`[a](/api/resources/${unsent.id})`, "a"],
-      [`${nested}[a](${url})`, `${nested}[a](${uri})`],
+      [`${nested}[a](${url})`, `${nested}[a](${url})`],
     ] as const;
     for (const [text, expected] of cases) {
       post(text);

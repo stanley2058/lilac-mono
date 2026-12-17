@@ -20,6 +20,13 @@ describe("html preview fences", () => {
     );
   });
 
+  test("skips a message too costly to parse and keeps the others", () => {
+    const costly = `${">".repeat(32_000)}\n\n\`\`\`html-preview-file\n/tmp/a.html\n\`\`\``;
+    expect(htmlPreviewPaths([costly, "```html-preview-file\n/tmp/b.html\n```"])).toEqual([
+      "/tmp/b.html",
+    ]);
+  });
+
   test("keeps the messages a reset leaves on screen", () => {
     const reply = new HtmlPreviewReply("a1");
     reply.start("p1", "step-1");

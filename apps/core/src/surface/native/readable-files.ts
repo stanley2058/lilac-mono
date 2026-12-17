@@ -1,6 +1,7 @@
 import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
 import type { Nodes } from "mdast";
 import { fromMarkdown, type CompileContext, type Token } from "mdast-util-from-markdown";
+import { isCostlyMarkdown } from "./markdown-cost";
 
 type Span = { readonly start: number; readonly end: number };
 type UploadLink = Span & {
@@ -11,7 +12,7 @@ type UploadLink = Span & {
   readonly destination?: Span;
 };
 
-/** A node and everything under it, in document order. Messages can nest too deep for recursion. */
+/** A node and everything under it, in document order. */
 function nodesUnder(root: Nodes): Nodes[] {
   const nodes: Nodes[] = [];
   const pending: Nodes[] = [root];
@@ -36,9 +37,12 @@ function uploadIdOf(url: string): string | undefined {
   return /^\/api\/resources\/([0-9a-f-]{36})$/u.exec(url)?.[1];
 }
 
-/** The links, images, and definitions in message Markdown that point at web uploads. */
+/**
+ * The links, images, and definitions in message Markdown that point at web uploads. Markdown that
+ * would stall Core to parse reports none, so its links stay as written and its files are listed.
+ */
 function uploadLinks(text: string): UploadLink[] {
-  if (!text.includes("/api/resources/")) return [];
+  if (!text.includes("/api/resources/") || isCostlyMarkdown(text)) return [];
   const destinations = new Map<object, Span>();
   // Does what the parser does with a URL, and keeps its position, which the tree leaves out.
   function readDestination(this: CompileContext, token: Token): undefined {

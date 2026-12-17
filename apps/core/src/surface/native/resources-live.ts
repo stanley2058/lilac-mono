@@ -19,6 +19,7 @@ import type { SessionSafetyMode } from "../session-policy";
 import type { NativeThreadRecord, NativeUser } from "./codec";
 import { NATIVE_TEXT_PREVIEW_BYTES, textPreview } from "./resource-preview";
 import { nativeFailure, type NativeStoreFailure } from "./errors";
+import { isCostlyMarkdown } from "./markdown-cost";
 
 type NativeFileError = NativeStoreFailure | PersistedDataError;
 type NativeFileResult<T> = ResultType<T, NativeFileError>;
@@ -386,6 +387,7 @@ export class NativeLiveFileService {
   }
 }
 
+/** Publishes the files a reply links. Markdown that would stall Core to parse stays as written. */
 export function rewriteNativePublishedFileLinks(input: {
   text: string;
   threadId: string;
@@ -398,6 +400,7 @@ export function rewriteNativePublishedFileLinks(input: {
     cwd?: string,
   ) => NativeFileResult<PublishedNativePath>;
 }): NativeFileResult<string> {
+  if (isCostlyMarkdown(input.text)) return Result.ok(input.text);
   const links: { start: number; end: number; marker: number; path: string }[] = [];
   function inspect(node: Root | RootContent): void {
     if (node.type === "link" || node.type === "image") {

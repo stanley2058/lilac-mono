@@ -27,6 +27,20 @@ afterEach(async () => {
   );
 });
 
+test("a reply too costly to parse keeps its links as written", () => {
+  const text = `${">".repeat(32_000)}[Notes](/tmp/notes.txt)`;
+  const rewritten = rewriteNativePublishedFileLinks({
+    text,
+    threadId: "thread",
+    actorId: "owner",
+    cwd: "/tmp",
+    register: () => {
+      throw new Error("No path should be published");
+    },
+  });
+  expect(value(rewritten)).toBe(text);
+});
+
 test("published paths read latest bytes, reject unpublished IDs, and honor filesystem deny paths", async () => {
   const root = await mkdtemp(join(tmpdir(), "lilac-native-files-"));
   directories.push(root);
