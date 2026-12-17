@@ -5,6 +5,7 @@ import {
   formatToolArgsForDisplay,
   formatToolArgsForDisplayWithSpecs,
 } from "../../src/tools/tool-args-display";
+import { formatContextToolArgs } from "../../src/tools/context";
 import { createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
 const BUILTIN_TOOL_SPECS = new Map(createLocalToolSpecs().map((spec) => [spec.name, spec]));
@@ -255,6 +256,44 @@ describe("formatToolArgsForDisplay", () => {
     expect(formatToolArgsForDisplayWithSpecs("custom_tool", { anything: true }, specs)).toBe(
       " custom-display",
     );
+  });
+
+  it("separates the tool name from built-in formatter output without a leading space", () => {
+    const format = (formatted: string, source: "builtin" | "external") => {
+      const spec: Level1ToolSpec<unknown> = {
+        name: "custom_tool",
+        createTool: () => ({}),
+        isEnabled: () => true,
+        formatArgs: () => formatted,
+      };
+      return formatToolArgsForDisplayWithSpecs(
+        "custom_tool",
+        {},
+        new Map([[spec.name, spec]]),
+        new Map([[spec, { pluginId: "custom", source }]]),
+      );
+    };
+    expect(format("read target", "builtin")).toBe(" read target");
+    expect(format("", "builtin")).toBe("");
+    expect(format("(target)", "external")).toBe("(target)");
+  });
+
+  it("formats context actions with a bounded target", () => {
+    expect(formatContextToolArgs({ action: "read", ref: "discord:1583101089345962017" })).toBe(
+      " read discord:1583101089345962017",
+    );
+    expect(
+      formatContextToolArgs({
+        action: "read",
+        ref: "discord:862663479633772545#1583101089345962017",
+      }),
+    ).toBe(" read discord:862663...1089345962017");
+    expect(
+      formatContextToolArgs({ action: "search", query: "release\nnotes for the native surface" }),
+    ).toBe(" search release notes for the nativ...");
+    expect(formatContextToolArgs({ action: "list", scope: "user" })).toBe(" list user");
+    expect(formatContextToolArgs({ action: "list" })).toBe(" list");
+    expect(formatContextToolArgs({ action: "x".repeat(4_000) })).toBe("");
   });
 
   it("omits malformed and failed plugin formatter output", () => {

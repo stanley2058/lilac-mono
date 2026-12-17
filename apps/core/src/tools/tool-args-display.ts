@@ -104,6 +104,15 @@ const DISPLAY_MAX_LEN = 30;
 const PATH_HEAD_LEN = 14;
 const PATH_TAIL_LEN = 13;
 
+export function truncateDisplayText(text: string): string {
+  return truncateEnd(text.replace(/\s+/g, " ").trim(), DISPLAY_MAX_LEN);
+}
+
+/** Keeps both ends, such as a ref's surface and the message it points at. */
+export function truncateDisplayPath(path: string): string {
+  return truncateMiddle(path, PATH_HEAD_LEN, PATH_TAIL_LEN, DISPLAY_MAX_LEN);
+}
+
 function normalizeRemoteDisplay(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return "";
@@ -168,7 +177,7 @@ export const formatReadFileToolArgs: ToolArgsFormatter = (args) => {
 
   const p = normalizeRemoteDisplay(parsedPath);
   if (!p) return "";
-  return " " + truncateMiddle(p, PATH_HEAD_LEN, PATH_TAIL_LEN, DISPLAY_MAX_LEN);
+  return " " + truncateDisplayPath(p);
 };
 
 function formatBashCommand(command: string, cwd: string, maxLength: number): string {
@@ -265,7 +274,7 @@ export const formatApplyPatchToolArgs: ToolArgsFormatter = (args) => {
 
   const remaining = Math.max(0, paths.length - 1);
   const suffix = remaining > 0 ? ` (+${remaining})` : "";
-  return " " + truncateMiddle(first, PATH_HEAD_LEN, PATH_TAIL_LEN, DISPLAY_MAX_LEN) + suffix;
+  return " " + truncateDisplayPath(first) + suffix;
 };
 
 /** Every path an edit tool changes, untruncated, so summaries can count distinct files. */
@@ -293,7 +302,7 @@ export const formatEditFileToolArgs: ToolArgsFormatter = (args) => {
 
   const p = normalizeRemoteDisplay(parsedPath);
   if (!p) return "";
-  return " " + truncateMiddle(p, PATH_HEAD_LEN, PATH_TAIL_LEN, DISPLAY_MAX_LEN);
+  return " " + truncateDisplayPath(p);
 };
 
 export function formatToolArgsForDisplay(toolName: string, args: unknown): string {
@@ -361,7 +370,11 @@ export function formatToolArgsForDisplayWithSpecs(
       args: value,
     });
     return formatted.match({
-      ok: (value) => value ?? "",
+      // Callers append this to the tool name, and some built-in formatters leave out the space.
+      ok: (value) =>
+        value && contribution.source === "builtin" && !/^\s/u.test(value)
+          ? ` ${value}`
+          : (value ?? ""),
       err: () => "",
     });
   }

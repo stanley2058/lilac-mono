@@ -4,6 +4,7 @@ import {
   agentVisibleProviderOptions,
   createLogger,
   formatTaggedErrorForLog,
+  redactErrorTextForLog,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import { tool } from "ai";
@@ -48,6 +49,7 @@ import {
   type RunIdentity,
   type TargetError,
 } from "./agent-targets";
+import { redactSecrets } from "./bash-safety/format";
 import {
   listDiscordThreads,
   parseTimeCursor,
@@ -58,6 +60,7 @@ import {
   type NativeReader,
   type ThreadRow,
 } from "./context-directory";
+import { truncateDisplayPath, truncateDisplayText } from "./tool-args-display";
 import { adaptToolResultToHost } from "./tool-result-adapters";
 
 const DEFAULT_LIMIT = 20;
@@ -170,9 +173,10 @@ type ContextInput = z.output<ReturnType<typeof createContextInputSchema>>;
 
 export function formatContextToolArgs(input: unknown): string {
   const decoded = createContextInputSchema(contextActions).safeParse(input);
-  if (!decoded.success) return "context";
+  if (!decoded.success) return "";
   const { action, ref, query, scope } = decoded.data;
-  return [action, ref ?? query ?? scope].filter(Boolean).join(" ");
+  const target = ref ? truncateDisplayPath(ref) : truncateDisplayText(query ?? scope ?? "");
+  return ` ${[action, target].filter(Boolean).join(" ")}`;
 }
 
 export type ContextToolOptions = {
@@ -194,6 +198,11 @@ const logger = createLogger({ module: "tool:context" });
 const discordTargets: SurfaceToolTargetRouting<"discord"> = discordToolTargetRouting;
 
 type SurfaceThreadRef = ThreadRef & { readonly kind: DirectoryClient };
+
+/** The two page shapes the tool returns, typed so the log can count their entries. */
+type ContextPage =
+  | { readonly items: readonly object[] }
+  | { readonly operations: readonly object[] };
 
 /** A port to read a thread through, as whom, and whether tool calls may be shown. */
 type ThreadReader = {
@@ -775,7 +784,7 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  async function read(input: ContextInput): Promise<ResultType<unknown, TargetError>> {
+  async function read(input: ContextInput): Promise<ResultType<ContextPage, TargetError>> {
     return Result.gen(async function* () {
       if (!input.ref) return invalid("read requires ref");
       const asked = yield* parseThreadRef(input.ref).mapError(invalidInput);
@@ -789,7 +798,7 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  async function execute(input: ContextInput): Promise<ResultType<unknown, TargetError>> {
+  async function execute(input: ContextInput): Promise<ResultType<ContextPage, TargetError>> {
     switch (input.action) {
       case "search":
         return await search(input);
@@ -823,15 +832,35 @@ export function createContextTool(options: ContextToolOptions) {
     ].join("\n"),
     inputSchema,
     execute: async (input, { toolCallId }) => {
-      const result = (await execute(input)).tapError((error) => {
-        logger.warn("context failed", {
-          action: input.action,
-          requestId: requestContext.requestId,
-          toolCallId,
-          ...formatTaggedErrorForLog(error),
-        });
+      const startedAt = Date.now();
+      const fields = {
+        action: input.action,
+        requestId: requestContext.requestId,
+        sessionId: requestContext.sessionId,
+        requestClient: requestContext.requestClient,
+        toolCallId,
+      };
+      logger.info("context start", {
+        ...fields,
+        ...input,
+        ...(input.query ? { query: redactErrorTextForLog(redactSecrets(input.query)) } : {}),
       });
-      return adaptToolResultToHost<unknown, TargetError>(result);
+      const result = (await execute(input))
+        .tap((page) => {
+          logger.info("context done", {
+            ...fields,
+            durationMs: Date.now() - startedAt,
+            itemCount: ("items" in page ? page.items : page.operations).length,
+          });
+        })
+        .tapError((error) => {
+          logger.warn("context failed", {
+            ...fields,
+            durationMs: Date.now() - startedAt,
+            ...formatTaggedErrorForLog(error),
+          });
+        });
+      return adaptToolResultToHost(result);
     },
   });
 }

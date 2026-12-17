@@ -14,6 +14,7 @@ import { Result, type Result as ResultType } from "better-result";
 import { deriveRequestDeliveryId } from "../shared/request-delivery-id";
 import { parseDiscordMessageTarget } from "../surface/discord/discord-relay";
 import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
+import type { ThreadInterruptResult, ThreadSendResult } from "../surface/thread-control";
 import { formatThreadRef, parseThreadRef, type ThreadRef } from "../surface/thread-ref";
 import type { RegisteredSurfacePlatform } from "../surface/types";
 import type { SubagentReader } from "../surface/native/subagents";
@@ -174,6 +175,13 @@ function isThreadRef(ref: ThreadRef): ref is SurfaceThreadRef {
 function changesModelSettings(input: OrchestrateInput): boolean {
   return input.model !== undefined || input.reasoning !== undefined || input.options !== undefined;
 }
+
+/** What an action did: how a message was delivered, or how an interrupt ended. */
+type OrchestrateOutcome = {
+  readonly kind: "subagent" | "workflow" | "thread";
+  readonly ref?: string;
+  readonly runId?: string;
+} & (Pick<ThreadSendResult, "disposition"> | Pick<ThreadInterruptResult, "status">);
 
 export function createOrchestrateTool(options: OrchestrateToolOptions) {
   const requestContext = options.requestContext;
@@ -597,7 +605,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
   async function execute(
     input: OrchestrateInput,
     toolCallId: string,
-  ): Promise<ResultType<unknown, TargetError>> {
+  ): Promise<ResultType<OrchestrateOutcome, TargetError>> {
     if (input.action === "create") return await createThread(input);
     return Result.gen(async function* () {
       if (input.title !== undefined) return invalid("title applies only to create");
@@ -612,7 +620,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
     target: ThreadRef,
     input: OrchestrateInput,
     toolCallId: string,
-  ): Promise<ResultType<unknown, TargetError>> {
+  ): Promise<ResultType<OrchestrateOutcome, TargetError>> {
     if (!input.message) return invalid("send requires message");
     const message = input.message;
     if (changesModelSettings(input) && !target.id.startsWith(SUBAGENT_RUN_ID_PREFIX))
@@ -631,7 +639,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
   async function interrupt(
     target: ThreadRef,
     input: OrchestrateInput,
-  ): Promise<ResultType<unknown, TargetError>> {
+  ): Promise<ResultType<OrchestrateOutcome, TargetError>> {
     if (changesModelSettings(input))
       return invalid("model, reasoning, and options apply only to send to a subagent");
     if (isThreadRef(target)) return await interruptThread(target, input);
@@ -657,15 +665,44 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
     ].join("\n"),
     inputSchema,
     execute: async (input, { toolCallId }) => {
-      const result = (await execute(input, toolCallId)).tapError((error) => {
-        logger.warn("orchestrate failed", {
-          action: input.action,
-          requestId: requestContext.requestId,
-          toolCallId,
-          ...formatTaggedErrorForLog(error),
-        });
+      const startedAt = Date.now();
+      const fields = {
+        action: input.action,
+        requestId: requestContext.requestId,
+        sessionId: requestContext.sessionId,
+        requestClient: requestContext.requestClient,
+        toolCallId,
+      };
+      logger.info("orchestrate start", {
+        ...fields,
+        ref: input.ref,
+        mode: input.mode,
+        model: input.model,
+        reasoning: input.reasoning,
+        hasOptions: input.options !== undefined,
+        commandId: input.commandId,
+        targetRunId: input.runId,
+        messageChars: input.message?.length,
       });
-      return adaptToolResultToHost<unknown, TargetError>(result);
+      const result = (await execute(input, toolCallId))
+        .tap((outcome) => {
+          logger.info("orchestrate done", {
+            ...fields,
+            durationMs: Date.now() - startedAt,
+            kind: outcome.kind,
+            outcome: "disposition" in outcome ? outcome.disposition : outcome.status,
+            ref: outcome.ref ?? input.ref,
+            runId: outcome.runId,
+          });
+        })
+        .tapError((error) => {
+          logger.warn("orchestrate failed", {
+            ...fields,
+            durationMs: Date.now() - startedAt,
+            ...formatTaggedErrorForLog(error),
+          });
+        });
+      return adaptToolResultToHost(result);
     },
   });
 }
