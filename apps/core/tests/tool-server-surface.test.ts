@@ -10,6 +10,7 @@ import {
   SurfaceRateLimited,
   SurfaceUnavailable,
   type SurfaceAdapter,
+  type SurfaceChannelScope,
   type SurfaceOperationResult,
 } from "../src/surface/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "../src/surface/builtin-surface-protocols";
@@ -125,6 +126,7 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   public addReactionCalls: Array<{ msgRef: MsgRef; reaction: string }> = [];
   public removeReactionCalls: Array<{ msgRef: MsgRef; reaction: string }> = [];
   public listCalls: Array<{ sessionRef: SessionRef; opts?: LimitOpts }> = [];
+  public parentIdByChannelId: Record<string, string> = {};
 
   constructor(
     private readonly sessions: SurfaceSession[],
@@ -135,8 +137,11 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     super();
   }
 
-  async fetchGuildIdForChannel(channelId: string): Promise<string | null> {
-    return this.guildIdByChannelId[channelId] ?? null;
+  async fetchChannelScope(channelId: string): Promise<SurfaceChannelScope | null> {
+    const guildId = this.guildIdByChannelId[channelId];
+    const parentChannelId = this.parentIdByChannelId[channelId];
+    if (!guildId && !parentChannelId) return null;
+    return { guildId: guildId ?? null, parentChannelId: parentChannelId ?? null };
   }
 
   async connect(): Promise<void> {
@@ -2619,6 +2624,24 @@ describe("tool-server surface", () => {
     }
   });
 
+  it("allows a thread through its parent channel, and not a channel through its threads", async () => {
+    const cfg = testConfig({
+      surface: {
+        discord: { tokenEnv: "DISCORD_TOKEN", allowedChannelIds: ["100", "202"], botName: "lilac" },
+      },
+    });
+    const adapter = new FakeAdapter([], {}, { "300": "g1" });
+    adapter.parentIdByChannelId = { "200": "100", "201": "101", "202": "102" };
+    const tool = new Surface({ adapter, config: cfg });
+    const send = (sessionId: string) =>
+      tool.call("surface.messages.send", { sessionId, text: "hi", client: "discord" });
+
+    await send("200");
+    expect(adapter.sendCalls.map((call) => call.sessionRef.channelId)).toEqual(["200"]);
+    for (const sessionId of ["201", "102", "300"])
+      await expect(send(sessionId)).rejects.toThrow(/Not allowed/u);
+  });
+
   it("preserves Panic from guild resolution instead of degrading it to a cache miss", async () => {
     const cfg = testConfig({
       surface: {
@@ -2633,7 +2656,7 @@ describe("tool-server surface", () => {
     });
     const panic = new Panic({ message: "guild resolver invariant" });
     const rawAdapter = new FakeAdapter([], {});
-    rawAdapter.fetchGuildIdForChannel = async () => {
+    rawAdapter.fetchChannelScope = async () => {
       throw panic;
     };
     const adapter = createDescriptorBoundSurfaceAdapter("discord", rawAdapter);

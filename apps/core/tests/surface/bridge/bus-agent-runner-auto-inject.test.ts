@@ -1719,10 +1719,6 @@ describe("maybeBuildAutoInjectedThreadSearchMessages", () => {
       filterCurrentParticipants: false,
     };
     const searches: Parameters<ConversationThreadToolService["search"]>[0][] = [];
-    let session: { platform: "native" | "discord"; channelId: string; parentChannelId?: string } = {
-      platform: "native",
-      channelId: "t1",
-    };
     const recall = (input: { ownSessionOnly: boolean; sessionId?: string }) =>
       maybeBuildAutoInjectedThreadSearchMessages({
         cfg,
@@ -1748,11 +1744,11 @@ describe("maybeBuildAutoInjectedThreadSearchMessages", () => {
               },
               results: [
                 {
-                  surface: session.platform,
-                  threadId: `${session.platform}:${session.channelId}`,
+                  surface: "native" as const,
+                  threadId: "native:t1",
                   title: "Related thread",
                   brief: "",
-                  session,
+                  session: { platform: "native" as const, channelId: "t1" },
                   anchors: { startMessageId: "m1", endMessageId: "m9", subjectMessageId: "m4" },
                 },
               ],
@@ -1781,12 +1777,6 @@ describe("maybeBuildAutoInjectedThreadSearchMessages", () => {
 
     await recall({ ownSessionOnly: false, sessionId: "native:t1" });
     expect(searches[1]).not.toHaveProperty("sessionId");
-
-    // Memory also covers threads under an allowlisted parent, which no ref can open.
-    session = { platform: "discord", channelId: "c9", parentChannelId: "c1" };
-    expect(readGeneratedPayload(await recall({ ownSessionOnly: false })).entries).toEqual([
-      { threadId: "discord:c9", surface: "discord", title: "Related thread" },
-    ]);
   });
 
   it("continues injecting metadata when optional status publishing fails", async () => {

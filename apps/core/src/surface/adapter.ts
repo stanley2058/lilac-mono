@@ -336,8 +336,14 @@ export interface SurfaceRequestReadScopeProvider {
   withRequestReadScope<T>(run: () => Promise<T>): Promise<T>;
 }
 
-export interface SurfaceGuildIdResolver {
-  fetchGuildIdForChannel(channelId: string): Promise<string | null>;
+/** The server a channel belongs to and, for a thread, the channel it was opened in. */
+export type SurfaceChannelScope = {
+  readonly guildId: string | null;
+  readonly parentChannelId: string | null;
+};
+
+export interface SurfaceChannelScopeResolver {
+  fetchChannelScope(channelId: string): Promise<SurfaceChannelScope | null>;
 }
 
 export function hasCacheBurstProvider(
@@ -359,10 +365,8 @@ export function withSurfaceRequestReadScope<T>(
   return hasRequestReadScopeProvider(adapter) ? adapter.withRequestReadScope(run) : run();
 }
 
-export function hasSurfaceGuildIdResolver(
+export function hasSurfaceChannelScopeResolver(
   adapter: SurfaceAdapter,
-): adapter is SurfaceAdapter & SurfaceGuildIdResolver {
-  return (
-    "fetchGuildIdForChannel" in adapter && typeof adapter.fetchGuildIdForChannel === "function"
-  );
+): adapter is SurfaceAdapter & SurfaceChannelScopeResolver {
+  return "fetchChannelScope" in adapter && typeof adapter.fetchChannelScope === "function";
 }

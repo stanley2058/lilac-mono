@@ -320,7 +320,7 @@ export const PRECISE_EXCEPTION_IDENTITIES = {
     ],
     ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.disconnect", "signal"],
     ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.getSelf", "signal"],
-    ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.fetchGuildIdForChannel", "signal"],
+    ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.fetchChannelScope", "signal"],
     ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.fetchDiscordMessage", "signal"],
     ["src/surface/discord/discord-adapter.ts", "DiscordAdapter.fetchDiscordMessages", "signal"],
     [

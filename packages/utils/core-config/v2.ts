@@ -595,7 +595,7 @@ const discordSurfaceSchema = z
       .meta(configUi({ kind: "discordChannel" }))
       .default([])
       .describe(
-        "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
+        "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
       ),
     allowedGuildIds: z
       .array(z.string().min(1))

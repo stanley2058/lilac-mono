@@ -344,10 +344,10 @@
                 },
                 "allowedChannelIds": {
                   "default": [],
-                  "description": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
+                  "description": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
                   "type": "array",
                   "items": { "type": "string", "minLength": 1 },
-                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored."
+                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored."
                 },
                 "allowedGuildIds": {
                   "default": [],
@@ -2528,11 +2528,11 @@
                 },
                 "allowedChannelIds": {
                   "default": [],
-                  "description": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
+                  "description": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
                   "type": "array",
                   "items": { "type": "string", "minLength": 1 },
                   "x-lilac": { "kind": "discordChannel" },
-                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored."
+                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored."
                 },
                 "allowedGuildIds": {
                   "default": [],
@@ -5206,11 +5206,11 @@
                 },
                 "allowedChannelIds": {
                   "default": [],
-                  "description": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
+                  "description": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored.",
                   "type": "array",
                   "items": { "type": "string", "minLength": 1 },
                   "x-lilac": { "kind": "discordChannel" },
-                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot. If both channel and guild allowlists are empty, all Discord traffic is ignored."
+                  "markdownDescription": "Quoted Discord channel IDs allowed to reach the bot, including their threads. If both channel and guild allowlists are empty, all Discord traffic is ignored."
                 },
                 "allowedGuildIds": {
                   "default": [],

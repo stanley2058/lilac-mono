@@ -5,7 +5,7 @@ import type {
   StartOutputOpts,
   SurfaceAdapter,
   SurfaceCacheBurstProvider,
-  SurfaceGuildIdResolver,
+  SurfaceChannelScopeResolver,
   SurfaceOperationResult,
   SurfaceOutputResult,
   SurfaceOutputStream,
@@ -14,7 +14,7 @@ import type {
 import {
   hasCacheBurstProvider,
   hasRequestReadScopeProvider,
-  hasSurfaceGuildIdResolver,
+  hasSurfaceChannelScopeResolver,
   SurfaceOperationPartiallyCompleted,
   SurfaceRateLimited,
   SurfaceUnavailable,
@@ -298,7 +298,10 @@ describe("descriptor-bound produced ref guard", () => {
         scopeRuns += 1;
         return await run();
       },
-      fetchGuildIdForChannel: async (channelId: string) => `guild:${channelId}`,
+      fetchChannelScope: async (channelId: string) => ({
+        guildId: `guild:${channelId}`,
+        parentChannelId: null,
+      }),
       startOutput: async () =>
         Result.ok({
           ...outputStream(),
@@ -307,7 +310,7 @@ describe("descriptor-bound produced ref guard", () => {
     } satisfies SurfaceAdapter &
       SurfaceCacheBurstProvider &
       SurfaceRequestReadScopeProvider &
-      SurfaceGuildIdResolver;
+      SurfaceChannelScopeResolver;
     const guarded = createDescriptorBoundSurfaceAdapter("discord", raw);
 
     expect(hasCacheBurstProvider(guarded)).toBe(true);
@@ -320,9 +323,13 @@ describe("descriptor-bound produced ref guard", () => {
     expect(await guarded.withRequestReadScope(async () => "scoped")).toBe("scoped");
     expect(scopeRuns).toBe(1);
 
-    expect(hasSurfaceGuildIdResolver(guarded)).toBe(true);
-    if (!hasSurfaceGuildIdResolver(guarded)) throw new Error("guild resolver capability missing");
-    expect(await guarded.fetchGuildIdForChannel("channel")).toBe("guild:channel");
+    expect(hasSurfaceChannelScopeResolver(guarded)).toBe(true);
+    if (!hasSurfaceChannelScopeResolver(guarded))
+      throw new Error("channel scope capability missing");
+    expect(await guarded.fetchChannelScope("channel")).toEqual({
+      guildId: "guild:channel",
+      parentChannelId: null,
+    });
 
     const started = await guarded.startOutput(DISCORD_SESSION);
     if (started.status === "error") throw started.error;

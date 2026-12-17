@@ -16,7 +16,7 @@ import {
   SurfaceOperationUnsupported,
   hasCacheBurstProvider,
   hasRequestReadScopeProvider,
-  hasSurfaceGuildIdResolver,
+  hasSurfaceChannelScopeResolver,
 } from "./adapter";
 import type { AdapterEvent } from "./events";
 import type {
@@ -621,9 +621,9 @@ export function createDescriptorBoundSurfaceAdapter(
         (adapter as SurfaceAdapter & SurfaceRequestReadScopeProvider).withRequestReadScope(run),
     });
   }
-  if (hasSurfaceGuildIdResolver(adapter)) {
-    Object.defineProperty(guarded, "fetchGuildIdForChannel", {
-      value: (channelId: string) => adapter.fetchGuildIdForChannel(channelId),
+  if (hasSurfaceChannelScopeResolver(adapter)) {
+    Object.defineProperty(guarded, "fetchChannelScope", {
+      value: (channelId: string) => adapter.fetchChannelScope(channelId),
     });
   }
   GUARDED_ADAPTERS.set(guarded, descriptorPlatform);

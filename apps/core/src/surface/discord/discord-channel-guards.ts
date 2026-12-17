@@ -5,29 +5,17 @@ import {
   MessageFlags,
   MessageType,
   type Message,
+  type PartialGroupDMChannel,
   type RepliableInteraction,
 } from "discord.js";
-import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Panic, Result } from "better-result";
 
 import { settleSurfaceFallback } from "../adapter";
 
-export function shouldAllowMessage(params: {
-  cfg: CoreConfig;
-  channelId: string;
-  guildId?: string | null;
-}): boolean {
-  const allowedChannelIds = new Set(params.cfg.surface.discord.allowedChannelIds);
-  const allowedGuildIds = new Set(params.cfg.surface.discord.allowedGuildIds);
-
-  if (allowedChannelIds.size === 0 && allowedGuildIds.size === 0) return false;
-
-  if (allowedChannelIds.has(params.channelId)) return true;
-
-  const gid = params.guildId ?? null;
-  if (gid && allowedGuildIds.has(gid)) return true;
-
-  return false;
+/** Threads only: a regular channel's `parentId` is its category, which must not grant access. */
+export function threadParentId(channel: Channel | PartialGroupDMChannel | null): string | null {
+  if (!channel || !("isThread" in channel) || !channel.isThread()) return null;
+  return channel.parentId;
 }
 
 export type SendableDiscordChannel = {

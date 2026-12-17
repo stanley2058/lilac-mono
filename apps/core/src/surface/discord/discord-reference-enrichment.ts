@@ -2,6 +2,7 @@ import { Result, type Result as ResultType } from "better-result";
 
 import type { SurfaceAdapter } from "../adapter";
 import type { SurfaceMessage } from "../types";
+import type { DiscordChannelScope } from "./discord-allowlist";
 import { projectDiscordMessage } from "./discord-message-projection";
 import {
   DISCORD_REFERENCE_TYPE_DEFAULT,
@@ -20,7 +21,7 @@ function isDiscordThreadStarterMessage(
 
 export async function resolveDiscordReferencedMessage<E>(input: {
   adapter: SurfaceAdapter;
-  allowChannel: (input: { channelId: string; guildId?: string }) => ResultType<boolean, E>;
+  allowChannel: (channel: DiscordChannelScope) => ResultType<boolean, E>;
   message: SurfaceMessage;
   alreadyFetchedByKey?: Map<string, SurfaceMessage>;
   fetchedReferenceByKey?: Map<string, Promise<SurfaceMessage | null>>;
@@ -49,6 +50,7 @@ export async function resolveDiscordReferencedMessage<E>(input: {
     const targetAllowed = yield* input.allowChannel({
       channelId: refChannelId,
       guildId: ref.guildId ?? msg.session.guildId,
+      ...(isSameSession ? { parentChannelId: msg.session.parentChannelId } : {}),
     });
     if (!targetAllowed) return Result.ok(null);
 
@@ -74,6 +76,7 @@ export async function resolveDiscordReferencedMessage<E>(input: {
     const referencedAllowed = yield* input.allowChannel({
       channelId: referenced.session.channelId,
       guildId: referenced.session.guildId,
+      parentChannelId: referenced.session.parentChannelId,
     });
     return Result.ok(referencedAllowed ? referenced : null);
   });
@@ -103,7 +106,7 @@ async function mapWithConcurrency<T, R>(input: {
 
 export async function resolveDiscordReferencedMessages<E>(input: {
   adapter: SurfaceAdapter;
-  allowChannel: (input: { channelId: string; guildId?: string }) => ResultType<boolean, E>;
+  allowChannel: (channel: DiscordChannelScope) => ResultType<boolean, E>;
   messages: readonly SurfaceMessage[];
 }): Promise<ResultType<Map<string, SurfaceMessage>, E>> {
   const out = new Map<string, SurfaceMessage>();

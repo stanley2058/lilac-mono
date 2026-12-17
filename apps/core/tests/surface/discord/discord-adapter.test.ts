@@ -220,6 +220,78 @@ describe("Discord bot output indexing", () => {
   });
 });
 
+describe("Discord thread allowlist", () => {
+  it("accepts threads of an allowlisted channel, cached or not", async () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const adapter = createTestDiscordAdapter();
+    const state = adapter as unknown as {
+      onMessageCreate(message: Message): Promise<void>;
+      onMessageUpdate(message: Message): Promise<void>;
+      onReactionAdd(message: Message, reaction: string): Promise<void>;
+    };
+    Object.assign(adapter, {
+      cfg: testConfigWithStatusMessage(),
+      store,
+      client: { user: { id: "bot" } },
+      reloadCoreConfigIfNeeded: async () => {},
+    });
+    const events: AdapterEvent[] = [];
+    await adapter.subscribe((event) => {
+      events.push(event);
+    });
+    const inThread = (channelId: string, parentId: string) =>
+      ({
+        id: `m-${channelId}`,
+        channelId,
+        guildId: "g1",
+        channel: { name: "topic", parentId, isThread: () => true, isDMBased: () => false },
+        author: { id: "user", bot: false, username: "user" },
+        system: false,
+        type: MessageType.Default,
+        content: "Hello",
+        embeds: [],
+        attachments: new Collection(),
+        mentions: { users: new Collection(), roles: new Collection(), channels: new Collection() },
+        reference: null,
+        createdTimestamp: 1,
+      }) as unknown as Message;
+    try {
+      await state.onMessageCreate(inThread("t-other", "c2"));
+      const inCategory = inThread("channel-in-category", "c1");
+      Object.assign(inCategory.channel, { isThread: () => false });
+      await state.onMessageCreate(inCategory);
+      expect(events).toEqual([]);
+      await state.onMessageCreate(inThread("t1", "c1"));
+      expect(events).toMatchObject([
+        {
+          type: "adapter.message.created",
+          message: { session: { channelId: "t1", parentChannelId: "c1" } },
+        },
+      ]);
+
+      // Discord.js has no channel object for a thread it has not cached.
+      const uncached = { ...inThread("t1", "c1"), channel: null } as unknown as Message;
+      await state.onReactionAdd(uncached, "👍");
+      const unknown = { ...inThread("t2", "c1"), channel: null } as unknown as Message;
+      await state.onReactionAdd(unknown, "👍");
+      expect(events.slice(1)).toMatchObject([
+        { type: "adapter.reaction.added", session: { channelId: "t1" } },
+      ]);
+
+      const withoutParent = inThread("t1", "c1");
+      Object.assign(withoutParent.channel, { parentId: null });
+      await state.onMessageUpdate(withoutParent);
+      expect(events.at(-1)).toMatchObject({
+        type: "adapter.message.updated",
+        message: { session: { channelId: "t1", parentChannelId: "c1" } },
+      });
+      expect(store.getSession("t1")).toMatchObject({ parent_channel_id: "c1", type: "thread" });
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe("Discord relay messages", () => {
   function relayAdapter() {
     const store = new DiscordSurfaceStore(":memory:");
@@ -714,6 +786,45 @@ describe("DiscordAdapter context command", () => {
     expect(replies[0]).toMatchObject({
       embeds: [{ data: { color: 0x5865f2, description: "**Resting context**" } }],
     });
+  });
+
+  it.each([
+    ["no channel", null],
+    ["a thread without its parent", { parentId: null, isThread: () => true }],
+  ])("uses the stored parent when Discord gives %s", async (_label, channel) => {
+    const config = testConfigWithStatusMessage();
+    const requests: unknown[] = [];
+    const store = new DiscordSurfaceStore(":memory:");
+    const adapter = createTestDiscordAdapter({
+      config,
+      contextReport: async (request) => {
+        requests.push(request);
+        return Result.ok({ text: "**Resting context**", accentColor: 0x5865f2 });
+      },
+    });
+    Object.assign(adapter, {
+      client: {},
+      cfg: config,
+      store,
+      self: { platform: "discord", userId: "bot", userName: "lilac" },
+    });
+    store.upsertSession({ channelId: "t1", parentChannelId: "c1", type: "thread", updatedTs: 1 });
+    const onChatInputCommand = Reflect.get(adapter, "onChatInputCommand") as (
+      interaction: unknown,
+    ) => Promise<void>;
+    try {
+      await onChatInputCommand.call(adapter, {
+        commandName: "context",
+        channelId: "t1",
+        guildId: "g1",
+        channel,
+        deferReply: async () => undefined,
+        editReply: async () => undefined,
+      });
+      expect(requests).toMatchObject([{ sessionId: "t1", parentChannelId: "c1" }]);
+    } finally {
+      store.close();
+    }
   });
 });
 
@@ -1708,6 +1819,7 @@ describe("DiscordAdapter.listSessionParticipants", () => {
       channels: {
         fetch: async () => ({
           guildId: "g1",
+          parentId: "parent",
           isThread: () => true,
           members: {
             fetch: async (options: unknown) => {

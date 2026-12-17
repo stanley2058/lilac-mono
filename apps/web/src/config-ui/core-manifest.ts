@@ -333,7 +333,7 @@ export const coreManifest: Manifest<P> = {
             {
               path: "surface.discord.allowedChannelIds",
               label: "Channels",
-              help: "Discord channel IDs the bot can respond in. If both this list and Servers are empty, the bot ignores all Discord traffic.",
+              help: "Discord channel IDs the bot can respond in, including their threads. If both this list and Servers are empty, the bot ignores all Discord traffic.",
               placeholder: "Channel ID",
             },
           ],

@@ -4394,10 +4394,10 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             {
               identity: {
                 module: "src/surface/adapter.ts",
-                exportName: "hasSurfaceGuildIdResolver",
+                exportName: "hasSurfaceChannelScopeResolver",
               },
               reason:
-                "Checks the exact optional Discord guild lookup capability preserved by the descriptor-bound facade.",
+                "Checks the exact optional Discord channel scope lookup capability preserved by the descriptor-bound facade.",
             },
             ...["requiredString", "requiredTimestamp"].map((exportName) => ({
               identity: {
@@ -5361,7 +5361,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "b751f428d40e3def4236b2cdbd98fb97066c11606ae80f423ae03da9f67a13be";
+  "43715d58c51d820c44d7d4b6dfe013b49e9bf81790b6e21282ac4ad5b8d7d8c0";
 
 export const architectureManifest = {
   version: 1,

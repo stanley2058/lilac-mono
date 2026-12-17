@@ -6,9 +6,10 @@ import type { DiscoveryService } from "../discovery/discovery-service";
 import type { SurfaceAdapter } from "../surface/adapter";
 import {
   bestEffortAliasForDiscordChannelId,
-  resolveGuildIdForChannel,
+  resolveDiscordChannelScope,
   shouldAllowDiscordChannel,
 } from "../surface/discord/discord-tool-targets";
+import type { DiscordChannelScope } from "../surface/discord/discord-allowlist";
 import type { NativeSearchService } from "../surface/native/search";
 import { parseRequestId } from "../surface/bridge/request-ids";
 import { formatThreadRef } from "../surface/thread-ref";
@@ -88,8 +89,8 @@ export function parseTimeCursor(
   return Result.ok({ time, id: cursor.slice(separator + 1) });
 }
 
-function allowedDiscordChannel(config: CoreConfig, channelId: string, guildId?: string | null) {
-  return shouldAllowDiscordChannel({ cfg: config, channelId, guildId }).match({
+function allowedDiscordChannel(config: CoreConfig, scope: DiscordChannelScope) {
+  return shouldAllowDiscordChannel({ cfg: config, ...scope }).match({
     ok: (allowed) => allowed,
     err: () => false,
   });
@@ -118,7 +119,7 @@ export async function listDiscordThreads(input: {
     const stored = sessions.flatMap((session) => {
       const ref = session.ref;
       if (ref.platform !== "discord") return [];
-      if (!allowedDiscordChannel(input.config, ref.channelId, ref.guildId)) return [];
+      if (!allowedDiscordChannel(input.config, ref)) return [];
       const title = session.title ?? ref.channelId;
       return [{ id: ref.channelId, title, time: session.updatedAt ?? 0 }];
     });
@@ -246,11 +247,7 @@ async function topicMatches(
       result.results.flatMap((hit) => {
         const session = hit.session;
         if (!session) return [];
-        if (
-          hit.surface === "discord" &&
-          !allowedDiscordChannel(input.config, session.channelId, session.guildId)
-        )
-          return [];
+        if (hit.surface === "discord" && !allowedDiscordChannel(input.config, session)) return [];
         const messageId = hit.anchors?.subjectMessageId ?? hit.anchors?.startMessageId;
         return [
           match({
@@ -302,13 +299,15 @@ function nativeTextMatches(input: ContextSearchInput): ResultType<Match[], Conte
     );
 }
 
-/** Whether a channel is allowlisted. Discovery records no guild, so a guild allowlist looks it up. */
+/** Whether a channel is allowlisted. Discovery records no server or parent, so those are looked up. */
 async function isAllowedChannel(input: ContextSearchInput, channelId: string): Promise<boolean> {
-  if (allowedDiscordChannel(input.config, channelId)) return true;
+  if (allowedDiscordChannel(input.config, { channelId })) return true;
   const adapter = input.ports.discordAdapter?.();
   if (!adapter) return false;
-  const guildId = await resolveGuildIdForChannel({ adapter, channelId });
-  return allowedDiscordChannel(input.config, channelId, guildId);
+  return allowedDiscordChannel(
+    input.config,
+    await resolveDiscordChannelScope({ adapter, channelId }),
+  );
 }
 
 function discoveryWindow(input: ContextSearchInput) {

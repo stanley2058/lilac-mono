@@ -1,9 +1,10 @@
 import { getDiscordSessionAliasValue, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
 
-import { hasSurfaceGuildIdResolver, type SurfaceAdapter } from "../adapter";
+import { hasSurfaceChannelScopeResolver, type SurfaceAdapter } from "../adapter";
 import { SurfaceToolTargetInvalid, type SurfaceToolTargetRouting } from "../protocol";
 import type { SessionRefFor, SurfaceSession } from "../types";
+import { isDiscordChannelAllowed, type DiscordChannelScope } from "./discord-allowlist";
 
 function invalid(message: string): ResultType<never, SurfaceToolTargetInvalid> {
   return Result.err(new SurfaceToolTargetInvalid({ message }));
@@ -82,30 +83,24 @@ async function tryGetCachedSession(
   return null;
 }
 
-export async function resolveGuildIdForChannel(input: {
+export async function resolveDiscordChannelScope(input: {
   adapter: SurfaceAdapter;
   channelId: string;
-}): Promise<string | null> {
-  const session = await tryGetCachedSession(input.adapter, input.channelId);
-  if (session?.ref.platform === "discord") return session.ref.guildId ?? null;
-  if (hasSurfaceGuildIdResolver(input.adapter)) {
-    return await input.adapter.fetchGuildIdForChannel(input.channelId);
+}): Promise<DiscordChannelScope> {
+  const { adapter, channelId } = input;
+  const session = await tryGetCachedSession(adapter, channelId);
+  if (session?.ref.platform === "discord") {
+    const { guildId, parentChannelId } = session.ref;
+    return { channelId, guildId, parentChannelId };
   }
-  return null;
+  if (!hasSurfaceChannelScopeResolver(adapter)) return { channelId };
+  return { channelId, ...(await adapter.fetchChannelScope(channelId)) };
 }
 
-export function shouldAllowDiscordChannel(input: {
-  cfg: CoreConfig;
-  channelId: string;
-  guildId?: string | null;
-}): ResultType<boolean, SurfaceToolTargetInvalid> {
-  return mustDiscordSurfaceConfig(input.cfg).map((discord) => {
-    const allowedChannelIds = new Set(discord.allowedChannelIds);
-    const allowedGuildIds = new Set(discord.allowedGuildIds);
-    if (allowedChannelIds.size === 0 && allowedGuildIds.size === 0) return false;
-    if (allowedChannelIds.has(input.channelId)) return true;
-    return Boolean(input.guildId && allowedGuildIds.has(input.guildId));
-  });
+export function shouldAllowDiscordChannel(
+  input: DiscordChannelScope & { readonly cfg: CoreConfig },
+): ResultType<boolean, SurfaceToolTargetInvalid> {
+  return mustDiscordSurfaceConfig(input.cfg).map(() => isDiscordChannelAllowed(input.cfg, input));
 }
 
 export const discordToolTargetRouting = {
@@ -149,16 +144,16 @@ export const discordToolTargetRouting = {
     const decoded = decodeDiscordSessionId({ sessionId: selector, cfg: config });
     if (decoded.isErr()) return Result.err(decoded.error);
     const channelId = decoded.value;
-    const guildId = await resolveGuildIdForChannel({ adapter, channelId });
-    const allowedResult = shouldAllowDiscordChannel({ cfg: config, channelId, guildId });
+    const scope = await resolveDiscordChannelScope({ adapter, channelId });
+    const allowedResult = shouldAllowDiscordChannel({ cfg: config, ...scope });
     if (allowedResult.isErr()) return Result.err(allowedResult.error);
     const allowed = allowedResult.value;
     if (!allowed) return invalid(`Not allowed: channelId '${channelId}'`);
     const sessionRef: SessionRefFor<"discord"> = {
       platform: "discord",
       channelId,
-      guildId: guildId ?? undefined,
-      parentChannelId: undefined,
+      guildId: scope.guildId ?? undefined,
+      parentChannelId: scope.parentChannelId ?? undefined,
     };
     return Result.ok({ sessionRef, config });
   },

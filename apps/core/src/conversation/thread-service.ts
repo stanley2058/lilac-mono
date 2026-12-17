@@ -63,6 +63,7 @@ import {
   appendDiscordAttachmentsToUserContent,
   createDiscordAttachmentState,
 } from "../surface/bridge/request-composition/attachments";
+import { isDiscordChannelAllowed } from "../surface/discord/discord-allowlist";
 import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/common";
 import { isSqliteBusyError } from "../shared/sqlite";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
@@ -1577,19 +1578,6 @@ function resolveAutoInjectPlannerModel(cfg: CoreConfig, content?: UserContent) {
   return resolveModelRefResult(cfg, { model }, selected.source);
 }
 
-function shouldAllowDiscordThread(
-  cfg: CoreConfig,
-  input: { channelId: string; parentChannelId?: string | null; guildId?: string | null },
-): boolean {
-  const allowedChannelIds = new Set(cfg.surface.discord.allowedChannelIds);
-  const allowedGuildIds = new Set(cfg.surface.discord.allowedGuildIds);
-
-  if (allowedChannelIds.size === 0 && allowedGuildIds.size === 0) return false;
-  if (allowedChannelIds.has(input.channelId)) return true;
-  if (input.parentChannelId && allowedChannelIds.has(input.parentChannelId)) return true;
-  return !!input.guildId && allowedGuildIds.has(input.guildId);
-}
-
 function buildSearchFilters(input: {
   surface?: "discord" | "native";
   participantSurface?: "discord" | "native";
@@ -2398,7 +2386,7 @@ export class ConversationThreadService {
       }
       if (
         value.thread.kind !== "native_thread" &&
-        !shouldAllowDiscordThread(cfg, {
+        !isDiscordChannelAllowed(cfg, {
           channelId: value.thread.channel_id,
           parentChannelId: value.thread.parent_channel_id,
           guildId: value.thread.guild_id,
@@ -2473,7 +2461,7 @@ export class ConversationThreadService {
 
       if (
         thread.kind !== "native_thread" &&
-        !shouldAllowDiscordThread(cfg, {
+        !isDiscordChannelAllowed(cfg, {
           channelId: thread.channel_id,
           parentChannelId: thread.parent_channel_id,
           guildId: thread.guild_id,
@@ -3244,7 +3232,7 @@ export class ConversationThreadService {
     const add = (hit: ConversationThreadSearchHit) => {
       if (
         hit.kind !== "native_thread" &&
-        !shouldAllowDiscordThread(input.cfg, {
+        !isDiscordChannelAllowed(input.cfg, {
           channelId: hit.channelId,
           parentChannelId: hit.parentChannelId,
           guildId: hit.guildId,

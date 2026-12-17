@@ -134,13 +134,20 @@ aliases for the old arguments, and stored transcripts keep the old calls as hist
   do not change.
 - Runs in restricted safety mode gain `context` for their own conversation only. Automatic recall in
   those runs no longer brings in other conversations.
-- Automatic recall entries carry a `ref` that `context read` opens when the run has `context`. If any
-  entry is a Discord thread `context` cannot open, the whole batch keeps the `conversation.thread.read`
-  form.
+- Automatic recall entries carry a `ref` that `context read` opens when the run has `context`.
 - A customized `TOOLS.md` in the data directory is not rewritten. Update any text that tells agents to
   read or search with `orchestrate`.
 - The telemetry proxy Worker drops the `context` tool name and its argument keys until it is
   redeployed.
+
+### Discord threads inherit the channel allowlist
+
+A channel in `surface.discord.allowedChannelIds` now also admits its threads and forum posts for
+messages, slash commands, and tools, as conversation memory already did. Those used to need the thread
+itself or its server allowlisted. After the upgrade Lilac can respond and read in every such thread it
+can see, private ones included; the router settings still decide when it responds. There is no setting to
+exclude a single thread; limit what the bot can see with Discord permissions. Servers in
+`allowedGuildIds` behave as before.
 
 ### Config v3 retired tools and settings
 

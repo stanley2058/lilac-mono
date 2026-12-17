@@ -47,9 +47,10 @@ import type { RecentAgentWriteSnapshot, TranscriptStore } from "../../transcript
 import { isHeartbeatSessionId } from "../../transcript/heartbeat-handoff";
 import { preserveToolPanic } from "../../tools/tool-result-adapters";
 
+import type { DiscordChannelScope } from "../../surface/discord/discord-allowlist";
 import {
   bestEffortAliasForDiscordChannelId,
-  resolveGuildIdForChannel,
+  resolveDiscordChannelScope,
   shouldAllowDiscordChannel as checkDiscordChannelAllowed,
 } from "../../surface/discord/discord-tool-targets";
 import {
@@ -303,11 +304,9 @@ function resolveSurfaceAdapter(params: {
   );
 }
 
-function shouldAllowDiscordChannel(params: {
-  cfg: CoreConfig;
-  channelId: string;
-  guildId?: string | null;
-}): ResultType<boolean, ServerToolFailure> {
+function shouldAllowDiscordChannel(
+  params: DiscordChannelScope & { readonly cfg: CoreConfig },
+): ResultType<boolean, ServerToolFailure> {
   return checkDiscordChannelAllowed(params).mapError((error) =>
     surfaceFailure("unavailable", error.message),
   );
@@ -1476,15 +1475,14 @@ export class Surface implements ServerTool {
           if (row.client === "discord") {
             const discord = this.params.adapterResolver.resolve("discord");
             if (!discord) continue;
-            const guildId = await resolveGuildIdForChannel({
+            const scope = await resolveDiscordChannelScope({
               adapter: discord.adapter,
               channelId: row.sessionId,
             });
 
             const allowed = shouldAllowDiscordChannel({
               cfg,
-              channelId: row.sessionId,
-              guildId,
+              ...scope,
             });
             const include = allowed.match({ ok: (value) => value, err: () => false });
             if (!include) {
@@ -1574,6 +1572,7 @@ export class Surface implements ServerTool {
                 cfg,
                 channelId,
                 guildId,
+                parentChannelId,
               });
               const include = allowed.match({ ok: (value) => value, err: () => false });
               if (!include) continue;
@@ -1672,6 +1671,7 @@ export class Surface implements ServerTool {
           cfg: discordCfg,
           channelId: message.session.channelId,
           guildId: message.session.guildId,
+          parentChannelId: message.session.parentChannelId,
         });
         if (allowed) filtered.push(message);
       }
@@ -1765,6 +1765,7 @@ export class Surface implements ServerTool {
             cfg: target.cfg,
             channelId: msg.session.channelId,
             guildId: msg.session.guildId,
+            parentChannelId: msg.session.parentChannelId,
           }));
         if (!allowed) {
           return Result.ok(

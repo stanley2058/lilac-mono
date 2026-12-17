@@ -26,7 +26,6 @@ import {
   type DecisionAutoInjectEvaluator,
   type DecisionAutoInjectUnavailable,
 } from "../../../conversation/thread-auto-inject-decision";
-import { shouldAllowDiscordChannel } from "../../discord/discord-tool-targets";
 import { formatThreadRef } from "../../thread-ref";
 import { getParticipantUserIdsFromRaw, type AgentRunnerRaw } from "./raw";
 import { latestUserInput, shouldRunAutoInjectedThreadSearch } from "./text-units";
@@ -183,31 +182,14 @@ function formatAutoInjectedThreadBrief(brief: string): string | undefined {
   return `${trimmed.slice(0, AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH).trimEnd()} ...(${trimmed.length - AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH} remaining)`;
 }
 
-/**
- * Memory also keeps threads under an allowlisted parent channel, which the context tool, like
- * every Discord reader, opens only when the thread itself or its guild is allowlisted.
- */
-function isOpenableByRef(
-  cfg: CoreConfig,
-  result: ConversationThreadSearchResult["results"][number],
-): boolean {
-  if (result.surface !== "discord" || !result.session) return true;
-  const { channelId, guildId } = result.session;
-  return shouldAllowDiscordChannel({ cfg, channelId, guildId }).match({
-    ok: (allowed) => allowed,
-    err: () => false,
-  });
-}
-
 function formatAutoInjectedThreadSearchResult(
-  cfg: CoreConfig,
   result: ConversationThreadSearchResult["results"][number],
 ): AutoInjectedThreadSearchEntry {
   const timeRange = result.timeRange ? formatInjectedThreadTimeRange(result.timeRange) : undefined;
   const brief = formatAutoInjectedThreadBrief(result.brief);
   const channelId = result.session?.channelId;
   return {
-    ...(channelId && isOpenableByRef(cfg, result)
+    ...(channelId
       ? {
           ref: formatThreadRef(
             result.surface,
@@ -648,7 +630,7 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
         autoInjectUsage.recordTiming("ranking", performance.now() - rankingStartedAt);
         const rankedEntries = rankingResult.selected;
         const entries = rankedEntries.map((candidate) =>
-          formatAutoInjectedThreadSearchResult(params.cfg, candidate.result),
+          formatAutoInjectedThreadSearchResult(candidate.result),
         );
 
         await publishToolStatusBestEffort({
