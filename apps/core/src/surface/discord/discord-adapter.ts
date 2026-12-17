@@ -3177,6 +3177,22 @@ export class DiscordAdapter
     });
   }
 
+  private async admitComponentInteraction(
+    interaction: ModalSubmitInteraction<CacheType> | ButtonInteraction<CacheType>,
+  ): Promise<boolean> {
+    await this.reloadCoreConfigIfNeeded();
+
+    const cfg = this.cfg;
+    if (!cfg) {
+      await tryReplyEphemeral(interaction, "Bot is not ready yet.");
+      return false;
+    }
+    const { channelId, guildId, channel } = interaction;
+    if (channelId && this.isAllowedChannel(cfg, { channelId, guildId, channel })) return true;
+    await tryReplyEphemeral(interaction, "Not allowed in this channel.");
+    return false;
+  }
+
   private async onQuestionModalSubmit(
     interaction: ModalSubmitInteraction<CacheType>,
     token: string,
@@ -3304,13 +3320,14 @@ export class DiscordAdapter
       return;
     }
 
+    if (!interaction.isModalSubmit() && !interaction.isButton()) return;
+    if (!(await this.admitComponentInteraction(interaction))) return;
+
     if (interaction.isModalSubmit()) {
       const token = parseDiscordQuestionModalCustomId(interaction.customId);
       if (token) await this.onQuestionModalSubmit(interaction, token);
       return;
     }
-
-    if (!interaction.isButton()) return;
 
     const actionId = parseDiscordActionCustomId(interaction.customId);
     if (actionId) {
@@ -3970,7 +3987,12 @@ export class DiscordAdapter
     await this.reloadCoreConfigIfNeeded();
 
     const cfg = this.cfg;
-    if (!cfg) {
+    const { channelId: sessionId, guildId, channel } = interaction;
+    if (
+      !cfg ||
+      !sessionId ||
+      !this.isAllowedChannel(cfg, { channelId: sessionId, guildId, channel })
+    ) {
       settleSurfaceFallback(
         await Result.tryPromise({
           try: () => interaction.respond([]),
@@ -3999,16 +4021,8 @@ export class DiscordAdapter
       return;
     }
 
-    const sessionId = interaction.channelId;
     const parentChannelId = this.getParentChannelIdFromInteractionChannel(interaction);
-    const current = sessionId
-      ? this.getSessionModelRef({
-          cfg,
-          sessionId,
-          parentChannelId,
-          guildId: interaction.guildId,
-        })
-      : cfg.models.main.model;
+    const current = this.getSessionModelRef({ cfg, sessionId, parentChannelId, guildId });
 
     const choices: Array<{ name: string; value: string }> = [];
     if (aliases.includes(current) && current.toLowerCase().includes(query)) {

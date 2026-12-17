@@ -149,6 +149,9 @@ can see, private ones included; the router settings still decide when it respond
 exclude a single thread; limit what the bot can see with Discord permissions. Servers in
 `allowedGuildIds` behave as before.
 
+Buttons, question forms, and `/model` autocomplete now check the allowlist too. Old buttons in a channel
+you have since removed from it answer "Not allowed in this channel."
+
 ### Config v3 retired tools and settings
 
 `content.inspect`, `surface.messages.search`, and `attachment.download` are removed without aliases
