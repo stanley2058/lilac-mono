@@ -99,6 +99,7 @@ import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store"
 import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
 import { createAgentOutputActivityPublisher } from "../../../src/shared/agent-output-activity";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
+import { isJobActive, type JobRecord } from "../../../src/jobs/job-domain";
 import { JobService } from "../../../src/jobs/job-service";
 import { SqliteJobStore } from "../../../src/jobs/job-store";
 import {
@@ -5320,6 +5321,17 @@ describe("deferred questions in the production runner", () => {
         dir,
         store,
         jobs,
+        untilEnded: (jobId: string) =>
+          new Promise<JobRecord>((resolve) => {
+            const check = () => {
+              const job = store.get(jobId).match({ ok: (value) => value, err: () => null });
+              if (!job || isJobActive(job.status)) return;
+              unsubscribe();
+              resolve(job);
+            };
+            const unsubscribe = jobs.subscribe(check);
+            check();
+          }),
         close: async () => {
           await jobs.close();
           store.close();
@@ -5703,8 +5715,8 @@ describe("deferred questions in the production runner", () => {
           raw: { cancel: true },
         });
         expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe("cancelled");
-        const job = harness.store.get(jobId).match({ ok: (value) => value, err: () => null });
-        expect(job?.stopReason).toBe("user_stop");
+        // The run can end before the stopped process has exited.
+        expect((await harness.untilEnded(jobId)).stopReason).toBe("user_stop");
       } finally {
         await lifecycle.stop();
         await runner.stop();

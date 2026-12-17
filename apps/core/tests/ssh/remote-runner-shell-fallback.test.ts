@@ -13,6 +13,15 @@ import {
 
 const hosts = useRemoteRunnerHosts("shell-fallback");
 
+async function waitForExit(pid: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (isAlive(pid)) {
+    if (Date.now() > deadline) throw new Error(`Process ${pid} is still alive`);
+    // test-wait-justification: the process is not a child of this one, so its exit sends no event
+    await Bun.sleep(20);
+  }
+}
+
 describe("remote runner shell fallback", () => {
   it(
     "falls back to a cancellable shell on an unsupported platform",
@@ -51,7 +60,9 @@ describe("remote runner shell fallback", () => {
       });
       expect(cancelled.aborted).toBeTrue();
       const pid = Number((await readFile(pidFile, "utf8")).trim());
-      expect(isAlive(pid)).toBeFalse();
+      // Core stops reading output two seconds after the client exits, which is also when the remote
+      // watcher sends SIGKILL, so the call can return just before the child dies.
+      await waitForExit(pid);
     },
     TEST_TIMEOUT_MS,
   );
