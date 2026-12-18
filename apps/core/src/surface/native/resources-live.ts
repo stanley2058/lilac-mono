@@ -1,3 +1,4 @@
+import { parseReferenceHref } from "@stanley2058/lilac-client-protocol";
 import { nativeSessionId } from "./native-protocol";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent } from "mdast";
@@ -427,6 +428,7 @@ export function rewriteNativePublishedFileLinks(input: {
 }
 
 function publishedFilesystemPath(url: string): string | null {
+  if (url.startsWith("/?") && parseReferenceHref(url)) return null;
   if (url.startsWith("/") && !url.startsWith("//")) return url;
   if (url.startsWith("./") || url.startsWith("../")) return url;
   if (!url.startsWith("file://") || !URL.canParse(url)) return null;

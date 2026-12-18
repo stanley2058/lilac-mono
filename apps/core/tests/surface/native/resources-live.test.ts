@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, open, readFile, symlink, writeFile, rm } from "node:fs/
 import { join, relative as relativePath } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { FileSystem } from "@stanley2058/lilac-fs";
-import type { Result } from "better-result";
+import { Result } from "better-result";
 import { NativeStore } from "../../../src/surface/native/store";
 import {
   NativeLiveFileService,
@@ -39,6 +39,31 @@ test("a reply too costly to parse keeps its links as written", () => {
     },
   });
   expect(value(rewritten)).toBe(text);
+});
+
+test("conversation reference links stay as written", () => {
+  const text =
+    "[Earlier](/?ref=native:3f766693-90b0-4523-ac9f-1dca53e016f0&message=1c9d026d-6457-4e51-8e12-5ae56f9e9141)";
+  const rewritten = rewriteNativePublishedFileLinks({
+    text,
+    threadId: "thread",
+    actorId: "owner",
+    cwd: "/tmp",
+    register: () => {
+      throw new Error("No path should be published");
+    },
+  });
+  expect(value(rewritten)).toBe(text);
+  const path = "/tmp/..?ref=native:notes.txt";
+  const published = rewriteNativePublishedFileLinks({
+    text: `[Notes](${path})`,
+    threadId: "thread",
+    actorId: "owner",
+    cwd: "/tmp",
+    register: (_actorId, threadId, registered) =>
+      Result.ok({ id: "notes", threadId, path: registered }),
+  });
+  expect(value(published)).toBe("[Notes](/api/files/notes)");
 });
 
 test("published paths read latest bytes, reject unpublished IDs, and honor filesystem deny paths", async () => {
