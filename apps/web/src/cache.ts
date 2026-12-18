@@ -285,6 +285,10 @@ export class WebNativeCache implements NativeCache {
   private database: IDBDatabase | undefined;
   private disabled = false;
   private epoch = 0;
+  /** Orders draft deletions, so a read in progress drops only the drafts deleted since it began. */
+  private draftDeletions = 0;
+  private draftsPurgedAt = 0;
+  private readonly draftDeletedAt = new Map<string, number>();
   private readonly residentThreads = new Map<
     string,
     { scope: CacheScope; threadId: string; bytes: number }
@@ -579,10 +583,9 @@ export class WebNativeCache implements NativeCache {
   }
   async remove(scope: CacheScope, threadId: string): Promise<void> {
     this.epoch++;
-    await this.memory.remove(scope, threadId);
     const key = threadKey(scope, threadId);
-    this.pendingDrafts.get(key)?.settled.resolve();
-    this.pendingDrafts.delete(key);
+    this.forgetDraft(key);
+    await this.memory.remove(scope, threadId);
     const scopeKey = cacheProjectionKey(scope);
     this.cancelQueuedWrites(
       (queuedScope, queuedThread) =>
@@ -618,6 +621,8 @@ export class WebNativeCache implements NativeCache {
 
   async purge(scope: CacheScope): Promise<void> {
     this.epoch++;
+    this.draftsPurgedAt = ++this.draftDeletions;
+    this.draftDeletedAt.clear();
     await this.memory.purge(scope);
     const key = cacheScopeKey(scope);
     const projectionKey = cacheProjectionKey(scope);
@@ -831,8 +836,17 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
     });
   }
+  private forgetDraft(key: string): void {
+    this.draftDeletedAt.set(key, ++this.draftDeletions);
+    this.drafts.delete(key);
+    this.pendingDrafts.get(key)?.settled.resolve();
+    this.pendingDrafts.delete(key);
+  }
+  private draftDeletedSince(key: string, started: number): boolean {
+    return this.draftsPurgedAt > started || (this.draftDeletedAt.get(key) ?? 0) > started;
+  }
   async readDraft(scope: CacheScope, threadId: string): Promise<WebDraft> {
-    const epoch = this.epoch;
+    const started = this.draftDeletions;
     const key = threadKey(scope, threadId);
     const known = this.pendingDrafts.get(key)?.value ?? this.drafts.get(key);
     if (known !== undefined) return structuredClone(known);
@@ -843,13 +857,13 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
       return decodeDraft(row);
     });
-    if (epoch !== this.epoch) return { text: "", skillIds: [] };
+    if (this.draftDeletedSince(key, started)) return { text: "", skillIds: [] };
     if (value !== undefined && !draftIsEmpty(value)) this.drafts.set(key, value);
     return value ? structuredClone(value) : { text: "", skillIds: [] };
   }
   /** Unsent drafts in the scope by thread, from IndexedDB with newer in-memory edits applied. */
   private async scopeDrafts(scope: CacheScope): Promise<Map<string, WebDraft>> {
-    const epoch = this.epoch;
+    const started = this.draftDeletions;
     const scopeKey = cacheScopeKey(scope);
     const rows = await this.attempt(async (db) => {
       const tx = db.transaction("drafts", "readonly");
@@ -864,8 +878,8 @@ export class WebNativeCache implements NativeCache {
         .sort((a, b) => b.updatedAt - a.updatedAt);
     });
     const drafts = new Map<string, WebDraft>();
-    if (epoch !== this.epoch) return drafts;
     for (const row of rows ?? []) {
+      if (this.draftDeletedSince(row.key, started)) continue;
       const threadId = localDraftId(row.key, scopeKey);
       if (threadId) drafts.set(threadId, decodeDraft(row));
     }
@@ -895,11 +909,8 @@ export class WebNativeCache implements NativeCache {
     );
   }
   async deleteDraft(scope: CacheScope, threadId: string): Promise<void> {
-    this.epoch++;
     const key = threadKey(scope, threadId);
-    this.drafts.delete(key);
-    this.pendingDrafts.get(key)?.settled.resolve();
-    this.pendingDrafts.delete(key);
+    this.forgetDraft(key);
     await this.attempt(async (db) => {
       const tx = db.transaction("drafts", "readwrite");
       const done = completed(tx);

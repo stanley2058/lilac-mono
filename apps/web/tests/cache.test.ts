@@ -396,6 +396,31 @@ test("local draft discovery survives reload and excludes server drafts and other
   expect(await third.listLocalDrafts({ ...scope, principalId: "other" })).toHaveLength(1);
 });
 
+test("deleting a draft leaves other drafts intact in a read already in progress", async () => {
+  const factory = new IDBFactory();
+  const writer = cache(factory);
+  await writer.saveDraft(scope, "draft:kept", { text: "kept", skillIds: [] });
+  await writer.saveDraft(scope, "draft:deleted", { text: "deleted", skillIds: [] });
+  const reader = cache(factory);
+  const kept = reader.readDraft(scope, "draft:kept");
+  const deleted = reader.readDraft(scope, "draft:deleted");
+  const listed = reader.listLocalDrafts(scope);
+  await reader.deleteDraft(scope, "draft:deleted");
+  expect((await kept).text).toBe("kept");
+  expect((await deleted).text).toBe("");
+  expect((await listed).map(({ threadId }) => threadId)).toEqual(["draft:kept"]);
+});
+
+test("a draft list read in progress omits a conversation removed meanwhile", async () => {
+  const drafts = cache();
+  await drafts.saveDraft(scope, "kept", { text: "kept", skillIds: [] });
+  await drafts.saveDraft(scope, "removed", { text: "removed", skillIds: [] });
+  const listed = drafts.listDraftedThreads(scope);
+  const removal = drafts.remove(scope, "removed");
+  expect(await listed).toEqual(new Set(["kept"]));
+  await removal;
+});
+
 test("local drafts remain scoped and cloned when IndexedDB is unavailable", async () => {
   const first = cache(null);
   await first.saveDraft(scope, "draft:local", { text: "Unsent", skillIds: ["skill"] });
