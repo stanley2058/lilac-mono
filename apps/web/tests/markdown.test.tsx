@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import MarkdownContent from "../src/components/MarkdownContent";
+import { createMarkdownSource } from "../src/markdown-source";
 import { Markdown } from "../src/components/Markdown";
 import MathExpression, { sanitizeMathTree } from "../src/components/rich-math";
 import { highlightCode } from "../src/components/rich-code";
@@ -255,6 +256,13 @@ describe("markdown", () => {
     expect(html).toContain(`src="/api/resources/${id}"`);
     expect(html).toContain('aria-label="Preview Chart"');
     expect(html).not.toContain("resource://");
+  });
+  test("published file links keep their text when rendered with source mapping", () => {
+    const text = "See [Here's our previous discussion.](/api/files/abc)";
+    const html = renderToStaticMarkup(
+      <MarkdownContent text={text} source={createMarkdownSource(text)} />,
+    );
+    expect(html).toContain(">Here&#x27;s our previous discussion.</a>");
   });
   test("resource URLs reject transient IDs and noncanonical forms", () => {
     const id = `r1_${"ab".repeat(16)}`;

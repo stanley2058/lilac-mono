@@ -113,13 +113,13 @@ function Pre({ node, children }: ComponentProps<"pre"> & ExtraProps) {
 }
 
 const TaskLabel = createContext("Task");
-function taskText(node: NonNullable<ExtraProps["node"]>["children"][number]): string {
+function nodeText(node: NonNullable<ExtraProps["node"]>["children"][number]): string {
   if (node.type === "text") return node.value;
   if (node.type !== "element" || node.tagName === "input") return "";
-  return node.children.map(taskText).join("");
+  return node.children.map(nodeText).join("");
 }
 function ListItem({ node, children, ...props }: ComponentProps<"li"> & ExtraProps) {
-  const label = node?.children.map(taskText).join("").trim() || "Task";
+  const label = node?.children.map(nodeText).join("").trim() || "Task";
   return (
     <TaskLabel.Provider value={label}>
       <li {...props}>{children}</li>
@@ -132,16 +132,16 @@ function TaskCheckbox({ checked }: ComponentProps<"input">) {
 }
 
 function MessageLink({ children, href, node }: ComponentProps<"a"> & ExtraProps) {
-  if (node?.properties["data-source"] === undefined)
-    return <RenderedMessageLink href={href}>{children}</RenderedMessageLink>;
-  return (
-    <span {...sourceAttributes(node)}>
-      <RenderedMessageLink href={href}>{children}</RenderedMessageLink>
-    </span>
+  const link = (
+    <RenderedMessageLink href={href} node={node}>
+      {children}
+    </RenderedMessageLink>
   );
+  if (node?.properties["data-source"] === undefined) return link;
+  return <span {...sourceAttributes(node)}>{link}</span>;
 }
 
-function RenderedMessageLink({ children, href }: ComponentProps<"a">) {
+function RenderedMessageLink({ children, href, node }: ComponentProps<"a"> & ExtraProps) {
   const resources = useContext(MessageResourcesContext);
   const citation = href ? parseCitationHref(href) : undefined;
   if (citation) return <CitationChip citation={citation} />;
@@ -157,7 +157,7 @@ function RenderedMessageLink({ children, href }: ComponentProps<"a">) {
       </AttachmentReference>
     );
   if (href && /^\/api\/(files|resources)\//.test(href)) {
-    const name = typeof children === "string" ? children : "File";
+    const name = node?.children.map(nodeText).join("").trim() || "File";
     return (
       <FileLink target={{ type: "resource", href, name, mediaType: "application/octet-stream" }} />
     );
