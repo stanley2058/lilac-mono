@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useOptionalWorkspace, useWorkspace } from "../workspace-context";
+import { fileAccessInput } from "../queries";
 import type { FileTarget } from "../file-target";
 
 export const FileViewerContext = createContext<
@@ -45,15 +46,10 @@ export function useFileResolution(target: FileTarget, enabled = true) {
       viewer?.resolveFile
         ? viewer.resolveFile(path!)
         : workspace!.client.rpc!.files.resolve(
-            { threadId: viewer!.threadId, path: path! },
+            { ...fileAccessInput(viewer!.threadId), path: path! },
             { signal },
           ),
-    enabled:
-      enabled &&
-      !!path &&
-      !!viewer?.threadId &&
-      !viewer.threadId.startsWith("draft:") &&
-      (!!viewer.resolveFile || !!workspace?.client.rpc),
+    enabled: enabled && !!path && !!viewer && (!!viewer.resolveFile || !!workspace?.client.rpc),
     staleTime: 0,
     gcTime: 60_000,
     retry: false,
@@ -62,10 +58,7 @@ export function useFileResolution(target: FileTarget, enabled = true) {
   const file: Extract<FileTarget, { type: "resource" }> | undefined = query.data
     ? { type: "resource", ...query.data, line: target.line, endLine: target.endLine }
     : undefined;
-  const unavailable =
-    (!workspace?.client.rpc && !viewer?.resolveFile) ||
-    !viewer?.threadId ||
-    viewer.threadId.startsWith("draft:");
+  const unavailable = (!workspace?.client.rpc && !viewer?.resolveFile) || !viewer;
   return {
     file,
     error:

@@ -1,4 +1,4 @@
-import { createFileEditors } from "./file-editors";
+import { createFileEditors, hasFileEdits } from "./file-editors";
 import { createThreadPresence } from "./thread-presence";
 import { createBackgroundPush } from "./background-push";
 import { createNotificationPreferences } from "./notifications";
@@ -8,6 +8,7 @@ import { createPanelStore } from "./panel-store";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AppProps } from "./types";
+import { profileOptions } from "./queries";
 import { UploadPool } from "./uploads";
 import { createDraftStore } from "./draft-store";
 import { createKeybindings } from "./keybindings";
@@ -66,6 +67,14 @@ export function WorkspaceProvider({ children, ...props }: AppProps & { children:
   const pool = useMemo(() => new UploadPool(client, upload), [client, upload]);
   useEffect(() => pool.start(), [pool]);
   const drafts = useMemo(() => createDraftStore(), [client]);
+  useEffect(
+    () =>
+      fileEditors.subscribe(({ dirty }, previous) => {
+        if (dirty !== previous.dirty)
+          drafts.getState().markFileEdits((threadId) => hasFileEdits(dirty, threadId));
+      }),
+    [fileEditors, drafts],
+  );
   const threadMetadata = useMemo(
     () => createThreadMetadataStore(props.initial.threads.items),
     [client],
@@ -138,15 +147,16 @@ export function WorkspaceProvider({ children, ...props }: AppProps & { children:
       keybindings,
     ],
   );
-  const queries = useMemo(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false },
-        },
-      }),
-    [client],
-  );
+  const queries = useMemo(() => {
+    const queries = new QueryClient({
+      defaultOptions: {
+        queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false },
+      },
+    });
+    // The bootstrap viewer may come from the cache, so it counts as stale.
+    queries.setQueryData(profileOptions(client).queryKey, props.initial.viewer, { updatedAt: 0 });
+    return queries;
+  }, [client]);
   useEffect(
     () =>
       client.subscribe((event) => {

@@ -1,6 +1,7 @@
 import { fullImageUrl, localImagePreview } from "../src/attachment-image";
 import { RightPanelTabs } from "../src/components/FileViewer";
 import { describe, expect, test } from "bun:test";
+import { defaultPanelTabs } from "../src/panel-store";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AttachmentPreviewBody,
@@ -136,4 +137,19 @@ test("unavailable retained images render a placeholder without requesting image 
   );
   expect(html).toContain("Image unavailable");
   expect(html).not.toContain("<img");
+});
+
+test("a conversation with no opened tabs starts on the panel's empty state", () => {
+  const html = renderToStaticMarkup(
+    <RightPanelTabs
+      tabs={defaultPanelTabs}
+      onFocus={() => {}}
+      onClose={() => {}}
+      onAgents={() => {}}
+      onFiles={() => {}}
+      renderTab={() => null}
+    />,
+  );
+  expect(html).toContain("Open a tab");
+  expect(html).not.toContain('role="tab"');
 });

@@ -104,10 +104,7 @@ export type PanelTab =
 export type PanelTabs = { items: PanelTab[]; activeId?: string };
 /** A subagent opened in its own tab; the title and profile label the tab before agents load. */
 export type AgentTabTarget = { agentId: string; title: string; profile: string };
-export const defaultPanelTabs: PanelTabs = {
-  items: [{ id: "agents", type: "agents" }],
-  activeId: "agents",
-};
+export const defaultPanelTabs: PanelTabs = { items: [] };
 function fileKey(target: FileTarget): string {
   if (target.type === "path") return `path:${target.path}`;
   if (target.path) return `path:${target.path}`;
@@ -117,6 +114,21 @@ function fileKey(target: FileTarget): string {
 function sameFile(left: FileTarget, right: FileTarget): boolean {
   if (fileKey(left) === fileKey(right)) return true;
   return left.type === "resource" && right.type === "resource" && left.href === right.href;
+}
+/** Keeps tabs already open in the destination when a draft's tabs move into it. */
+function mergeTabs(moved: PanelTabs, existing: PanelTabs = defaultPanelTabs): PanelTabs {
+  const extra = existing.items.filter(
+    (tab) =>
+      !moved.items.some(
+        (item) =>
+          item.id === tab.id ||
+          (item.type === "file" && tab.type === "file" && sameFile(item.target, tab.target)),
+      ),
+  );
+  return {
+    items: [...moved.items, ...extra],
+    activeId: moved.activeId ?? extra.find((tab) => tab.id === existing.activeId)?.id,
+  };
 }
 function navigateFile(current: FileTarget, requested: FileTarget): FileTarget {
   if (current.type !== "resource") return requested;
@@ -358,7 +370,7 @@ export function createPanelStore(
         const tabs = new Map(get().tabs);
         const previous = tabs.get(from);
         tabs.delete(from);
-        if (previous) tabs.set(to, previous);
+        if (previous) tabs.set(to, mergeTabs(previous, tabs.get(to)));
         set({ threads, tabs });
         save(get());
       },

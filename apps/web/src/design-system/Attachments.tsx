@@ -21,7 +21,8 @@ import { WorkflowRunBadge, WorkflowRunChip } from "../components/WorkflowRunChip
 import { workflowRunSamples, markdownAttachment, Section, Specimen } from "./shared";
 import { FileTabsDemo } from "./ComposerSection";
 import { referenceSamples } from "./reference-samples";
-import { WorkspaceEditorDemo } from "./SettingsDemos";
+import { editorDemoPaths, WorkspaceEditorDemo } from "./SettingsDemos";
+import { WorkspaceTreeView } from "../components/WorkspaceTree";
 
 export function Attachments() {
   return (
@@ -110,6 +111,16 @@ export function Attachments() {
         </Specimen>
         <Specimen title="Workspace editor">
           <WorkspaceEditorDemo />
+        </Specimen>
+        <Specimen title="File list error">
+          <div className="flex h-64">
+            <WorkspaceTreeView
+              paths={editorDemoPaths}
+              onOpen={() => {}}
+              onRefresh={() => {}}
+              error="Connection unavailable. Please retry when connected."
+            />
+          </div>
         </Specimen>
         <Specimen title="Right panel tabs">
           <div className="flex flex-wrap gap-2 mb-3">

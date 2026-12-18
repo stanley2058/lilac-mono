@@ -24,6 +24,7 @@ import type { WorkspaceSearch } from "./router";
 import { chooseThemeMode, useThemeMode } from "./theme/theme";
 import { FileViewerProvider } from "./components/file-viewer-context";
 import { RightPanel } from "./components/FileViewer";
+import { hasFileEdits } from "./file-editors";
 import { useEventCallback } from "./use-event-callback";
 import { ActorAvatar } from "./components/ActorAvatar";
 import { AvatarConnectionContext } from "./components/ui/avatar";
@@ -171,6 +172,7 @@ function Workspace(props: AppProps) {
     pool,
     drafts: draftStore,
     panels,
+    fileEditors,
     notifications,
     backgroundPush,
     presence,
@@ -446,6 +448,7 @@ function Workspace(props: AppProps) {
           attachments: draft.attachmentReferences?.map(referencedAttachment) ?? [],
           title: draft.title,
           modelId: draft.modelId,
+          fileEdits: hasFileEdits(fileEditors.getState().dirty, threadId),
         });
       }
       setLocalDrafts(changed);
@@ -527,7 +530,11 @@ function Workspace(props: AppProps) {
     blurForThreadNavigation();
     const draft = newDraftThread();
     const changed = new Map(draftStore.getState().localDrafts);
-    for (const [id, existing] of changed) if (!hasDraftContent(existing)) changed.delete(id);
+    for (const [id, existing] of changed) {
+      if (hasDraftContent(existing)) continue;
+      fileEditors.getState().discardThread(id);
+      changed.delete(id);
+    }
     changed.set(draft.id, draft);
     setLocalDrafts(changed);
     void navigate({ to: "/", state: { draftThreadId: draft.id }, search: {} });
@@ -618,6 +625,7 @@ function Workspace(props: AppProps) {
   }
   function removeLocalDraft(id: string, persistence: "delete" | "clear" = "delete") {
     removedDrafts.current.add(id);
+    fileEditors.getState().discardThread(id);
     const cache = props.draftCache;
     if (cache)
       void attempt(
@@ -637,7 +645,12 @@ function Workspace(props: AppProps) {
   }
   const discardDraft = useEventCallback(function discardDraft(id: string) {
     if (id.startsWith("draft:")) {
-      if (draftStore.getState().localDrafts.get(id)?.creation) return;
+      const draft = draftStore.getState().localDrafts.get(id);
+      if (draft?.creation) return;
+      if (draft?.fileEdits) {
+        setConfirmDelete(id);
+        return;
+      }
       // Clearing avoids invalidating concurrent cache reads for other threads.
       removeLocalDraft(id, "clear");
       return;
@@ -772,6 +785,7 @@ function Workspace(props: AppProps) {
         );
     }
     panels.getState().moveThread(id, created.id);
+    fileEditors.getState().moveThread(id, created.id);
     removeLocalDraft(id);
     finishDraftNavigation(id, created.id);
     const patch = (change: Partial<PendingInput> | null) =>
@@ -1239,6 +1253,7 @@ function Workspace(props: AppProps) {
                                     viewer={viewer}
                                     external={external}
                                     models={catalog?.models}
+                                    onNewThread={createThread}
                                     onSelect={select}
                                     onRename={renameSidebarThread}
                                     onRegenerateTitle={regenerateSidebarTitle}
@@ -1507,8 +1522,9 @@ function Workspace(props: AppProps) {
                     onClose={() => setConfirmDelete(undefined)}
                   >
                     <p>
-                      This removes the conversation and makes its files unavailable. Any active run
-                      will be canceled.
+                      {confirmDelete?.startsWith("draft:")
+                        ? "This discards its message and unsaved file edits."
+                        : "This removes the conversation and makes its files unavailable. Any active run will be canceled."}
                     </p>
                     <div className="dialog-actions flex justify-end gap-2 mt-6">
                       <Button

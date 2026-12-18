@@ -26,6 +26,7 @@ test("each agent opens its own tab beside a single Agents tab", () => {
       ?.items.map((tab) => tab.id);
   expect((store.getState().threads.get("thread") ?? defaultRightPanel).open).toBe(false);
   const [parent, child] = demoSubagents(nestedSlot);
+  store.getState().openAgents("thread");
   store.getState().openAgent("thread", agentTabTarget(parent!));
   expect((store.getState().threads.get("thread") ?? defaultRightPanel).open).toBe(true);
   store.getState().openAgent("thread", agentTabTarget(child!));
@@ -131,10 +132,7 @@ test("a tab opened by activity ID converges on the agent's run tab", () => {
   store.getState().openAgent("thread", alias);
   store.getState().resolveAgent("thread", "activity-child", agentTabTarget(child!));
   expect(store.getState().tabs.get("thread")).toEqual({
-    items: [
-      { id: "agents", type: "agents" },
-      { id: `agent:${child!.id}`, type: "agent", ...agentTabTarget(child!) },
-    ],
+    items: [{ id: `agent:${child!.id}`, type: "agent", ...agentTabTarget(child!) }],
     activeId: `agent:${child!.id}`,
   });
   store.getState().openAgent("thread", alias);
@@ -145,7 +143,7 @@ test("a tab opened by activity ID converges on the agent's run tab", () => {
       .getState()
       .tabs.get("thread")
       ?.items.map((tab) => tab.id),
-  ).toEqual(["agents", `agent:${child!.id}`, `agent:${parent!.id}`]);
+  ).toEqual([`agent:${child!.id}`, `agent:${parent!.id}`]);
   expect(store.getState().tabs.get("thread")?.activeId).toBe(`agent:${parent!.id}`);
 });
 
@@ -159,8 +157,8 @@ test("opening a loaded agent merges a hidden tab opened under its activity ID", 
   store.getState().openAgent("thread", agentTabTarget(child!), child!.activityId + "-pending");
   expect(store.getState().tabs.get("thread")).toEqual({
     items: [
-      { id: "agents", type: "agents" },
       { id: `agent:${child!.id}`, type: "agent", ...agentTabTarget(child!) },
+      { id: "agents", type: "agents" },
     ],
     activeId: `agent:${child!.id}`,
   });

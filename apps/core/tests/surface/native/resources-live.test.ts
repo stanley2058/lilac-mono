@@ -563,3 +563,57 @@ test("run file reads use the run's access, not the thread starter's", async () =
   );
   native.close();
 });
+
+test("without a thread, trusted users browse and edit the workspace and restricted users cannot", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lilac-draft-files-"));
+  directories.push(root);
+  const native = new NativeStore(new Database(":memory:"));
+  value(native.initialize());
+  for (const id of ["owner", "member", "restricted"])
+    value(
+      native.upsertUser({
+        id,
+        providerId: id,
+        role: id === "owner" ? "owner" : "participant",
+        toolMode: id === "restricted" ? "restricted" : "full",
+        displayName: id,
+      }),
+    );
+  await writeFile(join(root, "notes.txt"), "before");
+  await writeFile(join(root, "secret.txt"), "secret");
+  const service = new NativeLiveFileService({
+    native,
+    filesystem: new FileSystem(root, { denyPaths: [join(root, "secret.txt")] }),
+    toolRoot: root,
+    remoteDenyPaths: [],
+  });
+  const tree = value(await service.tree("owner", undefined));
+  expect(tree).toEqual({ root, paths: ["notes.txt"], truncated: false });
+  const document = value(await service.document("owner", undefined, "notes.txt"));
+  const saved = value(
+    await service.saveDocument("owner", {
+      path: "notes.txt",
+      text: "after",
+      expectedRevision: document.revision,
+    }),
+  );
+  const resolved = value(await service.resolve("owner", undefined, "notes.txt"));
+  const pathId = resolved.href.slice("/api/files/".length);
+  expect(new TextDecoder().decode(value(await service.read("owner", pathId)).bytes)).toBe("after");
+  expect((await service.read("member", pathId)).isErr()).toBe(true);
+  expect((await service.document("owner", undefined, "secret.txt")).isErr()).toBe(true);
+
+  for (const denied of [
+    await service.tree("restricted", undefined),
+    await service.document("restricted", undefined, "notes.txt"),
+    await service.resolve("restricted", undefined, "notes.txt"),
+    await service.saveDocument("restricted", {
+      path: "notes.txt",
+      text: "no",
+      expectedRevision: saved.revision,
+    }),
+  ])
+    expect(denied.isErr() ? denied.error : undefined).toMatchObject({ code: "forbidden" });
+  expect(await readFile(join(root, "notes.txt"), "utf8")).toBe("after");
+  native.close();
+});

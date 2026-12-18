@@ -6,6 +6,7 @@ import { useStore } from "zustand";
 import { createPanelStore, defaultPanelTabs } from "../panel-store";
 import { FileDownload, RightPanelTabs } from "../components/FileViewer";
 import { FileSource } from "../components/FileSource";
+import { SubagentPanelView } from "../components/SubagentPanel";
 import { useDeferredValue, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import logo from "../assets/logo.svg";
@@ -350,18 +351,14 @@ export function FileTabsDemo() {
         onAgents={() => actions.openAgents("demo")}
         onFiles={() => actions.openFiles("demo")}
         expandedSidebar={(tab) =>
-          tab?.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
+          tab.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
         }
         renderTab={(tab) => {
           if (tab.type === "thread") return <ConversationBadge target={tab.target} />;
           if (tab.type === "files") return tree();
           if (tab.type === "agent") return null;
           if (tab.type === "agents")
-            return (
-              <div className="file-status grid place-content-center flex-1 p-4 text-sm text-muted-foreground">
-                No subagents yet
-              </div>
-            );
+            return <SubagentPanelView embedded items={[]} onSelect={noop} />;
           const text = demoFileText(tab.target.name);
           return (
             <FileSource

@@ -24,7 +24,7 @@ import type {
   DisplayStreamTarget,
 } from "@stanley2058/lilac-client-protocol";
 import { useWorkspace } from "../workspace-context";
-import { subagentsOptions, useNativeOnline } from "../queries";
+import { isSavedThread, subagentsOptions, useNativeOnline } from "../queries";
 import {
   agentTabTarget,
   SubagentContext,
@@ -202,7 +202,9 @@ export function NativeSubagentPanel({
   const ready = useSyncExternalStore(subscribe, checkpoint, checkpoint);
   const turn = slot?.kind === "ready" ? slot : undefined;
   const selected = streamAgentSummary(target, turn);
-  const loading = resolving || (agentId ? !ready && !streamError : list.isPending);
+  // A draft has no list to fetch, so its query stays pending.
+  const listing = list.isPending && isSavedThread(threadId);
+  const loading = resolving || (agentId ? !ready && !streamError : listing);
   const missing =
     targetId && !target && !resolving ? "Subagent is no longer available." : undefined;
   const error = list.error?.message ?? streamError ?? missing;
@@ -417,7 +419,7 @@ export function SubagentPanelView({
             <div className="subagent-empty flex items-center flex-col justify-center text-center gap-3 min-h-56 text-muted-foreground p-4">
               <Bot />
               <p>No subagents yet</p>
-              <span>Agents spawned in this conversation appear here.</span>
+              <span>Spawned agents appear here.</span>
             </div>
           ) : null}
           {listed.map((agent) => (

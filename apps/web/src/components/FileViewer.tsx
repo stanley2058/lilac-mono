@@ -240,8 +240,8 @@ export function RightPanel({ threadId, foreground }: { threadId: string; foregro
         onAgents={() => actions.openAgents(threadId)}
         onFiles={() => actions.openFiles(threadId)}
         expandedSidebar={(tab) => {
-          if (tab?.type === "files" || tab?.type === "agents") return null;
-          if (tab?.type === "agent")
+          if (tab.type === "files" || tab.type === "agents") return null;
+          if (tab.type === "agent")
             return <NativeAgentSidebar threadId={threadId} activeId={tab.agentId} />;
           return (
             <Suspense fallback={<SkeletonRows label="Loading files" rows={8} />}>
@@ -320,7 +320,7 @@ export function RightPanelTabs({
   visible?: boolean;
   dirtyIds?: ReadonlySet<string>;
   /** The expanded panel's sidebar for the active tab; null hides it. */
-  expandedSidebar?: (tab: PanelTab | undefined) => ReactNode;
+  expandedSidebar?: (tab: PanelTab) => ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -358,7 +358,11 @@ export function RightPanelTabs({
   }, [expanded]);
   const activeTab = tabs.items.find((tab) => tab.id === tabs.activeId);
   const showWatermark = !activeTab || activeTab.type === "agents" || activeTab.type === "files";
-  const sidebar = expanded ? expandedSidebar?.(activeTab) : null;
+  const sidebar = expanded && activeTab ? expandedSidebar?.(activeTab) : null;
+  const tools = [
+    { label: "Agents", icon: Bot, open: onAgents },
+    ...(onFiles ? [{ label: "Files", icon: Files, open: onFiles }] : []),
+  ];
   return (
     <>
       {expanded ? (
@@ -447,16 +451,12 @@ export function RightPanelTabs({
                 <Plus />
               </DropdownMenuTrigger>
               <DropdownMenuContent>
-                <DropdownMenuItem onClick={onAgents}>
-                  <Bot />
-                  Agents
-                </DropdownMenuItem>
-                {onFiles ? (
-                  <DropdownMenuItem onClick={onFiles}>
-                    <Files />
-                    Files
+                {tools.map(({ label, icon: Icon, open }) => (
+                  <DropdownMenuItem key={label} onClick={open}>
+                    <Icon />
+                    {label}
                   </DropdownMenuItem>
-                ) : null}
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
             <span className="flex-1" />
@@ -492,11 +492,21 @@ export function RightPanelTabs({
                 </TabsContent>
               ))}
               {!tabs.items.length ? (
-                <div className="file-status grid place-content-center flex-1 p-4 text-sm text-muted-foreground">
-                  <Button variant="ghost" onClick={onAgents}>
-                    <Bot />
-                    Open Agents
-                  </Button>
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
+                  <h2 className="text-sm font-medium">Open a tab</h2>
+                  <div className="flex flex-col gap-1">
+                    {tools.map(({ label, icon: Icon, open }) => (
+                      <Button
+                        key={label}
+                        variant="ghost"
+                        className="justify-start gap-2 px-3"
+                        onClick={open}
+                      >
+                        <Icon />
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
               ) : null}
             </div>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { ChevronsDownUp, RefreshCw } from "lucide-react";
 import { useWorkspace } from "../workspace-context";
-import { queryNativeRPC } from "../queries";
+import { fileAccessInput, isSavedThread, profileOptions, queryNativeRPC } from "../queries";
 import { ErrorNotice, IconButton } from "./ui";
 import { Input } from "./ui/input";
 import "./workspace-tree.css";
@@ -19,15 +19,23 @@ export default function WorkspaceTree({
   activePath?: string;
 }) {
   const { client, panels } = useWorkspace();
-  const draft = threadId.startsWith("draft:");
+  const restricted = useQuery({
+    ...profileOptions(client),
+    enabled: false,
+    select: (viewer) => viewer.toolMode === "restricted",
+  });
+  // Restricted files live in the conversation's own directory, so a draft has none.
+  const unavailable = !isSavedThread(threadId) && !!restricted.data;
   const query = useQuery({
     queryKey: ["file-tree", threadId],
     queryFn: ({ signal }) =>
-      queryNativeRPC(client, (rpc) => rpc.files.tree({ threadId }, { signal })),
-    enabled: active && !draft,
+      queryNativeRPC(client, (rpc) => rpc.files.tree(fileAccessInput(threadId), { signal })),
+    enabled: active && !unavailable,
     retry: false,
   });
-  const root = query.data?.root.replace(/\/$/, "");
+  // The cache can still hold a listing from before the viewer lost full access.
+  const tree = unavailable ? undefined : query.data;
+  const root = tree?.root.replace(/\/$/, "");
   const selectedPath =
     root !== undefined && activePath?.startsWith(`${root}/`)
       ? activePath.slice(root.length + 1)
@@ -41,24 +49,32 @@ export default function WorkspaceTree({
     });
   };
   let status: string | undefined;
-  if (draft) status = "Start a conversation to browse files";
-  else if (query.data?.truncated) status = "Showing the first 10,000 files";
+  if (unavailable) status = "Start a conversation to browse files";
+  else if (tree?.truncated) status = "Showing the first 10,000 files";
   return (
     <WorkspaceTreeView
-      paths={query.data?.paths ?? emptyPaths}
-      root={query.data?.root}
+      paths={tree?.paths ?? emptyPaths}
+      root={tree?.root}
       selectedPath={selectedPath}
       onOpen={open}
-      onRefresh={draft ? undefined : () => void query.refetch()}
+      onRefresh={unavailable ? undefined : () => void query.refetch()}
       refreshing={query.isFetching}
-      error={query.error?.message}
+      error={unavailable ? undefined : query.error?.message}
       status={status}
-      loading={!draft && query.isPending && !query.error}
+      loading={!unavailable && query.isPending && !query.error}
     />
   );
 }
 
 const emptyPaths: readonly string[] = [];
+
+/** The tree paints its list and every row, which would cover the panel artwork behind it. */
+const transparentTreeCSS = `
+  [data-file-tree-virtualized-list="true"],
+  [data-type="item"]:not(:hover, [data-item-context-hover="true"], [data-item-selected="true"]) {
+    background-color: transparent;
+  }
+`;
 
 export function WorkspaceTreeView({
   paths,
@@ -109,6 +125,7 @@ export function WorkspaceTreeView({
   const { model } = useFileTree({
     paths: [],
     density: "compact",
+    unsafeCSS: transparentTreeCSS,
     fileTreeSearchMode: "hide-non-matches",
     onSelectionChange: (selected) => select(selected),
   });
@@ -142,6 +159,11 @@ export function WorkspaceTreeView({
       className="workspace-tree flex flex-col flex-1 min-w-0 min-h-0 bg-sidebar text-sidebar-foreground"
       data-ui="workspace-tree"
     >
+      {error ? (
+        <div className="flex-none px-2 pb-1">
+          <ErrorNotice message={error} />
+        </div>
+      ) : null}
       <div className="workspace-tree-toolbar flex items-center flex-none gap-1 px-2 py-1">
         <IconButton
           label="Refresh files"
@@ -163,7 +185,6 @@ export function WorkspaceTreeView({
           <ChevronsDownUp />
         </IconButton>
       </div>
-      <ErrorNotice message={error} />
       {status ? <p className="px-3 py-1 text-xs text-muted-foreground">{status}</p> : null}
       {loading ? (
         <SkeletonRows label="Loading files" rows={8} />

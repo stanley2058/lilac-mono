@@ -16,6 +16,7 @@ type DraftState = {
   summaries: DraftSummary[];
   ids: string[];
   setLocalDrafts: (drafts: Map<string, DraftThread>) => void;
+  markFileEdits: (hasEdits: (threadId: string) => boolean) => void;
 };
 
 export function createDraftStore() {
@@ -74,6 +75,16 @@ export function createDraftStore() {
         summaries: unchanged ? previous.summaries : summaries,
         ids: idsUnchanged ? previous.ids : summaries.map((item) => item.id),
       });
+    },
+    markFileEdits(hasEdits) {
+      const { localDrafts, setLocalDrafts } = get();
+      const stale = [...localDrafts.values()].filter(
+        (draft) => hasEdits(draft.id) !== !!draft.fileEdits,
+      );
+      if (!stale.length) return;
+      const changed = new Map(localDrafts);
+      for (const draft of stale) changed.set(draft.id, { ...draft, fileEdits: !draft.fileEdits });
+      setLocalDrafts(changed);
     },
   }));
 }

@@ -6,7 +6,7 @@ import { Save, RefreshCw } from "lucide-react";
 import { useWorkspace } from "../workspace-context";
 import { fileDraftKey } from "../file-editors";
 import { fileLanguage, type FileTarget } from "../file-target";
-import { queryNativeRPC } from "../queries";
+import { fileAccessInput, queryNativeRPC } from "../queries";
 import { attempt, ErrorNotice, IconButton } from "./ui";
 import { Button } from "./ui/button";
 import { CodeEditor } from "./CodeEditor";
@@ -45,7 +45,9 @@ export function FileDocumentEditor({
   const query = useQuery({
     queryKey: ["file-document", threadId, path],
     queryFn: ({ signal }) =>
-      queryNativeRPC(client, (rpc) => rpc.files.document({ threadId, path }, { signal })),
+      queryNativeRPC(client, (rpc) =>
+        rpc.files.document({ ...fileAccessInput(threadId), path }, { signal }),
+      ),
     enabled: active && !draft,
     retry: false,
     staleTime: 0,
@@ -62,7 +64,7 @@ export function FileDocumentEditor({
       () =>
         queryNativeRPC(client, (rpc) =>
           rpc.files.save({
-            threadId,
+            ...fileAccessInput(threadId),
             path,
             text: current.text,
             expectedRevision: current.revision,
@@ -72,14 +74,15 @@ export function FileDocumentEditor({
     );
     setSaving(false);
     if (!result) return;
-    fileEditors.getState().saved(key, result);
+    fileEditors.getState().saved(current.loadId, result);
     void queries.invalidateQueries({ queryKey: ["resource-preview"] });
   }
   async function reload() {
     setConfirmReload(false);
     setReloading(true);
     const result = await attempt(
-      () => queryNativeRPC(client, (rpc) => rpc.files.document({ threadId, path })),
+      () =>
+        queryNativeRPC(client, (rpc) => rpc.files.document({ ...fileAccessInput(threadId), path })),
       setError,
     );
     // A reload finishing after this editor closed must not replace edits made in a newer editor.

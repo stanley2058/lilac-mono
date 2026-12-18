@@ -315,17 +315,26 @@ export function activityTextOptions(
   });
 }
 
+/** Drafts exist only in this browser until their first message creates the conversation. */
+export function isSavedThread(threadId: string): boolean {
+  return !!threadId && !threadId.startsWith("draft:");
+}
+
+/** Names the conversation whose file access applies. Drafts use the viewer's own access. */
+export function fileAccessInput(threadId: string): { threadId?: string } {
+  return isSavedThread(threadId) ? { threadId } : {};
+}
+
 export function subagentsOptions(client: NativeClient, threadId: string) {
   return infiniteQueryOptions({
     queryKey: ["subagents", threadId],
     initialPageParam: undefined as string | undefined,
-    queryFn:
-      threadId && !threadId.startsWith("draft:")
-        ? ({ signal, pageParam }) =>
-            queryNativeRPC(client, (rpc) =>
-              rpc.subagents.list({ threadId, cursor: pageParam }, { signal }),
-            )
-        : skipToken,
+    queryFn: isSavedThread(threadId)
+      ? ({ signal, pageParam }) =>
+          queryNativeRPC(client, (rpc) =>
+            rpc.subagents.list({ threadId, cursor: pageParam }, { signal }),
+          )
+      : skipToken,
     getNextPageParam: (page) => page.nextCursor,
     staleTime: 1000,
   });

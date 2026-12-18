@@ -13,6 +13,8 @@ export type DraftThread = {
   reasoning?: ModelReasoning;
   sending?: boolean;
   error?: string;
+  /** Files opened here have unsaved edits, so the draft stays listed without a message. */
+  fileEdits?: boolean;
   creation?: {
     commandId: string;
     title: string;
@@ -78,6 +80,7 @@ export function hasDraftContent(thread: DraftThread): boolean {
     thread.draft.skillIds.length ||
     thread.draft.commandId ||
     thread.attachments.length ||
+    thread.fileEdits ||
     thread.creation
   );
 }

@@ -470,7 +470,7 @@ export function AgentWorkDemo() {
                 onClose={(id) => panel.getState().closeTab("demo", id)}
                 onAgents={() => panel.getState().openAgents("demo")}
                 expandedSidebar={(tab) =>
-                  tab?.type === "agent" ? (
+                  tab.type === "agent" ? (
                     <AgentSidebarView items={agents} activeId={tab.agentId} onSelect={openAgent} />
                   ) : null
                 }

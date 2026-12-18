@@ -67,7 +67,6 @@ describe("local panel layouts", () => {
     });
     expect(loaded.tabs.get("a")).toEqual({
       items: [
-        { id: "agents", type: "agents" },
         {
           id: "agent:child-agent",
           type: "agent",
@@ -170,7 +169,7 @@ test("file tabs coexist with Agents, refocus without duplicates, and stay per th
   const layout = store.getState().threads.get("thread");
   actions.openFile("thread", b);
   actions.openFile("thread", { ...a, line: 140 });
-  expect(store.getState().tabs.get("thread")?.items).toHaveLength(3);
+  expect(store.getState().tabs.get("thread")?.items).toHaveLength(2);
   expect(store.getState().tabs.get("thread")?.activeId).toBe("path:/tmp/a.md");
   expect(store.getState().threads.get("thread")).toBe(layout);
   actions.openAgent("thread", { agentId: "agent", title: "Agent", profile: "full" });
@@ -179,11 +178,30 @@ test("file tabs coexist with Agents, refocus without duplicates, and stay per th
   expect(store.getState().tabs.get("thread")?.activeId).toBe("agents");
   expect(store.getState().tabs.get("thread")?.items).toHaveLength(4);
   actions.openFile("other", b);
-  expect(store.getState().tabs.get("other")?.items).toHaveLength(2);
+  expect(store.getState().tabs.get("other")?.items).toHaveLength(1);
   actions.moveThread("thread", "saved");
   expect(store.getState().tabs.get("saved")?.items).toHaveLength(4);
   expect(store.getState().tabs.has("thread")).toBe(false);
   expect(createPanelStore(scope, storage).getState().tabs).toEqual(store.getState().tabs);
+});
+
+test("moving a draft keeps tabs already open in the saved conversation", () => {
+  const store = createPanelStore();
+  const actions = store.getState();
+  const file = (name: string) => ({ type: "path", path: `/${name}`, name }) as const;
+  actions.openFile("saved", file("a"));
+  actions.openFile("saved", file("b"));
+  actions.openFiles("draft:a");
+  actions.openFile("draft:a", file("a"));
+  actions.moveThread("draft:a", "saved");
+  const tabs = store.getState().tabs.get("saved");
+  expect(tabs?.items.map((tab) => tab.id)).toEqual(["files", "path:/a", "path:/b"]);
+  expect(tabs?.activeId).toBe("path:/a");
+  actions.toggle("draft:b");
+  actions.openFile("draft:b", file("c"));
+  actions.closeTab("draft:b", "path:/c");
+  actions.moveThread("draft:b", "saved");
+  expect(store.getState().tabs.get("saved")).toEqual(tabs);
 });
 
 test("closing tabs selects a neighbor and Agents can be reopened after the last tab closes", () => {
@@ -192,8 +210,6 @@ test("closing tabs selects a neighbor and Agents can be reopened after the last 
   actions.openFile("thread", { type: "path", path: "/a", name: "a" });
   actions.openFile("thread", { type: "path", path: "/b", name: "b" });
   actions.closeTab("thread", "path:/b");
-  expect(store.getState().tabs.get("thread")?.activeId).toBe("path:/a");
-  actions.closeTab("thread", "agents");
   expect(store.getState().tabs.get("thread")?.activeId).toBe("path:/a");
   actions.closeTab("thread", "path:/a");
   expect(store.getState().tabs.get("thread")?.items).toEqual([]);
@@ -224,7 +240,6 @@ test("resolved path aliases merge into the existing tab and retain line navigati
   actions.resolveFile("thread", "path:./a.ts", { ...resolved, line: 123 });
   expect(store.getState().tabs.get("thread")).toEqual({
     items: [
-      { id: "agents", type: "agents" },
       {
         id: "path:/work/a.ts",
         type: "file",
@@ -262,17 +277,16 @@ test("restores independent tab order and selection, including closed tabs and an
   expect(loaded.getState().threads.get("a")?.open).toBe(false);
   loaded.getState().closeTab("a", "resource:b");
   loaded.getState().closeTab("b", "resource:b");
-  loaded.getState().closeTab("b", "agents");
   const reloaded = createPanelStore(scope, storage);
   expect(
     reloaded
       .getState()
       .tabs.get("a")
       ?.items.map((tab) => tab.id),
-  ).toEqual(["agents", "path:/tmp/a.md"]);
+  ).toEqual(["path:/tmp/a.md"]);
   expect(reloaded.getState().tabs.get("b")).toEqual({ items: [] });
   reloaded.getState().openFile("a", a);
-  expect(reloaded.getState().tabs.get("a")?.items).toHaveLength(2);
+  expect(reloaded.getState().tabs.get("a")?.items).toHaveLength(1);
 });
 
 test("reads existing layout preferences and ignores malformed tab data independently", () => {
@@ -310,7 +324,7 @@ test("published links and canonical inline paths share a tab in either opening o
     store.getState().openFile("thread", first);
     const id = store.getState().tabs.get("thread")?.activeId;
     store.getState().openFile("thread", second);
-    expect(store.getState().tabs.get("thread")?.items).toHaveLength(2);
+    expect(store.getState().tabs.get("thread")?.items).toHaveLength(1);
     expect(store.getState().tabs.get("thread")?.activeId).toBe(id);
   }
   const store = createPanelStore();
@@ -321,8 +335,8 @@ test("published links and canonical inline paths share a tab in either opening o
     name: "example.md",
   });
   store.getState().resolveFile("thread", "path:./example.md", resolved);
-  expect(store.getState().tabs.get("thread")?.items).toHaveLength(2);
-  expect(store.getState().tabs.get("thread")?.items[1]).toMatchObject({
+  expect(store.getState().tabs.get("thread")?.items).toHaveLength(1);
+  expect(store.getState().tabs.get("thread")?.items[0]).toMatchObject({
     target: resolved,
   });
   expect(store.getState().tabs.get("thread")?.activeId).toBe("resource:/api/files/published");
@@ -345,7 +359,7 @@ test("refocusing a resolved file preserves its media type and path while updatin
     name: target.name,
     mediaType: "application/octet-stream",
   });
-  expect(store.getState().tabs.get("thread")?.items[1]).toMatchObject({
+  expect(store.getState().tabs.get("thread")?.items[0]).toMatchObject({
     target: { path: target.path, mediaType: "image/png" },
   });
   store.getState().openFile("thread", {
@@ -355,7 +369,7 @@ test("refocusing a resolved file preserves its media type and path while updatin
     line: 4,
     endLine: 6,
   });
-  expect(store.getState().tabs.get("thread")?.items[1]).toMatchObject({
+  expect(store.getState().tabs.get("thread")?.items[0]).toMatchObject({
     target: {
       type: "resource",
       href: target.href,
@@ -365,7 +379,7 @@ test("refocusing a resolved file preserves its media type and path while updatin
       endLine: 6,
     },
   });
-  expect(store.getState().tabs.get("thread")?.items).toHaveLength(2);
+  expect(store.getState().tabs.get("thread")?.items).toHaveLength(1);
 });
 
 test("thread previews reuse a conversation tab and preserve message navigation on reload", () => {
@@ -428,10 +442,7 @@ test("Files opens once as a panel tab and survives reload", () => {
   store.getState().openFiles("thread");
   store.getState().openFiles("thread");
   expect(store.getState().tabs.get("thread")).toEqual({
-    items: [
-      { id: "agents", type: "agents" },
-      { id: "files", type: "files" },
-    ],
+    items: [{ id: "files", type: "files" }],
     activeId: "files",
   });
   expect(

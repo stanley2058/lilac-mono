@@ -70,6 +70,8 @@ export const nativeErrorMap = {
 };
 const procedure = oc.errors(nativeErrorMap);
 const threadIdInput = z.strictObject({ threadId: identitySchema });
+/** Without a thread, file calls use the caller's own file access. */
+const fileAccessInput = threadIdInput.partial();
 const mutationInput = threadIdInput.extend({
   commandId: identitySchema,
   historyGeneration: revisionSchema,
@@ -480,14 +482,14 @@ export const nativeContract = {
       .output(catalogReplySchema),
   },
   files: {
-    tree: procedure.input(threadIdInput).output(
+    tree: procedure.input(fileAccessInput).output(
       z.strictObject({
         root: z.string(),
         paths: z.array(z.string()),
         truncated: z.boolean(),
       }),
     ),
-    document: procedure.input(threadIdInput.extend({ path: z.string().min(1).max(4096) })).output(
+    document: procedure.input(fileAccessInput.extend({ path: z.string().min(1).max(4096) })).output(
       z.strictObject({
         path: z.string(),
         text: z.string(),
@@ -496,14 +498,14 @@ export const nativeContract = {
     ),
     save: procedure
       .input(
-        threadIdInput.extend({
+        fileAccessInput.extend({
           path: z.string().min(1).max(4096),
           text: z.string().max(2_097_152),
           expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
         }),
       )
       .output(z.strictObject({ path: z.string(), text: z.string(), revision: z.string() })),
-    resolve: procedure.input(threadIdInput.extend({ path: z.string().min(1).max(4096) })).output(
+    resolve: procedure.input(fileAccessInput.extend({ path: z.string().min(1).max(4096) })).output(
       z.strictObject({
         path: z.string(),
         name: z.string(),

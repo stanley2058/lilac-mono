@@ -1,7 +1,7 @@
 import { useAppShortcuts, useThreadTargets } from "../shortcuts";
 import { ConversationContext, CopyReferenceButton } from "../components/ConversationReference";
 import { ConversationIcon } from "../components/ConversationReference";
-import { SidebarEmptyState } from "../components/SidebarEmptyState";
+import { SidebarEmptyState, SidebarNewThread } from "../components/SidebarEmptyState";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { toast } from "../components/ui/toast";
@@ -38,6 +38,7 @@ export function Threads() {
   const [selected, setSelected] = useState("working");
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const [action, setAction] = useState("");
+  const [drafts, setDrafts] = useState(0);
   useThreadTargets(
     threadStates.map(({ state }) => state),
     setSelected,
@@ -323,12 +324,20 @@ export function Threads() {
         </Specimen>
         <Specimen title="Empty conversation lists">
           <div className="grid gap-3 sm:grid-cols-3">
-            {(["default", "archived", "others"] as const).map((view) => (
+            <div className="h-64 bg-sidebar rounded-lg">
+              <SidebarNewThread onClick={() => setDrafts(drafts + 1)} />
+            </div>
+            {(["archived", "others"] as const).map((view) => (
               <div key={view} className="h-64 bg-sidebar rounded-lg">
                 <SidebarEmptyState view={view} />
               </div>
             ))}
           </div>
+          <p className="ds-feedback min-h-6 text-sm text-muted-foreground" role="status">
+            {drafts
+              ? `New conversations started: ${drafts}`
+              : "New conversation affects this preview only."}
+          </p>
         </Specimen>
         <Specimen title="Personal queues">
           <ThreadQueueDemo />

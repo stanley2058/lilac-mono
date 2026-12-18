@@ -1,5 +1,5 @@
 import { useThreadTargets } from "../shortcuts";
-import { SidebarEmptyState } from "./SidebarEmptyState";
+import { SidebarNewThread } from "./SidebarEmptyState";
 import { useEventCallback } from "../use-event-callback";
 import { memo, useEffect, useState } from "react";
 import { useStore } from "zustand";
@@ -33,6 +33,7 @@ export const SidebarQueue = memo(function SidebarQueue({
   viewer,
   external,
   models,
+  onNewThread,
   onSelect,
   onRename,
   onRegenerateTitle,
@@ -46,6 +47,7 @@ export const SidebarQueue = memo(function SidebarQueue({
   viewer: NativeUser;
   external?: boolean;
   models?: DisplayCatalog["models"];
+  onNewThread: () => void;
   onSelect: (id: string) => void;
   onRename: (id: string, title: string) => void;
   onRegenerateTitle: (id: string) => void;
@@ -195,12 +197,10 @@ export const SidebarQueue = memo(function SidebarQueue({
   return (
     <ThreadQueue
       emptyState={
-        errors.length === 0 &&
-        !pinned.isFetching &&
-        !active.isFetching &&
+        (!online || (loaded && errors.length === 0)) &&
         visible.pinned.length === 0 &&
         visible.active.length === 0 ? (
-          <SidebarEmptyState view="default" />
+          <SidebarNewThread onClick={onNewThread} />
         ) : null
       }
       queues={visible}
