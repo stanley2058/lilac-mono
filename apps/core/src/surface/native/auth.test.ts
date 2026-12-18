@@ -1,9 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import { createNativeLocalAuthenticator } from "./auth-local";
 import { createNativeClerkAuthenticator, providerProfile } from "./auth-clerk";
-import { authFailure, checkNativeRequestOrigin, sameNativePrincipal } from "./auth";
+import {
+  authFailure,
+  checkNativeRequestOrigin,
+  sameNativePrincipal,
+  type NativePrincipal,
+} from "./auth";
 
 const origin = "https://lilac.example";
 const issuer = "https://fixture.clerk.accounts.dev";
@@ -207,6 +212,55 @@ describe("native Clerk authentication with real SDK and signed fixtures", () => 
         err: (error) => error.code,
       }),
     ).toBe("unauthorized");
+  });
+
+  test("ending a user's sessions reads every page and keeps the excluded ones", async () => {
+    const { auth } = await setup();
+    const active = Array.from({ length: 501 }, (_, index) => `sess_${index}`);
+    const ended: string[] = [];
+    // The SDK parses only this exact content type.
+    const headers = { "content-type": "application/json" };
+    const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (input: string | URL | Request) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          const revoked = /sessions\/(\w+)\/revoke$/.exec(url.pathname)?.[1];
+          if (revoked) {
+            ended.push(revoked);
+            return Response.json({ object: "session", id: revoked }, { headers });
+          }
+          const offset = Number(url.searchParams.get("offset"));
+          const page = active.slice(offset, offset + Number(url.searchParams.get("limit")));
+          return Response.json(
+            {
+              data: page.map((id) => ({ object: "session", id })),
+              total_count: active.length,
+            },
+            { headers },
+          );
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    );
+    const principal: NativePrincipal = {
+      userId: "owner",
+      providerUserId: "user_fixture",
+      provider: "clerk",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      sessionId: "sess_0",
+    };
+    expect(auth.checkSession(principal).isOk()).toBe(true);
+    let endedInSameTurn = false;
+    const result = await auth.endUserSessions("user_fixture", () => {
+      queueMicrotask(() => {
+        endedInSameTurn = auth.checkSession(principal).isErr();
+      });
+      return Result.ok(["sess_500"]);
+    });
+    fetcher.mockRestore();
+    expect(result.isOk()).toBe(true);
+    expect(endedInSameTurn).toBe(true);
+    expect(ended.toSorted()).toEqual(active.slice(0, 500).toSorted());
   });
 
   test("without an OAuth client, browser sessions work and OAuth user tokens are rejected", async () => {

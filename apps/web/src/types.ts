@@ -22,7 +22,6 @@ export type AppProps = {
   ) => Promise<void>;
   resourceUrl: (resourceId: string) => string;
   onLogout: () => Promise<void>;
-  sessionControl?: ReactNode;
   accountProfile?: ReactNode;
   /** Clerk deployments add people by their Clerk user ID; local sign-in has no such ID. */
   authProvider?: "local" | "clerk";

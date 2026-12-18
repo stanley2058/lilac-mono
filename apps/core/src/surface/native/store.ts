@@ -304,7 +304,7 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () => {
       const version =
         this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-      if (version > 7)
+      if (version > 8)
         return Result.err(
           nativeFailure("invalid", "Native store version is newer than this build"),
         );
@@ -332,7 +332,8 @@ export class NativeStore {
         CREATE TABLE IF NOT EXISTS native_push_keys (id INTEGER PRIMARY KEY CHECK(id=1),public_key TEXT NOT NULL,private_key TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS native_push_subscriptions (endpoint TEXT PRIMARY KEY,user_id TEXT NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,completion INTEGER NOT NULL,failure INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS native_model_favorites (user_id TEXT NOT NULL,model_id TEXT NOT NULL,PRIMARY KEY(user_id,model_id));
-        PRAGMA user_version = 7;`);
+        CREATE TABLE IF NOT EXISTS native_web_sessions (token_hash TEXT PRIMARY KEY,id TEXT NOT NULL UNIQUE,user_id TEXT NOT NULL,provider_user_id TEXT NOT NULL,provider_session_id TEXT NOT NULL UNIQUE,user_agent TEXT NOT NULL,last_used_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,provider_checked_at INTEGER NOT NULL,push_endpoint TEXT);
+        PRAGMA user_version = 8;`);
       this.db.run(`
         CREATE TEMP TABLE IF NOT EXISTS native_pending_questions (turn_id TEXT NOT NULL,thread_id TEXT NOT NULL,respondent_id TEXT NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(thread_id,respondent_id,generation,turn_id));
         DELETE FROM native_pending_questions;

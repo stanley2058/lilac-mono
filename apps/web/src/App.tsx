@@ -1041,7 +1041,6 @@ function Workspace(props: AppProps) {
         <span className="viewer-name text-sm whitespace-nowrap overflow-hidden text-ellipsis">
           {viewer.displayName}
         </span>
-        {props.sessionControl}
         <span className="toolbar-spacer flex-1" />
         <ContextMenu>
           <ContextMenuTrigger
@@ -1066,7 +1065,7 @@ function Workspace(props: AppProps) {
         </ContextMenu>
       </footer>
     ),
-    [viewer, props.sessionControl, openSettings, openDesign, logout, settingsKeys.label],
+    [viewer, openSettings, openDesign, logout, settingsKeys.label],
   );
   const actionThread =
     !external && !workflowsView && !reference ? (selected ?? selectedMetadata.data) : undefined;

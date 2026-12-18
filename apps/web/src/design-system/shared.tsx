@@ -17,6 +17,7 @@ export const sections = [
   ["appearance", "Appearance"],
   ["notifications", "Notifications"],
   ["keybindings", "Keybindings"],
+  ["sessions", "Signed-in devices"],
   ["deployment", "Deployment settings"],
   ["config-form", "Configuration form"],
   ["mcp-server-setup", "MCP server setup"],

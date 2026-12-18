@@ -14,6 +14,7 @@ import { Bell } from "lucide-react";
 import type { NativeDeploymentSettings } from "@stanley2058/lilac-client-protocol";
 import { toast } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
+import { SignedInDevices } from "../components/SignedInDevices";
 import { DeploymentSettingsForm } from "../components/DeploymentSettings";
 import { Result } from "better-result";
 import {
@@ -25,6 +26,41 @@ import {
 export function KeybindingsDemo() {
   const [store] = useState(() => createKeybindings());
   return <KeybindingsSettings store={store} />;
+}
+
+const demoDevices = [
+  { id: "desktop", name: "Chrome on Linux", mobile: false, current: true, lastUsedAt: Date.now() },
+  {
+    id: "phone",
+    name: "Safari on iPhone",
+    mobile: true,
+    current: false,
+    lastUsedAt: Date.now() - 3 * 60 * 60_000,
+  },
+  {
+    id: "laptop",
+    name: "Firefox on macOS",
+    mobile: false,
+    current: false,
+    lastUsedAt: Date.now() - 12 * 24 * 60 * 60_000,
+  },
+];
+
+export function SignedInDevicesDemo() {
+  const [devices] = useState(() => new Map(demoDevices.map((device) => [device.id, device])));
+  const [signedOut, setSignedOut] = useState(false);
+  if (signedOut) return <p className="text-sm text-muted-foreground">Signed out.</p>;
+  return (
+    <SignedInDevices
+      load={async () => [...devices.values()]}
+      signOutDevice={async (id) => {
+        devices.delete(id);
+        return Result.ok();
+      }}
+      signOutAll={async () => Result.ok()}
+      onSignedOut={async () => setSignedOut(true)}
+    />
+  );
 }
 
 export function DeploymentSettingsDemo() {

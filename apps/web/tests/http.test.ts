@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
-import { registerConnectionCredentials } from "../src/connection-credentials";
 import {
+  establishWebSession,
+  exchangeSession,
   readBootstrap,
+  readSignedInDevices,
   readAuthInfo,
   localLogin,
   logoutHttp,
@@ -24,7 +26,6 @@ const bootstrap: BootstrapReply = {
   catalogCursor: "cursor",
 };
 const originals = new Map<string, PropertyDescriptor | undefined>();
-let stopCredentials: (() => void) | undefined;
 function replaceGlobal(key: string, value: unknown): void {
   if (!originals.has(key)) originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
@@ -33,8 +34,6 @@ beforeEach(() => {
   replaceGlobal("location", { origin: "https://lilac.test", protocol: "https:" });
 });
 afterEach(() => {
-  stopCredentials?.();
-  stopCredentials = undefined;
   mock.restore();
   for (const [key, descriptor] of originals) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -107,49 +106,40 @@ describe("native web HTTP", () => {
     expect(init).toMatchObject({ credentials: "same-origin", cache: "no-store" });
   });
 
-  test("bootstrap uses refreshed credentials before Clerk updates the cookie", async () => {
-    const token = Promise.withResolvers<string>();
-    stopCredentials = registerConnectionCredentials(() => token.promise);
+  test("a session exchange sends the provider token once and reports only decided outcomes", async () => {
     const fetcher = spyOn(globalThis, "fetch").mockImplementation(
-      Object.assign(
-        async (_url: RequestInfo | URL, init?: RequestInit) => {
-          // The cookie still contains an expired token. Only the freshly returned token is valid.
-          if (new Headers(init?.headers).get("authorization") !== "Bearer fresh-token")
-            return new Response(null, { status: 401 });
-          return Response.json(bootstrap);
-        },
-        { preconnect: fetch.preconnect },
-      ),
+      Object.assign(async () => new Response(null, { status: 204 }), {
+        preconnect: fetch.preconnect,
+      }),
     );
-    const reading = readBootstrap({ threadId: "thread" });
-    expect(fetcher).not.toHaveBeenCalled();
-    token.resolve("fresh-token");
-    expect(await reading).toEqual(bootstrap);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await establishWebSession("provider-token")).toBe(true);
+    const [target, init] = fetcher.mock.calls[0]!;
+    expect(target).toBe("/api/auth/session");
+    expect(init).toMatchObject({ method: "POST", credentials: "same-origin" });
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer provider-token");
+    expect(await establishWebSession()).toBe(true);
+    expect(new Headers(fetcher.mock.calls[1]![1]?.headers).has("authorization")).toBe(false);
+    fetcher.mockResolvedValue(new Response(null, { status: 401 }));
+    expect(await establishWebSession()).toBe(false);
+    fetcher.mockResolvedValue(new Response(null, { status: 503 }));
+    await expect(establishWebSession()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    fetcher.mockResolvedValue(new Response(null, { status: 201 }));
+    expect((await exchangeSession("provider-token")).unwrap()).toEqual({ created: true });
+    fetcher.mockResolvedValue(new Response(null, { status: 204 }));
+    expect((await exchangeSession("provider-token")).unwrap()).toEqual({ created: false });
   });
 
-  test("a failed token refresh is retryable and an ended session requires sign-in", async () => {
-    const fetcher = spyOn(globalThis, "fetch");
-    stopCredentials = registerConnectionCredentials(async () => {
-      throw new Error("Provider temporarily unavailable");
-    });
-    await expect(readBootstrap({})).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    stopCredentials();
-    stopCredentials = registerConnectionCredentials(async () => null);
-    await expect(readBootstrap({})).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-
-  test("canceling during credential refresh prevents a stale bootstrap request", async () => {
-    const token = Promise.withResolvers<string>();
-    stopCredentials = registerConnectionCredentials(() => token.promise);
-    const controller = new AbortController();
-    const fetcher = spyOn(globalThis, "fetch");
-    const reading = readBootstrap({}, controller.signal);
-    controller.abort();
-    token.resolve("fresh-token");
-    await expect(reading).rejects.toMatchObject({ code: "CLIENT_CLOSED_REQUEST" });
-    expect(fetcher).not.toHaveBeenCalled();
+  test("signed-in devices decode strictly and report failures", async () => {
+    const devices = [
+      { id: "web_1", name: "Chrome on Linux", mobile: false, current: true, lastUsedAt: 1 },
+    ];
+    const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ devices }));
+    expect(await readSignedInDevices()).toEqual(devices);
+    expect(fetcher.mock.calls[0]![0]).toBe("/api/auth/devices");
+    fetcher.mockResolvedValue(Response.json({ devices: [{ id: "web_1" }] }));
+    await expect(readSignedInDevices()).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    fetcher.mockResolvedValue(new Response(null, { status: 503 }));
+    await expect(readSignedInDevices()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
   test.each([

@@ -1,12 +1,12 @@
 import { ConnectionLoading } from "./components/ui/connection-loading";
 import { SkeletonLines } from "./components/ui/skeleton";
-import { createClerkSessionRefresh, resumeClerkSession } from "./clerk-session-refresh";
+import { resumeClerkSession } from "./clerk-session-resume";
+import { exchangeSession, linkWebSession } from "./http";
 import { Button } from "./components/ui/button";
 import { ClerkProvider, SignIn, UserProfile, useAuth, useClerk, useUser } from "@clerk/react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clerkAppearance, clerkProfileAppearance } from "./theme/clerk";
 import { useEffect, useState, type ReactNode } from "react";
-import type { NativeClient } from "@stanley2058/lilac-client";
 import { Result } from "better-result";
 
 export { signOutActiveClerk } from "./clerk-signout";
@@ -31,14 +31,12 @@ function RegisterCredentials() {
   const { getToken, isLoaded } = useAuth();
   useEffect(() => {
     if (!isLoaded) return;
-    return registerConnectionCredentials(({ fresh }) =>
-      getToken(fresh ? { skipCache: true } : undefined),
-    );
+    return registerConnectionCredentials(() => getToken({ skipCache: true }));
   }, [getToken, isLoaded]);
   return null;
 }
 
-// Mounted for every session state so a cached page's rejected cookie connection can retry with a token.
+// Mounted for every session state so a rejected Lilac session can be replaced from a live Clerk one.
 export function ClerkCredentials({ publishableKey }: { publishableKey: string }) {
   return (
     <Provider publishableKey={publishableKey}>
@@ -61,6 +59,7 @@ function SignInView({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     setError("");
     void resumeClerkSession({
       getToken: () => getToken({ skipCache: true }),
+      establish: exchangeSession,
       signal: controller.signal,
       onSignedIn,
       onError: setError,
@@ -99,14 +98,7 @@ function SignInView({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
         {error ? <p role="alert">{error}</p> : null}
       </div>
     );
-  return (
-    <SignIn
-      routing="hash"
-      withSignUp={false}
-      transferable={false}
-      forceRedirectUrl={location.pathname + location.search}
-    />
-  );
+  return <ClerkSignIn />;
 }
 
 export function ClerkLogin({
@@ -123,77 +115,34 @@ export function ClerkLogin({
   );
 }
 
-function SessionStatus({
-  client,
-  onLogout,
-}: {
-  client: NativeClient;
-  onLogout: () => Promise<void>;
-}) {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!isLoaded) return;
-    const controller = new AbortController();
-    async function endSession() {
-      const result = await Result.tryPromise({
-        try: onLogout,
-        catch: () => new Error("Could not clear the session. Reload to retry."),
-      });
-      if (controller.signal.aborted) return;
-      result.match({ ok: () => {}, err: (failure) => setError(failure.message) });
-    }
-    if (!isSignedIn) {
-      void endSession();
-      return () => controller.abort();
-    }
-    const refresh = createClerkSessionRefresh({
-      client,
-      getToken: () => getToken({ skipCache: true }),
-      signal: controller.signal,
-      onSignedOut: endSession,
-      onError: setError,
-    });
-    void refresh();
-    const timer = setInterval(() => {
-      void refresh();
-    }, 40_000);
-    const retry = () => {
-      void refresh();
-    };
-    const stop = client.subscribe((event) => {
-      if (event.kind === "connection" && event.state === "online") retry();
-    });
-    window.addEventListener("focus", retry);
-    window.addEventListener("online", retry);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-      stop();
-      window.removeEventListener("focus", retry);
-      window.removeEventListener("online", retry);
-    };
-  }, [client, getToken, isLoaded, isSignedIn, onLogout]);
-  return error ? <span role="status">{error}</span> : null;
-}
-
-export function ClerkSession({
-  publishableKey,
-  client,
-  onLogout,
-}: {
-  publishableKey: string;
-  client: NativeClient;
-  onLogout: () => Promise<void>;
-}) {
+function ClerkSignIn() {
   return (
-    <Provider publishableKey={publishableKey}>
-      <SessionStatus client={client} onLogout={onLogout} />
-    </Provider>
+    <SignIn
+      routing="hash"
+      withSignUp={false}
+      transferable={false}
+      forceRedirectUrl={location.pathname + location.search}
+    />
   );
 }
 
-function AccountView() {
+function AccountView({ onSessionReplaced }: { onSessionReplaced: () => void }) {
+  const { isLoaded, isSignedIn, sessionId, getToken } = useAuth();
+  // Signing in again here starts a new Clerk session. Signing this device out later has to end it.
+  const link = useQuery({
+    queryKey: ["clerk-session-link", sessionId],
+    queryFn: async () => {
+      const linked = await linkWebSession(await getToken());
+      // The open workspace still belongs to the previous session, even if Settings closed meanwhile.
+      if (linked.created) onSessionReplaced();
+      return linked;
+    },
+    enabled: !!sessionId,
+    staleTime: "static",
+    gcTime: Infinity,
+    // Offline, a retry fails visibly instead of waiting in silence.
+    networkMode: "always",
+  });
   const { user } = useUser();
   const queries = useQueryClient();
   const updatedAt = user?.updatedAt?.getTime();
@@ -208,19 +157,50 @@ function AccountView() {
     }
     void refreshProfile();
   }, [queries, updatedAt]);
+  // Lilac sessions outlive Clerk's, and Clerk only edits an account it has a session for.
+  if (isLoaded && !isSignedIn)
+    return (
+      <div className="grid gap-4">
+        <p className="text-muted-foreground">Sign in again to manage your account.</p>
+        <ClerkSignIn />
+      </div>
+    );
   return (
-    <UserProfile
-      routing="hash"
-      appearance={clerkProfileAppearance}
-      fallback={<SkeletonLines label="Loading account" lines={5} className="py-2" />}
-    />
+    <div className="grid gap-4">
+      {link.errorUpdateCount > 0 && !link.isSuccess ? (
+        <div role="alert" className="flex items-center justify-between gap-4 text-sm">
+          <span>Could not update this device's sign-in.</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={link.isFetching}
+            onClick={() => {
+              void link.refetch();
+            }}
+          >
+            {link.isFetching ? "Trying again…" : "Try again"}
+          </Button>
+        </div>
+      ) : null}
+      <UserProfile
+        routing="hash"
+        appearance={clerkProfileAppearance}
+        fallback={<SkeletonLines label="Loading account" lines={5} className="py-2" />}
+      />
+    </div>
   );
 }
 
-export function ClerkAccount({ publishableKey }: { publishableKey: string }) {
+export function ClerkAccount({
+  publishableKey,
+  onSessionReplaced,
+}: {
+  publishableKey: string;
+  onSessionReplaced: () => void;
+}) {
   return (
     <Provider publishableKey={publishableKey}>
-      <AccountView />
+      <AccountView onSessionReplaced={onSessionReplaced} />
     </Provider>
   );
 }

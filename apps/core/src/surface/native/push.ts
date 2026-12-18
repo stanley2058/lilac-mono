@@ -82,7 +82,11 @@ export class NativePush {
       .get();
   }
 
-  subscribe(userId: string, input: NativeRpcInputs["notifications"]["subscribe"]) {
+  subscribe(
+    userId: string,
+    input: NativeRpcInputs["notifications"]["subscribe"],
+    sessionId?: string,
+  ) {
     if (!allowedPushEndpoint(input.endpoint))
       return Result.err(nativeFailure("invalid", "Unsupported push service"));
     return nativeStoreTransaction(this.db, () => {
@@ -105,6 +109,14 @@ export class NativePush {
           Number(input.completion),
           Number(input.failure),
         );
+      // Signing a device out from another one stops its notifications through this link. A tab that
+      // connected before its Lilac session existed still carries the provider session.
+      if (sessionId)
+        this.db
+          .query(
+            "UPDATE native_web_sessions SET push_endpoint=CASE WHEN ?1 IN (id,provider_session_id) THEN ?2 END WHERE (?1 IN (id,provider_session_id) OR push_endpoint=?2) AND EXISTS (SELECT 1 FROM native_web_sessions WHERE ?1 IN (id,provider_session_id))",
+          )
+          .run(sessionId, input.endpoint);
       this.trackWorking(userId);
       return Result.ok({ ok: true as const });
     });
@@ -122,6 +134,15 @@ export class NativePush {
       if (thread.displayStatus === "working") this.working.set(`${userId}:${thread.id}`, thread);
       if (needsInput(thread)) this.awaitingInput.add(`${userId}:${thread.id}`);
     }
+  }
+
+  /** Excludes devices whose session expired: they are signed out. */
+  private subscriptions(): Subscription[] {
+    return this.db
+      .query<Subscription, [number]>(
+        "SELECT * FROM native_push_subscriptions WHERE endpoint NOT IN (SELECT push_endpoint FROM native_web_sessions WHERE push_endpoint IS NOT NULL AND expires_at<=?)",
+      )
+      .all(Math.floor(Date.now() / 1000));
   }
 
   unsubscribe(userId: string, endpoint: string) {
@@ -165,9 +186,7 @@ export class NativePush {
   }
 
   posted(threadId: string) {
-    const subscriptions = this.db
-      .query<Subscription, []>("SELECT * FROM native_push_subscriptions")
-      .all();
+    const subscriptions = this.subscriptions();
     for (const userId of new Set(subscriptions.map((entry) => entry.user_id))) {
       const thread = this.store
         .getThread(userId, threadId)
@@ -183,9 +202,7 @@ export class NativePush {
       if (escalation.threadId === threadId && !this.unreadCompletion(escalation))
         this.cancelEscalation(key);
     }
-    const subscriptions = this.db
-      .query<Subscription, []>("SELECT * FROM native_push_subscriptions")
-      .all();
+    const subscriptions = this.subscriptions();
     for (const userId of new Set(subscriptions.map((entry) => entry.user_id))) {
       const key = `${userId}:${threadId}`;
       const thread = this.store
@@ -331,9 +348,7 @@ export class NativePush {
     if (this.stopped || this.escalations.get(key) !== escalation) return;
     this.cancelEscalation(key);
     if (!this.unreadCompletion(escalation)) return;
-    const subscriptions = this.db
-      .query<Subscription, []>("SELECT * FROM native_push_subscriptions")
-      .all();
+    const subscriptions = this.subscriptions();
     this.notify(
       escalation.userId,
       escalation.threadId,

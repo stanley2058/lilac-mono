@@ -23,7 +23,7 @@ matter when upgrading an older installation.
    Verify native deployment settings and subagent authority after adopting v3.
 
 Rollback uses the matching pre-upgrade databases and blob storage together. Current workflow schema
-29, transcript schema 15, and native schema 7 are not readable by older builds. Strict record codecs
+29, transcript schema 15, and native schema 8 are not readable by older builds. Strict record codecs
 can also change within a schema version; a matching version number alone does not establish downgrade
 compatibility. Keep producers stopped while restoring. Never remove migration markers to force an
 older binary to open current data.
@@ -37,6 +37,15 @@ Core now serves web color themes and styles from `apps/core/builtin-themes/` and
 A newer web client on an older Core shows only the bundled Lilac theme. Saved theme selections keep
 their ids (`catppuccin`, `github`, `kumo`, `geist`); an id Core does not serve renders as Lilac. The
 browser caches the selected themes under `lilac-theme-cache-v1`. No stored data needs migrating.
+
+### Lilac sessions for Clerk sign-in
+
+With Clerk authentication, Core now issues a 90-day session cookie through the new
+`POST /api/auth/session` route and adds `GET /api/auth/devices`,
+`DELETE /api/auth/devices/<id>` and `POST /api/auth/logout-all`. Deploy Core and web together and reload
+open tabs. A device with a live Clerk session moves to a Lilac session by itself; others sign in once more.
+Local password sessions do not change. The native database moves to schema 8, so restore a pre-upgrade backup
+before rollback. Signing in again is the only effect of losing the new table.
 
 ### Voice input
 
@@ -295,7 +304,7 @@ by installation and principal; canonical conversation history remains on the ser
 conversation views after upgrading. Old standalone terminal binaries and their credential/cache files
 are no longer used; run the container-local operator console and remove obsolete local files if unwanted.
 
-Native schema migrations run automatically. The current schema is 7:
+Native schema migrations run automatically. The current schema is 8:
 
 - Schema 1 establishes the native store. Record additions include deployment settings, DMs,
   temporary operator conversations, HTML previews, identity, and title-generation metadata.
@@ -308,6 +317,8 @@ Native schema migrations run automatically. The current schema is 7:
 - Schema 6 adds native questions and optional question-reply references. Existing records are retained.
 - Schema 7 adds per-user model favorites, optional reasoning on threads/inputs, and child task/model
   display metadata. Existing aliases and old completion targets remain valid.
+- Schema 8 adds web sessions, stored as token hashes with each browser's user agent and last use. See
+  [Lilac sessions for Clerk sign-in](#lilac-sessions-for-clerk-sign-in).
 
 Before moving customized native settings to config v3, start with v2 and verify the one-time import
 of `titleModel`, `outputStreaming`, `oldMessageSelectionMaxAgeMs`, `storageRetentionMaxAgeMs`, and

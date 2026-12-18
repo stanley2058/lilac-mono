@@ -74,6 +74,29 @@ Settings → Account embeds Clerk's profile and security controls, including con
 Local-password installations keep the name and avatar editor. Thread preferences and the access
 summary are in Settings → Options.
 
+### Clerk session lifetime
+
+After a Clerk sign-in, Core issues its own session in an HttpOnly cookie. The session lasts 90 days and
+extends while the device is in use, so Clerk's session limit (7 days on its free plan) does not sign a
+device out. Sessions survive Core restarts. Chrome caps every cookie at 400 days, which extending resets.
+
+Settings → Account lists the devices that hold a session, named from their browser and system, with their
+last use accurate to about an hour. Safari on iPad identifies itself as macOS.
+
+Core asks Clerk once a day whether the account still exists and is not banned. A deleted or banned account
+loses its sessions at that check, up to 25 hours after its last one. If Clerk is unreachable the session
+continues and Core checks again later. Revoking a session in Clerk's dashboard or profile page does not end
+the Lilac session on that device. Use the sign-out buttons in Settings → Account instead. They end the Lilac
+session and the device's Clerk session and remove its push subscription, for one device or for all of them.
+Signing out one device also ends the account's Clerk sessions and push subscriptions that belong to no listed
+device, because they could be that device's. A listed device restores its own push subscription when it next
+connects. A browser that has not opened Lilac since the upgrade is not listed yet and signs in once more.
+
+Clerk's profile controls need a live Clerk session, so Settings → Account can ask for another sign-in while
+the rest of Lilac stays signed in.
+
+### Clerk accounts and enrollment
+
 Clerk account creation and Lilac enrollment are separate steps:
 
 1. Create the account through Clerk, or have the invitee complete Clerk's

@@ -6,6 +6,7 @@ import { NativeStore, type NativeStoreError } from "./store";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin } from "./auth";
 import { authFailure } from "./auth";
 import { createNativeLocalAuthenticator } from "./auth-local";
+import { createNativeSessionAuthenticator, type NativeWebSessions } from "./auth-session";
 import { createNativeClerkAuthenticator, type NativeClerkAuthenticator } from "./auth-clerk";
 
 export class NativeInstallationFailed extends TaggedError("NativeInstallationFailed")<{
@@ -27,6 +28,7 @@ export type NativeInstallation = {
   store: NativeStore;
   auth: NativeAuthenticator;
   clerk?: NativeClerkAuthenticator;
+  webSessions?: NativeWebSessions;
   login?: (request: Request, clientKey: string) => Promise<Result<NativeLogin, NativeAuthError>>;
 };
 
@@ -221,6 +223,15 @@ async function initializeNativeInstallation(
         new NativeInstallationFailed({ message: "Native Clerk authentication is not configured" }),
       );
     }
+    const resolveUser = async (providerUserId: string) =>
+      store
+        .findUserByProviderId(providerUserId)
+        .mapError(() => authFailure("unavailable", "User directory is unavailable"))
+        .andThen((user) =>
+          user && user.role !== "service"
+            ? Result.ok({ userId: user.id })
+            : Result.err(authFailure("forbidden", "The owner has not added this participant")),
+        );
     const clerk = yield* Result.await(
       createNativeClerkAuthenticator({
         secretKey: secrets.clerkSecretKey,
@@ -229,22 +240,28 @@ async function initializeNativeInstallation(
         issuer: config.auth.clerkIssuer,
         oauthClientId: config.auth.clerkOAuthClientId,
         allowedOrigins: config.allowedOrigins,
-        resolveUser: async (providerUserId) =>
-          store
-            .findUserByProviderId(providerUserId)
-            .mapError(() => authFailure("unavailable", "User directory is unavailable"))
-            .andThen((user) =>
-              user && user.role !== "service"
-                ? Result.ok({ userId: user.id })
-                : Result.err(authFailure("forbidden", "The owner has not added this participant")),
-            ),
+        resolveUser,
       }),
     );
+    const sessions = createNativeSessionAuthenticator({
+      database,
+      provider: clerk,
+      allowedOrigins: config.allowedOrigins,
+      resolveUser,
+    });
+    const canonical = (request: Request) => canonicalNativeAuthRequest(request, config.publicUrl);
     return Result.ok({
       database,
       store,
-      auth: canonicalAuthenticator(clerk, config.publicUrl),
+      auth: canonicalAuthenticator(sessions, config.publicUrl),
       clerk,
+      webSessions: {
+        establish: (request: Request) => sessions.establish(canonical(request)),
+        listDevices: (request: Request) => sessions.listDevices(canonical(request)),
+        logoutDevice: (request: Request, id: string) =>
+          sessions.logoutDevice(canonical(request), id),
+        logoutAll: (request: Request) => sessions.logoutAll(canonical(request)),
+      },
     });
   });
 }

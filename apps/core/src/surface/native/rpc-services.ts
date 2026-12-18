@@ -648,7 +648,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
         options.push?.key() ??
         Result.err(nativeFailure("invalid", "Background push is unavailable")),
       subscribe: (principal, input) =>
-        options.push?.subscribe(principal.userId, input) ??
+        options.push?.subscribe(principal.userId, input, principal.sessionId) ??
         Result.err(nativeFailure("invalid", "Background push is unavailable")),
       unsubscribe: (principal, input) =>
         options.push?.unsubscribe(principal.userId, input.endpoint) ??

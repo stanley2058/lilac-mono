@@ -81,6 +81,29 @@ export interface NativeClerkAuthenticator extends NativeAuthenticator {
   ): Promise<Result<NativeProviderUser, NativeAuthError>>;
   lookupUsers(query: string): Promise<Result<NativeProviderUser[], NativeAuthError>>;
   lookupUser(providerUserId: string): Promise<Result<NativeProviderUser, NativeAuthError>>;
+  isUserActive(providerUserId: string): Promise<Result<boolean, NativeAuthError>>;
+  isSessionActive(sessionId: string): Promise<Result<boolean, NativeAuthError>>;
+  endSession(sessionId: string): Promise<Result<void, NativeAuthError>>;
+  /** Ends the user's browser sessions, except those `keep` returns once they are listed. */
+  endUserSessions(
+    providerUserId: string,
+    keep?: () => Result<readonly string[], NativeAuthError>,
+  ): Promise<Result<void, NativeAuthError>>;
+}
+
+const PROVIDER_CHECK_TIMEOUT_MS = 5_000;
+const SESSION_PAGE = 500;
+// Clerk session tokens live for a minute, so a revoked session's last token is dead by then.
+const REVOKED_TOKEN_SECONDS = 120;
+
+function providerReadFailure(error: unknown): NativeAuthError {
+  return error instanceof Error && "status" in error && error.status === 404
+    ? authFailure("unauthorized", "Provider record no longer exists")
+    : authFailure("unavailable", "Authentication provider is unavailable");
+}
+
+function missingIsInactive(error: NativeAuthError): Result<boolean, NativeAuthError> {
+  return error.code === "unauthorized" ? Result.ok(false) : Result.err(error);
 }
 
 const tokenClaims = z.object({
@@ -173,6 +196,81 @@ export async function createNativeClerkAuthenticator(
         catch: () => authFailure("unavailable", "Could not save your avatar in Clerk. Try again."),
       });
       return saved.map(providerProfile);
+    }
+
+    async function isUserActive(providerUserId: string): Promise<Result<boolean, NativeAuthError>> {
+      const user = await Result.tryPromise({
+        try: () =>
+          Promise.race([
+            client.users.getUser(providerUserId),
+            Bun.sleep(PROVIDER_CHECK_TIMEOUT_MS).then(() => undefined),
+          ]),
+        catch: providerReadFailure,
+      });
+      return user
+        .andThen((value) =>
+          value
+            ? Result.ok(!value.banned)
+            : Result.err(authFailure("unavailable", "Provider user check timed out")),
+        )
+        .tryRecover(missingIsInactive);
+    }
+
+    async function isSessionActive(sessionId: string): Promise<Result<boolean, NativeAuthError>> {
+      const session = await Result.tryPromise({
+        try: () => client.sessions.getSession(sessionId),
+        catch: providerReadFailure,
+      });
+      return session.map((value) => value.status === "active").tryRecover(missingIsInactive);
+    }
+
+    async function endSession(sessionId: string): Promise<Result<void, NativeAuthError>> {
+      revoked.set(sessionId, Math.floor(Date.now() / 1000) + REVOKED_TOKEN_SECONDS);
+      const ended = await Result.tryPromise({
+        try: () => client.sessions.revokeSession(sessionId),
+        catch: () => authFailure("unavailable", "Provider session revocation is unavailable"),
+      });
+      return ended.map(() => undefined);
+    }
+
+    async function activeSessionIds(
+      providerUserId: string,
+    ): Promise<Result<string[], NativeAuthError>> {
+      return Result.tryPromise({
+        try: async () => {
+          const ids: string[] = [];
+          while (true) {
+            const page = await client.sessions.getSessionList({
+              userId: providerUserId,
+              status: "active",
+              limit: SESSION_PAGE,
+              offset: ids.length,
+            });
+            ids.push(...page.data.map((session) => session.id));
+            if (page.data.length < SESSION_PAGE) return ids;
+          }
+        },
+        catch: () => authFailure("unavailable", "Provider sessions are unavailable"),
+      });
+    }
+
+    async function endUserSessions(
+      providerUserId: string,
+      keep: () => Result<readonly string[], NativeAuthError> = () => Result.ok([]),
+    ): Promise<Result<void, NativeAuthError>> {
+      return Result.gen(async function* () {
+        const sessions = yield* Result.await(activeSessionIds(providerUserId));
+        // Revocation starts in the same turn as `keep`, so no session can be claimed in between.
+        const ended = yield* Result.await(
+          keep().andThenAsync(async (kept) =>
+            Result.ok(
+              await Promise.all(sessions.filter((id) => !kept.includes(id)).map(endSession)),
+            ),
+          ),
+        );
+        yield* Result.all(ended);
+        return Result.ok();
+      });
     }
 
     function checkSession(principal: NativePrincipal): Result<void, NativeAuthError> {
@@ -302,6 +400,10 @@ export async function createNativeClerkAuthenticator(
       updateAvatar,
       lookupUsers,
       lookupUser,
+      isUserActive,
+      isSessionActive,
+      endSession,
+      endUserSessions,
     });
   });
 }

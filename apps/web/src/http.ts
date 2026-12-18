@@ -10,7 +10,6 @@ import {
 } from "@stanley2058/lilac-client-protocol";
 import { Result, TaggedError } from "better-result";
 import { z } from "zod";
-import { readConnectionToken } from "./connection-credentials";
 
 export class WebRequestFailed extends TaggedError("WebRequestFailed")<{
   code: "unauthenticated" | "forbidden" | "unavailable" | "incompatible" | "canceled";
@@ -90,19 +89,7 @@ async function bootstrapResult(
   if (input.checkpoint) url.searchParams.set("checkpoint", JSON.stringify(input.checkpoint));
   if (input.catalogRevision) url.searchParams.set("catalogRevision", input.catalogRevision);
   return Result.gen(async function* () {
-    const token = yield* Result.await(
-      Result.tryPromise({
-        try: readConnectionToken,
-        catch: () => failed("unavailable", "Could not refresh your session. Retry connection."),
-      }),
-    );
-    if (signal?.aborted) return Result.err(failed("canceled", "Request canceled"));
-    if (token === null) return Result.err(failed("unauthenticated", "Sign in to continue"));
-    // Clerk may update its session cookie after getToken resolves. Use the returned token so a
-    // foreground bootstrap cannot mistake that stale cookie for an ended session.
-    const response = yield* Result.await(
-      request(url, { signal, ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}) }),
-    );
+    const response = yield* Result.await(request(url, { signal }));
     yield* responseStatus(response);
     const body = yield* Result.await(
       Result.tryPromise({
@@ -122,15 +109,7 @@ export async function readBootstrap(
 }
 
 export function openNativeHttp() {
-  return createNativeHttpRPC({
-    url: new URL("/api/rpc", location.origin),
-    headers: async () => {
-      const token = await readConnectionToken();
-      if (token === null)
-        return nativeWebHttpFailure(failed("unauthenticated", "Sign in to continue"));
-      return token ? { authorization: `Bearer ${token}` } : {};
-    },
-  });
+  return createNativeHttpRPC({ url: new URL("/api/rpc", location.origin) });
 }
 
 export function openNativeSocket(): WebSocket {
@@ -180,6 +159,88 @@ export async function localLogin(
       );
     return Result.ok();
   });
+}
+
+/**
+ * Exchanges a provider token for a Lilac session cookie, or extends the current session. `created`
+ * means this browser now holds a different session, which can belong to another account.
+ */
+export async function exchangeSession(
+  token?: string,
+): Promise<Result<{ created: boolean }, WebRequestFailed>> {
+  const headers = token ? { authorization: `Bearer ${token}` } : undefined;
+  const response = await request("/api/auth/session", { method: "POST", headers });
+  return response
+    .andThen(responseStatus)
+    .andThen(() => response.map(({ status }) => ({ created: status === 201 })));
+}
+
+export async function linkWebSession(token: string | null): Promise<{ created: boolean }> {
+  return httpValue(
+    token
+      ? await exchangeSession(token)
+      : Result.err(failed("unauthenticated", "Sign in to continue")),
+  );
+}
+
+/** Reports whether a Lilac session is in place. Throws when the server could not decide. */
+export async function establishWebSession(token?: string): Promise<boolean> {
+  const result = await exchangeSession(token);
+  const settle = result.match<() => boolean>({
+    ok: () => () => true,
+    err: (error) => () =>
+      error.code === "unauthenticated" || error.code === "forbidden"
+        ? false
+        : nativeWebHttpFailure(error),
+  });
+  return settle();
+}
+
+const devicesSchema = z.strictObject({
+  devices: z.array(
+    z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      mobile: z.boolean(),
+      current: z.boolean(),
+      lastUsedAt: z.number(),
+    }),
+  ),
+});
+export type SignedInDevice = z.infer<typeof devicesSchema>["devices"][number];
+
+function decodeWebDevices(value: unknown): Result<SignedInDevice[], WebRequestFailed> {
+  const parsed = devicesSchema.safeParse(value);
+  return parsed.success
+    ? Result.ok(parsed.data.devices)
+    : Result.err(failed("incompatible", "Client and server versions differ. Reload to update."));
+}
+
+export async function readSignedInDevices(signal?: AbortSignal): Promise<SignedInDevice[]> {
+  const result = await Result.gen(async function* () {
+    const response = yield* Result.await(request("/api/auth/devices", { signal }));
+    yield* responseStatus(response);
+    const body = yield* Result.await(
+      Result.tryPromise({
+        try: (): Promise<unknown> => response.json(),
+        catch: () => failed("incompatible", "Client and server versions differ. Reload to update."),
+      }),
+    );
+    return decodeWebDevices(body);
+  });
+  return httpValue(result);
+}
+
+export async function logoutDeviceHttp(id: string): Promise<Result<void, WebRequestFailed>> {
+  const response = await request(`/api/auth/devices/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  return response.andThen(responseStatus).map(() => undefined);
+}
+
+export async function logoutEverywhereHttp(): Promise<Result<void, WebRequestFailed>> {
+  const response = await request("/api/auth/logout-all", { method: "POST" });
+  return response.andThen(responseStatus).map(() => undefined);
 }
 
 export async function logoutHttp(): Promise<Result<void, WebRequestFailed>> {
