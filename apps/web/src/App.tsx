@@ -31,6 +31,7 @@ import { defaultRightPanel } from "./panel-store";
 import { WorkspacePanels, WorkspaceSidePanel } from "./components/WorkspacePanels";
 import { PanelToggleButton } from "./components/PanelToggleButton";
 import { Wordmark } from "./components/LilacMark";
+import { ChatBotanicalArt, SidebarAmbientArt } from "./components/PanelArtwork";
 import { NativeSubagentProvider, RightPanelToggle } from "./components/SubagentPanel";
 import { useLocation, useNavigate, useMatch, useRouter } from "@tanstack/react-router";
 import {
@@ -1153,6 +1154,7 @@ function Workspace(props: AppProps) {
                       onWidthChange={panels.getState().resizeSidebar}
                     >
                       <aside className="sidebar flex flex-col bg-(--ui-sidebar-fill) text-sidebar-foreground p-3 pt-0 min-h-0 h-full">
+                        <SidebarAmbientArt />
                         <header className="sidebar-header flex items-center gap-2 h-[var(--ui-header-height)] shrink-0 pl-[calc(var(--ui-control-compact)+var(--ui-space-unit)*3)] mb-3 [&_.brand]:leading-none">
                           <Wordmark />
                         </header>
@@ -1305,6 +1307,7 @@ function Workspace(props: AppProps) {
                     </WorkspaceSidePanel>
                     <div id="chat" className="chat-panel">
                       <div className="main-panel h-full relative min-w-0 min-h-0 flex flex-col">
+                        <ChatBotanicalArt />
                         {reference ? (
                           <ThreadReferenceView target={reference} active={active} />
                         ) : null}

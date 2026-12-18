@@ -1,0 +1,103 @@
+/* Isolate each artwork host so `z-index: -1` sits cleanly behind unpositioned rows and messages. */
+.sidebar,
+.main-panel,
+.file-panel-tab-content {
+  isolation: isolate;
+}
+.sidebar {
+  position: relative;
+}
+
+.sidebar-ambient,
+.main-panel-art,
+.right-panel-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sidebar-ambient > svg,
+.main-panel-art > svg,
+.right-panel-art > svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: block;
+  pointer-events: none;
+}
+
+/* Left sidebar: full-bleed drifting petals + soft rose-lilac wash, masked off header and footer. */
+.sidebar-ambient {
+  opacity: calc(var(--ui-accent-wash) / 0.12);
+  background-image:
+    radial-gradient(
+      ellipse 76% 30% at 95% 66%,
+      color-mix(in srgb, var(--ui-primary) 6%, transparent),
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 94% 27% at 14% 50%,
+      color-mix(in srgb, var(--ui-brand-warm) 3.36%, transparent),
+      transparent 100%
+    );
+  mask-image: linear-gradient(
+    transparent min(175px, 40%),
+    currentColor min(247px, 58%),
+    currentColor max(calc(100% - 65px), 65%),
+    transparent max(calc(100% - 16px), 85%)
+  );
+}
+.sidebar-ambient > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Main chat panel: bottom-right sleek monoline botanical branch, softening at narrower widths. */
+.main-panel-art {
+  container-type: size;
+  background-image: radial-gradient(
+    ellipse 26rem 22rem at 96% 96%,
+    color-mix(in srgb, var(--ui-primary) calc(var(--ui-accent-wash) * 0.38), transparent),
+    transparent 100%
+  );
+}
+.main-panel-art > svg {
+  width: min(100%, 19rem);
+  height: min(100%, 30.35rem);
+  opacity: calc(var(--ui-accent-wash) * 2.15);
+  transition: opacity var(--ui-motion-duration) ease;
+}
+/* Soften when the chat column fills the panel so lines stay quiet behind messages and the composer. */
+@container (width < 62rem) {
+  .main-panel-art > svg {
+    width: min(100%, 16.5rem);
+    height: min(100%, 26.35rem);
+    opacity: calc(var(--ui-accent-wash) * 1.35);
+  }
+}
+@container (width < 32rem) {
+  .main-panel-art > svg {
+    width: min(100%, 13rem);
+    height: min(100%, 20.75rem);
+    opacity: calc(var(--ui-accent-wash) * 0.85);
+  }
+}
+@container (height < 20rem) {
+  .main-panel-art > svg {
+    opacity: 0;
+  }
+}
+
+/* Right side panel: oversized geometric floret study with halo anchored to the floret viewport. */
+.right-panel-art > svg {
+  width: min(100%, 24rem);
+  height: min(100%, 38rem);
+  background-image: radial-gradient(
+    ellipse 76% 43% at 82.64% 76.52%,
+    color-mix(in srgb, var(--ui-primary) 15%, transparent),
+    transparent 100%
+  );
+  opacity: calc(var(--ui-accent-wash) * 2.2);
+}

@@ -33,6 +33,7 @@ import { FileSource } from "./FileSource";
 import { AgentTabIcon, NativeAgentSidebar, NativeSubagentPanel } from "./SubagentPanel";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "./ui/tooltip";
+import { RightPanelWatermark } from "./PanelArtwork";
 import "./file-viewer.css";
 
 export function FileTargetPreview({
@@ -356,6 +357,7 @@ export function RightPanelTabs({
     };
   }, [expanded]);
   const activeTab = tabs.items.find((tab) => tab.id === tabs.activeId);
+  const showWatermark = !activeTab || activeTab.type === "agents" || activeTab.type === "files";
   const sidebar = expanded ? expandedSidebar?.(activeTab) : null;
   return (
     <>
@@ -475,6 +477,7 @@ export function RightPanelTabs({
               </div>
             ) : null}
             <div className="file-panel-tab-content">
+              {showWatermark ? <RightPanelWatermark /> : null}
               {tabs.items.map((tab) => (
                 <TabsContent
                   key={tab.id}
