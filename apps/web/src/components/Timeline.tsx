@@ -38,7 +38,7 @@ import { WorkingText } from "./ui/working-text";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import { useCitationNavigation } from "./use-citation-navigation";
 import { TimelineRail } from "./TimelineRail";
-import { slotIndexForPosition, visiblePositions } from "../timeline-outline";
+import { loadTurnAt, visiblePositions } from "../timeline-outline";
 import { useEventCallback } from "../use-event-callback";
 import { useStore } from "zustand";
 import {
@@ -317,26 +317,22 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     const threadId = props.threadId;
     // A newer selection or a thread switch supersedes a jump still waiting on history.
     const request = ++jumpRequest.current;
-    // A deferred range is replaced by the loaded turns around the target, so a few rounds reach it.
     const superseded = () => shownThread.current !== threadId || jumpRequest.current !== request;
-    for (let round = 0; round < 4; round++) {
-      if (superseded()) return;
-      const slot = store.at(slotIndexForPosition(store.size, (index) => store.at(index), position));
-      if (!slot || slot.kind === "failed") return;
-      if (slot.kind !== "ready") {
-        await props.client.hydrate(threadId, slot.slotId, { aroundPosition: position });
-        continue;
-      }
-      // A long turn holds older messages behind its load button until they are fetched.
-      if (target && !showsMessage(slot, target.messageId))
-        await loadTurnGap(
-          () => props.client.loadTurnPage(threadId, slot.slotId),
-          () => store.get(slot.slotId),
-        );
-      if (superseded()) return;
-      setJump({ threadId, slotId: slot.slotId, at: performance.now(), target });
-      return;
-    }
+    const slot = await loadTurnAt({
+      store,
+      position,
+      load: (slotId) => props.client.hydrate(threadId, slotId, { aroundPosition: position }),
+      superseded,
+    });
+    if (!slot) return;
+    // A long turn holds older messages behind its load button until they are fetched.
+    if (target && !showsMessage(slot, target.messageId))
+      await loadTurnGap(
+        () => props.client.loadTurnPage(threadId, slot.slotId),
+        () => store.get(slot.slotId),
+      );
+    if (superseded()) return;
+    setJump({ threadId, slotId: slot.slotId, at: performance.now(), target });
   });
   const selectTurn = useCallback((position: number) => void jumpTo(position), [jumpTo]);
   const messageTarget = useStore(messageTargetStore, (state) =>

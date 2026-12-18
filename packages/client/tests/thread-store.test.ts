@@ -336,6 +336,19 @@ describe("cache and catalog", () => {
     expect(await new NoNativeCache().read()).toBeUndefined();
   });
 
+  test("a restore lets a history range that failed earlier load again", () => {
+    const range = { slotId: "old", position: 0, endPosition: 2 };
+    const store = new NativeThreadStore();
+    store.restore({
+      checkpoint: checkpoint(),
+      slots: [
+        { revision: 1, slot: { kind: "failed", ...range, retryable: true, message: "No" } },
+        { revision: 1, slot: ready(2) },
+      ],
+    });
+    expect(store.get("old")).toEqual({ kind: "deferred", ...range });
+  });
+
   test("static catalog autocomplete filters locally within authorized scope", () => {
     const catalogs = new DisplayCatalogCache();
     catalogs.put(scope, {

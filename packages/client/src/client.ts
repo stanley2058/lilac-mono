@@ -4,6 +4,7 @@ import type {
   BootstrapInput,
   BootstrapReply,
   CatalogEvent,
+  Hydration,
   NativeInput,
   NativeInputReceipt,
   NativeThread,
@@ -59,6 +60,36 @@ export type NativeClientOptions = {
 };
 
 const OFFLINE_RETRY_LIMIT = 3;
+const HYDRATION_CONFLICT_RETRIES = 3;
+const CHECKPOINT_WAIT_MS = 10_000;
+
+function sameRevision(a: ReplayCheckpoint, b: ReplayCheckpoint): boolean {
+  return (
+    a.historyGeneration === b.historyGeneration && a.projectionRevision === b.projectionRevision
+  );
+}
+
+function checkpointAfter(
+  store: NativeThreadStore,
+  previous: ReplayCheckpoint,
+  signal: AbortSignal,
+): Promise<void> {
+  const moved = () => !!store.checkpoint && !sameRevision(store.checkpoint, previous);
+  if (moved() || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const settle = () => {
+      stop();
+      clearTimeout(timer);
+      signal.removeEventListener("abort", settle);
+      resolve();
+    };
+    const stop = store.subscribe(() => {
+      if (moved()) settle();
+    });
+    const timer = setTimeout(settle, CHECKPOINT_WAIT_MS);
+    signal.addEventListener("abort", settle, { once: true });
+  });
+}
 
 function captureFailure(error: unknown): ClientFailure {
   if (error instanceof ORPCError) {
@@ -449,6 +480,7 @@ export class NativeClient {
     this.bootstrapPending = true;
     this.emit({ kind: "connection", state: "offline" });
     this.abortStreams();
+    this.abortHistory();
     this.connection = undefined;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.retryPaused()) return;
@@ -612,9 +644,14 @@ export class NativeClient {
           { target, checkpoint: this.thread(threadId).checkpoint },
           { signal: controller.signal },
         );
+        let synced = false;
         for await (const event of iterator) {
           if (controller.signal.aborted) return;
           await this.threadEvent(threadId, event, target);
+          // Live updates are replays too, so only a connection's first one retries failed history.
+          if (synced || controller.signal.aborted || event.kind !== "replay") continue;
+          synced = true;
+          this.thread(threadId).deferFailedRanges();
         }
       },
       catch: captureFailure,
@@ -787,15 +824,25 @@ export class NativeClient {
     const threadEpoch = this.threadEpochs.get(threadId);
     pending?.controller.abort();
     const controller = new AbortController();
-    const done = (async () => {
+    const superseded = () =>
+      generation !== this.generation ||
+      threadEpoch !== this.threadEpochs.get(threadId) ||
+      this.stopped ||
+      controller.signal.aborted;
+    // A cached thread can ask before its sync arrives, and a live one can change mid-request. Core
+    // rejects both as a conflict, and the same request succeeds once the newer checkpoint is here.
+    const request = async (
+      at: ReplayCheckpoint,
+      retries: number,
+    ): Promise<Result<Hydration, ClientFailure>> => {
       const captured = await Result.tryPromise({
         try: () =>
           rpc.streams.hydrate(
             {
               target,
               slotId,
-              historyGeneration: checkpoint.historyGeneration,
-              projectionRevision: checkpoint.projectionRevision,
+              historyGeneration: at.historyGeneration,
+              projectionRevision: at.projectionRevision,
               ...(options?.aroundPosition === undefined
                 ? {}
                 : { aroundPosition: options.aroundPosition }),
@@ -804,15 +851,22 @@ export class NativeClient {
           ),
         catch: captureFailure,
       });
+      return captured.tryRecoverAsync(async (error) => {
+        if (error.kind !== "conflict" || retries === 0 || superseded()) return Result.err(error);
+        // Fetching a sync here could pass the open watch's cursor. Its next delta would then not fit,
+        // and the resync that follows drops loaded history.
+        await checkpointAfter(store, at, controller.signal);
+        const current = store.checkpoint;
+        if (superseded() || !current || !store.get(slotId) || sameRevision(current, at))
+          return Result.err(error);
+        return request(current, retries - 1);
+      });
+    };
+    const done = (async () => {
+      const captured = await request(checkpoint, HYDRATION_CONFLICT_RETRIES);
       if (this.historyRequests.get(key)?.controller === controller)
         this.historyRequests.delete(key);
-      if (
-        generation !== this.generation ||
-        threadEpoch !== this.threadEpochs.get(threadId) ||
-        this.stopped ||
-        controller.signal.aborted
-      )
-        return;
+      if (superseded()) return;
       captured.match({
         ok: (hydration) => {
           store.hydrate(hydration);

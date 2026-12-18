@@ -1,6 +1,7 @@
 import {
   OUTLINE_PREVIEW_BATCH,
   type ContextWindowOutline,
+  type ReadyTurnSlot,
   type ThreadOutline,
   type TurnPreview,
   type TurnSlot,
@@ -322,6 +323,28 @@ export function slotIndexForPosition(
   if (!slot) return -1;
   const end = slot.kind === "ready" ? slot.position + 1 : slot.endPosition;
   return position < end ? low - 1 : -1;
+}
+
+/** Loads history until the turn at a position is ready, or gives up after a few attempts. */
+export async function loadTurnAt({
+  store,
+  position,
+  load,
+  superseded,
+}: {
+  store: { readonly size: number; at: (index: number) => TurnSlot | undefined };
+  position: number;
+  load: (slotId: string) => Promise<void>;
+  superseded: () => boolean;
+}): Promise<ReadyTurnSlot | undefined> {
+  // A loaded range is replaced by the turns around the target, so a few rounds reach it. A range
+  // that failed earlier loads again here, so the failure does not stop every later jump into it.
+  for (let loads = 0; !superseded(); loads++) {
+    const slot = store.at(slotIndexForPosition(store.size, (index) => store.at(index), position));
+    if (slot?.kind === "ready") return slot;
+    if (!slot || loads === 4) return;
+    await load(slot.slotId);
+  }
 }
 
 function sameDay(a: Date, b: Date): boolean {

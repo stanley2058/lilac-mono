@@ -58,6 +58,12 @@ function validSlots(slots: readonly TurnSlot[]): boolean {
   return true;
 }
 
+function deferFailedSlot(cached: CachedSlot): CachedSlot {
+  if (cached.slot.kind !== "failed") return cached;
+  const { slotId, position, endPosition } = cached.slot;
+  return { ...cached, slot: { kind: "deferred", slotId, position, endPosition } };
+}
+
 export class NativeThreadStore {
   private readonly slots = new Map<string, CachedSlot>();
   private readonly fragments = new Map<string, string>();
@@ -145,7 +151,8 @@ export class NativeThreadStore {
     if (value.slots.some(({ revision }) => revision > value.checkpoint.projectionRevision))
       return "ignored";
     this.current = value.checkpoint;
-    for (const slot of value.slots) {
+    for (const cached of value.slots) {
+      const slot = deferFailedSlot(cached);
       this.slots.set(slot.slot.slotId, slot);
       if (slot.slot.kind === "ready") this.turns.set(slot.slot.turnId, slot.slot.slotId);
     }
@@ -278,6 +285,20 @@ export class NativeThreadStore {
         put: [value],
         remove: [],
       },
+    });
+  }
+  deferFailedRanges(): void {
+    if (!this.current) return;
+    const put: CachedSlot[] = [];
+    for (const slot of this.slots.values()) {
+      if (slot.slot.kind === "failed") put.push(deferFailedSlot(slot));
+    }
+    if (!put.length) return;
+    for (const slot of put) this.slots.set(slot.slot.slotId, slot);
+    this.publish({
+      slotIds: put.map((slot) => slot.slot.slotId),
+      structure: false,
+      patch: { checkpoint: this.current, replace: false, put, remove: [] },
     });
   }
   turnPage(slotId: string, expectedCursor: string, page: TurnPage): ApplyOutcome {

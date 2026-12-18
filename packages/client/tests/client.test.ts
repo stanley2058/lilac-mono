@@ -12,6 +12,7 @@ import {
 } from "@stanley2058/lilac-client-protocol";
 import { NativeClient, type ClientEvent } from "../src/client.ts";
 import { MemoryNativeCache, type CacheScope } from "../src/cache.ts";
+import type { NativeThreadStore } from "../src/thread-store.ts";
 import { reconnectDelay } from "../src/transport.ts";
 
 const scope: CacheScope = {
@@ -60,6 +61,7 @@ function harness(
       input: NativeRpcInputs["streams"]["watch"],
       signal?: AbortSignal,
     ) => AsyncGenerator<ThreadEvent>;
+    threadWatch?: (signal?: AbortSignal) => AsyncGenerator<ThreadEvent>;
     delayedSubmit?: Promise<void>;
     rootReceipt?: import("@stanley2058/lilac-client-protocol").NativeInputReceipt;
     prepareConnection?: (request: { fresh: boolean }) => Promise<void>;
@@ -90,6 +92,10 @@ function harness(
     watching.resolve();
     if (options.streamWatch && input.target.kind === "subagent") {
       yield* options.streamWatch(input, signal);
+      return;
+    }
+    if (options.threadWatch && input.target.kind === "thread") {
+      yield* options.threadWatch(signal);
       return;
     }
     if (options.rootReceipt) yield { kind: "input" as const, receipt: options.rootReceipt };
@@ -137,6 +143,7 @@ function harness(
     catalogs: { get: getCatalog },
   });
   let socketCount = 0;
+  const sockets: WebSocket[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -161,6 +168,7 @@ function harness(
       socketCount++;
       options.beforeOpen?.();
       const socket = new WebSocket(`ws://127.0.0.1:${server.port}`);
+      sockets.push(socket);
       socket.addEventListener("open", () => opened.resolve());
       // A dead network path never completes the close handshake, so no close event arrives.
       if (options.unresponsiveClose) socket.close = () => {};
@@ -183,6 +191,7 @@ function harness(
     fetchingCatalog: fetchingCatalog.promise,
     submitting: submitting.promise,
     socketCount: () => socketCount,
+    sockets,
   };
 }
 const input: NativeInput = {
@@ -979,6 +988,197 @@ test("a jump to another turn replaces a pending jump into the same range", async
   const store = test.client.thread("thread");
   expect(store.get("slot_100")?.kind).toBe("ready");
   expect(store.get("slot_12")).toBeUndefined();
+});
+
+const deferredRange = {
+  kind: "deferred" as const,
+  slotId: "range_0_0_1",
+  position: 0,
+  endPosition: 1,
+};
+const emptyTurn = (position: number) => ({
+  kind: "ready" as const,
+  slotId: `slot_${position}`,
+  turnId: `turn_${position}`,
+  position,
+  messages: [],
+});
+const deferredBootstrap = async (): Promise<BootstrapReply> => ({
+  ...bootstrap,
+  selectedThread: { kind: "window", checkpoint, slots: [deferredRange, emptyTurn(1)] },
+});
+const turnInserted = (revision: number): ThreadEvent => ({
+  kind: "replay",
+  reply: {
+    kind: "delta",
+    fromRevision: revision - 1,
+    checkpoint: { ...checkpoint, projectionRevision: revision, cursor: `cursor_${revision}` },
+    changes: [{ kind: "insert", slot: emptyTurn(revision) }],
+  },
+});
+const untilAborted = (signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+
+const staleHistory = () =>
+  new ORPCError("CONFLICT", {
+    message: "History changed before hydration",
+    data: { message: "History changed before hydration" },
+  });
+const hydratedRange: Hydration = {
+  historyGeneration: 0,
+  projectionRevision: 2,
+  slotId: deferredRange.slotId,
+  slots: [emptyTurn(0)],
+};
+/** Resolves when a rejected load starts waiting for the store to change. */
+function nextSubscription(store: NativeThreadStore): Promise<void> {
+  const subscribed = Promise.withResolvers<void>();
+  const subscribe = store.subscribe.bind(store);
+  const spy = spyOn(store, "subscribe").mockImplementation((listener) => {
+    spy.mockRestore();
+    subscribed.resolve();
+    return subscribe(listener);
+  });
+  return subscribed.promise;
+}
+
+test("stale history loads at a checkpoint that arrived before the rejection", async () => {
+  const release = Promise.withResolvers<void>();
+  const synced = Promise.withResolvers<void>();
+  const revisions: number[] = [];
+  const state = harness({
+    bootstrap: deferredBootstrap,
+    threadWatch: async function* (signal) {
+      await release.promise;
+      yield turnInserted(2);
+      await untilAborted(signal);
+    },
+    hydrate: async (input) => {
+      revisions.push(input.projectionRevision);
+      if (input.projectionRevision === 2) return hydratedRange;
+      release.resolve();
+      await synced.promise;
+      throw staleHistory();
+    },
+  });
+  const store = state.client.thread("thread");
+  await state.client.start("thread");
+  store.subscribe(() => synced.resolve());
+  await state.client.hydrate("thread", deferredRange.slotId);
+  expect(revisions).toEqual([1, 2]);
+  expect(store.get("slot_0")?.kind).toBe("ready");
+});
+
+test("stale history waits for a checkpoint that arrives after the rejection", async () => {
+  const release = Promise.withResolvers<void>();
+  const revisions: number[] = [];
+  const state = harness({
+    bootstrap: deferredBootstrap,
+    threadWatch: async function* (signal) {
+      await release.promise;
+      yield turnInserted(2);
+      await untilAborted(signal);
+    },
+    hydrate: async (input) => {
+      revisions.push(input.projectionRevision);
+      if (input.projectionRevision === 2) return hydratedRange;
+      throw staleHistory();
+    },
+  });
+  const store = state.client.thread("thread");
+  await state.client.start("thread");
+  const listeners = store.observerCount;
+  const waiting = nextSubscription(store);
+  const hydrated = state.client.hydrate("thread", deferredRange.slotId);
+  await waiting;
+  release.resolve();
+  await hydrated;
+  expect(revisions).toEqual([1, 2]);
+  expect(store.get("slot_0")?.kind).toBe("ready");
+  expect(store.observerCount).toBe(listeners);
+});
+
+test("a closed socket ends a stale history load so the next connection can repeat it", async () => {
+  const state = harness({
+    bootstrap: deferredBootstrap,
+    threadWatch: async function* (signal) {
+      await untilAborted(signal);
+    },
+    hydrate: async () => {
+      throw staleHistory();
+    },
+  });
+  const store = state.client.thread("thread");
+  await state.client.start("thread");
+  const waiting = nextSubscription(store);
+  const hydrated = state.client.hydrate("thread", deferredRange.slotId);
+  await waiting;
+  state.sockets[0]!.close();
+  await hydrated;
+  expect(store.get(deferredRange.slotId)).toEqual(deferredRange);
+});
+
+async function* unchangedWatch(
+  revision: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ThreadEvent> {
+  yield {
+    kind: "replay",
+    reply: {
+      kind: "unchanged",
+      checkpoint: { ...checkpoint, projectionRevision: revision, cursor: `cursor_${revision}` },
+    },
+  };
+  await untilAborted(signal);
+}
+
+test("failed history loads again on a new connection, not on live updates", async () => {
+  const live = Promise.withResolvers<void>();
+  let watches = 0;
+  const state = harness({
+    bootstrap: deferredBootstrap,
+    threadWatch: async function* (signal) {
+      watches++;
+      if (watches > 1) {
+        yield* unchangedWatch(4, signal);
+        return;
+      }
+      yield turnInserted(2);
+      await live.promise;
+      yield turnInserted(3);
+      // The client finishes handling one event before it takes the next.
+      yield turnInserted(4);
+      await untilAborted(signal);
+    },
+  });
+  const store = state.client.thread("thread");
+  const reached = (done: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const stop = store.subscribe(() => {
+        if (!done()) return;
+        stop();
+        resolve();
+      });
+    });
+  const synced = reached(() => store.checkpoint?.projectionRevision === 2);
+  await state.client.start("thread");
+  await synced;
+  await state.client.hydrate("thread", deferredRange.slotId);
+  expect(store.get(deferredRange.slotId)?.kind).toBe("failed");
+  const updated = reached(() => store.checkpoint?.projectionRevision === 4);
+  live.resolve();
+  await updated;
+  expect(store.get(deferredRange.slotId)?.kind).toBe("failed");
+  const retried = reached(() => store.get(deferredRange.slotId)?.kind === "deferred");
+  state.client.reconnect();
+  await retried;
+  // The cache follows, so a later reload does not bring the failure back.
+  await state.client.dispose();
+  const cached = await state.cache.read(scope, "thread");
+  expect(cached?.slots[0]?.slot).toEqual(deferredRange);
 });
 
 test("an input event settles an uncertain command without submitting it again", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ThreadOutline, TurnSlot } from "@stanley2058/lilac-client-protocol";
 import {
+  loadTurnAt,
   mergeOutlinePages,
   railCurrentIndex,
   railLayout,
@@ -193,5 +194,31 @@ describe("timeline outline", () => {
     expect(railPageStart(3, -1, 300, 9)).toBe(0);
     expect(railPageStart(288, 1, 300, 9)).toBe(291);
     expect(railPageStart(0, 1, 6, 9)).toBe(0);
+  });
+
+  test("a jump into history that failed to load earlier loads it again", async () => {
+    const range = { slotId: "range_0_0_200", position: 0, endPosition: 200 };
+    const loaded: TurnSlot[] = [
+      { kind: "deferred", slotId: "range_0_0_12", position: 0, endPosition: 12 },
+      { kind: "ready", slotId: "slot_12", turnId: "turn_12", position: 12, messages: [] },
+      { kind: "deferred", slotId: "range_0_13_200", position: 13, endPosition: 200 },
+    ];
+    let slots: TurnSlot[] = [
+      { ...range, kind: "failed", retryable: true, message: "History changed before hydration" },
+    ];
+    const store = {
+      get size() {
+        return slots.length;
+      },
+      at: (index: number) => slots[index],
+    };
+    const requested: string[] = [];
+    const load = async (slotId: string) => {
+      requested.push(slotId);
+      if (requested.length === 4) slots = loaded;
+    };
+    const slot = await loadTurnAt({ store, position: 12, load, superseded: () => false });
+    expect(slot?.slotId).toBe("slot_12");
+    expect(requested).toEqual(Array(4).fill(range.slotId));
   });
 });
