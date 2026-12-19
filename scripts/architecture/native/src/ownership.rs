@@ -55,6 +55,13 @@ fn property_source(object: Node, property_name: &str) -> Option<Node> {
     }
 }
 
+/// What led to an expression, so that following values and calls ends.
+#[derive(Clone, Default)]
+struct Followed {
+    symbols: Set<Symbol>,
+    callables: Set<Node>,
+}
+
 impl Cx<'_> {
     pub fn is_project_declaration(&mut self, declaration: Node) -> bool {
         let file = declaration.source_file();
@@ -228,7 +235,7 @@ impl Cx<'_> {
             return true;
         }
         if is_call_expression(expression) {
-            return self.expression_infers_literal_union(expression, &Set::default());
+            return self.expression_infers_literal_union(expression, &Followed::default());
         }
         if is_property_access_expression(expression) {
             let Some(name) = expression.name() else {
@@ -270,7 +277,7 @@ impl Cx<'_> {
         }
         declaration.initializer().is_some_and(|initializer| {
             self.is_project_declaration(declaration)
-                && self.expression_infers_literal_union(initializer, &Set::default())
+                && self.expression_infers_literal_union(initializer, &Followed::default())
         })
     }
 
@@ -286,36 +293,30 @@ impl Cx<'_> {
                 .iter()
                 .all(|declaration| self.is_owned_annotation(*declaration));
         declared_owned
-            || self.expression_infers_object_discriminant(receiver, name, &Set::default())
+            || self.expression_infers_object_discriminant(receiver, name, &Followed::default())
     }
 
-    fn expression_infers_literal_union(
-        &mut self,
-        expression: Node,
-        seen_symbols: &Set<Symbol>,
-    ) -> bool {
+    fn expression_infers_literal_union(&mut self, expression: Node, followed: &Followed) -> bool {
         let value = unwrap_expression(expression);
         if is_string_literal_like(value) || is_numeric_literal(value) {
             return true;
         }
         if is_conditional_expression(value) {
             let conditional = value.as_conditional_expression();
-            return self.expression_infers_literal_union(conditional.when_true(), seen_symbols)
-                && self.expression_infers_literal_union(conditional.when_false(), seen_symbols);
+            return self.expression_infers_literal_union(conditional.when_true(), followed)
+                && self.expression_infers_literal_union(conditional.when_false(), followed);
         }
         if is_call_expression(value) {
-            let returned = self.project_return_expressions(value);
-            return !returned.is_empty()
-                && returned
-                    .iter()
-                    .all(|source| self.expression_infers_literal_union(*source, seen_symbols));
+            return self.every_return(value, followed, |cx, source, followed| {
+                cx.expression_infers_literal_union(source, followed)
+            });
         }
         if !is_identifier(value) {
             return false;
         }
         let symbol = self.value_symbol(value);
-        self.any_initializer(symbol, seen_symbols, |cx, source, seen| {
-            cx.expression_infers_literal_union(source, seen)
+        self.any_initializer(symbol, followed, |cx, source, followed| {
+            cx.expression_infers_literal_union(source, followed)
         })
     }
 
@@ -323,62 +324,74 @@ impl Cx<'_> {
         &mut self,
         expression: Node,
         property_name: &str,
-        seen_symbols: &Set<Symbol>,
+        followed: &Followed,
     ) -> bool {
         let value = unwrap_expression(expression);
         if is_object_literal_expression(value) {
             return property_source(value, property_name)
-                .is_some_and(|source| self.expression_infers_literal_union(source, seen_symbols));
+                .is_some_and(|source| self.expression_infers_literal_union(source, followed));
         }
         if is_conditional_expression(value) {
             let conditional = value.as_conditional_expression();
             return [conditional.when_true(), conditional.when_false()]
                 .into_iter()
                 .all(|branch| {
-                    self.expression_infers_object_discriminant(branch, property_name, seen_symbols)
+                    self.expression_infers_object_discriminant(branch, property_name, followed)
                 });
         }
         if is_call_expression(value) {
-            let returned = self.project_return_expressions(value);
-            return !returned.is_empty()
-                && returned.iter().all(|source| {
-                    self.expression_infers_object_discriminant(*source, property_name, seen_symbols)
-                });
+            return self.every_return(value, followed, |cx, source, followed| {
+                cx.expression_infers_object_discriminant(source, property_name, followed)
+            });
         }
         if !is_identifier(value) {
             return false;
         }
         let symbol = self.symbol_at(value);
-        self.any_initializer(symbol, seen_symbols, |cx, source, seen| {
-            cx.expression_infers_object_discriminant(source, property_name, seen)
+        self.any_initializer(symbol, followed, |cx, source, followed| {
+            cx.expression_infers_object_discriminant(source, property_name, followed)
         })
     }
 
-    /// What the called function returns, when a package of this repository declares it.
-    fn project_return_expressions(&mut self, call: Node) -> Vec<Node> {
-        let declaration = self.resolved_signature(call).declaration();
-        declaration
-            .filter(|declaration| self.is_project_declaration(*declaration))
-            .map(function_return_expressions)
-            .unwrap_or_default()
+    /// Whether the called function returns only accepted expressions, when a package of this
+    /// repository declares it. A recursive call proves nothing.
+    fn every_return(
+        &mut self,
+        call: Node,
+        followed: &Followed,
+        mut accepts: impl FnMut(&mut Self, Node, &Followed) -> bool,
+    ) -> bool {
+        let Some(declaration) = self.resolved_signature(call).declaration() else {
+            return false;
+        };
+        if followed.callables.contains(&declaration) || !self.is_project_declaration(declaration) {
+            return false;
+        }
+        let mut followed = followed.clone();
+        followed.callables.insert(declaration);
+        let returned = function_return_expressions(declaration);
+        !returned.is_empty()
+            && returned
+                .into_iter()
+                .all(|source| accepts(self, source, &followed))
     }
 
     fn any_initializer(
         &mut self,
         symbol: Option<Symbol>,
-        seen_symbols: &Set<Symbol>,
-        mut accepts: impl FnMut(&mut Self, Node, &Set<Symbol>) -> bool,
+        followed: &Followed,
+        mut accepts: impl FnMut(&mut Self, Node, &Followed) -> bool,
     ) -> bool {
-        let Some(symbol) = symbol.filter(|symbol| !seen_symbols.contains(symbol)) else {
+        let Some(symbol) = symbol.filter(|symbol| !followed.symbols.contains(symbol)) else {
             return false;
         };
-        let mut seen = seen_symbols.clone();
-        seen.insert(symbol);
+        let mut followed = followed.clone();
+        followed.symbols.insert(symbol);
         symbol
             .declarations()
             .iter()
             .filter(|declaration| is_variable_declaration(**declaration))
             .filter_map(|declaration| declaration.initializer())
-            .any(|initializer| accepts(self, initializer, &seen))
+            .any(|initializer| accepts(self, initializer, &followed))
     }
 }

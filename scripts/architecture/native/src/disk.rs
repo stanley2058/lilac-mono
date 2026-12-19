@@ -226,11 +226,12 @@ impl FS for WorkspaceDisk {
 
     fn get_accessible_entries(&self, path: &str) -> Entries {
         self.record_read(path);
-        let entries = self.disk.inner.get_accessible_entries(path);
+        // Before the listing, so that a target which appears in between leaves a state that the next
+        // run does not find again.
         for link in links(path) {
             self.probe(&format!("{path}/{link}"));
         }
-        entries
+        self.disk.inner.get_accessible_entries(path)
     }
 
     fn stat(&self, path: &str) -> Option<FileInfo> {

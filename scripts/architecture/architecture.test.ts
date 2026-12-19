@@ -3429,6 +3429,62 @@ describe("gate infrastructure", () => {
     expect(count({ ...library, "b-capture.ts": capture })).toBe(0);
   });
 
+  test("judges a switch over what recursive functions return", () => {
+    const files = {
+      "value.ts": [
+        "function choose(depth: number): string {",
+        '  return depth ? choose(depth - 1) : "first";',
+        "}",
+        "export function read(): number {",
+        "  switch (choose(1)) {",
+        '    case "first":',
+        "      return 1;",
+        "  }",
+        "  return 0;",
+        "}",
+      ].join("\n"),
+      "property.ts": [
+        "function even(depth: number): { kind: string } {",
+        '  return depth ? odd(depth - 1) : { kind: "even" };',
+        "}",
+        "function odd(depth: number): { kind: string } {",
+        '  return depth ? even(depth - 1) : { kind: "odd" };',
+        "}",
+        "export function read(): number {",
+        "  switch (even(1).kind) {",
+        '    case "even":',
+        "      return 1;",
+        "  }",
+        "  return 0;",
+        "}",
+      ].join("\n"),
+      "helper.ts": [
+        "function direct(first: boolean) {",
+        '  return first ? "first" : "second";',
+        "}",
+        "const indirect = (first: boolean) => (first ? direct(true) : direct(false));",
+        "export function read(): number {",
+        "  switch (indirect(true)) {",
+        '    case "first":',
+        "      return 1;",
+        "  }",
+        "  return 0;",
+        "}",
+      ].join("\n"),
+    };
+    const findings = withProgramFixture(files, ({ repositoryRoot, workspace }) =>
+      analyze(
+        {
+          ...workspace,
+          ruleZones: { "architecture/closed-union-exhaustiveness": [{ include: "**" }] },
+        },
+        { repositoryRoot },
+      ),
+    );
+
+    expect(findings.map(({ location }) => location?.file)).toEqual(["helper.ts"]);
+  });
+
   test("judges JavaScript by its code and not by its JSDoc", () => {
     const tsconfig = JSON.stringify({
       compilerOptions: {
