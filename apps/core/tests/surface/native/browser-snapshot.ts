@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import { seedNativeBrowserFixture } from "./browser-seed";
 
 const repoRoot = path.resolve(import.meta.dir, "../../../../..");
 const databaseFiles = ["native-surface.db", "transcripts.db"] as const;
+const retainedSnapshots = 5;
 type SeedOptions = Pick<
   Parameters<typeof seedNativeBrowserFixture>[1],
   "historyTurns" | "sidebarThreads" | "longTurns" | "dmWindows"
@@ -97,6 +98,23 @@ async function generateSnapshot(directory: string, options: SeedOptions) {
   }
 }
 
+async function pruneSnapshots(cacheDir: string, currentKey: string) {
+  const others = (await readdir(cacheDir))
+    .filter((name) => /^[0-9a-f]{64}$/.test(name) && name !== currentKey)
+    .map((name) => {
+      const directory = path.join(cacheDir, name);
+      // Another dev process can prune the same snapshot first.
+      const modifiedAt = statSync(directory, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      return { directory, modifiedAt };
+    })
+    .sort((left, right) => right.modifiedAt - left.modifiedAt);
+  await Promise.all(
+    others
+      .slice(retainedSnapshots - 1)
+      .map(({ directory }) => rm(directory, { recursive: true, force: true })),
+  );
+}
+
 async function ensureSnapshot(cacheDir: string, key: string, options: SeedOptions) {
   const directory = path.join(cacheDir, key);
   if (await Bun.file(path.join(directory, "snapshot.json")).exists()) return directory;
@@ -113,6 +131,7 @@ async function ensureSnapshot(cacheDir: string, key: string, options: SeedOption
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+  await pruneSnapshots(cacheDir, key);
   return directory;
 }
 

@@ -50,9 +50,9 @@ when the Clerk instance has more than one user.
 The first browser-fixture launch generates a local database snapshot under
 `.cache/native-browser-fixture`. Later launches copy it into a fresh temporary directory and refresh
 relative timestamps. Dev-session changes never modify the snapshot. Changes to the seed, Core/shared
-source, dependency lockfile, or Bun version generate a new snapshot automatically. Remove
-`.cache/native-browser-fixture` to discard saved snapshots. Authentication and workflow views are
-initialized separately on each launch; the snapshots contain only generated chat data.
+source, dependency lockfile, or Bun version generate a new snapshot automatically and prune all but the
+five newest. Remove `.cache/native-browser-fixture` to discard saved snapshots. Authentication and
+workflow views are initialized separately on each launch; the snapshots contain only generated chat data.
 
 To develop against a real Core installation, run `bun --cwd=apps/web run dev`. Vite proxies `/api` and
 WebSocket upgrades to `http://127.0.0.1:8789`; `LILAC_WEB_BACKEND_URL` overrides that development

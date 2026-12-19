@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULT_DM_CONTEXT_GAP_MS, replayReplySchema } from "@stanley2058/lilac-client-protocol";
@@ -143,6 +143,32 @@ test("browser snapshots restore isolated history, canonical transcripts, and rel
       seedOptions: { ...seedOptions, historyTurns: 1 },
     });
     expect(await readdir(cacheDir)).toHaveLength(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("creating a snapshot prunes all but the newest snapshots", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "lilac-browser-snapshot-prune-"));
+  try {
+    const cacheDir = path.join(root, "cache");
+    const old = Array.from({ length: 7 }, (_, index) => String(index).repeat(64));
+    for (const [index, name] of old.entries()) {
+      const directory = path.join(cacheDir, name);
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, "snapshot.json"), "{}");
+      await utimes(directory, 1_000 + index, 1_000 + index);
+    }
+    const building = path.join(cacheDir, ".building-other");
+    await mkdir(building);
+    await utimes(building, 1, 1);
+
+    await restoreNativeBrowserSnapshot(path.join(root, "data"), { cacheDir, seedOptions });
+
+    const entries = await readdir(cacheDir);
+    expect(entries).toHaveLength(6);
+    expect(entries).toContain(".building-other");
+    expect(entries.filter((name) => old.includes(name)).sort()).toEqual(old.slice(-4));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
