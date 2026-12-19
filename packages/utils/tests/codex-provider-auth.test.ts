@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
+import * as timers from "node:timers/promises";
 import { Panic } from "better-result";
 import {
   clearCodexTokensResult,
@@ -10,7 +11,9 @@ import {
 import { createCodexOAuthAuthorization, refreshCodexOAuthTokens } from "../codex-provider-auth";
 
 const originalFetch = globalThis.fetch;
+const cleanups: Array<() => void> = [];
 afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
   globalThis.fetch = originalFetch;
 });
 const expired: CodexOAuthTokens = {
@@ -177,6 +180,8 @@ test("shares one retry and one write across providers through credential persist
       current = value;
     },
   };
+  const sleep = spyOn(timers, "setTimeout").mockResolvedValue(undefined);
+  cleanups.push(() => sleep.mockRestore());
   const first = createCodexOAuthAuthorization(store)();
   await saving.promise;
   const second = createCodexOAuthAuthorization(store)();
@@ -185,6 +190,7 @@ test("shares one retry and one write across providers through credential persist
     expect.objectContaining({ authorization: "Bearer fresh" }),
     expect.objectContaining({ authorization: "Bearer fresh" }),
   ]);
+  expect(sleep.mock.calls.map(([delay]) => delay)).toEqual([250]);
   expect(requests).toBe(2);
   expect(writes).toBe(1);
 });

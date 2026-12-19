@@ -35,6 +35,7 @@ import { getTestBlobStore } from "../helpers/blob-store";
 import type { ResourceAccess } from "../../src/resource";
 import type { CoreToolPluginRuntime } from "../../src/plugins/types";
 import type { JobService } from "../../src/jobs/job-service";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 function createCoreToolPluginManager(
   params: Parameters<typeof createCoreToolPluginManagerResult>[0],
@@ -1007,7 +1008,9 @@ describe("core tool plugin manager", () => {
     const cfg = testConfig({});
     const blobStore = await getTestBlobStore();
     await fs.mkdir(dataDir, { recursive: true });
-    workflowStore = new DurableWorkflowStore(path.join(dataDir, "workflow.sqlite"));
+    workflowStore = new DurableWorkflowStore(
+      migratedWorkflowDb(path.join(dataDir, "workflow.sqlite")),
+    );
 
     const manager = createCoreToolPluginManager({
       runtime: {

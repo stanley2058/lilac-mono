@@ -87,7 +87,8 @@ describe("tool-bridge build id", () => {
   });
 });
 
-describe("tool-bridge CLI runtime", () => {
+// Each test has its own backend and only passes environment to its child processes.
+describe.concurrent("tool-bridge CLI runtime", () => {
   it("reads and forwards the operator token only when --operator or --op is explicit", async () => {
     const root = await fs.mkdtemp(path.join(tmpdir(), "tool-bridge-operator-"));
     const tokenPath = path.join(root, "operator-token");

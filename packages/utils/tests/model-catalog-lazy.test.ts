@@ -3,9 +3,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-test("bare utils import leaves the bundled catalog unloaded", () => {
+async function run(command: string[]) {
+  const child = Bun.spawn(command, { stdout: "pipe", stderr: "inherit" });
+  const [exitCode, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return { exitCode, stdout };
+}
+
+test.concurrent("bare utils import leaves the bundled catalog unloaded", async () => {
   const entry = new URL("../index.ts", import.meta.url).pathname;
-  const child = Bun.spawnSync([
+  const child = await run([
     process.execPath,
     "-e",
     `
@@ -14,10 +20,10 @@ test("bare utils import leaves the bundled catalog unloaded", () => {
   `,
   ]);
   expect(child.exitCode).toBe(0);
-  expect(child.stdout.toString().trim()).toBe("false");
+  expect(child.stdout.trim()).toBe("false");
 });
 
-test("Bun bundles retain a usable lazy catalog snapshot", async () => {
+test.concurrent("Bun bundles retain a usable lazy catalog snapshot", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "catalog-bundle-"));
   try {
     const build = await Bun.build({
@@ -26,7 +32,7 @@ test("Bun bundles retain a usable lazy catalog snapshot", async () => {
       outdir: directory,
     });
     expect(build.success).toBe(true);
-    const child = Bun.spawnSync([
+    const child = await run([
       process.execPath,
       "-e",
       `
@@ -36,7 +42,7 @@ test("Bun bundles retain a usable lazy catalog snapshot", async () => {
     `,
     ]);
     expect(child.exitCode).toBe(0);
-    expect(child.stdout.toString().trim()).toBe("true");
+    expect(child.stdout.trim()).toBe("true");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

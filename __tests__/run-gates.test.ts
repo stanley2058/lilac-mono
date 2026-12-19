@@ -4,7 +4,9 @@ import {
   discoverWorkspaces,
   gateSettings,
   parseOptions,
+  runWithinBudget,
   workspaceInputs,
+  type Gate,
 } from "../scripts/run-gates";
 
 const workspaces = await discoverWorkspaces();
@@ -34,9 +36,64 @@ describe("check gates", () => {
     expect(() => parseOptions(["check", "--group=web"])).toThrow("Unknown gate group");
   });
 
+  test("CI loads modules afresh for every Core test file", () => {
+    const command = (mode: "check" | "ci") =>
+      buildGates(workspaces, { mode }).find((gate) => gate.id === "test apps/core")?.command;
+    expect(command("ci")).toContain("test:isolated");
+    expect(command("check")).toContain("test");
+  });
+
+  test("running gates stay within the CPU budget, and every gate runs", async () => {
+    const gate = (id: string, cpus?: number): Gate => ({
+      id,
+      group: "static",
+      command: [],
+      weight: 1,
+      cpus,
+    });
+    const finish = new Map<string, () => void>();
+    const started: string[] = [];
+    const allStarted = Promise.withResolvers<void>();
+    const done = runWithinBudget(
+      [gate("oversized", 9), gate("wide", 3), gate("small"), gate("waits", 0)],
+      4,
+      (running) => {
+        started.push(running.id);
+        if (started.length === 4) allStarted.resolve();
+        const { promise, resolve } = Promise.withResolvers<void>();
+        finish.set(running.id, resolve);
+        return promise;
+      },
+    );
+    expect(started).toEqual(["oversized", "waits"]);
+    finish.get("oversized")!();
+    finish.get("waits")!();
+    await allStarted.promise;
+    expect(started).toEqual(["oversized", "waits", "wide", "small"]);
+    finish.get("wide")!();
+    finish.get("small")!();
+    await done;
+  });
+
+  test("a gate that cannot run fails the check even when another finishes at the same time", async () => {
+    const gate = (id: string): Gate => ({ id, group: "static", command: [], weight: 1 });
+    const passes = Promise.withResolvers<void>();
+    const breaks = Promise.withResolvers<void>();
+    const started: string[] = [];
+    const done = runWithinBudget([gate("passes"), gate("breaks"), gate("next")], 2, (running) => {
+      started.push(running.id);
+      if (running.id === "passes") return passes.promise;
+      return running.id === "breaks" ? breaks.promise : Promise.resolve();
+    });
+    passes.resolve();
+    breaks.reject(new Error("could not start"));
+    await expect(done).rejects.toThrow("could not start");
+    expect(started).toEqual(["passes", "breaks", "next"]);
+  });
+
   test("worker counts fit the machine", () => {
-    expect(gateSettings("check", 32)).toEqual({ pool: 6, coreTestWorkers: 16 });
-    expect(gateSettings("ci", 4)).toEqual({ pool: 2, coreTestWorkers: 4 });
+    expect(gateSettings("check", 32)).toEqual({ cpuBudget: 20, coreTestWorkers: 10 });
+    expect(gateSettings("ci", 4)).toEqual({ cpuBudget: 4, coreTestWorkers: 4 });
   });
 });
 

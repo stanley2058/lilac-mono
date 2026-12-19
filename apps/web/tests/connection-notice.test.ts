@@ -73,6 +73,12 @@ test("every connection problem uses one format and only retryable ones offer Ret
 });
 
 test("Retry shows a spinner and disables the button until the attempt fails", async () => {
+  let endFeedback = () => {};
+  const feedback = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => {
+    endFeedback = run;
+    return 0;
+  }) as never);
+  stops.push(() => feedback.mockRestore());
   const events = record();
   let settle = () => {};
   const attempt = new Promise<void>((resolve) => (settle = resolve));
@@ -83,8 +89,13 @@ test("Retry shows a spinner and disables the button until the attempt fails", as
     type: "loading",
     actionProps: { disabled: true },
   });
+  expect(feedback.mock.calls.map(([, delay]) => delay)).toEqual([600]);
   const restored = nextUpdate();
   settle();
+  const count = events.length;
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  expect(events.slice(count)).toEqual([]);
+  endFeedback();
   const { options } = await restored;
   expect(options.updates?.type).toBe("offline");
   expect(options.updates?.actionProps?.disabled).toBeUndefined();

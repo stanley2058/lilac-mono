@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
 import {
   adaptSurfaceOperationToRelay,
   bridgeBusToAdapter as bridgeBusToAdapterImpl,
@@ -55,7 +56,6 @@ import {
   type GithubAckState,
 } from "../../../src/github/github-state";
 import {
-  SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
@@ -2174,7 +2174,7 @@ describe("bridgeBusToAdapter", () => {
         session_id: "chan",
         request_client: "discord",
       } as const;
-      const store = new SqliteTranscriptStore(":memory:");
+      const store = new TemporaryTranscriptStore();
       const preview: MsgRef = {
         platform: "discord",
         channelId: "chan",

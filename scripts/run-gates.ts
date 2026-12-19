@@ -2,6 +2,12 @@ import { lstat, mkdir, readFile, readdir, readlink, rm, stat, writeFile } from "
 import { availableParallelism } from "node:os";
 import path from "node:path";
 
+import {
+  reapStaleTestTempRoots,
+  selectTestTempBaseDirectory,
+  TEST_TEMP_ROOT_BASE_ENV,
+} from "../__tests__/test-temp-root";
+
 /**
  * Repository gates. `check` runs every gate concurrently and skips a gate whose inputs match a run
  * that already passed. `ci` never reuses results; `--group` and `--shard` split it across CI jobs.
@@ -18,6 +24,8 @@ export type Gate = {
   readonly workspaces?: readonly string[];
   /** Relative cost, used to start slow gates first before durations are recorded. */
   readonly weight: number;
+  /** CPUs the gate keeps busy, held while it runs. Defaults to 1; a gate that mostly waits holds 0. */
+  readonly cpus?: number;
 };
 
 type Workspace = {
@@ -48,15 +56,29 @@ const WORKSPACE_ROOTS = ["apps", "packages"] as const;
 const SHARED_EXCLUDE = /(?:^\.github\/|\.md$)/u;
 const KEY_ENV = /^(REDIS_URL|LILAC_[A-Z0-9_]+)$/u;
 
+/** Workspaces whose typecheck gains from several checker threads. */
+const LARGE_PROGRAMS = new Set(["apps/core", "apps/web", "apps/tool-bridge"]);
+/** Test processes of the workspaces whose `test` script runs several, or that mostly wait. */
+const TEST_CPUS: Readonly<Record<string, number>> = {
+  "apps/remote-runner": 0,
+  "apps/tool-bridge": 3,
+  "apps/web": 2,
+  "apps/installer": 2,
+  "packages/event-bus": 1,
+  "packages/fs": 2,
+  "packages/utils": 2,
+};
+
 const CPUS = availableParallelism();
 const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, Math.floor(value)));
 
 export function gateSettings(mode: Options["mode"], cpus = CPUS) {
   return {
-    // Six concurrent gates saturated a 32-core machine; more ran slower.
-    pool: clamp(cpus / 5, 2, 6),
-    coreTestWorkers: mode === "ci" ? clamp(cpus, 2, 16) : clamp(cpus / 2, 2, 16),
+    // Past these limits the processes wait on memory instead of finishing sooner. On 16 cores with 32
+    // threads, a budget of 20 with 10 workers beat 32 with 12. CI jobs split the gates between machines.
+    cpuBudget: mode === "ci" ? Math.max(2, cpus) : clamp(cpus, 2, 20),
+    coreTestWorkers: mode === "ci" ? clamp(cpus, 2, 16) : clamp((cpus * 3) / 8, 2, 10),
   };
 }
 
@@ -104,7 +126,7 @@ export function buildGates(
     script("codegen config-schemas", "static", "codegen:config-schemas:check", 2),
     script("codegen model-options", "static", "codegen:model-options:check", 2),
     script("codegen design-tool-activities", "static", "codegen:design-tool-activities:check", 1),
-    script("lint oxlint", "static", "lint:oxlint", 30),
+    { ...script("lint oxlint", "static", "lint:oxlint", 30), cpus: 4 },
     {
       id: "lint architecture",
       group: "architecture",
@@ -151,25 +173,47 @@ export function buildGates(
       group: "architecture",
       command: ["bun", "run", "test:architecture", "--", "--only-failures"],
       weight: 10,
+      cpus: 4,
     },
   ];
   for (const workspace of workspaces) {
+    const core = workspace.dir === "apps/core";
+    const large = LARGE_PROGRAMS.has(workspace.dir);
     gates.push({
       id: `typecheck ${workspace.dir}`,
       group: "static",
-      command: ["bunx", "tsrs", "-p", `${workspace.dir}/tsconfig.json`, "--noEmit"],
+      command: [
+        "bunx",
+        "tsrs",
+        "-p",
+        `${workspace.dir}/tsconfig.json`,
+        "--noEmit",
+        ...(large ? [] : ["--singleThreaded"]),
+      ],
+      env: { RAYON_NUM_THREADS: "4" },
       workspaces: [workspace.dir],
-      weight: workspace.dir === "apps/core" ? 25 : 4,
+      weight: core ? 25 : 4,
+      cpus: large ? 4 : 1,
     });
-    const core = workspace.dir === "apps/core";
     const shard = core && options.shard ? [`--shard=${options.shard}`] : [];
     gates.push({
       id: `test ${workspace.dir}`,
       group: core ? "core" : "tests",
-      command: ["bun", `--cwd=${workspace.dir}`, "run", "test", "--", "--only-failures", ...shard],
+      command: [
+        "bun",
+        `--cwd=${workspace.dir}`,
+        "run",
+        // Local Core workers share modules across test files. CI gives each file its own, which
+        // exposes a test that passes only because of an earlier file.
+        core && options.mode === "ci" ? "test:isolated" : "test",
+        "--",
+        "--only-failures",
+        ...shard,
+      ],
       env: core ? { CORE_TEST_PARALLEL: String(settings.coreTestWorkers) } : undefined,
       workspaces: [workspace.dir],
-      weight: core ? 100 : workspace.dir === "packages/event-bus" ? 30 : 5,
+      weight: core ? 100 : 5,
+      cpus: core ? settings.coreTestWorkers : (TEST_CPUS[workspace.dir] ?? 1),
     });
   }
   return gates;
@@ -429,6 +473,42 @@ function report(outcome: Outcome, ci: boolean): void {
   console.log(`::group::${line}\n${outcome.output.trimEnd()}\n::endgroup::`);
 }
 
+/** Starts each gate, in order, as soon as the CPUs it needs are free. Throws the first failure to run a gate once all have settled. */
+export async function runWithinBudget(
+  gates: readonly Gate[],
+  budget: number,
+  run: (gate: Gate) => Promise<void>,
+): Promise<void> {
+  const waiting = [...gates];
+  const running = new Set<Promise<void>>();
+  const failures: unknown[] = [];
+  let free = budget;
+  while (waiting.length || running.size) {
+    const index = waiting.findIndex((gate) => gateCpus(gate, budget) <= free);
+    const [gate] = index === -1 ? [] : waiting.splice(index, 1);
+    if (!gate) {
+      await Promise.race(running);
+      continue;
+    }
+    const cpus = gateCpus(gate, budget);
+    free -= cpus;
+    const finished = run(gate)
+      .catch((error: unknown) => {
+        failures.push(error);
+      })
+      .finally(() => {
+        free += cpus;
+        running.delete(finished);
+      });
+    running.add(finished);
+  }
+  if (failures.length) throw failures[0];
+}
+
+function gateCpus(gate: Gate, budget: number): number {
+  return Math.min(gate.cpus ?? 1, budget);
+}
+
 export async function runGates(options: Options): Promise<number> {
   const workspaces = await discoverWorkspaces();
   const gates = buildGates(workspaces, options).filter(
@@ -448,25 +528,25 @@ export async function runGates(options: Options): Promise<number> {
   for (const gate of ordered.filter((candidate) => reused.has(candidate)))
     report({ gate, status: "reused", ms: 0, output: "" }, options.mode === "ci");
   const pending = ordered.filter((gate) => !reused.has(gate));
-  const { pool } = gateSettings(options.mode);
+  const { cpuBudget } = gateSettings(options.mode);
   console.log(
-    `Running ${pending.length} gates, ${pool} at a time` +
+    `Running ${pending.length} gates on ${cpuBudget} CPUs` +
       (reused.size ? `; ${reused.size} unchanged since they last passed` : ""),
   );
   const started = performance.now();
   const outcomes: Outcome[] = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(pool, pending.length) }, async () => {
-      while (next < pending.length) {
-        const gate = pending[next++]!;
-        const outcome = await runGate(gate);
-        outcomes.push(outcome);
-        report(outcome, options.mode === "ci");
-        await recordPass(outcome, keys.get(gate));
-      }
-    }),
-  );
+  try {
+    await runWithinBudget(pending, cpuBudget, async (gate) => {
+      const outcome = await runGate(gate);
+      outcomes.push(outcome);
+      report(outcome, options.mode === "ci");
+      await recordPass(outcome, keys.get(gate));
+    });
+  } finally {
+    reapStaleTestTempRoots(
+      selectTestTempBaseDirectory({ explicitBase: process.env[TEST_TEMP_ROOT_BASE_ENV] }),
+    );
+  }
   await recordDurations(durations, outcomes);
   const failed = outcomes.filter((outcome) => outcome.status === "failed");
   const total = ((performance.now() - started) / 1000).toFixed(1);

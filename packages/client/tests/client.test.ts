@@ -51,6 +51,23 @@ const bootstrap: BootstrapReply = {
   },
 };
 const disposers: Array<() => void | Promise<void>> = [];
+
+/** Runs each first or second retry backoff at a fiftieth of its delay, keeping their order. */
+function shortenRetryDelays(): number[] {
+  const delays: number[] = [];
+  const originalTimeout = globalThis.setTimeout;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign((...args: Parameters<typeof setTimeout>) => {
+      const [callback, delay, ...values] = args;
+      if (delay === undefined || delay < reconnectDelay(0, () => 0) || delay > 1_000)
+        return originalTimeout(...args);
+      delays.push(delay);
+      return originalTimeout(callback, delay / 50, ...values);
+    }, originalTimeout),
+  );
+  disposers.push(() => timer.mockRestore());
+  return delays;
+}
 afterEach(async () => {
   for (const dispose of disposers.splice(0).reverse()) await dispose();
 });
@@ -283,6 +300,7 @@ describe("NativeClient", () => {
   });
 
   test("failed HTTP bootstrap retries while its socket remains open", async () => {
+    const retryDelays = shortenRetryDelays();
     let attempts = 0;
     const test = harness({
       bootstrap: async () => {
@@ -294,6 +312,7 @@ describe("NativeClient", () => {
     await test.client.start("thread");
     await test.watching;
     expect(attempts).toBe(2);
+    expect(retryDelays).toHaveLength(1);
     expect(test.socketCount()).toBe(1);
     expect(test.client.thread("thread").get("slot")).toBeDefined();
   });
@@ -411,6 +430,7 @@ test("no-cache clients retain the selected store but release visited inactive hi
 });
 
 test("HTTP retry does not cancel socket reconnection after both transports fail", async () => {
+  const retryDelays = shortenRetryDelays();
   const closed = Promise.withResolvers<void>();
   const reopened = Promise.withResolvers<void>();
   const bootstrapped = Promise.withResolvers<void>();
@@ -451,6 +471,7 @@ test("HTTP retry does not cancel socket reconnection after both transports fail"
   await client.start();
   await Promise.all([reopened.promise, bootstrapped.promise]);
   expect(socketCount).toBe(2);
+  expect(retryDelays.length).toBeGreaterThanOrEqual(1);
   expect(bootstrapCount).toBeGreaterThanOrEqual(2);
   expect(client.rpc).toBeDefined();
 });

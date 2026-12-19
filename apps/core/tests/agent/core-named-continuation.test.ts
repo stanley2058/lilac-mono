@@ -18,6 +18,7 @@ import {
   hashCoreNamedExecutionScope,
   prepareCoreNamedHistoryView,
 } from "../../src/agent/core-named-continuation";
+import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
 import {
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
@@ -81,10 +82,10 @@ afterEach(async () => {
 });
 
 async function createStore(dbPath?: string) {
-  if (dbPath) return new SqliteTranscriptStore(dbPath);
+  if (dbPath) return new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
   const directory = await mkdtemp(path.join(tmpdir(), "core-named-continuation-"));
   directories.push(directory);
-  return new SqliteTranscriptStore(path.join(directory, "transcripts.db"));
+  return new SqliteTranscriptStore(migratedTranscriptDb(path.join(directory, "transcripts.db")));
 }
 
 function fakeMaterializedRun(

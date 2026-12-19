@@ -1,0 +1,178 @@
+import { Database } from "bun:sqlite";
+import { type BlobStore } from "@stanley2058/lilac-blob-storage";
+import { Result, type Result as ResultType } from "better-result";
+import {
+  EventPublishContractInvalid,
+  EventPublishTransportFailed,
+  lilacEventTypes,
+  type CmdRequestMessageData,
+  type LilacBus,
+} from "@stanley2058/lilac-event-bus";
+import { createNativeExecution } from "../../../src/surface/native/execution";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { NativeStore } from "../../../src/surface/native/store";
+import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
+
+export function value<T, E>(result: ResultType<T, E>): T {
+  return result.match({
+    ok: (item) => item,
+    err: (error) => {
+      throw error;
+    },
+  });
+}
+
+export function fixture(
+  blobStore?: BlobStore,
+  direct = false,
+  deliveryState?: Parameters<typeof createNativeExecution>[0]["deliveryState"],
+) {
+  let now = 1_000;
+  let maxAgeMs: number | undefined;
+  let dmGapMs: number | undefined;
+  const database = new Database(":memory:");
+  const store = new NativeStore(database, () => now);
+  value(store.initialize());
+  const surface = new NativeSurfaceStore(database, store);
+  value(surface.initialize());
+  value(
+    store.upsertUser({
+      id: "owner",
+      providerId: "owner",
+      displayName: "Owner",
+      role: "owner",
+      toolMode: "full",
+    }),
+  );
+  value(
+    store.upsertUser({
+      id: "guest",
+      providerId: "guest",
+      displayName: "Guest",
+      role: "participant",
+      toolMode: "full",
+    }),
+  );
+  value(
+    store.upsertUser({
+      id: "lilac",
+      providerId: "lilac",
+      displayName: "Lilac",
+      role: "service",
+      toolMode: "full",
+    }),
+  );
+  const thread = value(
+    direct
+      ? store.ensureDirectThread("owner")
+      : store.createThread("owner", { commandId: crypto.randomUUID() }),
+  );
+  const transcripts = new TemporaryTranscriptStore();
+  const published: { data: CmdRequestMessageData; headers: Record<string, string> }[] = [];
+  let cancellations = 0;
+  let cancellationFailure: Error | undefined;
+  let cancellationWait: (() => Promise<void>) | undefined;
+  let publicationFailure: EventPublishContractInvalid | EventPublishTransportFailed | undefined;
+  const bus: Pick<LilacBus, "publish"> = {
+    publish: async (type, data, options) => {
+      if (type === lilacEventTypes.CmdRequestMessage) {
+        published.push({ data: data as CmdRequestMessageData, headers: options?.headers ?? {} });
+      }
+      if (publicationFailure) return Result.err(publicationFailure);
+      return Result.ok({
+        id: String(published.length),
+        cursor: String(published.length),
+        topic: "cmd.request" as never,
+      });
+    },
+  };
+  const execution = createNativeExecution({
+    store,
+    transcriptStore: transcripts,
+    blobStore,
+    bus,
+    now: () => now,
+    getOldMessageSelectionMaxAgeMs: () => maxAgeMs,
+    getDmContextGapMs: () => dmGapMs ?? 7_200_000,
+    ...(deliveryState ? { deliveryState } : {}),
+    runner: () => ({
+      cancelNativeSession: async () => {
+        cancellations += 1;
+        await cancellationWait?.();
+        return cancellationFailure ? Result.err(cancellationFailure) : Result.ok(undefined);
+      },
+    }),
+  });
+  const submit = (
+    text: string,
+    mode: "prompt" | "steer" | "followup" = "prompt",
+    attachmentIds: string[] = [],
+    actor = "owner",
+  ) =>
+    value(
+      store.acceptInput(
+        actor,
+        {
+          threadId: thread.id,
+          commandId: crypto.randomUUID(),
+          historyGeneration: value(store.getThreadRecord(thread.id)).historyGeneration,
+          text,
+          mode,
+          attachmentIds,
+          skillIds: [],
+        },
+        {
+          resolvedModelRequest: {
+            alias: "main",
+            spec: "openai/pinned-model",
+            provider: "openai",
+            modelId: "pinned-model",
+            reasoningDisplay: "simple",
+            providerOptions: { openai: { temperature: 0.2 } },
+          },
+        },
+      ),
+    );
+  const request = (index = published.length - 1) => {
+    const item = published[index]!;
+    return {
+      requestId: item.headers.request_id!,
+      sessionId: item.headers.session_id!,
+      requestDeliveryId: item.data.requestDeliveryId,
+      raw: item.data.raw,
+    };
+  };
+  return {
+    store,
+    surface,
+    transcripts,
+    thread,
+    execution,
+    published,
+    submit,
+    request,
+    cancellations: () => cancellations,
+    waitForCancellation: (wait?: () => Promise<void>) => {
+      cancellationWait = wait;
+    },
+    setNow: (value: number) => {
+      now = value;
+    },
+    setMaxAge: (value: number | undefined) => {
+      maxAgeMs = value;
+    },
+    setDmGap: (value: number) => {
+      dmGapMs = value;
+    },
+    failPublication: (error: EventPublishContractInvalid | EventPublishTransportFailed) => {
+      publicationFailure = error;
+    },
+    failCancellation: (error?: Error) => {
+      cancellationFailure = error;
+    },
+    close: () => {
+      store.close();
+      transcripts.close();
+    },
+  };
+}

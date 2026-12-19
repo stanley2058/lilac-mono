@@ -11,6 +11,7 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 
+import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
 import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
@@ -77,7 +78,7 @@ async function createStore(): Promise<{ dbPath: string; store: SqliteTranscriptS
   const dir = await mkdtemp(path.join(tmpdir(), "lilac-primary-lineage-"));
   tempDirs.push(dir);
   const dbPath = path.join(dir, "transcripts.db");
-  return { dbPath, store: new SqliteTranscriptStore(dbPath) };
+  return { dbPath, store: new SqliteTranscriptStore(migratedTranscriptDb(dbPath)) };
 }
 
 class MutableAdapter extends SurfaceAdapterTestBase {

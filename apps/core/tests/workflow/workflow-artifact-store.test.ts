@@ -9,11 +9,12 @@ import {
 } from "../../src/workflow/workflow-artifact-store";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import type { JsonValue } from "../../src/workflow/workflow-domain";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 describe("workflow artifact store", () => {
   it("stores one durable blob for one content-addressed value identity", async () => {
     const blobStore = await createWorkflowTestBlobStore();
-    const workflowStore = new DurableWorkflowStore(":memory:");
+    const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
     const value: JsonValue = { nested: ["same", 1, true] };
 
     const first = await writeWorkflowValueArtifact({
@@ -48,7 +49,7 @@ describe("workflow artifact store", () => {
 
   it("keeps the canonical value size contract", async () => {
     const blobStore = await createWorkflowTestBlobStore();
-    const workflowStore = new DurableWorkflowStore(":memory:");
+    const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
     const written = await writeWorkflowValueArtifact({
       blobStore,
       workflowStore,
@@ -63,7 +64,7 @@ describe("workflow artifact store", () => {
 
   it("removes registry ownership before deleting an unreferenced blob", async () => {
     const blobStore = await createWorkflowTestBlobStore();
-    const workflowStore = new DurableWorkflowStore(":memory:");
+    const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
     const written = await writeWorkflowValueArtifact({
       blobStore,
       workflowStore,

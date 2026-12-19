@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import Redis from "ioredis";
 import SuperJSON from "superjson";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { env } from "@stanley2058/lilac-utils";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 
 import {
@@ -22,15 +21,17 @@ import {
   decryptRedisEventDeadLetterRecoveryValue,
   encryptRedisEventDeadLetterRecoveryValue,
   lilacEventTypes,
+  managedRedisDeliveryId,
   managedRedisGroupId,
   managedRedisPhysicalGroup,
+  managedRedisRetryDelayMs,
   outReqTopic,
   validateRedisEventDeadLetterConfig,
   type DeliveryDisposition,
   type EventDeadLetterRecord,
 } from "../index";
+import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
-const TEST_REDIS_URL = env.redisUrl || "redis://127.0.0.1:6379";
 const TEST_DEAD_LETTER_KEY = Buffer.alloc(32, 0x42);
 
 function testEvidenceBlobStore(
@@ -489,7 +490,7 @@ describe("result-based event delivery", () => {
         expect(pending.deadLetterCount).toBe(disposition === "dead-letter" ? 1 : 0);
       } finally {
         await started.value.stop();
-        await redis.del(streamKey);
+        await removeBusKeys(redis, keyPrefix);
         await removeDeadLetters(redis, deadLetterPrefix);
         await bus.close();
         await redis.quit();
@@ -558,6 +559,18 @@ describe("result-based event delivery", () => {
       expect(scheduled.due_at).toBeDefined();
       expect(deliveries.map(({ requestId }) => requestId)).toEqual([firstRequestId]);
 
+      expect(await redis.zscore(firstKeys.due, firstMessageId)).toBe(scheduled.due_at!);
+
+      const retryDelayMs = managedRedisRetryDelayMs(
+        managedRedisDeliveryId(streamKey, physicalGroup, firstMessageId),
+        2,
+      );
+      const [seconds, micros] = await redis.time();
+      const nowMs = Number(seconds) * 1_000 + Number(micros) / 1_000;
+      const publishedMs = Number(firstMessageId.split("-")[0]);
+      expect(Number(scheduled.due_at)).toBeGreaterThanOrEqual(publishedMs + retryDelayMs);
+      expect(Number(scheduled.due_at)).toBeLessThanOrEqual(nowMs + retryDelayMs);
+
       await publishRequest(bus, freshRequestId);
       const finalized = await eventually(
         async () => ({
@@ -581,7 +594,7 @@ describe("result-based event delivery", () => {
       expect(finalized.pending).toEqual([]);
     } finally {
       await started.value.stop();
-      await redis.del(streamKey);
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();
@@ -666,11 +679,7 @@ describe("result-based event delivery", () => {
     } finally {
       Reflect.set(redis, "duplicate", originalDuplicate);
       await first.value.stop().catch(() => undefined);
-      if (keys) {
-        await redis.del(streamKey, keys.state, keys.due, keys.lease, keys.terminal, keys.pelCursor);
-      } else {
-        await redis.del(streamKey);
-      }
+      await removeBusKeys(redis, keyPrefix);
       await bus.close();
       await redis.quit();
     }
@@ -791,11 +800,7 @@ describe("result-based event delivery", () => {
       }
     } finally {
       await initializer.value.stop().catch(() => undefined);
-      if (keys) {
-        await redis.del(streamKey, keys.state, keys.due, keys.lease, keys.terminal, keys.pelCursor);
-      } else {
-        await redis.del(streamKey);
-      }
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();
@@ -867,11 +872,7 @@ describe("result-based event delivery", () => {
       expect(await redis.xrange(streamKey, messageId, messageId)).toHaveLength(1);
     } finally {
       await started.value.stop().catch(() => undefined);
-      if (keys !== undefined) {
-        await redis.del(streamKey, keys.state, keys.due, keys.lease, keys.terminal);
-      } else {
-        await redis.del(streamKey);
-      }
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();
@@ -922,7 +923,7 @@ describe("result-based event delivery", () => {
       }
       expect(await redis.xinfo("GROUPS", streamKey)).toEqual([]);
     } finally {
-      await redis.del(streamKey);
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();
@@ -1032,7 +1033,7 @@ describe("result-based event delivery", () => {
     } finally {
       await started.value.stop().catch(() => undefined);
       Reflect.set(redis, "xrange", originalXrange);
-      await redis.del(streamKey);
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();
@@ -1095,7 +1096,7 @@ describe("result-based event delivery", () => {
         }
       } finally {
         await started.value.stop();
-        await redis.del(`${keyPrefix}:v2:cmd.request`);
+        await removeBusKeys(redis, keyPrefix);
         await removeDeadLetters(redis, deadLetterPrefix);
         await bus.close();
         await redis.quit();
@@ -1107,7 +1108,6 @@ describe("result-based event delivery", () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-delivery:${randomId("tail-stop")}`;
     const deadLetterPrefix = `${keyPrefix}:dead`;
-    const streamKey = `${keyPrefix}:v2:cmd.request`;
     const deadLetter = new RedisEventDeadLetter({
       redis,
       encryptionKey: TEST_DEAD_LETTER_KEY,
@@ -1146,7 +1146,7 @@ describe("result-based event delivery", () => {
 
     await first.value.stop();
     await second.value.stop();
-    await redis.del(streamKey);
+    await removeBusKeys(redis, keyPrefix);
     await removeDeadLetters(redis, deadLetterPrefix);
     await bus.close();
     await redis.quit();
@@ -1180,7 +1180,7 @@ describe("result-based event delivery", () => {
         expect(reported).toEqual([cause]);
       } finally {
         await started.value.stop().catch(() => undefined);
-        await redis.del(`${keyPrefix}:v2:cmd.request`);
+        await removeBusKeys(redis, keyPrefix);
         await bus.close();
         await redis.quit();
       }
@@ -1301,7 +1301,7 @@ describe("result-based event delivery", () => {
         expect(await pendingIds(redis, streamKey, physicalGroup)).toEqual([id]);
       } finally {
         await started.value.stop().catch(() => undefined);
-        await redis.del(streamKey);
+        await removeBusKeys(redis, keyPrefix);
         await bus.close();
         await redis.quit();
       }
@@ -1435,7 +1435,7 @@ describe("result-based event delivery", () => {
       await redis.del(recordKey);
     } finally {
       await started.value.stop();
-      await redis.del(streamKey);
+      await removeBusKeys(redis, keyPrefix);
       await removeDeadLetters(redis, deadLetterPrefix);
       await bus.close();
       await redis.quit();

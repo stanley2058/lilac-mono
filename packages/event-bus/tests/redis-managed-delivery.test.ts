@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
 
-import { env } from "@stanley2058/lilac-utils";
 import { Panic } from "better-result";
 import Redis from "ioredis";
 
@@ -23,8 +22,7 @@ import {
   FINALIZE_TERMINAL_SCRIPT,
   STAGE_TERMINAL_SCRIPT,
 } from "../redis-managed-delivery/lua";
-
-const TEST_REDIS_URL = env.redisUrl || "redis://127.0.0.1:6379";
+import { TEST_REDIS_URL } from "./helpers/test-redis";
 
 type ManagedKeys = {
   readonly state: string;

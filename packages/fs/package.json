@@ -13,7 +13,7 @@
   "private": false,
   "license": "MIT",
   "scripts": {
-    "test": "bun test"
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"

@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
+import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 import { baselineDirectory } from "../../scripts/generate-client-protocol-compat";
 
 /**
@@ -24,18 +25,110 @@ function allowAdditions(schema: unknown): unknown {
   return copy;
 }
 
-export async function loadCompatValidators(): Promise<Map<string, CompatValidator>> {
-  const ajv = new Ajv2020({ allErrors: true, strict: false });
+const SUBSCHEMA_KEYWORDS = [
+  "items",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "not",
+];
+const SUBSCHEMA_LIST_KEYWORDS = ["anyOf", "oneOf", "allOf", "prefixItems"];
+// A schema that refers to a position or scope in its own document has to stay whole.
+const DOCUMENT_SCOPED = /"\$(?:ref|defs|id|anchor|dynamicRef|dynamicAnchor)":|"definitions":/u;
+
+/**
+ * Compiles each distinct subschema once. The snapshots are self-contained, so the same display
+ * parts appear in dozens of them, and compiling every copy took seconds. Every composite subschema
+ * becomes a `$ref` to its single compiled function, which reports the same errors and paths.
+ */
+function createSharedCompiler() {
+  const ajv = new Ajv2020({
+    allErrors: true,
+    strict: false,
+    inlineRefs: false,
+    // Most of these functions run a few times at most, so optimizing their code costs more than it saves.
+    code: { optimize: false },
+    // The caller validates each whole snapshot before it is split.
+    validateSchema: false,
+  });
   ajv.addFormat("uri", (value: string) => URL.canParse(value));
+  const ids = new Map<string, string>();
+
+  function intern(schema: object): string {
+    const key = JSON.stringify(schema);
+    const existing = ids.get(key);
+    if (existing) return existing;
+    const id = `shared-${ids.size}`;
+    ids.set(key, id);
+    ajv.addSchema(schema, id);
+    return id;
+  }
+
+  function share(schema: unknown): unknown {
+    if (!isRecord(schema)) return schema;
+    const split = splitSubschemas(schema);
+    return split ? { $ref: intern(split) } : schema;
+  }
+
+  /** Returns the schema with its subschemas shared, or undefined when it has none. */
+  function splitSubschemas(schema: Record<string, unknown>): object | undefined {
+    const copy = { ...schema };
+    let composite = false;
+    if (isRecord(schema.properties)) {
+      composite = true;
+      copy.properties = Object.fromEntries(
+        Object.entries(schema.properties).map(([name, child]) => [name, share(child)]),
+      );
+    }
+    for (const keyword of SUBSCHEMA_KEYWORDS) {
+      if (!isRecord(schema[keyword])) continue;
+      composite = true;
+      copy[keyword] = share(schema[keyword]);
+    }
+    for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
+      const children = schema[keyword];
+      if (!Array.isArray(children)) continue;
+      composite = true;
+      copy[keyword] = children.map(share);
+    }
+    return composite ? copy : undefined;
+  }
+
+  function compile(schema: Record<string, unknown>): ValidateFunction {
+    const whole = DOCUMENT_SCOPED.test(JSON.stringify(schema));
+    const id = intern(whole ? schema : (splitSubschemas(schema) ?? schema));
+    const validate = ajv.getSchema(id);
+    if (!validate) throw new Error(`Schema did not compile: ${id}`);
+    return validate as ValidateFunction;
+  }
+
+  return { ajv, compile };
+}
+
+export async function loadCompatValidators(): Promise<Map<string, CompatValidator>> {
+  const { ajv, compile } = createSharedCompiler();
   const validators = new Map<string, CompatValidator>();
+  const compiled = new Map<string, CompatValidator>();
   for (const file of (await readdir(baselineDirectory)).sort()) {
     if (!file.endsWith(".schema.json")) continue;
-    const schema = await Bun.file(path.join(baselineDirectory, file)).json();
+    const name = file.replace(/\.schema\.json$/u, "");
+    const source = await Bun.file(path.join(baselineDirectory, file)).text();
+    // An RPC output and the named schema it uses are exported as identical files.
+    const identical = compiled.get(source);
+    if (identical) {
+      validators.set(name, identical);
+      continue;
+    }
+    const schema = JSON.parse(source);
     if (!ajv.validateSchema(schema)) throw new Error(`${file}: ${ajv.errorsText()}`);
-    validators.set(file.replace(/\.schema\.json$/u, ""), {
-      strict: ajv.compile(schema),
-      lenient: ajv.compile(allowAdditions(schema) as object),
-    });
+    // Only whole documents name their dialect. Without it they share nested copies of themselves.
+    const { $schema: _dialect, ...root } = schema;
+    const validator = {
+      strict: compile(root),
+      lenient: compile(allowAdditions(root) as Record<string, unknown>),
+    };
+    compiled.set(source, validator);
+    validators.set(name, validator);
   }
   for (const required of [
     "bootstrap",

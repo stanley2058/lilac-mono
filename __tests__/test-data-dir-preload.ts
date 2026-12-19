@@ -32,5 +32,7 @@ globalThis.fetch = Object.assign(
 
 const cleanup = () => removeOwnedTestTempRoot(testTempRoot);
 
-afterAll(cleanup);
+// A `--parallel --no-isolate` worker loads this file once, runs `afterAll` after every test file, and is
+// stopped without an "exit" event. Its root stays until the runner or the next test process reaps it.
+if (process.env.LILAC_TEST_SHARED_WORKERS !== "1") afterAll(cleanup);
 process.once("exit", cleanup);

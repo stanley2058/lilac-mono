@@ -27,6 +27,7 @@ import { type WorkflowWait } from "../../src/workflow/workflow-domain";
 import { shouldSuppressRouterForWorkflowReply } from "../../src/workflow/workflow-router-suppression";
 import { WorkflowWaitResolver } from "../../src/workflow/workflow-wait-resolver";
 import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
   readonly retiredGroups: Array<{
@@ -355,7 +356,7 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 describe("WorkflowWaitResolver", () => {
   it("paces lease heartbeats independently of timer polls and adapter events", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-heartbeat-${crypto.randomUUID()}.sqlite`);
-    const store = new HeartbeatTrackingWaitStore(dbPath);
+    const store = new HeartbeatTrackingWaitStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new IdleRawBus());
     let now = 100;
     const resolver = new WorkflowWaitResolver({
@@ -403,7 +404,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("checks lease ownership without refreshing before timer side effects", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-read-ownership-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new IdleRawBus());
     let now = 50;
     const resolver = new WorkflowWaitResolver({
@@ -459,7 +460,7 @@ describe("WorkflowWaitResolver", () => {
   for (const termination of ["completion", "failure"] as const) {
     it(`releases its lease and resubscribes after unexpected subscription ${termination}`, async () => {
       const dbPath = join(tmpdir(), `workflow-wait-subscription-${crypto.randomUUID()}.sqlite`);
-      const store = new LeaseTrackingWaitStore(dbPath);
+      const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
       const raw = new CompletingRawBus();
       const bus = createLilacBus(raw);
       const resolver = new WorkflowWaitResolver({
@@ -493,7 +494,7 @@ describe("WorkflowWaitResolver", () => {
   }
   it("continues subscription recovery beyond transient startup failures", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-subscription-retry-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(dbPath);
+    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new CompletingRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
@@ -521,7 +522,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("keeps the startup failure primary when subscription cleanup returns an error", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-startup-cleanup-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(dbPath);
+    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new RetirementFailingRawBus();
     raw.retirementFailure = new Error("retirement unavailable");
     raw.subscriptionStopFailure = new Error("cleanup unavailable");
@@ -548,7 +549,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("releases its lease when the public stop adapter rejects a cleanup Result", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-stop-result-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(dbPath);
+    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new RetirementFailingRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
@@ -571,7 +572,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("does not recover a subscription completed by intentional stop", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-subscription-stop-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CompletingRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
@@ -595,7 +596,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("advances its checkpoint and processes the next reply after wakeup publication fails", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-advisory-wakeup-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new FailingFirstWakeupRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
@@ -669,7 +670,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("clears reconciliation state and preserves barrier publication Panic identity", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-barrier-panic-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new ConfigurablePublicationFailureRawBus();
     const bus = createLilacBus(raw);
     const panic = new Panic({ message: "barrier publication defect" });
@@ -731,7 +732,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("enforces one ordered resolver consumer and releases its durable lease", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-lease-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus();
     const bus = createLilacBus(raw);
     const first = new WorkflowWaitResolver({
@@ -769,7 +770,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("waits for and takes over a crashed resolver lease after it becomes stale", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-crash-lease-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(dbPath);
+    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new IdleRawBus());
     let now = 100;
     const crashed = new WorkflowWaitResolver({
@@ -805,7 +806,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("resolves an offline on-time reply before expiring its deadline on restart", async () => {
     const dbPath = join(tmpdir(), `workflow-reply-catchup-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const event = {
       platform: "discord" as const,
       channelId: "channel-1",
@@ -872,7 +873,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("resumes after its durable checkpoint and processes replies published during downtime", async () => {
     const dbPath = join(tmpdir(), `workflow-reply-checkpoint-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus([
       {
         topic: "evt.adapter",
@@ -962,7 +963,7 @@ describe("WorkflowWaitResolver", () => {
       tmpdir(),
       `workflow-reply-checkpoint-failure-${crypto.randomUUID()}.sqlite`,
     );
-    const store = new CheckpointRejectingWaitStore(dbPath);
+    const store = new CheckpointRejectingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus([
       {
         topic: "evt.adapter",
@@ -1004,7 +1005,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("replays an offline reply, persists its cursor, and expires router suppression after consumption", async () => {
     const dbPath = join(tmpdir(), `workflow-reply-wait-${crypto.randomUUID()}.sqlite`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus();
     const bus = createLilacBus(raw);
     const event = {
@@ -1084,7 +1085,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("expires an exact-deadline reply deterministically regardless of resolver order", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-deadline-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new IdleRawBus());
     const resolver = new WorkflowWaitResolver({
       bus,
@@ -1143,7 +1144,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("waits until its ordered adapter barrier is processed before expiring a reply", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-watermark-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
@@ -1191,7 +1192,7 @@ describe("WorkflowWaitResolver", () => {
   });
   it("resolves sleeps once, expires reply deadlines, and recovers both after restart", async () => {
     const dbPath = join(tmpdir(), `workflow-timer-wait-${crypto.randomUUID()}.sqlite`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new IdleRawBus());
     let now = 50;
     const resolver = new WorkflowWaitResolver({
@@ -1250,7 +1251,7 @@ describe("WorkflowWaitResolver", () => {
       await resolver.stop();
       expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state).toBe("pending");
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       now = 100;
       const restarted = new WorkflowWaitResolver({
         bus,
@@ -1282,7 +1283,7 @@ describe("WorkflowWaitResolver", () => {
 it("resolves a reply from Redis, publishes progress, and resumes its persisted cursor after restart", async () => {
   const f = await createRealCoreBusFixture();
   const file = join(f.directory, "waits.sqlite");
-  let store = new DurableWorkflowStore(file);
+  let store = new DurableWorkflowStore(migratedWorkflowDb(file));
   const makeResolver = () =>
     new WorkflowWaitResolver({
       bus: f.bus,
@@ -1353,7 +1354,7 @@ it("resolves a reply from Redis, publishes progress, and resumes its persisted c
     expect(workflowStoreValue(store.getWait("real-reply-1", "reply"))?.state).toBe("resolved");
     await resolver.stop();
     store.close();
-    store = new DurableWorkflowStore(file);
+    store = new DurableWorkflowStore(migratedWorkflowDb(file));
     createWait(2);
     wakeup = Promise.withResolvers<void>();
     const second = requireBusOk(await publishReply(2));

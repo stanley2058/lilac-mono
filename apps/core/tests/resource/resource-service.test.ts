@@ -1170,9 +1170,15 @@ describe("CoreResourceService", () => {
   });
 });
 
+let previewBitmapBytes: Uint8Array | undefined;
+
+/** A noisy 4000x400 BMP. Each caller gets its own copy. */
 function previewBitmap(): Uint8Array {
-  const width = 4000;
-  const height = 400;
+  previewBitmapBytes ??= createNoiseBitmap(4000, 400);
+  return previewBitmapBytes.slice();
+}
+
+function createNoiseBitmap(width: number, height: number): Uint8Array {
   const offset = 54;
   const image = new Uint8Array(offset + width * height * 3);
   const header = new DataView(image.buffer);
@@ -1393,7 +1399,7 @@ describe("model image previews", () => {
   test.each(["png", "jpeg", "webp"] as const)(
     "preserves small %s bytes without a preview",
     async (format) => {
-      const bytes = await new Bun.Image(previewBitmap()).resize(100)[format]().bytes();
+      const bytes = await new Bun.Image(createNoiseBitmap(100, 12))[format]().bytes();
       const small = await fixture({
         bytes,
         filename: "misleading.heic",
@@ -1415,8 +1421,11 @@ describe("model image previews", () => {
 
 test("expired image previews regenerate and decoding respects source and pixel limits", async () => {
   let now = Date.now();
-  const bytes = previewBitmap();
-  const f = await fixture({ bytes, filename: "wide.bmp", now: () => now });
+  const f = await fixture({
+    bytes: createNoiseBitmap(100, 12),
+    filename: "small.bmp",
+    now: () => now,
+  });
   const options = { maxBytes: 25 * 1024 * 1024, modelImage: true };
   const first = success(await f.service.open(f.descriptor.uri, options));
   success(await consumeVerifiedResourceRead(first));
@@ -1432,6 +1441,7 @@ test("expired image previews regenerate and decoding respects source and pixel l
   await retainedPreview.completion;
   await closeFixture(f.service, f.blobStore);
 
+  const bytes = previewBitmap();
   const header = new DataView(bytes.buffer);
   header.setInt32(18, 10_000, true);
   header.setInt32(22, 5_000, true);

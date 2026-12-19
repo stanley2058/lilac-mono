@@ -15,13 +15,14 @@ import {
 import {
   joinAgentRunRecoveryHeads,
   selectAgentRunAcceptedRecovery,
-} from "../../../src/runtime/create-core-runtime";
+} from "../../../src/runtime/agent-run-recovery";
 import {
   createRealCoreBusFixture,
   requireBusOk,
   withBusDeadline,
 } from "../../helpers/real-core-bus";
 import {
+  FICTIONAL_OPENAI_MODELS,
   corePrimaryTestPluginManager,
   level1TextStep,
   startBusAgentRunner,
@@ -194,6 +195,7 @@ describe("retained state across supported upgrades", () => {
         );
         const config = parseCoreConfigV2ToUniversal({});
         config.models.main = { model: "openai/upgrade-test" };
+        config.models.capability = FICTIONAL_OPENAI_MODELS;
         runner = await startBusAgentRunner({
           bus: f.bus,
           blobStore: f.blobs,

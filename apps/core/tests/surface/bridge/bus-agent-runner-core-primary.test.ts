@@ -22,6 +22,7 @@ import {
   type ClaudeNativeSessionStart,
   type MaterializedClaudeCodeRun,
 } from "@stanley2058/lilac-claude-code-bridge";
+import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
 import {
   degradeCorePrimaryLineageForMutation,
   resolveCoreClaudeCompactionSummaryModel,
@@ -77,7 +78,9 @@ useTestBlobStore();
 describe("startBusAgentRunner prefix-lineage tool authority", () => {
   it("keeps loaded tools on descendants and excludes them from earlier forks and new threads", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-tool-lineage-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
     pluginManager.buildLevel1ToolsetResult = async (input) =>
@@ -307,7 +310,9 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
 
   it("carries loaded tools through a real compaction checkpoint into its descendant", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-tool-compaction-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
     pluginManager.buildLevel1ToolsetResult = async () => Result.ok(level1TestToolset());
@@ -488,7 +493,9 @@ describe("startBusAgentRunner reply-chain attachments", () => {
     "sends an earlier message's image when %s context is added",
     async (generated) => {
       const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-reply-image-"));
-      const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+      const store = new SqliteTranscriptStore(
+        migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+      );
       const bus = createLilacBus(createInMemoryRawBus());
       const pluginManager = corePrimaryTestPluginManager();
       const model = "openrouter/openai/gpt-4o";
@@ -690,7 +697,9 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       filterCurrentParticipants: false,
     };
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-primary-auto-inject-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const adapter = new ProductionPathDiscordAdapter();
     const sessionId = "primary-auto-inject-session";
@@ -1153,7 +1162,9 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       maxDelayMs: 0,
     };
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-primary-claude-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const sessionId = "primary-claude-session";
     const starts: ClaudeNativeSessionStart[] = [];
@@ -1618,7 +1629,9 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       maxDelayMs: 0,
     };
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-primary-fallback-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const sessionId = "primary-no-fallback";
     let materializations = 0;
@@ -1783,7 +1796,9 @@ describe("Core-primary local compaction replacement", () => {
     "maps current segment %i and prepares retained mixed history in the fresh payload",
     async (currentSegmentIndex) => {
       const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-primary-compaction-"));
-      const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+      const store = new SqliteTranscriptStore(
+        migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+      );
       const oldPrefix = [
         { role: "user", content: `old question ${"x".repeat(20_000)}` },
         { role: "assistant", content: "old answer" },

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-test("a config edit during reload cannot be cached under the later fingerprint", async () => {
+test.concurrent("a config edit during reload cannot be cached under the later fingerprint", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "config-reload-"));
   try {
     const script = String.raw`
@@ -44,7 +44,7 @@ test("a config edit during reload cannot be cached under the later fingerprint",
   }
 });
 
-test("loading core config registers named OpenAI-compatible servers", async () => {
+test.concurrent("loading core config registers named OpenAI-compatible servers", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "config-reload-"));
   try {
     const script = String.raw`

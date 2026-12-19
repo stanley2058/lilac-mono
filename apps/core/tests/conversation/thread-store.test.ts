@@ -33,6 +33,7 @@ import {
   DiscordSearchStore,
   type DiscordSearchIndexedMessage,
 } from "../../src/surface/store/discord-search-store";
+import { migratedSearchDb } from "../helpers/migrated-search-db";
 import { DiscordSurfaceStore } from "../../src/surface/store/discord-surface-store";
 import type { SurfaceMessage } from "../../src/surface/types";
 import {
@@ -55,10 +56,14 @@ afterEach(async () => {
   await Promise.all(tmpDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
-async function createDbPath(): Promise<string> {
+async function createEmptyDbPath(): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-thread-test-"));
   tmpDirs.push(dir);
   return path.join(dir, "discord-search.db");
+}
+
+async function createDbPath(): Promise<string> {
+  return migratedSearchDb(await createEmptyDbPath());
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -792,7 +797,7 @@ describe("conversation thread store", () => {
 
   it("does not let active !cont cross a session divider", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
@@ -840,7 +845,7 @@ describe("conversation thread store", () => {
 
   it("ignores active !cont semantics on reply messages while preserving reply grouping", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
@@ -881,7 +886,7 @@ describe("conversation thread store", () => {
 
   it("ignores active !cont semantics on main-agent messages", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, {
@@ -981,7 +986,7 @@ describe("conversation thread store", () => {
 
   it("treats LILAC_SESSION_DIVIDER as an inferred thread boundary", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, {
@@ -1210,7 +1215,7 @@ describe("conversation thread store", () => {
 
   it("infers conversation chunks inside native Discord threads and follows reply relations", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
@@ -1358,7 +1363,7 @@ describe("conversation thread store", () => {
 
   it("uses mention-mode reply-chain grouping inside native Discord threads", async () => {
     const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createDbPath();
+    const surfaceDbPath = await createEmptyDbPath();
     const searchStore = new DiscordSearchStore(searchDbPath);
     const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
     const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
@@ -3016,7 +3021,7 @@ describe("conversation thread store", () => {
   });
 
   it("adds maintenance retry columns to existing thread tables", async () => {
-    const dbPath = await createDbPath();
+    const dbPath = await createEmptyDbPath();
     const db = new Database(dbPath);
     db.run(`
       CREATE TABLE conversation_threads (
@@ -3054,7 +3059,7 @@ describe("conversation thread store", () => {
   });
 
   it("drops legacy persisted facet weights during migration", async () => {
-    const dbPath = await createDbPath();
+    const dbPath = await createEmptyDbPath();
     const db = new Database(dbPath);
     db.run(`
       CREATE TABLE conversation_thread_facets (

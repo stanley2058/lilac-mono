@@ -15,7 +15,7 @@ import {
   makeAttachment,
 } from "./discord-output-stream-fixture";
 
-describe("plain flat table images", () => {
+describe.concurrent("plain flat table images", () => {
   const table = "| Name | State |\n| --- | --- |\n| Alpha | Ready |";
   const png = new Uint8Array([137, 80, 78, 71]);
   const defaults = {
@@ -205,7 +205,7 @@ describe("plain flat table images", () => {
   );
 });
 
-describe("escapeDiscordMarkdown", () => {
+describe.concurrent("escapeDiscordMarkdown", () => {
   it("escapes emphasis markers in glob-like patterns", () => {
     expect(escapeDiscordMarkdown("**/*")).toBe("\\*\\*/\\*");
   });
@@ -217,7 +217,7 @@ describe("escapeDiscordMarkdown", () => {
   });
 });
 
-describe("discord blockquote normalization", () => {
+describe.concurrent("discord blockquote normalization", () => {
   function getRenderedText(stream: DiscordOutputStream): string {
     const method = Reflect.get(stream as object, "getRenderedText");
     if (typeof method !== "function") {
@@ -260,7 +260,7 @@ describe("discord blockquote normalization", () => {
   });
 });
 
-describe("experimental markdown table rendering", () => {
+describe.concurrent("experimental markdown table rendering", () => {
   const markdownTable = [
     "| Name | Score |",
     "| --- | ---: |",
@@ -316,7 +316,7 @@ describe("experimental markdown table rendering", () => {
   });
 });
 
-describe("Discord markdown math integration", () => {
+describe.concurrent("Discord markdown math integration", () => {
   function getRenderedText(stream: DiscordOutputStream, phase: "streaming" | "terminal"): string {
     const method = Reflect.get(stream as object, "getRenderedText");
     if (typeof method !== "function") throw new Error("getRenderedText is unavailable");

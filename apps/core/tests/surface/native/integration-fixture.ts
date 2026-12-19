@@ -15,6 +15,8 @@ import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import { createInMemoryDeliveryBus } from "../../helpers/in-memory-delivery-bus";
+import { migratedNativeDb, migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
 import { createRealCoreBusFixture } from "../../helpers/real-core-bus";
 import { CustomCommandManager } from "../../../src/custom-commands/manager";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
@@ -55,6 +57,7 @@ import {
 import type { CoreToolPluginManager, BuiltLevel1Toolset } from "../../../src/plugins";
 import { QuestionService } from "../../../src/question/question-service";
 import { SqliteQuestionStore } from "../../../src/question/question-store";
+import type { NativeStore } from "../../../src/surface/native/store";
 import { nativeSurfaceProtocol } from "../../../src/surface/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";
 
@@ -150,7 +153,7 @@ export async function createNativeIntegrationFixture(
     questions?: boolean;
     jobs?: JobService;
     seed?: (
-      store: import("../../../src/surface/native/store").NativeStore,
+      store: NativeStore,
       transcript: SqliteTranscriptStore,
       database: import("bun:sqlite").Database,
     ) => void | Promise<void>;
@@ -176,6 +179,8 @@ export async function createNativeIntegrationFixture(
   await mkdir(workspaceRoot, { recursive: true });
   const config = parseCoreConfigV2ToUniversal({});
   config.models.main = { model: "openai/native-fixture" };
+  // No catalog lists the fixture model. Saying so keeps every test process from building the catalog store.
+  config.models.capability = { forceUnknownProviders: ["openai"], overrides: {} };
   config.surface.native.enabled = true;
   config.surface.native.installationId = "native-integration";
   config.surface.native.host = "127.0.0.1";
@@ -197,6 +202,7 @@ export async function createNativeIntegrationFixture(
   );
   const username = "owner";
   const password = options.password ?? "native-fixture-password";
+  migratedNativeDb(path.join(dataDir, "native-surface.db"));
   const installation = integrationValue(
     await openNativeInstallation({
       config: config.surface.native,
@@ -205,7 +211,7 @@ export async function createNativeIntegrationFixture(
         localUsername: username,
         localPasswordHash: await Bun.password.hash(password, {
           algorithm: "argon2id",
-          memoryCost: 4096,
+          memoryCost: 8,
           timeCost: 1,
         }),
         sessionSecret: "native-integration-session-key-0123456789",
@@ -241,7 +247,7 @@ export async function createNativeIntegrationFixture(
         username: user.username,
         passwordHash: await Bun.password.hash(user.password, {
           algorithm: "argon2id",
-          memoryCost: 4096,
+          memoryCost: 8,
           timeCost: 1,
         }),
         signingKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -285,7 +291,9 @@ export async function createNativeIntegrationFixture(
 
   const realBus = options.realBus ? await createRealCoreBusFixture() : undefined;
   const blobs = realBus?.blobs ?? integrationValue(await createMemoryBlobStore());
-  const transcript = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+  const transcript = new SqliteTranscriptStore(
+    migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+  );
   const resourceAccess = new CoreResourceService({
     store: transcript,
     blobStore: blobs,
@@ -347,7 +355,9 @@ export async function createNativeIntegrationFixture(
   const journal = new SqliteAgentRunJournal({ dbPath: requestDb });
   const customCommands = new CustomCommandManager(dataDir);
   integrationValue(await customCommands.init());
-  const subagentWorkflows = new DurableWorkflowStore(":memory:");
+  const subagentWorkflows = new DurableWorkflowStore(
+    migratedWorkflowDb(path.join(dataDir, "workflows.db")),
+  );
   let runner: Awaited<ReturnType<typeof startBusAgentRunner>> | undefined;
   const fatalErrors: Error[] = [];
   const warnings: { message: string; error: Error }[] = [];
@@ -551,5 +561,56 @@ export async function createNativeIntegrationFixture(
     close,
     fatalErrors,
     warnings,
+  };
+}
+
+export function waitForStore(store: NativeStore, predicate: () => boolean): Promise<void> {
+  if (predicate()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const stop = store.subscribeChanges(() => {
+      if (!predicate()) return;
+      stop();
+      resolve();
+    });
+    if (predicate()) {
+      stop();
+      resolve();
+    }
+  });
+}
+
+/** Output is projected separately, so a turn can still be open after its input completes. */
+export function turnSettled(store: NativeStore, threadId: string, turnId: string | undefined) {
+  return waitForStore(store, () => {
+    const snapshot = integrationValue(store.sync("owner", threadId));
+    return (
+      snapshot.kind === "window" &&
+      snapshot.slots.some(
+        (slot) => slot.kind === "ready" && slot.turnId === turnId && slot.state === "complete",
+      )
+    );
+  });
+}
+
+export function completed(store: NativeStore, inputId: string) {
+  return waitForStore(
+    store,
+    () => integrationValue(store.getInput(inputId)).completedAt !== undefined,
+  );
+}
+
+export function nativePrompt(
+  threadId: string,
+  text: string,
+  mode: "prompt" | "steer" | "followup" = "prompt",
+) {
+  return {
+    threadId,
+    text,
+    mode,
+    commandId: crypto.randomUUID(),
+    historyGeneration: 0,
+    attachmentIds: [],
+    skillIds: [],
   };
 }

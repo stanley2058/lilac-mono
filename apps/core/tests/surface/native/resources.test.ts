@@ -5,7 +5,7 @@ import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
 import { nativeUserDisplay } from "../../../src/surface/native/identity";
 import { authFailure } from "../../../src/surface/native/auth";
 import { nativeFailure } from "../../../src/surface/native/errors";
-import { describe, expect, test, spyOn } from "bun:test";
+import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
@@ -14,11 +14,16 @@ import {
   NativeResourceService,
   NativeUploadSettlementFailed,
 } from "../../../src/surface/native/resources";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { CoreResourceService, consumeVerifiedResourceRead } from "../../../src/resource/service";
 import { NativeDisplayImages } from "../../../src/surface/native/display-image";
 import { Semaphore } from "../../../src/workflow/workflow-semaphore";
 import { ResourceOriginAdapterRegistry } from "../../../src/resource/origin";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+
+const opened: TemporaryTranscriptStore[] = [];
+afterEach(() => {
+  for (const store of opened.splice(0)) store.close();
+});
 
 function value<T, E>(result: ResultType<T, E>): T {
   return result.match({
@@ -42,7 +47,8 @@ async function fixture() {
     value(native.upsertUser({ id, role, providerId: id, displayName: id, toolMode: "full" }));
   const thread = value(native.createThread("alice", { commandId: "thread" }));
   value(native.shareThread("owner", { threadId: thread.id, userId: "bob", grant: "read" }));
-  const resources = new SqliteTranscriptStore(":memory:");
+  const resources = new TemporaryTranscriptStore();
+  opened.push(resources);
   const blobs = value(await createMemoryBlobStore());
   const access = new CoreResourceService({
     store: resources,

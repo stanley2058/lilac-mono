@@ -109,23 +109,27 @@ function readIfPresent(file: string): string | undefined {
 }
 
 /** Judges the workspaces in one process and answers in their order. Uses the analyzer as built. */
-export function analyzeWorkspaces(
+export async function analyzeWorkspaces(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
   options: AnalysisOptions = {},
-): readonly WorkspaceOutcome[] {
-  const analyzer = Bun.spawnSync({
+): Promise<readonly WorkspaceOutcome[]> {
+  const analyzer = Bun.spawn({
     cmd: [BINARY],
     stdin: encodeRequest(repositoryRoot, analyses, options),
     stdout: "pipe",
     stderr: "inherit",
   });
-  if (analyzer.exitCode !== 0) throw analyzerStopped(analyzer);
-  return decodeOutcomes(analyzer.stdout.toString(), analyses.length);
+  const [output, exitCode] = await Promise.all([
+    new Response(analyzer.stdout).text(),
+    analyzer.exited,
+  ]);
+  if (exitCode !== 0) throw analyzerStopped(analyzer);
+  return decodeOutcomes(output, analyses.length);
 }
 
 /** Like `analyzeWorkspaces`, but does not wait while the analyzer saves its findings and exits. */
-export async function analyzeWorkspacesAsync(
+export async function analyzeWorkspacesUntilOutput(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
   options: AnalysisOptions = {},

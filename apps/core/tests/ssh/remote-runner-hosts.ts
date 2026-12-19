@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll } from "bun:test";
+import { afterAll, beforeAll, spyOn } from "bun:test";
 
 import { sshExecBash } from "../../src/ssh/ssh-exec";
 
@@ -38,9 +39,9 @@ export function useRemoteRunnerHosts(prefix: string): RemoteRunnerHosts {
     async calls(host) {
       const text = await readFile(callsPath, "utf8").catch(() => "");
       return text
-        .split("\n")
-        .filter((line) => line.startsWith(`${host} `))
-        .map((line) => line.slice(host.length + 1));
+        .split("\0")
+        .filter((call) => call.startsWith(`${host} `))
+        .map((call) => call.slice(host.length + 1));
     },
   };
 
@@ -50,19 +51,25 @@ export function useRemoteRunnerHosts(prefix: string): RemoteRunnerHosts {
     hosts.tempDir = tempDir;
     hosts.remoteHome = remoteHome;
     callsPath = path.join(tempDir, "calls");
-    const fakeUnameDir = path.join(tempDir, "fake-uname");
+    const plan9BinDir = path.join(tempDir, "plan9-bin");
     const binDir = path.join(tempDir, "bin");
     await mkdir(remoteHome, { recursive: true });
     await mkdir(binDir, { recursive: true });
-    await mkdir(fakeUnameDir, { recursive: true });
+    await mkdir(plan9BinDir, { recursive: true });
     await writeExecutable(
-      path.join(fakeUnameDir, "uname"),
+      path.join(plan9BinDir, "uname"),
       `#!/bin/sh\nif [ "$1" = "-s" ]; then echo Plan9; else echo x86_64; fi\n`,
+    );
+    // The shell fallback waits with `sleep 2` between SIGTERM and SIGKILL. The requested times are
+    // logged so a test can check that this is still the real wait.
+    await writeExecutable(
+      path.join(plan9BinDir, "sleep"),
+      `#!/bin/sh\necho "$1" >> "$HOME/sleeps"\nif [ "$1" = 2 ]; then set -- 0.2; fi\nexec ${JSON.stringify(Bun.which("sleep"))} "$@"\n`,
     );
     await writeExecutable(
       path.join(binDir, "ssh"),
-      `#!/usr/bin/env bash
-set -euo pipefail
+      `#!/bin/sh
+set -eu
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -T) shift ;;
@@ -72,11 +79,11 @@ while [ "$#" -gt 0 ]; do
 done
 host="$1"
 shift
-printf '%s %s\\n' "$host" "$(printf '%s' "$*" | tr '\\n' ' ')" >> ${JSON.stringify(callsPath)}
+printf '%s %s\\0' "$host" "$*" >> ${JSON.stringify(callsPath)}
 export HOME=${JSON.stringify(remoteHome)}/"$host"
 mkdir -p "$HOME"
 unset XDG_CACHE_HOME
-if [ -e ${JSON.stringify(tempDir)}/"$host".plan9 ]; then export PATH=${JSON.stringify(fakeUnameDir)}:"$PATH"; fi
+if [ -e ${JSON.stringify(tempDir)}/"$host".plan9 ]; then export PATH=${JSON.stringify(plan9BinDir)}:"$PATH"; fi
 if [ -e ${JSON.stringify(tempDir)}/"$host".holdall ]; then
   # Every command hangs while a process outside the client's group keeps stderr open.
   ${SETSID} sleep 600 </dev/null >/dev/null &
@@ -133,8 +140,12 @@ export function isAlive(pid: number): boolean {
       .trim();
     return state !== "" && !state.startsWith("Z");
   }
-  const stat = Bun.spawnSync(["cat", `/proc/${pid}/stat`]).stdout.toString();
-  if (!stat) return false;
+  let stat: string;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch {
+    return false;
+  }
   const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
   return state !== "Z";
 }
@@ -143,10 +154,35 @@ export function isAlive(pid: number): boolean {
 const SETSID =
   process.platform === "linux" ? "setsid" : `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV'`;
 
+/**
+ * Cuts Core's grace periods after a termination, which are exactly two and five seconds, to a
+ * twentieth for the calling test file. They keep their order, and every other timer is unchanged.
+ * Returns the delays the file's timers asked for, before any cut, so a test can check that the grace
+ * periods are still the real ones.
+ */
+export function useShortGracePeriods(): number[] {
+  const requestedDelays: number[] = [];
+  let restore: () => void = () => undefined;
+  beforeAll(() => {
+    const setTimer = globalThis.setTimeout;
+    const shortened = (handler: () => void, delayMs = 0) => {
+      requestedDelays.push(delayMs);
+      return setTimer(handler, delayMs === 2_000 || delayMs === 5_000 ? delayMs / 20 : delayMs);
+    };
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign(shortened, setTimer),
+    );
+    restore = () => spy.mockRestore();
+  });
+  afterAll(() => restore());
+  return requestedDelays;
+}
+
 export async function runUntilReady(params: {
   host: string;
   cmd: string;
   abortAfterReady?: boolean;
+  onReady?: () => void;
   timeoutMs?: number;
 }) {
   const controller = new AbortController();
@@ -161,11 +197,17 @@ export async function runUntilReady(params: {
   });
   await Promise.race([ready.promise, execution]);
   if (params.abortAfterReady) controller.abort();
+  params.onReady?.();
   return await execution;
 }
 
 // The second sleep leaves the job's process group, the way a daemonizing command would. macOS has
 // no subreaper, so there the runner cannot catch an escaped process and the sleep stays in the group.
 const DETACH = process.platform === "linux" ? `${SETSID} ` : "";
-export const DETACHING_JOB = (pidFile: string) =>
-  `sleep 300 & echo $! > ${pidFile}; ${DETACH}sleep 301 & echo $! >> ${pidFile}; trap '' TERM; echo ready; wait`;
+export const DETACHING_JOB = (pidFile: string, beforeReady = "") =>
+  `sleep 300 & echo $! > ${pidFile}; ${DETACH}sleep 301 & echo $! >> ${pidFile}; trap '' TERM; ${beforeReady}echo ready; wait`;
+
+/** Delays `DETACHING_JOB`'s ready line until its second sleep leads its own session. */
+export const AWAIT_DETACHED = DETACH
+  ? `until read -r _ _ _ _ _ sid _ < /proc/$!/stat && [ "$sid" = "$!" ]; do :; done; `
+  : "";

@@ -1,7 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import Redis from "ioredis";
-import { env } from "@stanley2058/lilac-utils";
 import { createRedisStreamsBus } from "../redis-streams-bus";
 import {
   MANAGED_REDIS_HEARTBEAT_MS,
@@ -12,6 +11,7 @@ import {
 } from "../redis-managed-delivery";
 import { COMMIT_SCRIPT, HEARTBEAT_SCRIPT } from "../redis-managed-delivery/lua";
 import type { RawDeliveryHandler } from "../event-delivery";
+import { TEST_REDIS_URL } from "./helpers/test-redis";
 
 type ManagedContext = Exclude<Parameters<RawDeliveryHandler>[1], { mode: "tail" }>;
 
@@ -84,7 +84,7 @@ function observeManagedCommands(redis: Redis) {
 describe("competing live Redis consumers", () => {
   for (const detectWithHeartbeat of [false, true]) {
     it(`fences a stale handler after takeover (${detectWithHeartbeat ? "heartbeat" : "late commit"})`, async () => {
-      const redis = new Redis(env.redisUrl || "redis://127.0.0.1:6379");
+      const redis = new Redis(TEST_REDIS_URL);
       const replacementRedis = redis.duplicate();
       const observed = observeManagedCommands(redis);
       const heartbeatTimers = controlHeartbeats();

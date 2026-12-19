@@ -31,7 +31,7 @@ async function fixture() {
     localUsername: "owner",
     localPasswordHash: await Bun.password.hash("fixture-password", {
       algorithm: "argon2id",
-      memoryCost: 4096,
+      memoryCost: 8,
       timeCost: 1,
     }),
     sessionSecret: "fixture-session-key-at-least-32-bytes",

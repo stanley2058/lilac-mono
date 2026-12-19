@@ -20,7 +20,7 @@ import {
   makeAttachment,
 } from "./discord-output-stream-fixture";
 
-describe("styled message send", () => {
+describe.concurrent("styled message send", () => {
   const sessionRef = { platform: "discord" as const, channelId: "chan" };
 
   it("sends plain style as a content reply chain without a preview", async () => {
@@ -87,7 +87,7 @@ describe("styled message send", () => {
   });
 });
 
-describe("preview final output style", () => {
+describe.concurrent("preview final output style", () => {
   it("reposts phased final segments as a plain reply chain", async () => {
     const { client, operations, deletedMessageIds } = createFakeDiscordClient();
     const out = new DiscordOutputStream({
@@ -343,7 +343,7 @@ describe("preview final output style", () => {
   });
 });
 
-describe("reasoning display helpers", () => {
+describe.concurrent("reasoning display helpers", () => {
   function getReasoningPresentation(
     mode: "simple" | "detailed",
     detailText: string,
@@ -423,7 +423,7 @@ describe("reasoning display helpers", () => {
   });
 });
 
-describe("working indicator picker", () => {
+describe.concurrent("working indicator picker", () => {
   function getPicker(stream: DiscordOutputStream): (previous?: string) => string {
     const picker = Reflect.get(stream as object, "pickRandomWorkingIndicator");
     if (typeof picker !== "function") {
@@ -488,7 +488,7 @@ describe("working indicator picker", () => {
   });
 });
 
-describe("preview tail helper", () => {
+describe.concurrent("preview tail helper", () => {
   it("returns input unchanged when already within limit", () => {
     expect(toPreviewTail("hello", 10)).toBe("hello");
   });
@@ -506,7 +506,7 @@ describe("preview tail helper", () => {
   });
 });
 
-describe("output mention policy", () => {
+describe.concurrent("output mention policy", () => {
   it("disables reply and mentions when notifications are off", () => {
     expect(
       buildOutputAllowedMentions({

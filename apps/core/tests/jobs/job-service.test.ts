@@ -229,7 +229,9 @@ describe("JobService", () => {
       await service.read(owner.sessionId, job.jobId, {}),
     );
     const childPid = Number.parseInt(read.output.output, 10);
-    expect(existsSync(`/proc/${childPid}/stat`)).toBe(false);
+    expect(childPid).toBeGreaterThan(0);
+    // The killed child is an orphan, so it stays listed until init reaps it.
+    await untilProcessExits(childPid);
   });
 
   it("rejects reads and stops from another session", async () => {
@@ -420,6 +422,22 @@ describe("JobService", () => {
 
   describe("wakes", () => {
     type Delivered = { wakeId: string; sessionId: string; jobIds: string[] };
+    let timers: { mockRestore(): void } | undefined;
+
+    afterEach(() => {
+      timers?.mockRestore();
+      timers = undefined;
+    });
+
+    /** For tests that only need a wake to happen later. Timers keep the order they were set in. */
+    function shortenWakeDebounce() {
+      const setTimer = globalThis.setTimeout;
+      const shortened = (handler: () => void, delayMs?: number) =>
+        setTimer(handler, delayMs === JOB_LIMITS.wakeDebounceMs ? 10 : delayMs);
+      timers = spyOn(globalThis, "setTimeout").mockImplementation(
+        Object.assign(shortened, setTimer),
+      );
+    }
 
     function wakeService(input: { busy?: () => boolean; outcome?: JobWakeDelivery }): {
       service: JobService;
@@ -463,6 +481,7 @@ describe("JobService", () => {
     });
 
     it("leaves a busy session to drain the event, and wakes once the run settles", async () => {
+      shortenWakeDebounce();
       let busy = true;
       const wakes = wakeService({ busy: () => busy });
       const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
@@ -480,6 +499,7 @@ describe("JobService", () => {
     });
 
     it("holds events back after ten wakes in a row until a person writes", async () => {
+      shortenWakeDebounce();
       const wakes = wakeService({});
       const sessionId = owner.sessionId;
       for (let index = 0; index < JOB_LIMITS.maxConsecutiveWakes; index += 1) {
@@ -502,6 +522,7 @@ describe("JobService", () => {
     });
 
     it("drops the event when the destination is gone for good", async () => {
+      shortenWakeDebounce();
       const wakes = wakeService({ outcome: "abandon" });
       const received = wakes.next();
       const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
@@ -510,6 +531,7 @@ describe("JobService", () => {
     });
 
     it("leaves events pending on a platform that cannot start a turn", async () => {
+      shortenWakeDebounce();
       const wakes = wakeService({});
       const githubOwner: JobOwner = { ...owner, sessionId: "github:o/r#1", platform: "github" };
       const job = ok<JobRecord>(await start(wakes.service, "true", { owner: githubOwner }));
@@ -523,6 +545,7 @@ describe("JobService", () => {
     });
 
     it("leaves an await job's event for its request instead of waking the session", async () => {
+      shortenWakeDebounce();
       const wakes = wakeService({});
       const awaited = ok<JobRecord>(await start(wakes.service, "true", { mode: "await" }));
       await untilEnded(wakes.service, awaited.jobId);
@@ -539,6 +562,7 @@ describe("JobService", () => {
     });
 
     it("retries a wake that could not be delivered, without spending more budget", async () => {
+      shortenWakeDebounce();
       const deliveries: string[] = [];
       const delivered = Promise.withResolvers<void>();
       const created = new JobService({
@@ -577,6 +601,7 @@ describe("JobService", () => {
     });
 
     it("stops retrying after its delays and leaves the event pending", async () => {
+      shortenWakeDebounce();
       let attempts = 0;
       const exhausted = Promise.withResolvers<void>();
       const created = new JobService({
@@ -604,6 +629,7 @@ describe("JobService", () => {
     });
 
     it("retries an accepted wake under the same ID after a restart", async () => {
+      shortenWakeDebounce();
       const wakes = wakeService({});
       const received = wakes.next();
       const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));

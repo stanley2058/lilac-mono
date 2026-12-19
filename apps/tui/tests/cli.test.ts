@@ -19,7 +19,7 @@ async function invoke(args: string[], version = "development") {
   return { stdout, stderr, code };
 }
 
-test("direct CLI help never enters authentication or terminal setup", async () => {
+test.concurrent("direct CLI help never enters authentication or terminal setup", async () => {
   const result = await invoke(["apps/tui/src/main.ts", "--help"]);
   expect(result.code).toBe(0);
   expect(result.stdout).toStartWith("Usage: lilac-tui");
@@ -27,14 +27,14 @@ test("direct CLI help never enters authentication or terminal setup", async () =
   expect(result.stderr).toBe("");
 });
 
-test("root dev:tui forwards help arguments to the CLI", async () => {
+test.concurrent("root dev:tui forwards help arguments to the CLI", async () => {
   const result = await invoke(["run", "dev:tui", "--", "--help"]);
   expect(result.code).toBe(0);
   expect(result.stdout).toStartWith("Usage: lilac-tui");
   expect(result.stdout).not.toContain("Username:");
 });
 
-test("CLI version reports the build version without initializing OpenTUI", async () => {
+test.concurrent("CLI version reports the build version without initializing OpenTUI", async () => {
   const result = await invoke(["apps/tui/src/main.ts", "--version"], "fixture-release");
   expect(result.code).toBe(0);
   expect(result.stdout).toBe("lilac-tui fixture-release\n");

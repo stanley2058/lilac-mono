@@ -1,16 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { Result as ResultType } from "better-result";
 import Redis from "ioredis";
-import { env } from "@stanley2058/lilac-utils";
 
 import { RedisConnectionPool } from "../redis-connection-pool";
+import { TEST_REDIS_URL } from "./helpers/test-redis";
 
 function requireOk<TValue, TError>(result: ResultType<TValue, TError>): TValue {
   if (result.status === "error") throw result.error;
   return result.value;
 }
-
-const TEST_REDIS_URL = env.redisUrl || "redis://127.0.0.1:6379";
 
 describe("RedisConnectionPool autoscale", () => {
   it("reserves max=1 capacity before concurrent connection creation yields", async () => {

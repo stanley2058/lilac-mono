@@ -17,6 +17,7 @@ import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
+import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { startBusAgentRunner as startBusAgentRunnerProduction } from "../../../src/surface/bridge/bus-agent-runner";
 import { createCorePrimaryClaudeRuntime as createCorePrimaryClaudeRuntimeResult } from "../../../src/agent/core-primary-continuation";
 import { type BuiltLevel1Toolset, type CoreToolPluginManager } from "../../../src/plugins";
@@ -77,6 +78,38 @@ export const TEST_SURFACE_PROTOCOL_RESOLVER: SurfaceProtocolResolver = {
     return protocol ? ({ platform: protocol.platform, protocol } as ResolvedSurfaceProtocol) : null;
   },
 };
+
+/**
+ * Config for tests whose `openai/` model is made up. No catalog lists it, so this only skips building
+ * the catalog store to find that out, which costs each test process more than most of these tests.
+ */
+export const FICTIONAL_OPENAI_MODELS: CoreConfig["models"]["capability"] = {
+  forceUnknownProviders: ["openai"],
+  overrides: {},
+};
+
+/**
+ * The default config with its model's capability written out, for tests that script the model's
+ * replies. Reading it from the catalog would build the catalog store first.
+ */
+export function scriptedModelConfig(
+  input: Parameters<typeof parseCoreConfigV2ToUniversal>[0] = {},
+): CoreConfig {
+  const config = parseCoreConfigV2ToUniversal(input);
+  config.models.main = { model: "openrouter/openai/gpt-4o" };
+  config.models.capability = {
+    forceUnknownProviders: ["openrouter"],
+    overrides: {
+      "openrouter/openai/gpt-4o": {
+        attachment: true,
+        cost: { input: 2.5, output: 10, cache_read: 1.25 },
+        limit: { context: 128_000, output: 16_384 },
+        modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+      },
+    },
+  };
+  return config;
+}
 
 export let TEST_BLOB_STORE: BlobStore;
 
@@ -529,6 +562,8 @@ export function createInMemoryRawBus(
         next: existing.length > 0 ? existing[existing.length - 1]?.id : undefined,
       };
     },
+
+    watermark: async (topic: string) => topics.get(topic)?.at(-1)?.id ?? null,
 
     redeliverRequest: async (requestId) => {
       for (const [topic, messages] of topics) {

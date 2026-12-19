@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { TRANSPILER_CACHE_ENV } from "../helpers/transpiler-cache";
 
 const CORE_ROOT = path.resolve(import.meta.dir, "../..");
 const RUNTIME_ENTRY = path.join(CORE_ROOT, "src/runtime/create-core-runtime.ts");
@@ -24,7 +25,7 @@ test("importing the Core runtime does not load heavy on-demand packages", async 
   `;
   const child = Bun.spawn([process.execPath, "-e", script], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir },
+    env: { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, ...TRANSPILER_CACHE_ENV },
     stdout: "pipe",
     stderr: "pipe",
   });

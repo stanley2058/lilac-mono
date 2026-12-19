@@ -57,6 +57,9 @@ export function browserSnapshotSourceHash(root = repoRoot): string {
   return hash.digest("hex");
 }
 
+// This process seeds with the code it loaded, so its own hash cannot change while it runs.
+let loadedSourceHash: string | undefined;
+
 async function seedSnapshot(directory: string, options: SeedOptions) {
   using database = new Database(path.join(directory, databaseFiles[0]));
   const store = new NativeStore(database);
@@ -165,7 +168,7 @@ export async function restoreNativeBrowserSnapshot(
 ): Promise<ReturnType<typeof seedNativeBrowserFixture>> {
   const seedOptions = options.seedOptions ?? {};
   const key = createHash("sha256")
-    .update(browserSnapshotSourceHash())
+    .update((loadedSourceHash ??= browserSnapshotSourceHash()))
     .update(JSON.stringify(seedOptions))
     .digest("hex");
   const directory = await ensureSnapshot(

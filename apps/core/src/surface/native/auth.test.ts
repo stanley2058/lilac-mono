@@ -28,7 +28,7 @@ describe("native local authentication", () => {
         username: usernameValue,
         passwordHash: await Bun.password.hash(passwordValue, {
           algorithm: "argon2id",
-          memoryCost: 4096,
+          memoryCost: 8,
           timeCost: 1,
         }),
         signingKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -170,8 +170,9 @@ describe("native local authentication", () => {
 });
 
 describe("native Clerk authentication with real SDK and signed fixtures", () => {
+  let signingKeys: ReturnType<typeof generateKeyPair> | undefined;
   async function setup(oauthClientId: string | null = "client_fixture") {
-    const keys = await generateKeyPair("RS256", { extractable: true });
+    const keys = await (signingKeys ??= generateKeyPair("RS256", { extractable: true }));
     const auth = (
       await createNativeClerkAuthenticator({
         secretKey: "sk_test_fixture",

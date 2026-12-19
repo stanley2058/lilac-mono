@@ -175,7 +175,7 @@ turn DOM measured 44.8 ms p95 for the ordinary thread and 50.2 ms for the DM. Th
 scheduling and DOM presence, not compositor presentation. It is a same-build comparison; no claim
 is made about production network or model latency.
 
-`dm-performance.test.ts` seeds equivalent ordinary and DM stores at 1,000, 10,000 and 100,000 turns.
+`dm-performance*.test.ts` seed equivalent ordinary and DM stores at 1,000, 10,000 and 100,000 turns.
 At 100,000 turns, DM versus ordinary results were: selected-input read 0.060/0.059 ms p95, initial
 window 0.214/0.189 ms p95, submission 0.313/0.342 ms, changed-input receipt read 0.120/0.094 ms,
 and Stop 0.283/0.294 ms. Windows contained five recent turns plus a deferred slot, totaling 2,331

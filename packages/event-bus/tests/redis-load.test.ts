@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import Redis from "ioredis";
-import { env } from "@stanley2058/lilac-utils";
 import {
   createRedisStreamsBus,
   managedRedisGroupId,
@@ -8,6 +7,7 @@ import {
   type RawMessageDecodeOutcome,
 } from "../index";
 import { RedisConnectionPool } from "../redis-connection-pool";
+import { TEST_REDIS_URL } from "./helpers/test-redis";
 
 async function deadline<T>(operation: Promise<T>, label: string): Promise<T> {
   const expired = Promise.withResolvers<T>();
@@ -56,13 +56,37 @@ async function waitForConnectionCount(
   throw new Error("Stopped load consumers retained Redis connections");
 }
 
+/**
+ * Counts the trims the bus schedules, one for each commit. Redis reports a commit as acknowledged before
+ * the bus has read its reply and scheduled the trim, so a flush right after that can find nothing to trim.
+ */
+function watchScheduledTrims(raw: ReturnType<typeof createRedisStreamsBus>) {
+  const schedule: unknown = Reflect.get(raw, "scheduleAcknowledgedTrim");
+  if (typeof schedule !== "function") throw new Error("Missing trim scheduler");
+  let scheduled = 0;
+  let expected = Infinity;
+  let reached = Promise.withResolvers<void>();
+  Reflect.set(raw, "scheduleAcknowledgedTrim", (...args: unknown[]) => {
+    Reflect.apply(schedule, raw, args);
+    scheduled += 1;
+    if (scheduled >= expected) reached.resolve();
+  });
+  return async (count: number): Promise<void> => {
+    expected = count;
+    reached = Promise.withResolvers<void>();
+    if (scheduled >= expected) return;
+    await deadline(reached.promise, `${count} scheduled trims`);
+  };
+}
+
 it("bounds pooled connections and retained history across slow-consumer bursts and subscription churn", async () => {
   const connectionName = `load-${crypto.randomUUID()}`;
-  const redis = new Redis(env.redisUrl || "redis://127.0.0.1:6379", { connectionName });
+  const redis = new Redis(TEST_REDIS_URL, { connectionName });
   const keyPrefix = `test:load:${crypto.randomUUID()}`;
   const topic = "load";
   const stream = `${keyPrefix}:${topic}`;
   const raw = createRedisStreamsBus({ redis, keyPrefix, subscriberPool: { max: 2 } });
+  const trimsScheduled = watchScheduledTrims(raw);
   const pool = Reflect.get(raw, "subPool");
   if (!(pool instanceof RedisConnectionPool)) throw new Error("Missing subscription pool");
   const groupIds = ["fast", "slow"].map((id) => managedRedisPhysicalGroup("fanout", id));
@@ -136,12 +160,15 @@ it("bounds pooled connections and retained history across slow-consumer bursts a
         expect(await ownedConnectionCount(redis, connectionName)).toBe(5);
         expect(fastSeen).toEqual(Array.from({ length: last + 1 }, (_, index) => index));
         expect(slowSeen).toHaveLength(first + 1);
+        // The slow consumer has every earlier wave behind it and none of this one.
+        await trimsScheduled(2 * first + count);
         await raw.flushPendingTrims();
         expect(await redis.xlen(stream)).toBe(count);
         releaseSlow.resolve();
         await deadline(slowFinished.promise, "slow fanout catch-up");
         await drainPending(redis, stream, groupIds[1]!);
         expect(slowSeen).toEqual(fastSeen);
+        await trimsScheduled(2 * (last + 1));
         await raw.flushPendingTrims();
         expect(await redis.xlen(stream)).toBe(1);
       } finally {

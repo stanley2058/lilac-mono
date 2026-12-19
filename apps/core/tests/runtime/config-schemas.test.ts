@@ -10,8 +10,9 @@ import { createEmptyMcpConfig } from "../../src/mcp/config-types";
 import { publishConfigSchemas } from "../../src/runtime/config-schemas";
 import coreSchema from "../../src/generated/config-schemas/core-config.schema.json";
 import mcpSchema from "../../src/generated/config-schemas/mcp-config.schema.json";
+import { TRANSPILER_CACHE_ENV } from "../helpers/transpiler-cache";
 
-const ajv = new Ajv({ strict: false, validateFormats: false });
+const ajv = new Ajv({ strict: false, validateFormats: false, code: { optimize: false } });
 const validateCore = ajv.compile(coreSchema);
 const validateMcp = ajv.compile(mcpSchema);
 const directories: string[] = [];
@@ -179,7 +180,13 @@ test("Core publishes schemas even when invalid config prevents startup", async (
     [process.execPath, "--no-env-file", path.join(import.meta.dir, "../../src/runtime/main.ts")],
     {
       cwd: directory,
-      env: { PATH: process.env.PATH, HOME: directory, DATA_DIR: directory, LOG_LEVEL: "error" },
+      env: {
+        PATH: process.env.PATH,
+        HOME: directory,
+        DATA_DIR: directory,
+        LOG_LEVEL: "error",
+        ...TRANSPILER_CACHE_ENV,
+      },
       stdout: "pipe",
       stderr: "pipe",
     },

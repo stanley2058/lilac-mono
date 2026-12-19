@@ -155,13 +155,22 @@ bun run fmt:check
 Use focused workspace tests and typechecks while iterating. Run `bun run check` against the final
 changes before every commit.
 
-`check` sizes its concurrency from the CPU count and skips a gate whose inputs match a run that
-already passed. A workspace's typecheck and tests read that workspace, the workspaces it declares or
+`check` starts each gate as soon as the CPUs it needs are free, and skips a gate whose inputs match a
+run that already passed. A workspace's typecheck and tests read that workspace, the workspaces it declares or
 reaches by relative import or quoted file path, and every file outside `apps/` and `packages/`
 except Markdown and `.github/`.
 Other gates read the whole repository. Passes are recorded under `node_modules/.cache/lilac-gates/`.
 `bun scripts/run-gates.ts check --no-reuse` runs everything again. Architecture-controlled changes also need the checks and registrations
 described in [the architecture gate guide](scripts/architecture/README.md).
+
+Core test workers keep their globals and loaded modules from one test file to the next (`--no-isolate`),
+as do the tests of `apps/web`, `apps/installer`, `packages/utils`, `packages/fs` and
+`packages/event-bus`. A test must restore the globals, environment variables and
+handles it changes. CI runs `test:isolated`, which loads modules afresh for every Core test file, so a
+test that depends on an earlier file passes locally and fails there.
+
+`lint:oxlint` runs only oxlint's own rules. The `lilac/*` rules run in `lint:architecture:syntax`, so use
+`bun run lint` to get both.
 
 The architecture lint is a Rust crate in `scripts/architecture/native`, so `bun run lint` and
 `bun run check` need `cargo` on `PATH`. The first run in a checkout builds it, which takes about a minute.
@@ -170,7 +179,8 @@ The architecture lint is a Rust crate in `scripts/architecture/native`, so `bun 
 
 Bus integration tests use Redis through the production typed bus. Core tests also use the durable
 request coordinator and a temporary SQLite delivery store. Redis must be reachable through `REDIS_URL`
-or the default `redis://127.0.0.1:6379`; these tests fail when Redis is unavailable. They run in the
+or the default `redis://127.0.0.1:6379/13`; these tests fail when Redis is unavailable. Cleanup scans
+the whole database, so a `REDIS_URL` that names a database full of other keys makes them slow. They run in the
 normal workspace test scripts and CI.
 
 Each request producer needs coverage that invokes the real producer and observes its event through

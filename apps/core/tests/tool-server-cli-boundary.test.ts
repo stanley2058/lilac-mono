@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -8,6 +8,8 @@ import { RequestControlAuthority } from "../src/tool-server/request-control-auth
 import { Skills } from "../src/tool-server/tools/skills";
 
 const bridgeDir = path.resolve(import.meta.dir, "../../tool-bridge");
+// Holds a private build of the launcher. The tool bridge's own `dist` may be in use by another gate.
+let buildDir = "";
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -56,7 +58,7 @@ async function fixture() {
     args = [...args, "--output=json"];
     const child = Bun.spawn(
       launcher
-        ? [path.join(bridgeDir, "dist/tools"), ...args]
+        ? [path.join(buildDir, "dist/tools"), ...args]
         : [process.execPath, path.join(bridgeDir, "client.ts"), ...args],
       {
         cwd,
@@ -145,13 +147,20 @@ describe("tools CLI against Core", () => {
       expect(headers.get("x-lilac-cwd")).toBe(cwd);
       expect(headers.get("x-lilac-control-capability")).toBeTruthy();
     }
-  });
+    // Eight CLI processes run in turn, each with its own 8 s deadline.
+  }, 30_000);
 
   const hasGo = Bun.which("go") !== null;
   beforeAll(async () => {
     if (!hasGo) return;
+    buildDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-cli-build-"));
+    // The build reads its sources from, and writes `dist` to, the working directory.
+    for (const source of ["package.json", "build.ts", "launcher.ts", "native-launcher.go"])
+      await fs.symlink(path.join(bridgeDir, source), path.join(buildDir, source));
     const build = Bun.spawn([process.execPath, "run", "build"], {
-      cwd: bridgeDir,
+      cwd: buildDir,
+      // Collecting garbage less often saves a quarter of the Go link. It does not change the output.
+      env: { ...process.env, GOGC: "400" },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -162,6 +171,9 @@ describe("tools CLI against Core", () => {
     ]);
     expect(code, stderr).toBe(0);
   }, 60_000);
+  afterAll(async () => {
+    if (buildDir) await fs.rm(buildDir, { recursive: true, force: true });
+  });
   it.skipIf(!hasGo)(
     "calls Core through dist/tools (requires Go; CI installs Go)",
     async () => {

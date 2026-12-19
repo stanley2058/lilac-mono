@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import Redis from "ioredis";
-import { env } from "@stanley2058/lilac-utils";
 import {
   createRedisStreamsBus,
   managedRedisPhysicalGroup,
   type RawBus,
   type RawMessageDecodeOutcome,
 } from "../index";
+import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -14,13 +14,12 @@ afterEach(async () => {
 });
 
 function fixture() {
-  const redis = new Redis(env.redisUrl || "redis://127.0.0.1:6379");
+  const redis = new Redis(TEST_REDIS_URL);
   const keyPrefix = `test:lilac-event-bus:subscription-start:${crypto.randomUUID()}`;
   const raw = createRedisStreamsBus({ redis, keyPrefix });
   cleanups.push(async () => {
     await raw.close();
-    const keys = await redis.keys(`${keyPrefix}:*`);
-    if (keys.length) await redis.del(...keys);
+    await removeBusKeys(redis, keyPrefix);
     await redis.quit();
   });
   const publish = (value: number) =>

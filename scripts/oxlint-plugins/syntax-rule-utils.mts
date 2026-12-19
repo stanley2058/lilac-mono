@@ -70,6 +70,57 @@ export function scriptKindFor(filePath: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
+const indexedNodes = new WeakMap<ts.SourceFile, readonly ts.Node[]>();
+
+/** Links parents, which is cheaper here than in the parser, and lists the nodes that rules start from. */
+function indexSourceFile(sourceFile: ts.SourceFile): void {
+  const nodes: ts.Node[] = [];
+  let parent: ts.Node | undefined;
+  const visit = (node: ts.Node): void => {
+    if (parent) (node as { parent: ts.Node }).parent = parent;
+    const { kind } = node;
+    if (
+      (kind > ts.SyntaxKind.LastToken && kind !== ts.SyntaxKind.PropertyAccessExpression) ||
+      kind === ts.SyntaxKind.StringLiteral ||
+      kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral
+    ) {
+      nodes.push(node);
+    }
+    const outer = parent;
+    parent = node;
+    ts.forEachChild(node, visit);
+    parent = outer;
+  };
+  visit(sourceFile);
+  indexedNodes.set(sourceFile, nodes);
+}
+
+let lastParsed: ts.SourceFile | undefined;
+
+/** Every rule checks one file before the next, so keeping the last parse lets them share it. */
+export function parseSyntaxSource(sourceText: string, filePath: string): ts.SourceFile {
+  if (lastParsed?.fileName === filePath && lastParsed.text === sourceText) return lastParsed;
+  lastParsed = ts.createSourceFile(
+    filePath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    false,
+    scriptKindFor(filePath),
+  );
+  indexSourceFile(lastParsed);
+  return lastParsed;
+}
+
+/**
+ * The nodes of a file from `parseSyntaxSource`, in source order, without property accesses and without
+ * tokens other than string literals. No rule starts from those, and they are half of all nodes.
+ */
+export function syntaxNodes(sourceFile: ts.SourceFile): readonly ts.Node[] {
+  const nodes = indexedNodes.get(sourceFile);
+  if (!nodes) throw new Error(`${sourceFile.fileName} does not come from parseSyntaxSource`);
+  return nodes;
+}
+
 function propertyNameText(name: ts.PropertyName | ts.BindingName): string | undefined {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
     return name.text;
@@ -163,16 +214,13 @@ function disambiguatedFunctionMembers(
   const cached = DISAMBIGUATED_FUNCTION_MEMBERS.get(sourceFile);
   if (cached) return cached;
   const groups = new Map<string, (ts.FunctionExpression | ts.ArrowFunction)[]>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
-      const key = rawContainingSymbol(node.body);
-      const group = groups.get(key) ?? [];
-      group.push(node);
-      groups.set(key, group);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  for (const node of syntaxNodes(sourceFile)) {
+    if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node)) continue;
+    const key = rawContainingSymbol(node.body);
+    const group = groups.get(key);
+    if (group) group.push(node);
+    else groups.set(key, [node]);
+  }
   const members = new Map<ts.FunctionExpression | ts.ArrowFunction, string>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;

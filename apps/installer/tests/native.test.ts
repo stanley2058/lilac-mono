@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createNativeLocalAuthenticator } from "../../core/src/surface/native/auth-local";
 import { configureNative } from "../src/native";
 import {
@@ -49,6 +49,20 @@ function fixture(answers: string[]) {
   };
   return { document, prompt, draft, notes, initials, pending };
 }
+
+/** Keeps Argon2id but drops its cost, for tests that do not check the stored hash. */
+async function withCheapHash(run: () => Promise<void>) {
+  const hash = Bun.password.hash;
+  const spy = spyOn(Bun.password, "hash").mockImplementation((password) =>
+    hash(password, { algorithm: "argon2id", memoryCost: 8, timeCost: 1 }),
+  );
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 const images = { core: "fixture/core:1", gateway: "fixture/gateway:1", runner: "fixture/runner:1" };
 
 describe("native installer", () => {
@@ -141,7 +155,7 @@ describe("native installer", () => {
       "owner",
       "fixture-password",
     ]);
-    await configureNative(setup.prompt, setup.draft);
+    await withCheapHash(() => configureNative(setup.prompt, setup.draft));
     expect(setup.notes).toContain("Use HTTPS for a remote installation, or HTTP on localhost.");
     expect(setup.notes).toContain("Keep credentials out of the URL.");
     expect(setup.notes).toContain("Enter an origin without a path or trailing slash.");
@@ -175,7 +189,7 @@ it("configures web access from the existing-install menu", async () => {
     "fixture-password",
     "review",
   ]);
-  await configureExisting(setup.prompt, setup.draft);
+  await withCheapHash(() => configureExisting(setup.prompt, setup.draft));
   expect(setup.draft.get(["surface", "native", "enabled"])).toBe(true);
   expect(setup.draft.secrets.LILAC_NATIVE_LOCAL_PASSWORD_HASH).toBeDefined();
   expect(setup.pending).toEqual([]);

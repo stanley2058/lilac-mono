@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "bun build.ts && chmod +x dist/tools dist/tools-worker",
-    "test": "bun test"
+    "test": "bun test --parallel=2 --max-concurrency=3"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { z } from "zod";
-import { env } from "@stanley2058/lilac-utils";
+import { TEST_REDIS_URL } from "@stanley2058/lilac-event-bus/tests/helpers/test-redis";
 import { createRealCoreBusFixture, withBusDeadline } from "../../../helpers/real-core-bus";
 
 const worker = join(import.meta.dir, "request-process-worker.ts");
@@ -45,7 +45,7 @@ export function testRecoveryAfterKillAt(phase: CrashPhase): void {
           JSON.stringify({
             directory: f.directory,
             keyPrefix: f.keyPrefix,
-            redisUrl: env.redisUrl || "redis://127.0.0.1:6379",
+            redisUrl: TEST_REDIS_URL,
             deliveryId,
             requestId,
             phase,

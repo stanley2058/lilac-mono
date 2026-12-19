@@ -436,7 +436,7 @@ describe("optional installer setup", () => {
     const directory = await mkdtemp(join(tmpdir(), "lilac-installer-key-"));
     const pemPath = join(directory, "app.pem");
     const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
+      modulusLength: 1024,
       privateKeyEncoding: { format: "pem", type: "pkcs8" },
       publicKeyEncoding: { format: "pem", type: "spki" },
     });

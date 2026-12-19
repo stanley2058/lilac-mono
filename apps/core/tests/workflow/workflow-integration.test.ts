@@ -62,6 +62,7 @@ import { RequestControlAuthority } from "../../src/tool-server/request-control-a
 import type { RequestContext, ServerTool } from "../../src/tool-server/types";
 import { SqliteAgentRunJournal } from "../../src/surface/bridge/agent-run-journal";
 import { createCoreRequestDelivery } from "../../src/surface/bridge/request-delivery";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 function serverToolValue<T>(result: ServerToolResult<T>): T {
   return result.match({
@@ -303,7 +304,7 @@ describe("unified workflow integration", () => {
     const workspaceRoot = path.join(root, "workspace");
     const dataDir = path.join(root, "data");
     await fs.mkdir(workspaceRoot);
-    const store = new DurableWorkflowStore(path.join(root, "workflow.sqlite"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
     const busFixture = await createRealCoreBusFixture();
     const { bus, blobs: blobStore } = busFixture;
     const requestMessageCache = createRequestMessageCache();
@@ -633,7 +634,7 @@ describe("unified workflow integration", () => {
     const dataDir = path.join(root, "data");
     const dbPath = path.join(root, "workflow.sqlite");
     await fs.mkdir(workspaceRoot);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const busFixture = await createRealCoreBusFixture();
     const { bus, blobs: blobStore } = busFixture;
     const adapter = new WorkflowCardAdapter();
@@ -722,7 +723,7 @@ describe("unified workflow integration", () => {
       await firstProjector.stop();
       await tool.destroy();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       restartedProjector = createWorkflowProgressProjectorForTest({
         bus,
         store,
@@ -783,7 +784,7 @@ describe("unified workflow integration", () => {
     const requestDbPath = path.join(root, "request-delivery.db");
     await fs.mkdir(workspaceRoot);
 
-    let workflowStore = new DurableWorkflowStore(workflowDbPath);
+    let workflowStore = new DurableWorkflowStore(migratedWorkflowDb(workflowDbPath));
     let requestDelivery = createCoreRequestDelivery({
       dbPath: requestDbPath,
       blobStore,
@@ -963,7 +964,9 @@ describe("unified workflow integration", () => {
       requestDelivery.store.close();
       workflowStore.close();
 
-      const recoveredWorkflowStore = new WorkflowReceiptTrackingStore(workflowDbPath);
+      const recoveredWorkflowStore = new WorkflowReceiptTrackingStore(
+        migratedWorkflowDb(workflowDbPath),
+      );
       workflowStore = recoveredWorkflowStore;
       requestDelivery = createCoreRequestDelivery({ dbPath: requestDbPath, blobStore });
       journal = new SqliteAgentRunJournal({ dbPath: requestDbPath });

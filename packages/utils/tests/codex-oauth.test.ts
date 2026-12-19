@@ -1,4 +1,5 @@
 import { describe, expect, it, jest, spyOn } from "bun:test";
+import * as timers from "node:timers/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -690,22 +691,31 @@ describe("OAuth refresh attempts", () => {
   it.each([400, 401, 403, 408, 429, 500, 503, 599])(
     "limits HTTP %d retries to server failures",
     async (status) => {
-      let calls = 0;
-      const result = await refreshAccessTokenResult("value", async () => {
-        calls++;
-        return new Response("unparseable", { status });
-      });
-      expect(result.isErr()).toBe(true);
-      expect(calls).toBe(status >= 500 ? 2 : 1);
+      const sleep = spyOn(timers, "setTimeout").mockResolvedValue(undefined);
+      try {
+        let calls = 0;
+        const result = await refreshAccessTokenResult("value", async () => {
+          calls++;
+          return new Response("unparseable", { status });
+        });
+        expect(result.isErr()).toBe(true);
+        expect(calls).toBe(status >= 500 ? 2 : 1);
+        expect(sleep.mock.calls.map(([delay]) => delay)).toEqual(status >= 500 ? [250] : []);
+      } finally {
+        sleep.mockRestore();
+      }
     },
   );
 
   it("delays a network retry and stops at a rejection", async () => {
-    const retrying = Promise.withResolvers<void>();
-    const log = spyOn(Object.getPrototypeOf(createLogger()), "warn").mockImplementation(() =>
-      retrying.resolve(),
-    );
+    const log = spyOn(Object.getPrototypeOf(createLogger()), "warn").mockImplementation(() => {});
     jest.useFakeTimers({ now: 0 });
+    const sleep = spyOn(timers, "setTimeout").mockImplementation(
+      async <T>(delay?: number, value?: T) => {
+        jest.advanceTimersByTime(delay ?? 0);
+        return value as T;
+      },
+    );
     try {
       const attempts: number[] = [];
       const result = refreshAccessTokenResult("value", async () => {
@@ -713,11 +723,10 @@ describe("OAuth refresh attempts", () => {
         if (attempts.length === 1) throw Object.assign(new Error("socket"), { code: "ECONNRESET" });
         return new Response(null, { status: 401 });
       });
-      await retrying.promise;
-      jest.advanceTimersByTime(250);
       expect((await result).isErr()).toBe(true);
       expect(attempts).toEqual([0, 250]);
     } finally {
+      sleep.mockRestore();
       jest.useRealTimers();
       log.mockRestore();
     }

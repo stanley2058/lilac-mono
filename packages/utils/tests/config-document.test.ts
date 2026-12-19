@@ -174,7 +174,13 @@ describe("applyConfigPatch", () => {
   });
 
   it("keeps untouched lines in files larger than the line comparison limit", () => {
-    const env = Array.from({ length: 2500 }, (_, index) => `      V${index}:   x`).join("\n");
+    // The YAML parser compares each key with every other key in its map, so the lines are spread over maps.
+    const env = Array.from({ length: 20 }, (_, group) =>
+      [
+        `      G${group}:`,
+        ...Array.from({ length: 100 }, (_, index) => `        V${index}:   x`),
+      ].join("\n"),
+    ).join("\n");
     const text = `servers:\n  one:\n    command:   echo\n    env:\n${env}\n`;
     const next = patched(text, [{ op: "set", path: ["servers", "one", "args"], value: ["a"] }]);
     expect(next.startsWith(`servers:\n  one:\n    command:   echo\n    env:\n${env}\n`)).toBe(true);

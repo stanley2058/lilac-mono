@@ -25,6 +25,7 @@ import {
   selectCorePrimaryClaudePrefix,
   shouldReplayCorePrimaryHistory,
 } from "../../src/agent/core-primary-continuation";
+import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   type CoreClaudeBindingReadError,
@@ -95,10 +96,10 @@ afterEach(async () => {
 });
 
 async function createStore(dbPath?: string) {
-  if (dbPath) return new SqliteTranscriptStore(dbPath);
+  if (dbPath) return new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
   const directory = await mkdtemp(path.join(tmpdir(), "core-primary-continuation-"));
   directories.push(directory);
-  return new SqliteTranscriptStore(path.join(directory, "transcripts.db"));
+  return new SqliteTranscriptStore(migratedTranscriptDb(path.join(directory, "transcripts.db")));
 }
 
 function syntheticSegment(

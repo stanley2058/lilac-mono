@@ -97,7 +97,7 @@ describe("parseEnv", () => {
 describe("provider initialization", () => {
   for (const modulePath of ["../model-provider.ts", "../index.ts"]) {
     for (const value of ["", " \t "]) {
-      it(`imports ${modulePath} with ${JSON.stringify(value)} base URLs`, async () => {
+      it.concurrent(`imports ${modulePath} with ${JSON.stringify(value)} base URLs`, async () => {
         const moduleUrl = new URL(modulePath, import.meta.url).href;
         const source = `
           const { providers } = await import(${JSON.stringify(moduleUrl)});

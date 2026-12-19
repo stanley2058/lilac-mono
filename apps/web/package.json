@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "bun test"
+    "test": "bun test --parallel=2 --no-isolate"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

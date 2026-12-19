@@ -33,7 +33,7 @@ import {
   joinAgentRunRecoveryHeads,
   removeFullyReconciledAgentRunTerminalHeads,
   selectAgentRunAcceptedRecovery,
-} from "../../../../src/runtime/create-core-runtime";
+} from "../../../../src/runtime/agent-run-recovery";
 
 const options = z
   .object({
@@ -56,7 +56,9 @@ globalThis.fetch = Object.assign(
   { preconnect: networkFetch.preconnect },
 );
 
-const redis = new Redis(options.redisUrl);
+// Stopping the bus disconnects pooled clients twice. The second disconnect has no close event left to
+// cancel its timer, so ioredis holds this process open for the full disconnect timeout.
+const redis = new Redis(options.redisUrl, { disconnectTimeout: 10 });
 const raw = createRedisStreamsBus({ redis, keyPrefix: options.keyPrefix });
 const blobs = (await createLocalBlobStore({ root: join(options.directory, "blobs") })).unwrap();
 const transcripts = new SqliteTranscriptStore(join(options.directory, "transcripts.sqlite"));
@@ -144,6 +146,8 @@ const manager: CoreToolPluginManager = {
 };
 const config = parseCoreConfigV2ToUniversal({ agent: { retry: { enabled: false } } });
 config.models.main = { model: "openai/process-crash-test" };
+// The catalog has no such model. Saying so up front keeps each new process from seeding a catalog store.
+config.models.capability = { forceUnknownProviders: ["openai"], overrides: {} };
 
 if (!options.recover) {
   const ingress = (

@@ -8,11 +8,13 @@ import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   createLilacBus,
   createRedisStreamsBus,
-  managedRedisGroupId,
   RedisEventDeadLetter,
   type DecodedLilacMessage,
 } from "@stanley2058/lilac-event-bus";
-import { env } from "@stanley2058/lilac-utils";
+import {
+  removeBusKeys,
+  TEST_REDIS_URL,
+} from "@stanley2058/lilac-event-bus/tests/helpers/test-redis";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,
@@ -44,37 +46,6 @@ export async function withBusDeadline<T>(
   }
 }
 
-async function scanKeys(redis: Redis, pattern: string): Promise<string[]> {
-  const keys: string[] = [];
-  let cursor = "0";
-  do {
-    const page = await redis.scan(cursor, "MATCH", pattern, "COUNT", 100);
-    cursor = page[0];
-    keys.push(...page[1]);
-  } while (cursor !== "0");
-  return keys;
-}
-
-async function removeFixtureKeys(redis: Redis, keyPrefix: string): Promise<void> {
-  const owned = await scanKeys(redis, `${keyPrefix}:*`);
-  for (const key of owned) {
-    if ((await redis.type(key)) !== "stream") continue;
-    const groups = await redis.xinfo("GROUPS", key);
-    if (!Array.isArray(groups)) throw new Error("Invalid Redis consumer group listing");
-    for (const group of groups) {
-      if (!Array.isArray(group)) throw new Error("Invalid Redis consumer group");
-      const name = group[group.indexOf("name") + 1];
-      if (typeof name !== "string") throw new Error("Missing Redis consumer group name");
-      const metadata = await scanKeys(
-        redis,
-        `lilac:event-bus:managed-delivery:v2:${managedRedisGroupId(key, name)}:*`,
-      );
-      if (metadata.length) await redis.del(...metadata);
-    }
-  }
-  if (owned.length) await redis.del(...owned);
-}
-
 export async function createRealCoreBusFixture() {
   const keyPrefix = `test:core-real-bus:${crypto.randomUUID()}`;
   const directory = await mkdtemp(join(tmpdir(), "lilac-real-bus-"));
@@ -82,7 +53,7 @@ export async function createRealCoreBusFixture() {
     () => rm(directory, { recursive: true, force: true }),
   ];
   try {
-    const redis = new Redis(env.redisUrl || "redis://127.0.0.1:6379", {
+    const redis = new Redis(TEST_REDIS_URL, {
       lazyConnect: true,
       connectTimeout: 2_000,
       retryStrategy: () => null,
@@ -212,7 +183,7 @@ export async function createRealCoreBusFixture() {
           const deadLetters = await redis.zcard(`${deadLetterPrefix}:v3:records`);
           if (deadLetters > 0) failures.push(new Error(`Unexpected dead letters: ${deadLetters}`));
         });
-        await attempt(() => removeFixtureKeys(redis, keyPrefix));
+        await attempt(() => removeBusKeys(redis, keyPrefix));
         await attempt(() => store.close());
         await attempt(async () => {
           requireBusOk(await blobs.close({ deadlineAtMs: Date.now() + 1_000 }));

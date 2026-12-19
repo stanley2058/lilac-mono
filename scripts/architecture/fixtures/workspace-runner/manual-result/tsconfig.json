@@ -2,6 +2,7 @@
   "compilerOptions": {
     "strict": true,
     "target": "ESNext",
+    "lib": ["ESNext"],
     "module": "Preserve",
     "moduleResolution": "bundler",
     "paths": {

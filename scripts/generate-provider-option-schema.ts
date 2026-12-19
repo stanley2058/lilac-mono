@@ -217,13 +217,16 @@ function getProviderOptionSchemas(): {
   schemas: Record<string, JsonSchema>;
   droppedPaths: string[];
 } {
-  const program = ts.createProgram([INPUT_PATH], {
+  const options: ts.CompilerOptions = {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     skipLibCheck: true,
     strict: true,
     target: ts.ScriptTarget.ESNext,
-  });
+  };
+  const host = ts.createCompilerHost(options);
+  host.jsDocParsingMode = ts.JSDocParsingMode.ParseNone;
+  const program = ts.createProgram([INPUT_PATH], options, host);
   const diagnostics = ts.getPreEmitDiagnostics(program);
   if (diagnostics.length > 0) {
     throw new Error(diagnostics.map(formatDiagnostic).join("\n"));

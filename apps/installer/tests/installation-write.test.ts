@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import * as filesystem from "node:fs/promises";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,6 +28,20 @@ function settings(root: string) {
     installExecutable: true,
   };
 }
+
+// The installer copies the running executable. Bun's own is about 100 MB, so a small one stands in.
+const runtimeExecutable = process.execPath;
+let directory: string;
+beforeAll(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), "installer-executable-"));
+  const executable = path.join(directory, "lilac");
+  await Bun.write(executable, "replacement executable\n".repeat(1_024));
+  Object.defineProperty(process, "execPath", { value: executable, configurable: true });
+});
+afterAll(async () => {
+  Object.defineProperty(process, "execPath", { value: runtimeExecutable, configurable: true });
+  await rm(directory, { recursive: true, force: true });
+});
 
 describe("installation write preparation", () => {
   it("preserves an existing dotenv file byte for byte when confirmed credentials use Compose overrides", async () => {

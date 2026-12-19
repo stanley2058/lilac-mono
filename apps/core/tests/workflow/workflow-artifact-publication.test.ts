@@ -18,6 +18,7 @@ import {
   writeWorkflowValueArtifact,
 } from "../../src/workflow/workflow-artifact-store";
 import type { WorkflowArtifactReference } from "../../src/workflow/workflow-domain";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 const roots: string[] = [];
 const openStores = new Set<{ blobStore: BlobStore; workflowStore: DurableWorkflowStore }>();
@@ -36,7 +37,9 @@ async function open(root?: string) {
     roots.push(root);
   }
   const blobStore = (await createLocalBlobStore({ root: path.join(root, "blobs") })).unwrap();
-  const workflowStore = new DurableWorkflowStore(path.join(root, "workflow.db"));
+  const workflowStore = new DurableWorkflowStore(
+    migratedWorkflowDb(path.join(root, "workflow.db")),
+  );
   const stores = { root, blobStore, workflowStore };
   openStores.add(stores);
   return stores;
@@ -105,7 +108,7 @@ describe("workflow artifact publication recovery", () => {
   it("keeps a canonical artifact when an adopter wins against concurrent deadline recovery", async () => {
     const backend = new MemoryBlobBackend();
     const blobStore = new SupervisedBlobStore(backend);
-    const workflowStore = new DurableWorkflowStore(":memory:");
+    const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
     const stores = { blobStore, workflowStore };
     openStores.add(stores);
     const deadline = Date.now() + 60_000;

@@ -22,6 +22,7 @@ import {
   workflowArtifactReferenceForTest,
   workflowValueArtifactReferenceForTest,
 } from "./workflow-test-blob-store";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 const SOURCE_HASH = "a".repeat(64);
 const SCHEMA_HASH = "b".repeat(64);
@@ -420,7 +421,7 @@ describe("workflow progress view", () => {
 
   it("counts only agent and wait steps and keeps cancellation separate from failure", async () => {
     const dbPath = join(tmpdir(), `workflow-progress-view-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     try {
       store.createInvocation({
         revision: revision(),

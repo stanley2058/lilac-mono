@@ -18,6 +18,18 @@ describe("test wait policy", () => {
     expect(violations.map((violation) => violation.kind)).toEqual(["bun-sleep", "bun-sleep"]);
   });
 
+  it("flags a timer name spelled with any escape", () => {
+    const violations = findTestWaitViolations(
+      String.raw`await Bun["s\leep"](5); await Bun["\x73leep"](5); await Bun["\u0073leep"](5);`,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "bun-sleep",
+      "bun-sleep",
+      "bun-sleep",
+    ]);
+  });
+
   it("flags direct, namespace, require, and chained aliases of node promise timers", () => {
     const violations = findTestWaitViolations(`
       import { setTimeout as delay } from "node:timers/promises";

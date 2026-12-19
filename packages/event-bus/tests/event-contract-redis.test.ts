@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 import Redis from "ioredis";
-import { env } from "@stanley2058/lilac-utils";
 import {
   createLilacBus,
   createRedisStreamsBus,
@@ -13,6 +12,7 @@ import {
   type LilacTopic,
 } from "../index";
 import { compatibilityFixtures } from "./helpers/event-contract-fixtures";
+import { TEST_REDIS_URL } from "./helpers/test-redis";
 
 async function withinDeadline<T>(promise: Promise<T>): Promise<T> {
   const timeout = Promise.withResolvers<T>();
@@ -35,8 +35,8 @@ describe("canonical contracts over Redis", () => {
   });
 
   for (const fixture of compatibilityFixtures) {
-    it(`publishes, consumes, fetches and quarantines ${fixture.type}`, async () => {
-      const redis = new Redis(env.redisUrl || "redis://127.0.0.1:6379");
+    it.concurrent(`publishes, consumes, fetches and quarantines ${fixture.type}`, async () => {
+      const redis = new Redis(TEST_REDIS_URL);
       const keyPrefix = `test:contract:${crypto.randomUUID()}`;
       const isOutput = fixture.topic.startsWith("out.req.");
       const version = isOutput || fixture.topic === "cmd.request" ? ":v2" : "";

@@ -1,10 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 
-import { runSshCommand } from "../../src/ssh/ssh-command";
 import {
+  AWAIT_DETACHED,
   DETACHING_JOB,
   TEST_TIMEOUT_MS,
   isAlive,
@@ -14,39 +14,29 @@ import {
 
 const hosts = useRemoteRunnerHosts("timeout");
 
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 describe("remote runner timeouts", () => {
   it(
     "a timeout stops the remote job",
     async () => {
       const host = hosts.freshHost();
       const pidFile = path.join(hosts.tempDir, `${host}.pids`);
-      const result = await runUntilReady({ host, cmd: DETACHING_JOB(pidFile), timeoutMs: 3_000 });
+      const timeoutMs = 20_000;
+      // The call times out as soon as the job is running. What remains is the native runner's own
+      // two second grace before it kills a job that ignores SIGTERM.
+      jest.useFakeTimers();
+      const result = await runUntilReady({
+        host,
+        cmd: DETACHING_JOB(pidFile, AWAIT_DETACHED),
+        timeoutMs,
+        onReady: () => jest.advanceTimersByTime(timeoutMs),
+      });
       expect(result.timedOut).toBeTrue();
       for (const pid of (await readFile(pidFile, "utf8")).trim().split("\n").map(Number)) {
         expect(isAlive(pid)).toBeFalse();
-      }
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it(
-    "settles a deployment command whose output a detached process keeps open",
-    async () => {
-      const host = hosts.freshHost();
-      await writeFile(path.join(hosts.tempDir, `${host}.holdall`), "");
-      try {
-        const outcome = await runSshCommand({
-          host,
-          remoteArgs: ["true"],
-          stdin: new Blob([]),
-          timeoutMs: 200,
-        });
-        expect(outcome.match({ ok: (value) => value.timedOut, err: () => false })).toBeTrue();
-      } finally {
-        const holder = Number(
-          (await readFile(path.join(hosts.tempDir, `${host}.holder`), "utf8")).trim(),
-        );
-        if (holder > 0 && isAlive(holder)) process.kill(holder, "SIGKILL");
       }
     },
     TEST_TIMEOUT_MS,

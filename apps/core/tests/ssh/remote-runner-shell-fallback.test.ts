@@ -63,6 +63,9 @@ describe("remote runner shell fallback", () => {
       // Core stops reading output two seconds after the client exits, which is also when the remote
       // watcher sends SIGKILL, so the call can return just before the child dies.
       await waitForExit(pid);
+      // The fake host cuts exactly this wait, so check that the script still asks for two seconds.
+      const sleeps = await readFile(path.join(hosts.remoteHome, host, "sleeps"), "utf8");
+      expect(sleeps.split("\n")).toContain("2");
     },
     TEST_TIMEOUT_MS,
   );

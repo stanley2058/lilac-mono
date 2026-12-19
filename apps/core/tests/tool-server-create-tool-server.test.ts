@@ -258,6 +258,8 @@ describe("createToolServer", () => {
         if (new URL(request.url).pathname === "/versionz") return new Promise<Response>(() => {});
         return originalFetch(request);
       });
+      const timeoutSignal = AbortSignal.timeout.bind(AbortSignal);
+      jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeoutSignal(ms / 20));
       const health = await server.getHealthSnapshot();
       expect(health.ready).toBe(false);
       expect(health.live).toBe(true);

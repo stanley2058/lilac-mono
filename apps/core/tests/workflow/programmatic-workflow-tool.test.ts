@@ -21,6 +21,7 @@ import { writeWorkflowValueArtifact } from "../../src/workflow/workflow-artifact
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 
@@ -106,7 +107,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     const tool = new ProgrammaticWorkflow({
       blobStore,
       dataDir: path.join(root, "data"),
-      dbPath: path.join(root, "workflow.sqlite"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
       progressCards: {
         resolveTarget: (platform) => (platform === "native" ? "native" : null),
         ensureInitialCard: async (runId) => ({
@@ -176,7 +177,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-progress-target-"));
     const workspaceRoot = path.join(root, "workspace");
     const dataDir = path.join(root, "data");
-    const dbPath = path.join(root, "workflow.sqlite");
+    const dbPath = migratedWorkflowDb(path.join(root, "workflow.sqlite"));
     await fs.mkdir(workspaceRoot);
     const store = new DurableWorkflowStore(dbPath);
     const tool = new ProgrammaticWorkflow({
@@ -278,7 +279,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
   it("returns a nonretryable conflict when progress-card creation fails after commit", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-card-failure-"));
     const workspaceRoot = path.join(root, "workspace");
-    const store = new DurableWorkflowStore(path.join(root, "workflow.sqlite"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
     await fs.mkdir(workspaceRoot);
     const tool = new ProgrammaticWorkflow({
       blobStore,
@@ -337,7 +338,9 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
       lilacEventTypes.EvtWorkflowProgressRequested,
     ].entries()) {
       const workspaceRoot = path.join(root, `workspace-${index}`);
-      const store = new DurableWorkflowStore(path.join(root, `workflow-${index}.sqlite`));
+      const store = new DurableWorkflowStore(
+        migratedWorkflowDb(path.join(root, `workflow-${index}.sqlite`)),
+      );
       await fs.mkdir(workspaceRoot);
       const tool = new ProgrammaticWorkflow({
         blobStore,
@@ -384,7 +387,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
   it("keeps idempotent run identity when its accepted replay has no progress service", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-idempotent-projection-"));
     const workspaceRoot = path.join(root, "workspace");
-    const store = new DurableWorkflowStore(path.join(root, "workflow.sqlite"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
     await fs.mkdir(workspaceRoot);
     const context = {
       requestId: "request-1",
@@ -460,7 +463,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
   it("preserves Panic from post-commit progress projection", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-projection-panic-"));
     const workspaceRoot = path.join(root, "workspace");
-    const store = new DurableWorkflowStore(path.join(root, "workflow.sqlite"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
     const panic = new Panic({ message: "progress projection invariant failed" });
     await fs.mkdir(workspaceRoot);
     const tool = new ProgrammaticWorkflow({
@@ -514,7 +517,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     const tool = new ProgrammaticWorkflow({
       blobStore,
       dataDir,
-      dbPath: path.join(root, "workflow.sqlite"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
       now: () => 100,
       progressCards: {
         resolveTarget: (platform) =>
@@ -626,7 +629,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     const tool = new ProgrammaticWorkflow({
       blobStore,
       dataDir: path.join(root, "data"),
-      dbPath: path.join(root, "workflow.sqlite"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
     });
     const trusted = {
       requestId: "request-1",
@@ -662,7 +665,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-result-access-"));
     const workspaceRoot = path.join(root, "workspace");
     const dataDir = path.join(root, "data");
-    const dbPath = path.join(root, "workflow.sqlite");
+    const dbPath = migratedWorkflowDb(path.join(root, "workflow.sqlite"));
     await fs.mkdir(workspaceRoot);
     const tool = new ProgrammaticWorkflow({
       blobStore,
@@ -808,7 +811,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     const tool = new ProgrammaticWorkflow({
       blobStore,
       dataDir: path.join(root, "data"),
-      dbPath: path.join(root, "workflow.sqlite"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
       now: () => 100,
     });
     const context = {
@@ -879,7 +882,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     const tool = new ProgrammaticWorkflow({
       blobStore,
       dataDir: path.join(root, "data"),
-      dbPath: path.join(root, "workflow.sqlite"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
       getMaxActiveRuns: () => 1,
     });
     const childContext = {

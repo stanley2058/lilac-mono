@@ -14,8 +14,9 @@
     "bench:blob-storage": "bun scripts/bench-blob-storage.ts",
     "bench:fs-search": "bun scripts/bench-fs-search.ts",
     "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
-    "test": "bun run build:remote-runner && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json",
-    "test:update-timings": "bun run build:remote-runner && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json --update-timings"
+    "test": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json",
+    "test:isolated": "bun run build:remote-runner && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json",
+    "test:update-timings": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json --update-timings"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

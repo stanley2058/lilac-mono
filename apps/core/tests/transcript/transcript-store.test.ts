@@ -25,6 +25,7 @@ import {
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
 import type { ResourceId } from "../../src/resource/contracts";
+import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   computeCorePrimaryClaudeTerminalHead as computeCorePrimaryClaudeTerminalHeadResult,
@@ -442,7 +443,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     const big = "x".repeat(60_000);
 
@@ -516,7 +517,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("omits explicit undefined tool fields before transcript persistence", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-undefined-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     const messages = [
       {
         role: "assistant",
@@ -609,7 +610,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("keeps the first surface-to-request writer and treats same-request relinks as idempotent", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     for (const requestId of ["first", "second"]) {
       store.saveRequestTranscript({
         requestId,
@@ -668,7 +669,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     store.saveRequestTranscript({
       requestId: "r1",
@@ -704,7 +705,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     const rawDb = new Database(dbPath);
     rawDb.run(
@@ -766,7 +767,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     const rawDb = new Database(dbPath);
     rawDb.run(
@@ -849,9 +850,13 @@ describe("SqliteTranscriptStore", () => {
     const dbPath = path.join(dir, "transcripts.db");
 
     const diagnostics: Array<{ recordId: string; field: string }> = [];
-    const store = new SqliteTranscriptStore(dbPath, undefined, (diagnostic) => {
-      diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
-    });
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      undefined,
+      (diagnostic) => {
+        diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
+      },
+    );
 
     store.saveRequestTranscript({
       requestId: "r1",
@@ -899,9 +904,13 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-projection-"));
     const dbPath = path.join(dir, "transcripts.db");
     const diagnostics: Array<{ recordId: string; field: string }> = [];
-    const store = new SqliteTranscriptStore(dbPath, undefined, (diagnostic) => {
-      diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
-    });
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      undefined,
+      (diagnostic) => {
+        diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
+      },
+    );
     const saveLinked = (
       requestId: string,
       requestClient: "discord" | "github" | "slack",
@@ -1013,7 +1022,7 @@ describe("SqliteTranscriptStore", () => {
   it("roundtrips compaction metadata and rejects invalid metadata", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     store.saveRequestTranscript({
       requestId: "checkpoint",
@@ -1058,7 +1067,7 @@ describe("SqliteTranscriptStore", () => {
   it("rolls back an unlink when persisted checkpoint metadata is corrupt", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-rollback-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     store.saveRequestTranscript({
       requestId: "corrupt-checkpoint",
       sessionId: "chan",
@@ -1100,18 +1109,22 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-diagnostics-"));
     const dbPath = path.join(dir, "transcripts.db");
     const callbackPanic = new Panic({ message: "diagnostic observer invariant failed" });
-    const store = new SqliteTranscriptStore(dbPath, undefined, (diagnostic) => {
-      const observer = new Database(dbPath);
-      try {
-        observer.run("INSERT INTO diagnostic_observations (record_id) VALUES (?)", [
-          diagnostic.recordId,
-        ]);
-      } finally {
-        observer.close();
-      }
-      if (diagnostic.recordId === "panic-checkpoint") throw callbackPanic;
-      throw new Error("diagnostic observer failed");
-    });
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      undefined,
+      (diagnostic) => {
+        const observer = new Database(dbPath);
+        try {
+          observer.run("INSERT INTO diagnostic_observations (record_id) VALUES (?)", [
+            diagnostic.recordId,
+          ]);
+        } finally {
+          observer.close();
+        }
+        if (diagnostic.recordId === "panic-checkpoint") throw callbackPanic;
+        throw new Error("diagnostic observer failed");
+      },
+    );
     for (const requestId of ["unlink-checkpoint", "delete-checkpoint", "panic-checkpoint"]) {
       store.saveRequestTranscript({
         requestId,
@@ -1196,7 +1209,7 @@ describe("SqliteTranscriptStore", () => {
   it("overwrites an unretained transcript without decoding the stored row", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-overwrite-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const save = (content: string) =>
       store.saveRequestTranscript({
         requestId: "overwrite",
@@ -1223,18 +1236,22 @@ describe("SqliteTranscriptStore", () => {
   it("emits save and lineage diagnostics only after their transaction outcome is fixed", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-save-diagnostics-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath, undefined, (diagnostic) => {
-      const observer = new Database(dbPath);
-      try {
-        observer.run("INSERT INTO save_diagnostic_observations (record_id, field) VALUES (?, ?)", [
-          diagnostic.recordId,
-          diagnostic.field,
-        ]);
-      } finally {
-        observer.close();
-      }
-      throw new Error("save diagnostic observer failed");
-    });
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      undefined,
+      (diagnostic) => {
+        const observer = new Database(dbPath);
+        try {
+          observer.run(
+            "INSERT INTO save_diagnostic_observations (record_id, field) VALUES (?, ?)",
+            [diagnostic.recordId, diagnostic.field],
+          );
+        } finally {
+          observer.close();
+        }
+        throw new Error("save diagnostic observer failed");
+      },
+    );
     const manifestMessages = [
       { role: "user", content: "lineage input" },
     ] satisfies StoredMessageV1[];
@@ -1357,7 +1374,7 @@ describe("SqliteTranscriptStore", () => {
   it("classifies lineage SQLite failures and rolls back the transcript write", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-lineage-save-rollback-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const raw = new Database(dbPath);
     raw.run(`
       CREATE TABLE lineage_save_probe (marker TEXT NOT NULL);
@@ -1464,7 +1481,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-retention-save-panic-"));
     const dbPath = path.join(dir, "transcripts.db");
     const retentionPanic = new Panic({ message: "retention policy invariant failed" });
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       getRetention: () => {
         throw retentionPanic;
       },
@@ -1491,17 +1508,21 @@ describe("SqliteTranscriptStore", () => {
   it("emits prune diagnostics after the save commits and releases its SQLite lock", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-prune-diagnostics-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath, undefined, (diagnostic) => {
-      const observer = new Database(dbPath);
-      try {
-        observer.run("INSERT INTO prune_diagnostic_observations (record_id) VALUES (?)", [
-          diagnostic.recordId,
-        ]);
-      } finally {
-        observer.close();
-      }
-      throw new Error("prune diagnostic observer failed");
-    });
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      undefined,
+      (diagnostic) => {
+        const observer = new Database(dbPath);
+        try {
+          observer.run("INSERT INTO prune_diagnostic_observations (record_id) VALUES (?)", [
+            diagnostic.recordId,
+          ]);
+        } finally {
+          observer.close();
+        }
+        throw new Error("prune diagnostic observer failed");
+      },
+    );
     store.saveRequestTranscript({
       requestId: "malformed-prune-candidate",
       sessionId: "chan",
@@ -1550,7 +1571,7 @@ describe("SqliteTranscriptStore", () => {
   it("applies configured transcript age retention", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-age-retention-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       retention: {
         maxAgeMs: { kind: "bounded", value: 1_000 },
         maxRequests: { kind: "unlimited" },
@@ -1587,7 +1608,7 @@ describe("SqliteTranscriptStore", () => {
   it("disables transcript age and count pruning when configured as unlimited", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-unlimited-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       retention: {
         maxAgeMs: { kind: "unlimited" },
         maxRequests: { kind: "unlimited" },
@@ -1619,7 +1640,7 @@ describe("SqliteTranscriptStore", () => {
   it("applies configured transcript count retention independently", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-count-retention-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       retention: {
         maxAgeMs: { kind: "unlimited" },
         maxRequests: { kind: "bounded", value: 1 },
@@ -1660,7 +1681,7 @@ describe("SqliteTranscriptStore", () => {
       maxAgeMs: { kind: "unlimited" },
       maxRequests: { kind: "unlimited" },
     };
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       getRetention: () => retention,
     });
     store.saveRequestTranscript({
@@ -1723,7 +1744,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     db.close();
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const old = getLatestTranscriptBySession(store, { sessionId: "chan" });
     expect(old?.requestId).toBe("old");
     expect(old?.contextMeta).toBeUndefined();
@@ -1735,7 +1756,7 @@ describe("SqliteTranscriptStore", () => {
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     store.saveRequestTranscript({
       requestId: "checkpoint",
       sessionId: "chan",
@@ -1776,7 +1797,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("does not delete ordinary transcripts when their final mapping is unlinked", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     store.saveRequestTranscript({
       requestId: "ordinary",
       sessionId: "chan",
@@ -1833,7 +1854,7 @@ describe("SqliteTranscriptStore", () => {
   it("migrates schema 10 aliases as live and preserves tombstones across reopen", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-alias-migration-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const original = new SqliteTranscriptStore(dbPath);
+    const original = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const ref = { platform: "discord", channelId: "chan", messageId: "output" } as const;
     resultValue(
       original.saveRequestTranscript({
@@ -1856,11 +1877,11 @@ describe("SqliteTranscriptStore", () => {
     legacy.run("DELETE FROM transcript_schema_migrations WHERE version >= 11");
     legacy.close();
 
-    const migrated = new SqliteTranscriptStore(dbPath);
+    const migrated = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(migrated.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([ref]);
     unlinkSurfaceMessage(migrated, ref);
     migrated.close();
-    const reopened = new SqliteTranscriptStore(dbPath);
+    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(reopened.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
     expect(getTranscriptBySurfaceMessage(reopened, ref)?.requestId).toBe("request");
     reopened.close();
@@ -1872,7 +1893,7 @@ describe("SqliteTranscriptStore", () => {
     async (mode) => {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-alias-retention-"));
       const dbPath = path.join(dir, "transcripts.db");
-      const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+      const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
         retention: {
           maxAgeMs: mode === "age" ? { kind: "bounded", value: 60_000 } : { kind: "unlimited" },
           maxRequests: mode === "count" ? { kind: "bounded", value: 1 } : { kind: "unlimited" },
@@ -1920,7 +1941,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-orphan-alias-retention-"));
     const dbPath = path.join(dir, "transcripts.db");
     let maxAgeMs: RetentionLimit = { kind: "unlimited" };
-    const store = new SqliteTranscriptStore(dbPath, undefined, undefined, {
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
       getRetention: () => ({ maxAgeMs, maxRequests: { kind: "unlimited" } }),
     });
     const save = (requestId: string) =>
@@ -1961,7 +1982,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("cleans only unlinked checkpoint candidates", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     for (const requestId of ["unlinked", "linked"]) {
       store.saveRequestTranscript({
         requestId,
@@ -1988,7 +2009,7 @@ describe("SqliteTranscriptStore", () => {
   it("persists a canonical loaded-tool snapshot with its terminal request", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     first.saveRequestTranscript({
       requestId: "loaded-prefix",
       requestClient: "discord",
@@ -2005,7 +2026,7 @@ describe("SqliteTranscriptStore", () => {
     });
     first.close();
 
-    const second = new SqliteTranscriptStore(dbPath);
+    const second = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(getRequestTranscript(second, { requestId: "loaded-prefix" })?.loadedCatalogIds).toEqual([
       "mcp_alpha",
       "mcp_zeta",
@@ -2037,7 +2058,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     db.close();
 
-    new SqliteTranscriptStore(dbPath).close();
+    new SqliteTranscriptStore(migratedTranscriptDb(dbPath)).close();
 
     const rawDb = new Database(dbPath);
     expect(
@@ -2076,7 +2097,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     legacy.close();
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(getRequestTranscript(store, { requestId: "legacy" })?.providerState).toBeNull();
     store.close();
 
@@ -2107,7 +2128,7 @@ describe("SqliteTranscriptStore", () => {
   it("promotes a canonically verified named candidate and rejects a stale revision race", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const sessionId = "sub:parent:named:audit";
     const sourceMessages = [{ role: "user", content: "first" }] satisfies StoredMessageV1[];
     store.saveRequestTranscript({
@@ -2257,7 +2278,7 @@ describe("SqliteTranscriptStore", () => {
   it("classifies a named promotion SQLite failure and rolls back trigger effects", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-promotion-rollback-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const promotion = prepareNamedBindingPromotion(store, "promotion-failure", "named-session");
     const raw = new Database(dbPath);
     raw.run(`
@@ -2297,7 +2318,7 @@ describe("SqliteTranscriptStore", () => {
   it("preserves lifecycle Panic identity after a named recovery promotion failure", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-recovery-panic-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     prepareNamedBindingPromotion(first, "named-recovery-panic", "named-recovery-session");
     first.close();
     const raw = new Database(dbPath);
@@ -2313,7 +2334,7 @@ describe("SqliteTranscriptStore", () => {
     let caught: unknown;
 
     try {
-      new SqliteTranscriptStore(dbPath, (_level, event) => {
+      new SqliteTranscriptStore(migratedTranscriptDb(dbPath), (_level, event) => {
         expect(event).toBe("core_named_claude.promotion_recovery_failed");
         throw panic;
       });
@@ -2329,7 +2350,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
     const dbPath = path.join(dir, "transcripts.db");
     const sessionId = "sub:parent:named:restart";
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const terminal = [
       { role: "user", content: "restart" },
       { role: "assistant", content: "ready" },
@@ -2389,7 +2410,7 @@ describe("SqliteTranscriptStore", () => {
     });
     first.close();
 
-    const recovered = new SqliteTranscriptStore(dbPath);
+    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(
       getNamedBinding(recovered, {
         providerId: "claude-code",
@@ -2458,7 +2479,7 @@ describe("SqliteTranscriptStore", () => {
   it("bounds terminal attempt metadata per exact named owner", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     reserveNamedAttempt(store, {
       providerId: "claude-code",
       requestClient: "discord",
@@ -2519,7 +2540,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("cannot promote when the canonical terminal transcript was not durably saved", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     const sessionId = "sub:parent:named:save-failure";
     reserveNamedAttempt(store, {
       providerId: "claude-code",
@@ -2576,7 +2597,7 @@ describe("SqliteTranscriptStore", () => {
   it("atomically rolls back transcript publication when success recording fails", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const sessionId = "sub:parent:named:atomic-publication";
     const requestId = "atomic-publication";
     const terminal = [
@@ -2677,7 +2698,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("rejects unmarked and cross-client named history", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     const sessionId = "sub:parent:named:exact-client";
     store.saveRequestTranscript({
       requestId: "unmarked",
@@ -2763,7 +2784,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     db.close();
 
-    expect(() => new SqliteTranscriptStore(dbPath)).toThrow(
+    expect(() => new SqliteTranscriptStore(migratedTranscriptDb(dbPath))).toThrow(
       "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
     );
 
@@ -2816,7 +2837,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     db.close();
 
-    expect(() => new SqliteTranscriptStore(dbPath)).toThrow(
+    expect(() => new SqliteTranscriptStore(migratedTranscriptDb(dbPath))).toThrow(
       "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
     );
 
@@ -2841,7 +2862,7 @@ describe("SqliteTranscriptStore", () => {
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const blob = putCoreOwnedBlob(store, {
       blob: durableBlob("owned attachment", "owned-attachment"),
       mediaType: "text/plain",
@@ -2887,7 +2908,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     store.close();
 
-    const reopened = new SqliteTranscriptStore(dbPath);
+    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(getCoreSurfaceProjection(reopened, key)).toEqual(first);
     reopened.close();
     await fs.rm(dir, { recursive: true, force: true });
@@ -2896,7 +2917,7 @@ describe("SqliteTranscriptStore", () => {
   it("rolls back projection admission when the inserted projection is not retained", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-projection-rollback-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const raw = new Database(dbPath);
     raw.run(`
       CREATE TABLE projection_admission_audit (message_id TEXT NOT NULL);
@@ -2946,7 +2967,7 @@ describe("SqliteTranscriptStore", () => {
   it("reports immutable orphan projections and prunes only an explicitly selected unowned blob", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-retention-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const retainedBlob = putCoreOwnedBlob(store, {
       blob: durableBlob("retained", "retained"),
       mediaType: "text/plain",
@@ -2979,7 +3000,7 @@ describe("SqliteTranscriptStore", () => {
     });
     store.close();
 
-    const reopened = new SqliteTranscriptStore(dbPath);
+    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(getCoreSurfaceProjection(reopened, projectionKey)?.ownedBlobs).toEqual([
       {
         ownerId: retainedBlob.ownerId,
@@ -3030,7 +3051,7 @@ describe("SqliteTranscriptStore", () => {
       await blobStore.startUpload({ source: bytes, retention: { kind: "durable" } }),
     );
     const blob = resultValue(await upload.completion);
-    let store = new SqliteTranscriptStore(dbPath);
+    let store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
 
     resultValue(
       store.saveRequestTranscript({
@@ -3066,7 +3087,7 @@ describe("SqliteTranscriptStore", () => {
     schema7.run("DROP TABLE core_native_resource_refs");
     schema7.run("DELETE FROM transcript_schema_migrations WHERE version >= 8");
     schema7.close();
-    store = new SqliteTranscriptStore(dbPath);
+    store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(store.deleteCoreOwnedBlobIfUnreferenced({ ownerId: blob.objectId })).toBeNull();
 
     const inspection = new Database(dbPath);
@@ -3097,7 +3118,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("blocks new references while an unreferenced blob deletion is in progress", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-blob-claim-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     const blobStore = resultValue(await createMemoryBlobStore());
     const upload = resultValue(
       await blobStore.startUpload({
@@ -3180,7 +3201,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("keeps a failed deletion claimed until maintenance can retry it", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-blob-retry-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     const blobStore = resultValue(await createMemoryBlobStore());
     const upload = resultValue(
       await blobStore.startUpload({
@@ -3261,7 +3282,7 @@ describe("SqliteTranscriptStore", () => {
       messageId: "message",
       projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
     } as const;
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const blob = putCoreOwnedBlob(first, {
       blob: durableBlob("blob bytes", "corrupt-blob"),
       mediaType: "text/plain",
@@ -3281,12 +3302,12 @@ describe("SqliteTranscriptStore", () => {
       blob.ownerId,
     ]);
     raw.close();
-    const corrupt = new SqliteTranscriptStore(dbPath);
+    const corrupt = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow(CoreOwnedBlobIntegrityError);
     expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow("failed validation");
     corrupt.close();
 
-    const missing = new SqliteTranscriptStore(dbPath);
+    const missing = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const remove = new Database(dbPath);
     remove.run("UPDATE core_owned_blobs SET blob_ref_json = ? WHERE owner_id = ?", [
       JSON.stringify(blob.blob),
@@ -3303,7 +3324,7 @@ describe("SqliteTranscriptStore", () => {
 
   it("rejects unresolved lineage messages at the persistence boundary", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stored-lineage-"));
-    const store = new SqliteTranscriptStore(path.join(dir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
     store.saveRequestTranscript({
       requestId: "stored-lineage-owner",
       sessionId: "session",
@@ -3362,7 +3383,7 @@ describe("SqliteTranscriptStore", () => {
   it("roundtrips aligned manifests and exposes exact request atom metadata", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const sourceResourceId = `r1_${"61".repeat(16)}` as ResourceId;
     const sourceResourceUri = `resource://${sourceResourceId}`;
     resultValue(
@@ -3623,7 +3644,7 @@ describe("SqliteTranscriptStore", () => {
   it("retains transcripts, projections, and blobs referenced by complete manifests", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const checkpointMessages = [
       { role: "assistant", content: "checkpoint" },
     ] satisfies StoredMessageV1[];
@@ -3775,7 +3796,7 @@ describe("SqliteTranscriptStore", () => {
   it("publishes and CAS-promotes a primary head without output links", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage7-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const sessionId = "primary-channel";
     const inputMessages = [{ role: "user", content: "first" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([
@@ -3969,7 +3990,7 @@ describe("SqliteTranscriptStore", () => {
     );
     corrupt.close();
     store.close();
-    const lazyVerification = new SqliteTranscriptStore(dbPath);
+    const lazyVerification = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(getCoreRetentionDiagnostics(lazyVerification)).toMatchObject({
       primaryBindingCount: 1,
       unverifiablePrimaryBindingCount: 0,
@@ -4020,7 +4041,7 @@ describe("SqliteTranscriptStore", () => {
         canonicalMessages: inputMessages,
       },
     ]);
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const publishPending = (requestId: string, expectedBindingRevision: number | null) => {
       const candidateSessionId = crypto.randomUUID();
       const binding = getPrimaryBinding(first, {
@@ -4093,7 +4114,7 @@ describe("SqliteTranscriptStore", () => {
     });
     first.close();
 
-    const recovered = new SqliteTranscriptStore(dbPath);
+    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(
       getPrimaryBinding(recovered, {
         providerId: "claude-code",
@@ -4157,7 +4178,7 @@ describe("SqliteTranscriptStore", () => {
       sourceSessionId: null,
       expectedBindingRevision: null,
     };
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     reservePrimaryAttempt(first, {
       ...owner,
       attemptIndex: 0,
@@ -4178,7 +4199,7 @@ describe("SqliteTranscriptStore", () => {
     });
     first.close();
 
-    const recovered = new SqliteTranscriptStore(dbPath);
+    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(
       recovered.getCorePrimaryClaudeSessionAttempt({
         providerId: owner.providerId,
@@ -4234,7 +4255,7 @@ describe("SqliteTranscriptStore", () => {
       lastFamily: "claude-code",
       containsCrossFamilyTurns: false,
     } as const;
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     reservePrimaryAttempt(first, {
       providerId: "claude-code",
       requestClient: "discord",
@@ -4296,7 +4317,7 @@ describe("SqliteTranscriptStore", () => {
     let caught: unknown;
 
     try {
-      new SqliteTranscriptStore(dbPath, (_level, event) => {
+      new SqliteTranscriptStore(migratedTranscriptDb(dbPath), (_level, event) => {
         expect(event).toBe("core_primary_claude.promotion_recovery_failed");
         throw panic;
       });
@@ -4312,7 +4333,7 @@ describe("SqliteTranscriptStore", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-recovery-event-"));
     const dbPath = path.join(dir, "transcripts.db");
     const sessionId = "recovery-rejected";
-    const first = new SqliteTranscriptStore(dbPath);
+    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const seeded = seedPrimaryBinding(first, "recovery-base", sessionId);
     const requestId = "recovery-pending";
     const inputMessages = [{ role: "user", content: "pending" }] satisfies StoredMessageV1[];
@@ -4384,9 +4405,12 @@ describe("SqliteTranscriptStore", () => {
       event: string;
       detail: Readonly<Record<string, unknown>>;
     }> = [];
-    const recovered = new SqliteTranscriptStore(dbPath, (level, event, detail) => {
-      events.push({ level, event, detail });
-    });
+    const recovered = new SqliteTranscriptStore(
+      migratedTranscriptDb(dbPath),
+      (level, event, detail) => {
+        events.push({ level, event, detail });
+      },
+    );
 
     expect(
       events.find(
@@ -4410,7 +4434,7 @@ describe("SqliteTranscriptStore", () => {
   it("rolls back primary publication failures and bounds terminal attempts", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage7-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const sessionId = "primary-atomic";
     const inputMessages = [{ role: "user", content: "atomic" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
@@ -4584,7 +4608,7 @@ describe("SqliteTranscriptStore", () => {
   it("keeps corrupt named and primary bindings as immutable reservation fences", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-corrupt-binding-fences-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const namedSessionId = "corrupt-named-fence";
     const primarySessionId = "corrupt-primary-fence";
     seedNamedBinding(store, "named-fence-head", namedSessionId);
@@ -4725,7 +4749,7 @@ describe("SqliteTranscriptStore", () => {
   it("rolls back a reserved named attempt when retention pruning fails", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-reserve-atomicity-"));
     const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const owner = {
       providerId: "claude-code",
       requestClient: "discord" as const,

@@ -50,7 +50,7 @@ async function fixture(
     username: "operator",
     passwordHash: await Bun.password.hash("test-password", {
       algorithm: "argon2id",
-      memoryCost: 4096,
+      memoryCost: 8,
       timeCost: 1,
     }),
     signingKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -146,6 +146,26 @@ async function fixture(
     fatal: fatal.promise,
     metrics,
     measurements,
+  };
+}
+
+/** Records the timer whose delay matches, so a test can fire a session expiry without waiting for it. */
+function captureTimeout(matches: (delay: number) => boolean) {
+  const originalTimeout = globalThis.setTimeout;
+  let fire: (() => void) | undefined;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign((...args: Parameters<typeof setTimeout>) => {
+      const [callback, delay, ...values] = args;
+      if (delay && matches(delay)) fire = () => callback(...values);
+      return originalTimeout(...args);
+    }, originalTimeout),
+  );
+  cleanup.push(() => timer.mockRestore());
+  return {
+    fire() {
+      expect(fire).toBeDefined();
+      fire!();
+    },
   };
 }
 
@@ -742,11 +762,13 @@ describe("native gateway", () => {
       "alice",
     );
     expect((await alice.threads.sync({ threadId: "alice" })).kind).toBe("unchanged");
-    const shortLived = connect(url, await sign("alice", Math.floor(Date.now() / 1000) + 2));
+    const expiry = captureTimeout((delay) => delay > 20_000 && delay <= 30_000);
+    const shortLived = connect(url, await sign("alice", Math.floor(Date.now() / 1000) + 30));
     const expired = new Promise<CloseEvent>((resolve) =>
       shortLived.socket.addEventListener("close", resolve, { once: true }),
     );
     await shortLived.client.threads.sync({ threadId: "alice" });
+    expiry.fire();
     expect((await expired).code).toBe(4401);
   });
 
@@ -925,16 +947,7 @@ test("HTTP SSE expires an idle authenticated stream", async () => {
   cleanup.push(() => auth.mockRestore());
   const checkSession = spyOn(f.auth, "checkSession").mockReturnValue(Result.ok());
   cleanup.push(() => checkSession.mockRestore());
-  const originalTimeout = globalThis.setTimeout;
-  let expire: (() => void) | undefined;
-  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
-    Object.assign((...args: Parameters<typeof setTimeout>) => {
-      const [callback, delay, ...values] = args;
-      if (delay && delay > 59_000 && delay <= 60_000) expire = () => callback(...values);
-      return originalTimeout(...args);
-    }, originalTimeout),
-  );
-  cleanup.push(() => timer.mockRestore());
+  const expiry = captureTimeout((delay) => delay > 59_000 && delay <= 60_000);
   const released = Promise.withResolvers<void>();
   f.services.threads.watch = (_principal, _input, signal) =>
     Result.ok(
@@ -949,8 +962,7 @@ test("HTTP SSE expires an idle authenticated stream", async () => {
     );
   const stream = await connectHttp(f.url, f.token).threads.watch({ threadId: "thread" });
   await stream.next();
-  expect(expire).toBeDefined();
-  expire!();
+  expiry.fire();
   await released.promise;
   expect((await stream.next()).done).toBe(true);
   expect(f.fatalErrors).toEqual([]);

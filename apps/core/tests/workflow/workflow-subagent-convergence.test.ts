@@ -42,6 +42,7 @@ import { createToolResultArtifactStore } from "../../src/artifacts/tool-result-a
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 const roots: string[] = [];
@@ -128,7 +129,7 @@ async function setup(maxActiveRuns?: number, now?: () => number) {
     mkdir(projectRoot, { recursive: true }),
     mkdir(dataDir, { recursive: true }),
   ]);
-  const store = new DurableWorkflowStore(dbPath);
+  const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
   const dispatcher = await WorkflowSubagentDispatcher.create({
     store,
     blobStore,
@@ -431,7 +432,7 @@ describe("workflow subagent convergence", () => {
       }),
     ).toBe(1);
     store.close();
-    const reopened = new DurableWorkflowStore(dbPath);
+    const reopened = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     expect(
       reopened.recordLiveParentCompletionMaterializationFailure({
         runId: run.runId,
@@ -1030,7 +1031,7 @@ describe("workflow subagent convergence", () => {
       const setupResult = await createRun("parent:1", heartbeat);
       const { run } = setupResult;
       setupResult.store.close();
-      const store = new DurableWorkflowStore(setupResult.dbPath);
+      const store = new DurableWorkflowStore(migratedWorkflowDb(setupResult.dbPath));
       expect(workflowStoreValue(store.getRun(run.runId))?.origin).toEqual(run.origin);
       store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
       store.transitionRun({

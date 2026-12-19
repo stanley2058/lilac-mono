@@ -28,9 +28,9 @@ import {
   findRedundantBranchViolationsInSourceFile,
   findStoreInlineDecodingViolations,
   findStoreInlineDecodingViolationsInSourceFile,
-  parseProductionSyntaxSource,
 } from "./production-syntax.mts";
 import { type SyntacticPolicy, SYNTACTIC_POLICY } from "./syntax-policy.mts";
+import { parseSyntaxSource } from "./syntax-rule-utils.mts";
 
 type FixtureArchitectureManifest = ArchitectureManifest & {
   readonly approvedExceptionAdapters: readonly [];
@@ -206,7 +206,7 @@ describe("parsed production syntax finders", () => {
     const exceptionPath = "apps/example/src/service.ts";
     expect(
       findExceptionFlowViolationsInSourceFile(
-        parseProductionSyntaxSource(exceptionSource, exceptionPath),
+        parseSyntaxSource(exceptionSource, exceptionPath),
         exceptionPath,
       ),
     ).toEqual(findExceptionFlowViolations(exceptionSource, exceptionPath));
@@ -218,7 +218,7 @@ describe("parsed production syntax finders", () => {
     const resultPath = "apps/example/src/result-flow.ts";
     expect(
       findInlineAsyncResultCallbackViolationsInSourceFile(
-        parseProductionSyntaxSource(resultSource, resultPath),
+        parseSyntaxSource(resultSource, resultPath),
         resultPath,
       ),
     ).toEqual(findInlineAsyncResultCallbackViolations(resultSource, resultPath));
@@ -231,7 +231,7 @@ describe("parsed production syntax finders", () => {
       }
     `;
     const controlFlowPath = "apps/example/src/control-flow.ts";
-    const controlFlowSourceFile = parseProductionSyntaxSource(controlFlowSource, controlFlowPath);
+    const controlFlowSourceFile = parseSyntaxSource(controlFlowSource, controlFlowPath);
     expect(
       findPreferSwitchTrueChainViolationsInSourceFile(controlFlowSourceFile, controlFlowPath),
     ).toEqual(findPreferSwitchTrueChainViolations(controlFlowSource, controlFlowPath));
@@ -247,7 +247,7 @@ describe("parsed production syntax finders", () => {
     const presentationManifest = manifestWithUnknownFreeModule();
     expect(
       findPresentationDecoderImportViolationsInSourceFile(
-        parseProductionSyntaxSource(presentationSource, presentationPath),
+        parseSyntaxSource(presentationSource, presentationPath),
         presentationPath,
         presentationManifest,
       ),
@@ -265,7 +265,7 @@ describe("parsed production syntax finders", () => {
     const storeManifest = manifestWithStage6();
     expect(
       findStoreInlineDecodingViolationsInSourceFile(
-        parseProductionSyntaxSource(storeSource, storePath),
+        parseSyntaxSource(storeSource, storePath),
         storePath,
         storeManifest,
       ),
@@ -276,7 +276,7 @@ describe("parsed production syntax finders", () => {
     const sqliteSource = `class Store { save() { this.db.exec("BEGIN"); } }`;
     expect(
       findDirectSqliteTransactionViolationsInSourceFile(
-        parseProductionSyntaxSource(sqliteSource, storePath),
+        parseSyntaxSource(sqliteSource, storePath),
         storePath,
         storeManifest,
       ),

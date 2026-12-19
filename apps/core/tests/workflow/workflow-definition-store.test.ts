@@ -7,6 +7,7 @@ import { WorkflowDefinitionStore } from "../../src/workflow/workflow-definition-
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import type { WorkflowArtifactReference } from "../../src/workflow/workflow-domain";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 async function storeResultValue<T>(
   resultPromise: Promise<import("better-result").Result<T, Error>>,
@@ -18,7 +19,7 @@ async function storeResultValue<T>(
 
 async function createStore(input: { workspaceRoot: string; dataDir: string }) {
   const blobStore = await createWorkflowTestBlobStore();
-  const workflowStore = new DurableWorkflowStore(":memory:");
+  const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
   const store = await storeResultValue(
     WorkflowDefinitionStore.createResult({ ...input, blobStore, workflowStore }),
   );
@@ -176,7 +177,7 @@ describe("WorkflowDefinitionStore", () => {
       workspaceRoot,
       dataDir: path.join(root, "data"),
       blobStore: await createWorkflowTestBlobStore(),
-      workflowStore: new DurableWorkflowStore(":memory:"),
+      workflowStore: new DurableWorkflowStore(migratedWorkflowDb()),
     });
     expect(created.status).toBe("error");
     if (created.status === "error") {

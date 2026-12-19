@@ -6,6 +6,16 @@ import path from "node:path";
 
 import { getBuildInfo } from "../build-info";
 
+// A developer's global config can sign commits, which takes longer than the rest of the test.
+const gitEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Lilac Test",
+  GIT_AUTHOR_EMAIL: "lilac@example.com",
+  GIT_COMMITTER_NAME: "Lilac Test",
+  GIT_COMMITTER_EMAIL: "lilac@example.com",
+};
+
 describe("getBuildInfo", () => {
   let tmpRoot: string | null = null;
 
@@ -98,13 +108,7 @@ describe("getBuildInfo", () => {
     });
     execFileSync("git", ["commit", "-m", "init"], {
       cwd: tmpRoot,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "Lilac Test",
-        GIT_AUTHOR_EMAIL: "lilac@example.com",
-        GIT_COMMITTER_NAME: "Lilac Test",
-        GIT_COMMITTER_EMAIL: "lilac@example.com",
-      },
+      env: gitEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -136,13 +140,7 @@ describe("getBuildInfo", () => {
     const git = (cwd: string, ...args: string[]) =>
       execFileSync("git", ["-c", "protocol.file.allow=always", ...args], {
         cwd,
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: "Lilac Test",
-          GIT_AUTHOR_EMAIL: "lilac@example.com",
-          GIT_COMMITTER_NAME: "Lilac Test",
-          GIT_COMMITTER_EMAIL: "lilac@example.com",
-        },
+        env: gitEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
     await fs.writeFile(path.join(upstream, "file.txt"), "upstream", "utf8");

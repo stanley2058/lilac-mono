@@ -9,7 +9,7 @@ import {
 import type { ArchitectureDiagnostic } from "./model.ts";
 import {
   type AnalysisOptions,
-  analyzeWorkspacesAsync,
+  analyzeWorkspacesUntilOutput,
   buildAnalyzer,
   FINDINGS_CACHE,
   type WorkspaceAnalysis,
@@ -86,7 +86,7 @@ export async function checkArchitecture(
 ): Promise<boolean> {
   assertArchitectureManifestIntegrity(manifest);
   buildAnalyzer();
-  const outcomes = await analyzeWorkspacesAsync(
+  const outcomes = await analyzeWorkspacesUntilOutput(
     repositoryRoot,
     planWorkspaceAnalyses(repositoryRoot, manifest),
     options,

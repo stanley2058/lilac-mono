@@ -11,7 +11,7 @@ import {
   makeAttachment,
 } from "./discord-output-stream-fixture";
 
-describe("attachment finalization", () => {
+describe.concurrent("attachment finalization", () => {
   it("inline mode edits attachments onto the final split message", async () => {
     const { client, operations } = createFakeDiscordClient();
 
@@ -40,9 +40,10 @@ describe("attachment finalization", () => {
   });
 
   const MIB = 1024 * 1024;
+  const zeros = new Uint8Array(90 * MIB);
   const sizedAttachment = (index: number, mib: number): SurfaceAttachment => ({
     ...makeAttachment(index),
-    bytes: new Uint8Array(mib * MIB),
+    bytes: zeros.subarray(0, mib * MIB),
   });
   const finishWithAttachments = async (tier: number | undefined, sizesMib: readonly number[]) => {
     const { client, operations } = createFakeDiscordClient({ guildPremiumTier: tier });
@@ -194,7 +195,7 @@ describe("attachment finalization", () => {
   });
 });
 
-describe("attachment single-event safety", () => {
+describe.concurrent("attachment single-event safety", () => {
   it("does not reattach one queued attachment across reanchor and finish", async () => {
     const { client, operations } = createFakeDiscordClient();
 

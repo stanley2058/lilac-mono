@@ -6,8 +6,13 @@ import path from "node:path";
 
 const LAUNCHER_ENTRY = path.join(import.meta.dir, "launcher.ts");
 const NATIVE_LAUNCHER_SOURCE = path.join(import.meta.dir, "native-launcher.go");
+const ELF_MACHINE_X86_64 = 62;
+const ELF_MACHINE_AARCH64 = 183;
 let nativeFixtureRoot = "";
 let nativeLauncherPath = "";
+
+// Collecting garbage less often saves a quarter of each link. It does not change the output.
+const GO_ENV = { CGO_ENABLED: "0", GOGC: "400" };
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
@@ -23,6 +28,29 @@ type WorkerHealth = {
   readonly buildId: string;
   readonly pid: number;
 };
+
+async function buildNativeLauncher(
+  outputPath: string,
+  env: Readonly<Record<string, string>> = {},
+): Promise<{ readonly stderr: string; readonly exitCode: number }> {
+  const child = Bun.spawn(
+    [
+      "go",
+      "build",
+      "-trimpath",
+      "-buildvcs=false",
+      "-buildmode=pie",
+      "-ldflags",
+      "-s -w",
+      "-o",
+      outputPath,
+      NATIVE_LAUNCHER_SOURCE,
+    ],
+    { env: { ...process.env, ...GO_ENV, ...env }, stdout: "ignore", stderr: "pipe" },
+  );
+  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  return { stderr, exitCode };
+}
 
 async function runLauncher(params: {
   readonly args: readonly string[];
@@ -83,24 +111,9 @@ describe("resident tools worker", () => {
   beforeAll(async () => {
     nativeFixtureRoot = await fs.mkdtemp(path.join(tmpdir(), "lilac-native-tools-test-"));
     nativeLauncherPath = path.join(nativeFixtureRoot, "tools");
-    const compiler = Bun.which("go");
-    expect(compiler).toBeTruthy();
-    const compiled = Bun.spawnSync(
-      [
-        compiler ?? "go",
-        "build",
-        "-trimpath",
-        "-buildvcs=false",
-        "-buildmode=pie",
-        "-ldflags",
-        "-s -w",
-        "-o",
-        nativeLauncherPath,
-        NATIVE_LAUNCHER_SOURCE,
-      ],
-      { env: { ...process.env, CGO_ENABLED: "0" } },
-    );
-    expect(compiled.stderr.toString()).toBe("");
+    expect(Bun.which("go")).toBeTruthy();
+    const compiled = await buildNativeLauncher(nativeLauncherPath);
+    expect(compiled.stderr).toBe("");
     expect(compiled.exitCode).toBe(0);
     await fs.writeFile(path.join(nativeFixtureRoot, "tools-build-id"), "dev\n");
     await fs.writeFile(
@@ -124,29 +137,51 @@ describe("resident tools worker", () => {
     expect(buildInfo.stdout.toString()).toContain("CGO_ENABLED=0");
   });
 
-  it.each(["amd64", "arm64"])(
+  it.concurrent.each([
+    ["amd64", ELF_MACHINE_X86_64],
+    ["arm64", ELF_MACHINE_AARCH64],
+  ] as const)(
     "builds the native launcher for Linux %s",
-    (architecture) => {
-      const compiled = Bun.spawnSync(
-        [
-          "go",
-          "build",
-          "-trimpath",
-          "-buildvcs=false",
-          "-buildmode=pie",
-          "-ldflags",
-          "-s -w",
-          "-o",
-          path.join(nativeFixtureRoot, `tools-${architecture}`),
-          NATIVE_LAUNCHER_SOURCE,
-        ],
-        { env: { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: architecture } },
-      );
-      expect(compiled.stderr.toString()).toBe("");
+    async (architecture, machine) => {
+      const output = path.join(nativeFixtureRoot, `tools-${architecture}`);
+      // Go relinks only when the output does not match the sources, flags and target, so starting
+      // from the launcher built above makes the host's own architecture a check of that binary.
+      await fs.copyFile(nativeLauncherPath, output);
+      const compiled = await buildNativeLauncher(output, { GOOS: "linux", GOARCH: architecture });
+      expect(compiled.stderr).toBe("");
       expect(compiled.exitCode).toBe(0);
+      expect((await fs.readFile(output)).readUInt16LE(18)).toBe(machine);
     },
     120_000,
   );
+
+  it.concurrent("bounds native health requests when the worker accepts but never replies", async () => {
+    const child = Bun.spawn(
+      [
+        "go",
+        "test",
+        "native-launcher.go",
+        "native-launcher_test.go",
+        "-ldflags=-s -w",
+        "-timeout=10s",
+      ],
+      {
+        cwd: import.meta.dir,
+        env: { ...process.env, ...GO_ENV },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect({ code, diagnostic: code === 0 ? "" : stdout + stderr }).toEqual({
+      code: 0,
+      diagnostic: "",
+    });
+  }, 60_000);
 
   it("reads installed metadata on demand and switches workers when the shared ID changes", async () => {
     const root = await fs.mkdtemp(path.join(tmpdir(), "ltbi-"));
@@ -232,7 +267,7 @@ describe("resident tools worker", () => {
       const otherRoot = path.join(root, "other");
       await fs.mkdir(otherRoot);
       await fs.copyFile(executable, path.join(otherRoot, "tools"));
-      await fs.copyFile(workerExecutable, path.join(otherRoot, "tools-worker"));
+      await fs.link(workerExecutable, path.join(otherRoot, "tools-worker"));
       await fs.copyFile(idPath, path.join(otherRoot, "tools-build-id"));
       await fs.writeFile(
         path.join(otherRoot, "tools-build-info.json"),
@@ -677,19 +712,3 @@ describe("resident tools worker", () => {
     }
   });
 });
-
-it("bounds native health requests when the worker accepts but never replies", async () => {
-  const child = Bun.spawn(
-    ["go", "test", "native-launcher.go", "native-launcher_test.go", "-timeout=10s"],
-    { cwd: import.meta.dir, env: process.env, stdout: "pipe", stderr: "pipe" },
-  );
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect({ code, diagnostic: code === 0 ? "" : stdout + stderr }).toEqual({
-    code: 0,
-    diagnostic: "",
-  });
-}, 60_000);

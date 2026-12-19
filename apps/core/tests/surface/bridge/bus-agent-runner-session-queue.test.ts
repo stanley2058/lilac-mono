@@ -3,7 +3,6 @@ import path from "node:path";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createLilacBus, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { jsonSchema, tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
@@ -21,6 +20,7 @@ import type { JobService } from "../../../src/jobs/job-service";
 import { ResourceNotFound } from "../../../src/resource/errors";
 import type { ResourceAccess } from "../../../src/resource/service";
 import {
+  scriptedModelConfig,
   TEST_BLOB_STORE,
   startBusAgentRunner,
   transcriptResultValue,
@@ -87,7 +87,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "materializing-admission", principal: null }),
       createAgent: (options) =>
@@ -149,7 +149,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "materializing-drain", principal: null }),
       createAgent: (options) =>
@@ -221,7 +221,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "setup-drain", principal: null }),
       createAgent: (options) =>
@@ -273,7 +273,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       beforeRequestIntake: async (message) => {
         if (message.headers?.request_id !== "github:drain-blocked-subscription:second") return;
@@ -338,7 +338,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery: {
         handleDelivery: async () => {
@@ -449,7 +449,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery: {
         handleDelivery: async () =>
@@ -512,7 +512,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "drain-queued", principal: null }),
       createAgent: (options) =>
@@ -592,7 +592,7 @@ describe("session queue admission", () => {
       blobStore: transcriptResultValue(await createMemoryBlobStore()),
       pluginManager,
       jobs,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       subscriptionId: "native-finalizing-drain",
       startPaused: true,
       reportFatalPanic: (panic) => {
@@ -681,7 +681,7 @@ describe("session queue admission", () => {
       bus,
       subscriptionId: "stop-deadline",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       customCommands,
       issueControlCapability: () => ({ capability: "stop-deadline", principal: null }),
@@ -738,7 +738,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "stop-subscription-deadline", principal: null }),
       createAgent: () => {
@@ -778,7 +778,7 @@ describe("session queue admission", () => {
       bus,
       subscriptionId: "stop-subscription-late-panic",
       reportFatalPanic: (fatal) => reported.resolve(fatal),
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({
         capability: "stop-subscription-late-panic",
@@ -807,7 +807,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "idle-eviction", principal: null }),
       createAgent: (options) =>
@@ -876,7 +876,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "ended-target-control", principal: null }),
       createAgent: (options) => {
@@ -988,7 +988,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery: {
         handleDelivery: async (requestDeliveryId: string) =>
@@ -1080,7 +1080,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "control-isolation", principal: null }),
       createAgent: (options) => {
@@ -1202,7 +1202,7 @@ describe("session queue admission", () => {
       reportFatalPanic: (panic) => {
         throw panic;
       },
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       ...(hooks.beforeQuestionCancel
         ? {

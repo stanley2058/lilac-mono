@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +12,11 @@ import { remoteReadTextFile } from "../../src/tools/fs/remote-fs";
 import { SSH } from "../../src/tool-server/tools/ssh";
 import { fsTool } from "../../src/tools/fs/fs";
 import { remoteApplyPatch } from "../../src/tools/apply-patch/remote-apply-patch";
+
+const PROBE_HOST_COMMANDS =
+  "base64 bash cat chmod curl git gzip jq kill make mkdir mktemp mv rg rm sh sleep tar timeout uname whoami".split(
+    " ",
+  );
 
 describe("ssh exec transport", () => {
   let tempDir = "";
@@ -125,6 +130,15 @@ exec sh -c "$*"
   }
 
   it("keeps probe cwd failures in the capability report", async () => {
+    // The host has common commands but no language runtimes: the probe asks each tool for its version,
+    // and npm, pip and java alone take most of a second.
+    const hostBin = path.join(tempDir, "host-bin");
+    await mkdir(hostBin);
+    for (const command of PROBE_HOST_COMMANDS) {
+      const installed = Bun.which(command);
+      if (installed) await symlink(installed, path.join(hostBin, command));
+    }
+    process.env.PATH = `${binDir}:${hostBin}`;
     const ssh = new SSH();
     for (const cwd of [tempDir, path.join(tempDir, "missing")]) {
       const result = await ssh.call("ssh.probe", { host: "fakehost", cwd, timeoutMs: 30000 });

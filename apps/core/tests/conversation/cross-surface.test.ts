@@ -22,6 +22,8 @@ import {
 } from "../../src/conversation/thread-service";
 import { ConversationThread } from "../../src/tool-server/tools/conversation-thread";
 import { maybeBuildAutoInjectedThreadSearchMessages } from "../../src/surface/bridge/bus-agent-runner";
+import { migratedNativeDb } from "../helpers/migrated-native-dbs";
+import { migratedSearchDb } from "../helpers/migrated-search-db";
 
 let dir: string;
 let db: Database;
@@ -45,7 +47,7 @@ let duringEmbedding: (() => void) | undefined;
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "lilac-cross-surface-"));
   now = Date.now() - 7_200_000;
-  db = new Database(path.join(dir, "native.db"));
+  db = new Database(migratedNativeDb(path.join(dir, "native.db")));
   native = new NativeStore(db, () => now);
   native.initialize().unwrap();
   for (const id of ["owner", "alice", "bob"])
@@ -58,7 +60,7 @@ beforeEach(async () => {
         toolMode: "full",
       })
       .unwrap();
-  discord = new DiscordSearchStore(path.join(dir, "search.db"));
+  discord = new DiscordSearchStore(migratedSearchDb(path.join(dir, "search.db")));
   index = new ConversationThreadStore(path.join(dir, "search.db"), {
     nativeDbPath: path.join(dir, "native.db"),
   });

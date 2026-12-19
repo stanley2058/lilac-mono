@@ -17,7 +17,7 @@ const portableModules = [
 
 describe("portable package imports", () => {
   for (const modulePath of portableModules) {
-    it(`imports ${modulePath} without Core configuration or provider setup`, async () => {
+    it.concurrent(`imports ${modulePath} without Core configuration or provider setup`, async () => {
       const cwd = await mkdtemp(path.join(tmpdir(), "lilac-portable-import-"));
       const moduleUrl = new URL(`../../${modulePath}`, import.meta.url).href;
       const source = `

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { mkdtempDisposable, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { ModelMessage } from "ai";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -940,43 +943,39 @@ describe("stored message materialization", () => {
           { type: "file", mediaType: `audio/${format}` },
         ]);
     }
-    for (const variant of ["webm", "mp4", "m4a", "ogg"]) {
-      const format = variant === "m4a" ? "mp4" : variant;
-      let audio: Uint8Array | undefined;
-      for (const video of [false, true]) {
-        const bytes = new Uint8Array(
-          execFileSync("ffmpeg", [
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=duration=0.2",
-            ...(video ? ["-f", "lavfi", "-i", "color=s=32x32:d=0.2"] : []),
-            ...(format === "mp4" ? ["-movflags", "frag_keyframe+empty_moov", "-c:v", "mpeg4"] : []),
-            ...(variant === "m4a" ? ["-brand", "M4A "] : []),
-            ...(format === "ogg"
-              ? [
-                  "-map",
-                  "0:a",
-                  ...(video ? ["-map", "1:v"] : []),
-                  "-c:a",
-                  "libvorbis",
-                  "-c:v",
-                  "libtheora",
-                ]
-              : []),
-            "-f",
-            format,
-            "pipe:1",
-          ]),
-        );
-        await checkContainer(variant, bytes, video);
-        if (variant === "ogg" && audio)
-          await checkContainer(variant, Buffer.concat([audio, bytes]), true);
-        audio = bytes;
-      }
-    }
+    await using directory = await mkdtempDisposable(join(tmpdir(), "lilac-containers-"));
+    const fragmented = "-movflags frag_keyframe+empty_moov -c:v mpeg4 -f mp4".split(" ");
+    const encodings = [
+      ["webm", ["-f", "webm"]],
+      ["mp4", fragmented],
+      ["m4a", [...fragmented, "-brand", "M4A "]],
+      ["ogg", "-c:a libvorbis -c:v libtheora -f ogg".split(" ")],
+    ] as const;
+    // One process writes every container. `-seekable 0` keeps the headers a piped recording has.
+    execFileSync(
+      "ffmpeg",
+      [
+        ..."-v error -f lavfi -i sine=duration=0.2 -f lavfi -i color=s=32x32:d=0.2".split(" "),
+        ...encodings.flatMap(([variant, encoding]) => [
+          ..."-map 0:a -seekable 0".split(" "),
+          ...encoding,
+          `${variant}-audio`,
+          ..."-map 0:a -map 1:v -seekable 0".split(" "),
+          ...encoding,
+          `${variant}-video`,
+        ]),
+      ],
+      { cwd: directory.path },
+    );
+    await Promise.all(
+      encodings.map(async ([variant]) => {
+        const audio = await readFile(join(directory.path, `${variant}-audio`));
+        const video = await readFile(join(directory.path, `${variant}-video`));
+        await checkContainer(variant, audio, false);
+        await checkContainer(variant, video, true);
+        if (variant === "ogg") await checkContainer(variant, Buffer.concat([audio, video]), true);
+      }),
+    );
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1000 }));
   });
 

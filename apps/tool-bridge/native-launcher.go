@@ -31,6 +31,9 @@ const (
 
 var buildID string
 
+// healthDeadline is a variable only so its test does not wait out the product value.
+var healthDeadline = 2 * time.Second
+
 var forwardedEnvironment = [...]string{
 	"TOOL_SERVER_BACKEND_URL",
 	"TOOL_SERVER_BACKEND_SOCKET",
@@ -313,7 +316,7 @@ func doWorkerRequest(socketPath, method, path string, body []byte) (workerRespon
 	}
 	defer connection.Close()
 	if path == "/health" {
-		if err := connection.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		if err := connection.SetDeadline(time.Now().Add(healthDeadline)); err != nil {
 			return workerResponse{}, err
 		}
 	}

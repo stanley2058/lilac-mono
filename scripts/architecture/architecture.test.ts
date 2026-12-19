@@ -42,6 +42,7 @@ import {
   buildAnalyzer,
   sourcesDigest,
   type WorkspaceAnalysis,
+  type WorkspaceOutcome,
 } from "./native.ts";
 import { checkArchitecture, planWorkspaceAnalyses, reportOutcomes } from "./runner.ts";
 import { isProductionFileName } from "./source-policy.ts";
@@ -89,8 +90,37 @@ const BASE_WORKSPACE = {
 
 beforeAll(buildAnalyzer, 600_000);
 
+let nextBatch:
+  | {
+      readonly analyses: WorkspaceAnalysis[];
+      readonly outcomes: Promise<readonly WorkspaceOutcome[]>;
+    }
+  | undefined;
+
+/**
+ * Concurrent tests that ask in the same turn of the event loop share one analyzer process. It judges each
+ * workspace on a thread of its own, as the test of a whole manifest below proves.
+ */
+async function judgeInRepository(
+  analysis: WorkspaceAnalysis,
+): Promise<WorkspaceOutcome | undefined> {
+  if (!nextBatch) {
+    const analyses: WorkspaceAnalysis[] = [];
+    const { promise: turnEnded, resolve: endTurn } = Promise.withResolvers<void>();
+    setImmediate(endTurn);
+    const outcomes = turnEnded.then(() => {
+      nextBatch = undefined;
+      return analyzeWorkspaces(REPOSITORY_ROOT, analyses);
+    });
+    nextBatch = { analyses, outcomes };
+  }
+  const { analyses, outcomes } = nextBatch;
+  const index = analyses.push(analysis) - 1;
+  return (await outcomes)[index];
+}
+
 /** Judges one workspace on its own, with facts from its own registrations. */
-function analyze(
+async function analyze(
   workspace: WorkspaceArchitecture,
   {
     repositoryRoot = REPOSITORY_ROOT,
@@ -100,47 +130,43 @@ function analyze(
     readonly repositoryRoot?: string;
     readonly analysis?: Partial<WorkspaceAnalysis>;
   } = {},
-): readonly ArchitectureDiagnostic[] {
+): Promise<readonly ArchitectureDiagnostic[]> {
   const { packageName } = workspace;
-  const [outcome] = analyzeWorkspaces(
-    repositoryRoot,
-    [
-      {
-        workspace,
-        packageRoots: [{ packageName, root: path.resolve(repositoryRoot, workspace.root) }],
-        eventDeliveryApiPackages: workspace.eventDeliveryConsumers.map(
-          ({ apiPackage }) => apiPackage,
-        ),
-        persistence: {
-          persistedCodecs: workspace.persistedCodecs.map(({ identity }) => ({
-            packageName,
-            identity,
-          })),
-          sqliteTransactionAdapters: workspace.sqliteTransactionConsumers.map(({ adapter }) => ({
-            packageName: adapter.package ?? packageName,
-            identity: adapter,
-          })),
-          scanAllProductionModules: false,
-        },
-        approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
-        ...analysis,
-      },
-    ],
-    options,
-  );
+  const request = {
+    workspace,
+    packageRoots: [{ packageName, root: path.resolve(repositoryRoot, workspace.root) }],
+    eventDeliveryApiPackages: workspace.eventDeliveryConsumers.map(({ apiPackage }) => apiPackage),
+    persistence: {
+      persistedCodecs: workspace.persistedCodecs.map(({ identity }) => ({
+        packageName,
+        identity,
+      })),
+      sqliteTransactionAdapters: workspace.sqliteTransactionConsumers.map(({ adapter }) => ({
+        packageName: adapter.package ?? packageName,
+        identity: adapter,
+      })),
+      scanAllProductionModules: false,
+    },
+    approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
+    ...analysis,
+  } satisfies WorkspaceAnalysis;
+  const shareable = repositoryRoot === REPOSITORY_ROOT && Object.keys(options).length === 0;
+  const outcome = shareable
+    ? await judgeInRepository(request)
+    : (await analyzeWorkspaces(repositoryRoot, [request], options))[0];
   if (!outcome) throw new Error("The analyzer gave no outcome.");
   if ("error" in outcome) throw new Error(outcome.error);
   return outcome.findings;
 }
 
-function withProgramFixture<T>(
+async function withProgramFixture<T>(
   files: Readonly<Record<string, string>>,
   run: (fixture: {
     readonly repositoryRoot: string;
     readonly workspaceRoot: string;
     readonly workspace: WorkspaceArchitecture;
-  }) => T,
-): T {
+  }) => Promise<T>,
+): Promise<T> {
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), "lilac-architecture-program-"));
   const workspaceRoot = path.join(repositoryRoot, "workspace");
   const workspace = {
@@ -159,6 +185,7 @@ function withProgramFixture<T>(
           module: "Preserve",
           moduleResolution: "bundler",
           noEmit: true,
+          lib: ["ESNext"],
         },
         include: ["**/*.ts"],
       }),
@@ -168,14 +195,14 @@ function withProgramFixture<T>(
       mkdirSync(path.dirname(fileName), { recursive: true });
       writeFileSync(fileName, content);
     }
-    return run({ repositoryRoot, workspaceRoot, workspace });
+    return await run({ repositoryRoot, workspaceRoot, workspace });
   } finally {
     rmSync(repositoryRoot, { recursive: true, force: true });
   }
 }
 
-describe("deprecated API references", () => {
-  test("rejects dependency aliases, deprecated overloads, types, and property references", () => {
+describe.concurrent("deprecated API references", () => {
+  test("rejects dependency aliases, deprecated overloads, types, and property references", async () => {
     const usage = [
       'import { old as renamed, overloaded, type OldType, type Options } from "old-api";',
       "renamed();",
@@ -190,7 +217,7 @@ describe("deprecated API references", () => {
       "export const unrelated = { old: 1 }.old;",
       "renamed();",
     ].join("\n");
-    withProgramFixture(
+    await withProgramFixture(
       {
         "node_modules/old-api/package.json": JSON.stringify({ types: "index.d.ts" }),
         "node_modules/old-api/index.d.ts": [
@@ -212,12 +239,12 @@ describe("deprecated API references", () => {
         "vendor/ignored.ts": 'import { old } from "old-api"; old();',
         "declaration.ts": "/** @deprecated Use modern instead. */\nexport const old = 1;",
       },
-      ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspaceRoot, workspace }) => {
         const enabled = {
           ...workspace,
           ruleZones: { "architecture/no-deprecated": [{ include: "**" }] },
         } satisfies WorkspaceArchitecture;
-        const findings = analyze(enabled, { repositoryRoot });
+        const findings = await analyze(enabled, { repositoryRoot });
         const lines = findings.map((finding) => finding.location?.line);
         expect(lines).toContain(2);
         expect(lines).toContain(3);
@@ -238,13 +265,13 @@ describe("deprecated API references", () => {
         expect(findings.find((finding) => finding.location?.line === 2)?.suggestion).toBe(
           "Use modern instead.",
         );
-        expect(analyze(workspace, { repositoryRoot })).toEqual([]);
+        expect(await analyze(workspace, { repositoryRoot })).toEqual([]);
       },
     );
   });
 
-  test("ignores a supplied deprecated property but rejects a deprecated shorthand value", () => {
-    withProgramFixture(
+  test("ignores a supplied deprecated property but rejects a deprecated shorthand value", async () => {
+    await withProgramFixture(
       {
         "node_modules/old-api/package.json": JSON.stringify({ types: "index.d.ts" }),
         "node_modules/old-api/index.d.ts": [
@@ -262,12 +289,14 @@ describe("deprecated API references", () => {
           "export const shorthand: Options = { legacy };",
         ].join("\n"),
       },
-      ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspaceRoot, workspace }) => {
         const enabled = {
           ...workspace,
           ruleZones: { "architecture/no-deprecated": [{ include: "**" }] },
         } satisfies WorkspaceArchitecture;
-        const lines = analyze(enabled, { repositoryRoot }).map((finding) => finding.location?.line);
+        const lines = (await analyze(enabled, { repositoryRoot })).map(
+          (finding) => finding.location?.line,
+        );
         expect(lines).not.toContain(2);
         expect(lines).toContain(3);
       },
@@ -316,11 +345,11 @@ function fixtureExceptionApproval(
   };
 }
 
-function findingsFor(
+async function findingsFor(
   rule: ArchitectureRule,
   file: string,
   overrides: Partial<WorkspaceArchitecture> = {},
-): readonly ArchitectureDiagnostic[] {
+): Promise<readonly ArchitectureDiagnostic[]> {
   const workspace = {
     ...BASE_WORKSPACE,
     ...overrides,
@@ -398,8 +427,8 @@ function fixtureResultDecoder(exportName: string): ResultDecoderRegistration {
   };
 }
 
-describe("boundary validation rules", () => {
-  test("rejects stale, broad, and fabricated final exception registrations", () => {
+describe.concurrent("boundary validation rules", () => {
+  test("rejects stale, broad, and fabricated final exception registrations", async () => {
     const signalRegistration = (exportName: string) => ({
       identity: { module: "stage7-boundary.ts", exportName },
       category: "compatibility" as const,
@@ -407,13 +436,16 @@ describe("boundary validation rules", () => {
       direction: "signal-host" as const,
       reason: "Fixture host signal.",
     });
-    const verify = (exportName: string, registration = signalRegistration(exportName)): void => {
+    const verify = async (
+      exportName: string,
+      registration = signalRegistration(exportName),
+    ): Promise<void> => {
       const workspace = {
         ...BASE_WORKSPACE,
         name: "apps/core",
         exceptionAdapters: [registration],
       } satisfies WorkspaceArchitecture;
-      analyze(workspace, {
+      await analyze(workspace, {
         analysis: {
           approvedExceptionAdapters: [fixtureExceptionApproval(registration, "apps/core")],
         },
@@ -423,21 +455,25 @@ describe("boundary validation rules", () => {
       });
     };
 
-    expect(() => verify("signalExceptionBoundary")).not.toThrow();
-    expect(() => verify("ClassFieldExceptionBoundary.signal")).not.toThrow();
-    expect(() => verify("missingExceptionBoundary")).toThrow("does not resolve to production code");
-    expect(() => verify("unrelatedExceptionBoundary")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() =>
-      verify("signalExceptionBoundary", {
-        ...signalRegistration("signalExceptionBoundary"),
-        externalApi: { package: "global", exportName: "fabricated signal" },
-      }),
-    ).toThrow("has fabricated or mismatched signal-host metadata");
+    await Promise.all([
+      expect(verify("signalExceptionBoundary")).resolves.toBeUndefined(),
+      expect(verify("ClassFieldExceptionBoundary.signal")).resolves.toBeUndefined(),
+      expect(verify("missingExceptionBoundary")).rejects.toThrow(
+        "does not resolve to production code",
+      ),
+      expect(verify("unrelatedExceptionBoundary")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(
+        verify("signalExceptionBoundary", {
+          ...signalRegistration("signalExceptionBoundary"),
+          externalApi: { package: "global", exportName: "fabricated signal" },
+        }),
+      ).rejects.toThrow("has fabricated or mismatched signal-host metadata"),
+    ]);
   });
 
-  test("requires a registered callable that uses its external API to signal the host", () => {
+  test("requires a registered callable that uses its external API to signal the host", async () => {
     const adapter = {
       identity: { module: "adapter.ts", exportName: "describeHost" },
       category: "compatibility" as const,
@@ -450,8 +486,8 @@ describe("boundary validation rules", () => {
       "node_modules/host-sdk/index.d.ts": "export declare const host: string;",
       "adapter.ts": 'import { host } from "host-sdk";\nexport const describeHost = () => host;',
     };
-    withProgramFixture(files, ({ repositoryRoot, workspace }) => {
-      expect(() =>
+    await withProgramFixture(files, async ({ repositoryRoot, workspace }) => {
+      await expect(
         analyze(
           { ...workspace, exceptionAdapters: [adapter] },
           {
@@ -461,11 +497,11 @@ describe("boundary validation rules", () => {
             },
           },
         ),
-      ).toThrow("has no smallest-callable signal-host relationship");
+      ).rejects.toThrow("has no smallest-callable signal-host relationship");
     });
   });
 
-  test("validates every exception adapter registration outside the Core catalogs", () => {
+  test("validates every exception adapter registration outside the Core catalogs", async () => {
     const registration = (exportName: string, externalExportName: string) => ({
       identity: { module: "stage7-boundary.ts", exportName },
       category: "compatibility" as const,
@@ -473,9 +509,12 @@ describe("boundary validation rules", () => {
       direction: "signal-host" as const,
       reason: "Fixture host signal.",
     });
-    const verify = (adapter: ReturnType<typeof registration>, approved = true): void => {
+    const verify = async (
+      adapter: ReturnType<typeof registration>,
+      approved = true,
+    ): Promise<void> => {
       const workspaceName = "apps/tool-bridge";
-      analyze(
+      await analyze(
         { ...BASE_WORKSPACE, name: workspaceName, exceptionAdapters: [adapter] },
         {
           analysis: {
@@ -487,21 +526,23 @@ describe("boundary validation rules", () => {
       );
     };
 
-    expect(() =>
-      verify(registration("missingExceptionBoundary", "language host failure signal")),
-    ).toThrow("does not resolve to production code");
-    expect(() =>
-      verify(registration("unrelatedExceptionBoundary", "language host failure signal")),
-    ).toThrow("has no recognizable externalApi or host relationship");
-    expect(() =>
-      verify(registration("signalExceptionBoundary", "language host failure signal"), false),
-    ).toThrow("is not an exact member of the approved global catalog");
-    expect(() =>
-      verify({
-        ...registration("signalExceptionBoundary", "operation"),
-        externalApi: { package: "fixture-sdk", exportName: "operation" },
-      }),
-    ).toThrow("has no recognizable externalApi or host relationship");
+    await Promise.all([
+      expect(
+        verify(registration("missingExceptionBoundary", "language host failure signal")),
+      ).rejects.toThrow("does not resolve to production code"),
+      expect(
+        verify(registration("unrelatedExceptionBoundary", "language host failure signal")),
+      ).rejects.toThrow("has no recognizable externalApi or host relationship"),
+      expect(
+        verify(registration("signalExceptionBoundary", "language host failure signal"), false),
+      ).rejects.toThrow("is not an exact member of the approved global catalog"),
+      expect(
+        verify({
+          ...registration("signalExceptionBoundary", "operation"),
+          externalApi: { package: "fixture-sdk", exportName: "operation" },
+        }),
+      ).rejects.toThrow("has no recognizable externalApi or host relationship"),
+    ]);
   });
 
   test("rejects a non-Core generic adapter appended outside the approved global catalog", () => {
@@ -579,8 +620,8 @@ describe("boundary validation rules", () => {
     );
   });
 
-  test("resolves imported schemas and aliases but permits registered decoder ownership", () => {
-    const findings = findingsFor("architecture/no-unregistered-decoder", "**", {
+  test("resolves imported schemas and aliases but permits registered decoder ownership", async () => {
+    const findings = await findingsFor("architecture/no-unregistered-decoder", "**", {
       boundaryDecoders: [
         {
           identity: { module: "boundary.ts", exportName: "registeredDecode" },
@@ -593,23 +634,27 @@ describe("boundary validation rules", () => {
     expect(findings[0]?.suggestion).toContain("registered boundary decoder");
   });
 
-  test("tracks unknown member reads to exact registered boundary interpreters", () => {
-    const findings = findingsFor("architecture/no-unknown-member-read", "stage7-boundary.ts", {
-      boundaryDecoders: [
-        {
-          identity: { module: "stage7-boundary.ts", exportName: "registeredCustomMember" },
-          category: "request",
-        },
-        {
-          identity: { module: "stage7-boundary.ts", exportName: "registeredCollectStrings" },
-          category: "request",
-        },
-        {
-          identity: { module: "stage7-boundary.ts", exportName: "registeredCollectReflect" },
-          category: "request",
-        },
-      ],
-    });
+  test("tracks unknown member reads to exact registered boundary interpreters", async () => {
+    const findings = await findingsFor(
+      "architecture/no-unknown-member-read",
+      "stage7-boundary.ts",
+      {
+        boundaryDecoders: [
+          {
+            identity: { module: "stage7-boundary.ts", exportName: "registeredCustomMember" },
+            category: "request",
+          },
+          {
+            identity: { module: "stage7-boundary.ts", exportName: "registeredCollectStrings" },
+            category: "request",
+          },
+          {
+            identity: { module: "stage7-boundary.ts", exportName: "registeredCollectReflect" },
+            category: "request",
+          },
+        ],
+      },
+    );
     const identities = findings.map(({ identity }) => identity);
     for (const symbol of [
       "readUnknownMember",
@@ -695,8 +740,8 @@ describe("boundary validation rules", () => {
     ).toBeFalse();
   });
 
-  test("requires exact provenance for custom decoders with unknown-bearing inputs", () => {
-    const findings = findingsFor(
+  test("requires exact provenance for custom decoders with unknown-bearing inputs", async () => {
+    const findings = await findingsFor(
       "architecture/no-unregistered-custom-decoder",
       "stage7-boundary.ts",
       {
@@ -730,8 +775,8 @@ describe("boundary validation rules", () => {
     ]);
   });
 
-  test("rejects domain unknown including z.input while allowing typed output and reasoned opaque utilities", () => {
-    const findings = findingsFor("architecture/no-domain-unknown", "domain.ts", {
+  test("rejects domain unknown including z.input while allowing typed output and reasoned opaque utilities", async () => {
+    const findings = await findingsFor("architecture/no-domain-unknown", "domain.ts", {
       opaqueUnknown: [
         {
           identity: { module: "domain.ts", exportName: "opaqueStringify" },
@@ -747,8 +792,8 @@ describe("boundary validation rules", () => {
     expect(findings.some((finding) => finding.location?.line === 21)).toBeFalse();
   });
 
-  test("matches reasoned opaque interface methods without exempting their module", () => {
-    const findings = findingsFor("architecture/no-domain-unknown", "domain.ts", {
+  test("matches reasoned opaque interface methods without exempting their module", async () => {
+    const findings = await findingsFor("architecture/no-domain-unknown", "domain.ts", {
       opaqueUnknown: [
         {
           identity: { module: "domain.ts", exportName: "OpaqueContract.accept" },
@@ -760,8 +805,8 @@ describe("boundary validation rules", () => {
     expect(findings.some((finding) => finding.location?.line === 52)).toBeTrue();
   });
 
-  test("matches reasoned opaque function-valued type properties exactly", () => {
-    const findings = findingsFor("architecture/no-domain-unknown", "domain.ts", {
+  test("matches reasoned opaque function-valued type properties exactly", async () => {
+    const findings = await findingsFor("architecture/no-domain-unknown", "domain.ts", {
       opaqueUnknown: [
         {
           identity: { module: "domain.ts", exportName: "OpaqueFunctionContract.accept" },
@@ -773,21 +818,21 @@ describe("boundary validation rules", () => {
     expect(findings.some((finding) => finding.location?.line === 57)).toBeTrue();
   });
 
-  test("does not exempt unknown parameters through exception capture registrations", () => {
-    const findings = findingsFor("architecture/no-domain-unknown", "exception-adapter.ts");
+  test("does not exempt unknown parameters through exception capture registrations", async () => {
+    const findings = await findingsFor("architecture/no-domain-unknown", "exception-adapter.ts");
     expect(findings).toHaveLength(2);
     expect(findings.some(({ message }) => message.includes("error"))).toBeTrue();
     expect(findings.some(({ message }) => message.includes("payload"))).toBeTrue();
   });
 
-  test("rejects only structured assertions whose resolved source is unknown", () => {
-    const findings = findingsFor("architecture/no-unknown-assertion", "domain.ts");
+  test("rejects only structured assertions whose resolved source is unknown", async () => {
+    const findings = await findingsFor("architecture/no-unknown-assertion", "domain.ts");
     expect(findings).toHaveLength(1);
     expect(findings[0]?.location?.line).toBe(26);
   });
 
-  test("handles overloads and callbacks and permits exact capability predicates", () => {
-    const findings = findingsFor("architecture/no-rich-unknown-predicate", "domain.ts", {
+  test("handles overloads and callbacks and permits exact capability predicates", async () => {
+    const findings = await findingsFor("architecture/no-rich-unknown-predicate", "domain.ts", {
       capabilityPredicates: [
         {
           identity: { module: "domain.ts", exportName: "isCapability" },
@@ -803,13 +848,13 @@ describe("boundary validation rules", () => {
   });
 });
 
-describe("failure flow rules", () => {
-  test("resolves instance and aliased unsafe Result extraction", () => {
-    const findings = findingsFor("architecture/no-production-unwrap", "result.ts");
+describe.concurrent("failure flow rules", () => {
+  test("resolves instance and aliased unsafe Result extraction", async () => {
+    const findings = await findingsFor("architecture/no-production-unwrap", "result.ts");
     expect(findings).toHaveLength(4);
   });
 
-  test("approves object capture intrinsically but rejects unbounded errors and exception channels", () => {
+  test("approves object capture intrinsically but rejects unbounded errors and exception channels", async () => {
     const signalAdapter = {
       identity: { module: "result.ts", exportName: "signalResultCaptureFailure" },
       category: "result-to-framework" as const,
@@ -817,7 +862,7 @@ describe("failure flow rules", () => {
       direction: "signal-host" as const,
       reason: "Fixture host signal contract.",
     };
-    const findings = findingsFor("architecture/no-unmapped-result-capture", "result.ts", {
+    const findings = await findingsFor("architecture/no-unmapped-result-capture", "result.ts", {
       exceptionAdapters: [signalAdapter],
     });
     expect(
@@ -864,8 +909,8 @@ describe("failure flow rules", () => {
     ).toBeTrue();
   });
 
-  test("grants unknown ownership only to direct immutable capture imports and mappers", () => {
-    const findings = findingsFor("architecture/no-domain-unknown", "result.ts");
+  test("grants unknown ownership only to direct immutable capture imports and mappers", async () => {
+    const findings = await findingsFor("architecture/no-domain-unknown", "result.ts");
     expect(
       findings.some(({ identity }) => identity.includes("fakeResultUnknownBypass")),
     ).toBeTrue();
@@ -922,12 +967,15 @@ describe("failure flow rules", () => {
     ).toBeTrue();
   });
 
-  test("rejects indirect mutation of a direct better-result import binding", () => {
-    const domainFindings = findingsFor("architecture/no-domain-unknown", "result-mutation.ts");
+  test("rejects indirect mutation of a direct better-result import binding", async () => {
+    const domainFindings = await findingsFor(
+      "architecture/no-domain-unknown",
+      "result-mutation.ts",
+    );
     expect(
       domainFindings.some(({ identity }) => identity.includes("mutatedImportedResultCapture")),
     ).toBeTrue();
-    const captureFindings = findingsFor(
+    const captureFindings = await findingsFor(
       "architecture/no-unmapped-result-capture",
       "result-mutation.ts",
     );
@@ -935,8 +983,8 @@ describe("failure flow rules", () => {
     expect(captureFindings[0]?.message).toContain("direct immutable better-result import");
   });
 
-  test("follows closed captured output through immediate match, helper, and thunk classification", () => {
-    const findings = findingsFor("architecture/no-unknown-member-read", "result.ts");
+  test("follows closed captured output through immediate match, helper, and thunk classification", async () => {
+    const findings = await findingsFor("architecture/no-unknown-member-read", "result.ts");
     expect(
       findings.some(({ identity }) => identity.includes("mappedCaptureThroughProjectionHelper")),
     ).toBeFalse();
@@ -963,7 +1011,7 @@ describe("failure flow rules", () => {
     ).toBeTrue();
   });
 
-  test("does not let signal registrations authorize unknown interpretation", () => {
+  test("does not let signal registrations authorize unknown interpretation", async () => {
     const signalAdapter = {
       identity: { module: "signal-unknown.ts", exportName: "signalUnknown" },
       category: "result-to-framework" as const,
@@ -971,13 +1019,13 @@ describe("failure flow rules", () => {
       direction: "signal-host" as const,
       reason: "Fixture signal contract.",
     };
-    const findings = findingsFor("architecture/no-domain-unknown", "signal-unknown.ts", {
+    const findings = await findingsFor("architecture/no-domain-unknown", "signal-unknown.ts", {
       exceptionAdapters: [signalAdapter],
     });
     expect(findings).toHaveLength(1);
   });
 
-  test("requires exact Panic observation instead of text or panic-like helper names", () => {
+  test("requires exact Panic observation instead of text or panic-like helper names", async () => {
     const observer = (exportName: string) => ({
       identity: { module: "stage7-boundary.ts", exportName },
       category: "defect-supervisor" as const,
@@ -985,48 +1033,50 @@ describe("failure flow rules", () => {
       direction: "observe-panic" as const,
       reason: "Fixture exact Panic observer.",
     });
-    const verify = (exportName: string): void => {
+    const verify = async (exportName: string): Promise<void> => {
       const adapter = observer(exportName);
-      analyze(
+      await analyze(
         { ...BASE_WORKSPACE, exceptionAdapters: [adapter] },
         { analysis: { approvedExceptionAdapters: [fixtureExceptionApproval(adapter)] } },
       );
     };
 
-    expect(() => verify("exactPanicObserver")).not.toThrow();
-    expect(() => verify("stringOnlyPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("staleNamedPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("unrelatedPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("discardedPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("negatedPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("mixedControlPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("commonRootDifferentCauseObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("elseBranchPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
-    expect(() => verify("partialBranchPanicObserver")).toThrow(
-      "has no recognizable externalApi or host relationship",
-    );
+    await Promise.all([
+      expect(verify("exactPanicObserver")).resolves.toBeUndefined(),
+      expect(verify("stringOnlyPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("staleNamedPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("unrelatedPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("discardedPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("negatedPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("mixedControlPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("commonRootDifferentCauseObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("elseBranchPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+      expect(verify("partialBranchPanicObserver")).rejects.toThrow(
+        "has no recognizable externalApi or host relationship",
+      ),
+    ]);
   });
 
-  test("registers Panic by movement-tolerant exact callsite fingerprint", () => {
-    const initial = findingsFor("architecture/registered-panic-site", "result.ts");
+  test("registers Panic by movement-tolerant exact callsite fingerprint", async () => {
+    const initial = await findingsFor("architecture/registered-panic-site", "result.ts");
     expect(initial).toHaveLength(2);
-    const findings = findingsFor("architecture/registered-panic-site", "result.ts", {
+    const findings = await findingsFor("architecture/registered-panic-site", "result.ts", {
       panicSites: [
         {
           fingerprint: initial[0]?.fingerprint ?? "missing",
@@ -1038,8 +1088,8 @@ describe("failure flow rules", () => {
     expect(findings[0]?.fingerprint).not.toBe(initial[0]?.fingerprint);
   });
 
-  test("uses resolved Result and TaggedError types only at registered outputs", () => {
-    const findings = findingsFor("architecture/no-result-wire-leak", "result.ts", {
+  test("uses resolved Result and TaggedError types only at registered outputs", async () => {
+    const findings = await findingsFor("architecture/no-result-wire-leak", "result.ts", {
       compatibilityOutputs: [
         {
           sink: { kind: "external", package: "wire-api", exportName: "send" },
@@ -1059,9 +1109,9 @@ describe("failure flow rules", () => {
   });
 });
 
-describe("Stage 2 union rules", () => {
-  test("requires exhaustive project-owned switches across imports, aliases, discriminants, and generics", () => {
-    const findings = findingsFor("architecture/closed-union-exhaustiveness", "unions.ts");
+describe.concurrent("Stage 2 union rules", () => {
+  test("requires exhaustive project-owned switches across imports, aliases, discriminants, and generics", async () => {
+    const findings = await findingsFor("architecture/closed-union-exhaustiveness", "unions.ts");
     expect(findings).toHaveLength(11);
     expect(findings.some((finding) => finding.message.includes('missing "complete"'))).toBeTrue();
     expect(findings.some((finding) => finding.message.includes('missing "deleted"'))).toBeTrue();
@@ -1097,8 +1147,8 @@ describe("Stage 2 union rules", () => {
     ).toBeTrue();
   });
 
-  test("follows imported maps and accepts checked imported and intermediate assignments", () => {
-    const findings = findingsFor("architecture/closed-union-map-exhaustiveness", "unions.ts");
+  test("follows imported maps and accepts checked imported and intermediate assignments", async () => {
+    const findings = await findingsFor("architecture/closed-union-map-exhaustiveness", "unions.ts");
     expect(findings).toHaveLength(7);
     expect(findings.every((finding) => finding.message.includes("compiler-checked"))).toBeTrue();
     expect(findings.some((finding) => finding.location?.file === "union-types.ts")).toBeTrue();
@@ -1107,7 +1157,7 @@ describe("Stage 2 union rules", () => {
     );
   });
 
-  test("deduplicates exhaustive map findings by source file and position", () => {
+  test("deduplicates exhaustive map findings by source file and position", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       ruleZones: {
@@ -1117,7 +1167,7 @@ describe("Stage 2 union rules", () => {
         ],
       },
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(findings).toHaveLength(2);
     expect(findings.map((finding) => finding.location?.file).sort()).toEqual([
       "map-a.ts",
@@ -1125,100 +1175,108 @@ describe("Stage 2 union rules", () => {
     ]);
   });
 
-  test("checks unindexed nested map property assignments and preserves exhaustive contracts", () => {
-    const findings = findingsFor("architecture/closed-union-map-exhaustiveness", "nested-maps.ts");
+  test("checks unindexed nested map property assignments and preserves exhaustive contracts", async () => {
+    const findings = await findingsFor(
+      "architecture/closed-union-map-exhaustiveness",
+      "nested-maps.ts",
+    );
     expect(findings).toHaveLength(7);
     expect(findings.every((finding) => finding.location?.file === "nested-maps.ts")).toBeTrue();
     expect(findings.every((finding) => finding.message.includes("compiler-checked"))).toBeTrue();
   });
 
-  test("validates exact external input, closed local output, and explicit open fallback", () => {
-    const valid = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-      openProtocolAdapters: [openProtocolAdapter("normalizeProtocolEvent")],
-    });
+  test("validates exact external input, closed local output, and explicit open fallback", async () => {
+    const [valid, missingFallback, wrongInput, aliasInput, genericInput, externalGenericOutput] =
+      await Promise.all([
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [openProtocolAdapter("normalizeProtocolEvent")],
+        }),
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter("normalizeWithoutExplicitFallback"),
+          ],
+        }),
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter("normalizeLocalValue"),
+          ],
+        }),
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter("normalizeAliasedProtocolEvent"),
+          ],
+        }),
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter("normalizeGenericProtocolEvent", {
+              externalProtocol: {
+                package: "open-protocol-sdk",
+                exportName: "GenericProtocolEvent",
+              },
+            }),
+          ],
+        }),
+        findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter("normalizeGenericProtocolEvent", {
+              externalProtocol: {
+                package: "open-protocol-sdk",
+                exportName: "GenericProtocolEvent",
+              },
+            }),
+            openProtocolAdapter("normalizeToExternalGenericVariants", {
+              externalProtocol: {
+                package: "open-protocol-sdk",
+                exportName: "GenericProtocolEvent",
+              },
+            }),
+          ],
+        }),
+      ]);
     expect(valid).toEqual([]);
 
-    const missingFallback = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-      openProtocolAdapters: [
-        openProtocolAdapter("normalizeProtocolEvent"),
-        openProtocolAdapter("normalizeWithoutExplicitFallback"),
-      ],
-    });
     expect(missingFallback).toHaveLength(1);
     expect(missingFallback[0]?.message).toContain("never explicitly returns");
 
-    const wrongInput = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-      openProtocolAdapters: [
-        openProtocolAdapter("normalizeProtocolEvent"),
-        openProtocolAdapter("normalizeLocalValue"),
-      ],
-    });
     expect(wrongInput).toHaveLength(1);
     expect(wrongInput[0]?.message).toContain("not the named external protocol");
 
-    const aliasInput = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-      openProtocolAdapters: [
-        openProtocolAdapter("normalizeProtocolEvent"),
-        openProtocolAdapter("normalizeAliasedProtocolEvent"),
-      ],
-    });
     expect(aliasInput).toEqual([]);
 
-    const genericInput = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-      openProtocolAdapters: [
-        openProtocolAdapter("normalizeProtocolEvent"),
-        openProtocolAdapter("normalizeGenericProtocolEvent", {
-          externalProtocol: {
-            package: "open-protocol-sdk",
-            exportName: "GenericProtocolEvent",
-          },
-        }),
-      ],
-    });
     expect(genericInput).toEqual([]);
 
-    const externalGenericOutput = findingsFor(
-      "architecture/open-protocol-normalization",
-      "unions.ts",
-      {
-        openProtocolAdapters: [
-          openProtocolAdapter("normalizeProtocolEvent"),
-          openProtocolAdapter("normalizeGenericProtocolEvent", {
-            externalProtocol: {
-              package: "open-protocol-sdk",
-              exportName: "GenericProtocolEvent",
-            },
-          }),
-          openProtocolAdapter("normalizeToExternalGenericVariants", {
-            externalProtocol: {
-              package: "open-protocol-sdk",
-              exportName: "GenericProtocolEvent",
-            },
-          }),
-        ],
-      },
-    );
     expect(externalGenericOutput).toHaveLength(1);
     expect(externalGenericOutput[0]?.message).toContain(
       "return type is not a project-owned closed discriminated union",
     );
 
-    for (const exportName of ["normalizeWrappedProtocolEvent", "normalizeUnionProtocolEvent"]) {
-      const inexact = findingsFor("architecture/open-protocol-normalization", "unions.ts", {
-        openProtocolAdapters: [
-          openProtocolAdapter("normalizeProtocolEvent"),
-          openProtocolAdapter(exportName),
-        ],
-      });
-      expect(inexact).toHaveLength(1);
-      expect(inexact[0]?.message).toContain("not the named external protocol");
-    }
+    await Promise.all(
+      ["normalizeWrappedProtocolEvent", "normalizeUnionProtocolEvent"].map(async (exportName) => {
+        const inexact = await findingsFor("architecture/open-protocol-normalization", "unions.ts", {
+          openProtocolAdapters: [
+            openProtocolAdapter("normalizeProtocolEvent"),
+            openProtocolAdapter(exportName),
+          ],
+        });
+        expect(inexact).toHaveLength(1);
+        expect(inexact[0]?.message).toContain("not the named external protocol");
+      }),
+    );
   });
 
-  test("rejects direct external protocol switching outside the exact adapter", () => {
-    const findings = findingsFor("architecture/open-protocol-normalization", "open-consumer.ts", {
-      openProtocolAdapters: [openProtocolAdapter("normalizeProtocolEvent")],
-    });
+  test("rejects direct external protocol switching outside the exact adapter", async () => {
+    const findings = await findingsFor(
+      "architecture/open-protocol-normalization",
+      "open-consumer.ts",
+      {
+        openProtocolAdapters: [openProtocolAdapter("normalizeProtocolEvent")],
+      },
+    );
     expect(findings).toHaveLength(4);
     expect(findings.every((finding) => finding.message.includes("switched directly"))).toBeTrue();
     expect(
@@ -1242,12 +1300,12 @@ describe("Stage 2 union rules", () => {
     ).toBeTrue();
   });
 
-  test("fails stale open-protocol registrations that do not resolve to a callable", () => {
-    expect(() =>
+  test("fails stale open-protocol registrations that do not resolve to a callable", async () => {
+    await expect(
       findingsFor("architecture/open-protocol-normalization", "unions.ts", {
         openProtocolAdapters: [openProtocolAdapter("misspelledProtocolAdapter")],
       }),
-    ).toThrow("must resolve to exactly one callable implementation; found 0");
+    ).rejects.toThrow("must resolve to exactly one callable implementation; found 0");
   });
 
   test("requires nonempty unique open-protocol registrations", () => {
@@ -1370,7 +1428,7 @@ describe("Stage 2 union rules", () => {
   });
 });
 
-describe("Stage 4 event architecture rules", () => {
+describe.concurrent("Stage 4 event architecture rules", () => {
   test("checks event infrastructure identities and parameter indexes", () => {
     const registry = fixtureCodecRegistry("validFixtureEventCodecs");
     const validWorkspace = {
@@ -1412,133 +1470,180 @@ describe("Stage 4 event architecture rules", () => {
     ).toThrow("handlerParameter must be a nonnegative integer");
   });
 
-  test("accepts an exact event catalog and derived codec registry", () => {
-    const complete = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [fixtureCodecRegistry("validFixtureEventCodecs")],
-    });
+  test("accepts an exact event catalog and derived codec registry", async () => {
+    const complete = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [fixtureCodecRegistry("validFixtureEventCodecs")],
+      },
+    );
 
     expect(complete).toEqual([]);
   });
 
-  test("rejects event catalog entries with missing metadata", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry("missingMetadataFixtureEventCodecs", "missingMetadataFixtureEvents"),
-      ],
-    });
+  test("rejects event catalog entries with missing metadata", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry("missingMetadataFixtureEventCodecs", "missingMetadataFixtureEvents"),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("nonempty literal family");
   });
 
-  test("rejects duplicate event wire types", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry(
-          "duplicateWireTypeFixtureEventCodecs",
-          "duplicateWireTypeFixtureEvents",
-        ),
-      ],
-    });
+  test("rejects duplicate event wire types", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry(
+            "duplicateWireTypeFixtureEventCodecs",
+            "duplicateWireTypeFixtureEvents",
+          ),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("duplicate wire type fixture.duplicate");
   });
 
-  test("rejects spread, computed, and nonliteral event catalog input", () => {
-    for (const [registry, catalog] of [
-      ["spreadFixtureEventCodecs", "spreadFixtureEvents"],
-      ["computedFixtureEventCodecs", "computedFixtureEvents"],
-      ["nonliteralFixtureEventCodecs", "nonliteralFixtureEvents"],
-      ["nonliteralMetadataFixtureEventCodecs", "nonliteralMetadataFixtureEvents"],
-    ] as const) {
-      const findings = findingsFor(
-        "architecture/complete-event-codec-registry",
-        "stage4-events.ts",
-        { eventCodecRegistries: [fixtureCodecRegistry(registry, catalog)] },
-      );
-      expect(findings).toHaveLength(1);
-    }
+  test("rejects spread, computed, and nonliteral event catalog input", async () => {
+    await Promise.all(
+      (
+        [
+          ["spreadFixtureEventCodecs", "spreadFixtureEvents"],
+          ["computedFixtureEventCodecs", "computedFixtureEvents"],
+          ["nonliteralFixtureEventCodecs", "nonliteralFixtureEvents"],
+          ["nonliteralMetadataFixtureEventCodecs", "nonliteralMetadataFixtureEvents"],
+        ] as const
+      ).map(async ([registry, catalog]) => {
+        const findings = await findingsFor(
+          "architecture/complete-event-codec-registry",
+          "stage4-events.ts",
+          { eventCodecRegistries: [fixtureCodecRegistry(registry, catalog)] },
+        );
+        expect(findings).toHaveLength(1);
+      }),
+    );
   });
 
-  test("rejects the reserved __proto__ catalog entry name", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry("reservedNameFixtureEventCodecs", "reservedNameFixtureEvents"),
-      ],
-    });
+  test("rejects the reserved __proto__ catalog entry name", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry("reservedNameFixtureEventCodecs", "reservedNameFixtureEvents"),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("catalog entry name __proto__ is reserved");
   });
 
-  test("rejects a catalog built by the wrong helper symbol", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry("wrongHelperFixtureEventCodecs", "wrongHelperFixtureEvents"),
-      ],
-    });
+  test("rejects a catalog built by the wrong helper symbol", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry("wrongHelperFixtureEventCodecs", "wrongHelperFixtureEvents"),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("defineLilacEvents symbol");
   });
 
-  test("rejects a catalog built by a same-named unregistered helper", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry("sameNameImpostorFixtureEventCodecs", "sameNameImpostorFixtureEvents"),
-      ],
-    });
+  test("rejects a catalog built by a same-named unregistered helper", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry(
+            "sameNameImpostorFixtureEventCodecs",
+            "sameNameImpostorFixtureEvents",
+          ),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("registered defineLilacEvents symbol");
   });
 
-  test("rejects a registry projected from a different catalog symbol", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [
-        fixtureCodecRegistry("mismatchedFixtureEventCodecs", "validFixtureEvents"),
-      ],
-    });
+  test("rejects a registry projected from a different catalog symbol", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry("mismatchedFixtureEventCodecs", "validFixtureEvents"),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("registered catalog symbol");
   });
 
-  test("rejects a registry built by the wrong projection helper symbol", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [fixtureCodecRegistry("wrongProjectionHelperFixtureEventCodecs")],
-    });
+  test("rejects a registry built by the wrong projection helper symbol", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [fixtureCodecRegistry("wrongProjectionHelperFixtureEventCodecs")],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("createLilacEventCodecRegistry symbol");
   });
 
-  test("rejects a registry built by a same-named unregistered projection helper", () => {
-    const findings = findingsFor("architecture/complete-event-codec-registry", "stage4-events.ts", {
-      eventCodecRegistries: [fixtureCodecRegistry("sameNameImpostorProjectionFixtureEventCodecs")],
-    });
+  test("rejects a registry built by a same-named unregistered projection helper", async () => {
+    const findings = await findingsFor(
+      "architecture/complete-event-codec-registry",
+      "stage4-events.ts",
+      {
+        eventCodecRegistries: [
+          fixtureCodecRegistry("sameNameImpostorProjectionFixtureEventCodecs"),
+        ],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("registered createLilacEventCodecRegistry symbol");
   });
 
-  test("requires raw receive handlers to expose Message<unknown> without specialization assertions", () => {
-    const good = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveGood")],
-    });
-    const typed = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveTyped")],
-    });
-    const asserted = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveWithAssertion")],
-    });
-    const generic = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveGeneric")],
-    });
-    const commit = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveWithCommit")],
-    });
+  test("requires raw receive handlers to expose Message<unknown> without specialization assertions", async () => {
+    const [good, typed, asserted, generic, commit] = await Promise.all([
+      findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
+        rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveGood")],
+      }),
+      findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
+        rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveTyped")],
+      }),
+      findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
+        rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveWithAssertion")],
+      }),
+      findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
+        rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveGeneric")],
+      }),
+      findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
+        rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.receiveWithCommit")],
+      }),
+    ]);
 
     expect(good).toEqual([]);
     expect(typed).toHaveLength(1);
@@ -1549,24 +1654,32 @@ describe("Stage 4 event architecture rules", () => {
     expect(commit.some((finding) => finding.message.includes("context exposes commit"))).toBe(true);
   });
 
-  test("rejects future legacy raw delivery aliases", () => {
-    const findings = findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
-      rawEventMessageBoundaries: [fixtureRawBoundary("LegacyRawFixtureBus.receiveGood")],
-    });
+  test("rejects future legacy raw delivery aliases", async () => {
+    const findings = await findingsFor(
+      "architecture/raw-event-message-boundary",
+      "stage4-events.ts",
+      {
+        rawEventMessageBoundaries: [fixtureRawBoundary("LegacyRawFixtureBus.receiveGood")],
+      },
+    );
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("subscribeDelivery");
   });
 
-  test("requires Result-returning handlers and removes handler-owned commit", () => {
-    const good = findingsFor("architecture/event-handler-result", "stage4-events.ts", {
-      eventDeliveryApis: [
-        fixtureDeliveryApi("FixtureDeliveryApi.good", "exhaustiveDeliveryPolicy"),
-      ],
-    });
-    const bad = findingsFor("architecture/event-handler-result", "stage4-events.ts", {
-      eventDeliveryApis: [fixtureDeliveryApi("FixtureDeliveryApi.bad", "exhaustiveDeliveryPolicy")],
-    });
+  test("requires Result-returning handlers and removes handler-owned commit", async () => {
+    const [good, bad] = await Promise.all([
+      findingsFor("architecture/event-handler-result", "stage4-events.ts", {
+        eventDeliveryApis: [
+          fixtureDeliveryApi("FixtureDeliveryApi.good", "exhaustiveDeliveryPolicy"),
+        ],
+      }),
+      findingsFor("architecture/event-handler-result", "stage4-events.ts", {
+        eventDeliveryApis: [
+          fixtureDeliveryApi("FixtureDeliveryApi.bad", "exhaustiveDeliveryPolicy"),
+        ],
+      }),
+    ]);
 
     expect(good).toEqual([]);
     expect(bad).toHaveLength(1);
@@ -1574,8 +1687,8 @@ describe("Stage 4 event architecture rules", () => {
     expect(bad[0]?.message).toContain("Promise<Result<void, E>>");
   });
 
-  test("rejects future legacy delivery API aliases", () => {
-    const findings = findingsFor("architecture/event-handler-result", "stage4-events.ts", {
+  test("rejects future legacy delivery API aliases", async () => {
+    const findings = await findingsFor("architecture/event-handler-result", "stage4-events.ts", {
       eventDeliveryApis: [
         fixtureDeliveryApi("LegacyFixtureDeliveryApi.good", "exhaustiveDeliveryPolicy"),
       ],
@@ -1585,7 +1698,7 @@ describe("Stage 4 event architecture rules", () => {
     expect(findings[0]?.message).toContain("subscribeTopicResult");
   });
 
-  test("fails closed for unregistered production Result consumers", () => {
+  test("fails closed for unregistered production Result consumers", async () => {
     const registered = {
       identity: { module: "stage4-events.ts", exportName: "registeredFixtureConsumer" },
       apiPackage: "architecture-fixture",
@@ -1596,16 +1709,16 @@ describe("Stage 4 event architecture rules", () => {
       apiPackage: "architecture-fixture",
       operations: ["fetchTopic"] as const,
     };
-    expect(() =>
+    await expect(
       findingsFor("architecture/event-handler-result", "stage4-events.ts", {
         eventDeliveryConsumers: [registered, unregistered],
       }),
-    ).not.toThrow();
-    expect(() =>
+    ).resolves.toBeDefined();
+    await expect(
       findingsFor("architecture/event-handler-result", "stage4-events.ts", {
         eventDeliveryConsumers: [registered],
       }),
-    ).toThrow("Unregistered event delivery consumer");
+    ).rejects.toThrow("Unregistered event delivery consumer");
   });
 
   test("scans workspaces with no local registrations for consumers of manifest APIs", async () => {
@@ -1652,7 +1765,7 @@ describe("Stage 4 event architecture rules", () => {
     );
   });
 
-  test("attributes declarations behind a linked workspace package to that workspace", () => {
+  test("attributes declarations behind a linked workspace package to that workspace", async () => {
     const files = {
       "../packages/api/package.json": JSON.stringify({
         name: "@fixture/linked-api",
@@ -1666,7 +1779,7 @@ describe("Stage 4 event architecture rules", () => {
         "}",
       ].join("\n"),
     };
-    withProgramFixture(files, ({ repositoryRoot, workspaceRoot, workspace }) => {
+    await withProgramFixture(files, async ({ repositoryRoot, workspaceRoot, workspace }) => {
       const scope = path.join(workspaceRoot, "node_modules/@fixture");
       mkdirSync(scope, { recursive: true });
       symlinkSync("../../../packages/api", path.join(scope, "linked-api"), "dir");
@@ -1685,32 +1798,26 @@ describe("Stage 4 event architecture rules", () => {
           },
         });
 
-      expect(() => analyzeLinked("packages/api")).toThrow(
+      await expect(analyzeLinked("packages/api")).rejects.toThrow(
         "consumer.ts#consume calls @fixture/linked-api#subscribeTopic.",
       );
-      expect(analyzeLinked("packages/other")).toEqual([]);
+      expect(await analyzeLinked("packages/other")).toEqual([]);
     });
   });
 
-  test("requires an exhaustive registered delivery policy", () => {
-    const good = findingsFor(
-      "architecture/event-delivery-policy-exhaustiveness",
-      "stage4-events.ts",
-      {
+  test("requires an exhaustive registered delivery policy", async () => {
+    const [good, bad] = await Promise.all([
+      findingsFor("architecture/event-delivery-policy-exhaustiveness", "stage4-events.ts", {
         eventDeliveryApis: [
           fixtureDeliveryApi("FixtureDeliveryApi.good", "exhaustiveDeliveryPolicy"),
         ],
-      },
-    );
-    const bad = findingsFor(
-      "architecture/event-delivery-policy-exhaustiveness",
-      "stage4-events.ts",
-      {
+      }),
+      findingsFor("architecture/event-delivery-policy-exhaustiveness", "stage4-events.ts", {
         eventDeliveryApis: [
           fixtureDeliveryApi("FixtureDeliveryApi.good", "incompleteDeliveryPolicy"),
         ],
-      },
-    );
+      }),
+    ]);
 
     expect(good).toEqual([]);
     expect(bad).toHaveLength(1);
@@ -1718,22 +1825,30 @@ describe("Stage 4 event architecture rules", () => {
     expect(bad[0]?.suggestion).toContain("retry");
   });
 
-  test("fails closed when an enforced event registration drifts", () => {
-    expect(() =>
+  test("fails closed when an enforced event registration drifts", async () => {
+    await expect(
       findingsFor("architecture/raw-event-message-boundary", "stage4-events.ts", {
         rawEventMessageBoundaries: [fixtureRawBoundary("RawFixtureBus.missing")],
       }),
-    ).toThrow("must resolve to exactly one declaration; found 0");
+    ).rejects.toThrow("must resolve to exactly one declaration; found 0");
   });
 });
 
-describe("Stage 5 presentation architecture rules", () => {
-  test("requires an explicit exhaustive tool codec registry without spread, broad, missing, or extra keys", () => {
-    const complete = findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
-      toolCodecRegistries: [fixtureToolCodecRegistry("completeToolCodecs")],
-    });
-    expect(complete).toEqual([]);
-    expect(
+describe.concurrent("Stage 5 presentation architecture rules", () => {
+  test("requires an explicit exhaustive tool codec registry without spread, broad, missing, or extra keys", async () => {
+    const [
+      complete,
+      validAlias,
+      invalidAlias,
+      incomplete,
+      extra,
+      broadTyped,
+      duplicateCatalog,
+      broadCatalog,
+    ] = await Promise.all([
+      findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
+        toolCodecRegistries: [fixtureToolCodecRegistry("completeToolCodecs")],
+      }),
       findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [
           {
@@ -1742,53 +1857,24 @@ describe("Stage 5 presentation architecture rules", () => {
           },
         ],
       }),
-    ).toEqual([]);
-    const invalidAlias = findingsFor(
-      "architecture/complete-tool-codec-registry",
-      "stage5-tools.ts",
-      {
+      findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [
           {
             ...fixtureToolCodecRegistry("completeToolCodecs"),
             aliases: [{ module: "stage5-tools.ts", exportName: "invalidToolCodecsAlias" }],
           },
         ],
-      },
-    );
-    expect(invalidAlias).toHaveLength(1);
-    expect(invalidAlias[0]?.message).toContain("aliases do not reference");
-
-    for (const exportName of [
-      "spreadToolCodecs",
-      "broadToolCodecs",
-      "broadTypedToolCodecs",
-      "incompleteToolCodecs",
-      "extraToolCodecs",
-    ]) {
-      const findings = findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
-        toolCodecRegistries: [fixtureToolCodecRegistry(exportName)],
-      });
-      expect(findings).toHaveLength(1);
-    }
-    expect(
+      }),
       findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [fixtureToolCodecRegistry("incompleteToolCodecs")],
-      })[0]?.message,
-    ).toContain("codecs missing");
-    expect(
+      }),
       findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [fixtureToolCodecRegistry("extraToolCodecs")],
-      })[0]?.message,
-    ).toContain("future_tool");
-    expect(
+      }),
       findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [fixtureToolCodecRegistry("broadTypedToolCodecs")],
-      })[0]?.message,
-    ).toContain("broad index signature");
-    const duplicateCatalog = findingsFor(
-      "architecture/complete-tool-codec-registry",
-      "stage5-tools.ts",
-      {
+      }),
+      findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [
           {
             ...fixtureToolCodecRegistry("completeToolCodecs"),
@@ -1798,14 +1884,8 @@ describe("Stage 5 presentation architecture rules", () => {
             },
           },
         ],
-      },
-    );
-    expect(duplicateCatalog).toHaveLength(1);
-    expect(duplicateCatalog[0]?.message).toContain("catalog contains duplicates");
-    const broadCatalog = findingsFor(
-      "architecture/complete-tool-codec-registry",
-      "stage5-tools.ts",
-      {
+      }),
+      findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
         toolCodecRegistries: [
           {
             ...fixtureToolCodecRegistry("completeToolCodecs"),
@@ -1815,13 +1895,41 @@ describe("Stage 5 presentation architecture rules", () => {
             },
           },
         ],
-      },
+      }),
+    ]);
+    expect(complete).toEqual([]);
+    expect(validAlias).toEqual([]);
+    expect(invalidAlias).toHaveLength(1);
+    expect(invalidAlias[0]?.message).toContain("aliases do not reference");
+
+    await Promise.all(
+      [
+        "spreadToolCodecs",
+        "broadToolCodecs",
+        "broadTypedToolCodecs",
+        "incompleteToolCodecs",
+        "extraToolCodecs",
+      ].map(async (exportName) => {
+        const findings = await findingsFor(
+          "architecture/complete-tool-codec-registry",
+          "stage5-tools.ts",
+          {
+            toolCodecRegistries: [fixtureToolCodecRegistry(exportName)],
+          },
+        );
+        expect(findings).toHaveLength(1);
+      }),
     );
+    expect(incomplete[0]?.message).toContain("codecs missing");
+    expect(extra[0]?.message).toContain("future_tool");
+    expect(broadTyped[0]?.message).toContain("broad index signature");
+    expect(duplicateCatalog).toHaveLength(1);
+    expect(duplicateCatalog[0]?.message).toContain("catalog contains duplicates");
     expect(broadCatalog).toHaveLength(1);
     expect(broadCatalog[0]?.message).toContain("not a literal tuple");
   });
 
-  test("resolves a shared cross-workspace tool catalog and reports protocol drift", () => {
+  test("resolves a shared cross-workspace tool catalog and reports protocol drift", async () => {
     const registration = {
       ...fixtureToolCodecRegistry("completeToolCodecs"),
       canonicalTools: {
@@ -1845,7 +1953,7 @@ describe("Stage 5 presentation architecture rules", () => {
       },
     ];
 
-    expect(analyze(workspace, { analysis: { packageRoots } })).toEqual([]);
+    expect(await analyze(workspace, { analysis: { packageRoots } })).toEqual([]);
     const drifted = {
       ...workspace,
       toolCodecRegistries: [
@@ -1858,7 +1966,7 @@ describe("Stage 5 presentation architecture rules", () => {
         },
       ],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(drifted, { analysis: { packageRoots } });
+    const findings = await analyze(drifted, { analysis: { packageRoots } });
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("future_tool");
   });
@@ -1935,28 +2043,34 @@ describe("Stage 5 presentation architecture rules", () => {
     ).toThrow("must name an exact symbol");
   });
 
-  test("requires exact non-generic Result decoders with unknown boundary input and decoded outputs", () => {
+  test("requires exact non-generic Result decoders with unknown boundary input and decoded outputs", async () => {
     expect(
-      findingsFor("architecture/result-decoder-contract", "stage5-tools.ts", {
+      await findingsFor("architecture/result-decoder-contract", "stage5-tools.ts", {
         resultDecoders: [fixtureResultDecoder("decodeKnownToolObservation")],
       }),
     ).toEqual([]);
-    for (const exportName of [
-      "genericToolDecoder",
-      "nonResultToolDecoder",
-      "unknownSuccessToolDecoder",
-      "unknownErrorToolDecoder",
-      "nestedUnknownErrorToolDecoder",
-      "nestedAnyErrorToolDecoder",
-      "nestedNeverErrorToolDecoder",
-      "typedInputToolDecoder",
-    ]) {
-      const findings = findingsFor("architecture/result-decoder-contract", "stage5-tools.ts", {
-        resultDecoders: [fixtureResultDecoder(exportName)],
-      });
-      expect(findings).toHaveLength(1);
-      expect(findings[0]?.message).toContain("invalid");
-    }
+    await Promise.all(
+      [
+        "genericToolDecoder",
+        "nonResultToolDecoder",
+        "unknownSuccessToolDecoder",
+        "unknownErrorToolDecoder",
+        "nestedUnknownErrorToolDecoder",
+        "nestedAnyErrorToolDecoder",
+        "nestedNeverErrorToolDecoder",
+        "typedInputToolDecoder",
+      ].map(async (exportName) => {
+        const findings = await findingsFor(
+          "architecture/result-decoder-contract",
+          "stage5-tools.ts",
+          {
+            resultDecoders: [fixtureResultDecoder(exportName)],
+          },
+        );
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.message).toContain("invalid");
+      }),
+    );
   });
 
   test("requires Result decoder registrations to be exact and unique", () => {
@@ -1998,19 +2112,19 @@ describe("Stage 5 presentation architecture rules", () => {
     ).toThrow("must name an exact symbol");
   });
 
-  test("every Result decoder registration owns its exact Zod parser calls", () => {
+  test("every Result decoder registration owns its exact Zod parser calls", async () => {
     const decoder = {
       ...fixtureResultDecoder("registeredDecode"),
       identity: { module: "boundary.ts", exportName: "registeredDecode" },
     };
-    const findings = findingsFor("architecture/no-unregistered-decoder", "boundary.ts", {
+    const findings = await findingsFor("architecture/no-unregistered-decoder", "boundary.ts", {
       resultDecoders: [decoder],
     });
     expect(findings).toHaveLength(1);
   });
 
-  test("recursively rejects unknown in parameters, returns, aliases, properties, generics, maps, unions, and locals", () => {
-    const findings = findingsFor("architecture/unknown-free-module", "stage5-render-bad.ts", {
+  test("recursively rejects unknown in parameters, returns, aliases, properties, generics, maps, unions, and locals", async () => {
+    const findings = await findingsFor("architecture/unknown-free-module", "stage5-render-bad.ts", {
       unknownFreeModules: [{ module: "stage5-render-bad.ts" }],
     });
     const messages = findings.map((finding) => finding.message);
@@ -2033,7 +2147,7 @@ describe("Stage 5 presentation architecture rules", () => {
     expect(identities.some((identity) => identity.includes("importedRecursive"))).toBeFalse();
 
     expect(
-      findingsFor("architecture/unknown-free-module", "stage5-render-good.ts", {
+      await findingsFor("architecture/unknown-free-module", "stage5-render-good.ts", {
         unknownFreeModules: [{ module: "stage5-render-good.ts" }],
       }),
     ).toEqual([]);
@@ -2116,11 +2230,11 @@ describe("Stage 5 presentation architecture rules", () => {
     ).toThrow("cannot own tool codec registry");
   });
 
-  test("keeps ToolProjection switches closed and exhaustive", () => {
+  test("keeps ToolProjection switches closed and exhaustive", async () => {
     expect(
-      findingsFor("architecture/closed-union-exhaustiveness", "stage5-render-good.ts"),
+      await findingsFor("architecture/closed-union-exhaustiveness", "stage5-render-good.ts"),
     ).toEqual([]);
-    const findings = findingsFor(
+    const findings = await findingsFor(
       "architecture/closed-union-exhaustiveness",
       "stage5-render-bad.ts",
     );
@@ -2129,7 +2243,7 @@ describe("Stage 5 presentation architecture rules", () => {
   });
 });
 
-describe("Stage 6 persistence and SQLite architecture", () => {
+describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
   const realRoot = path.join(import.meta.dir, "fixtures/real-libraries");
   const realWorkspaceBase = {
     ...BASE_WORKSPACE,
@@ -2168,7 +2282,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
     },
   };
 
-  test("validates real persisted codec contracts, provenance, fixtures, and consumer linkage", () => {
+  test("validates real persisted codec contracts, provenance, fixtures, and consumer linkage", async () => {
     const codecs = [
       persistedCodec("decodeFixtureStringArray", "fixtureStringArrayCases"),
       persistedCodec("decodeFixtureImportance", "fixtureImportanceCases"),
@@ -2197,10 +2311,10 @@ describe("Stage 6 persistence and SQLite architecture", () => {
         { module: "stage6-persistence.ts", exportName: "consumeFixturePersistence" },
       ],
     } satisfies WorkspaceArchitecture;
-    expect(analyze(workspace)).toEqual([]);
+    expect(await analyze(workspace)).toEqual([]);
   });
 
-  test("rejects drifted provenance and incomplete or mislabeled fixture catalogs", () => {
+  test("rejects drifted provenance and incomplete or mislabeled fixture catalogs", async () => {
     const workspace = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2214,7 +2328,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
         { module: "stage6-persistence.ts", exportName: "decodeFixtureWithWrongProvenance" },
       ],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(findings.map(({ rule }) => rule).sort()).toEqual([
       "architecture/persisted-codec-contract",
       "architecture/persisted-codec-fixture-catalog",
@@ -2267,7 +2381,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
     ).toThrow("must declare 'migrated' provenance");
   });
 
-  test("fails closed for aliased unregistered persisted consumers and fixture catalogs", () => {
+  test("fails closed for aliased unregistered persisted consumers and fixture catalogs", async () => {
     const codec = persistedCodec("decodeFixtureStringArray", "fixtureStringArrayCases");
     const unregisteredConsumerWorkspace = {
       ...realWorkspaceBase,
@@ -2278,7 +2392,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
       persistedCodecs: [codec],
       operationalResultApis: [codec.identity],
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(unregisteredConsumerWorkspace)).toThrow(
+    await expect(analyze(unregisteredConsumerWorkspace)).rejects.toThrow(
       "Unregistered persisted store consumer",
     );
 
@@ -2290,12 +2404,12 @@ describe("Stage 6 persistence and SQLite architecture", () => {
         ],
       },
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(unregisteredCatalogWorkspace)).toThrow(
+    await expect(analyze(unregisteredCatalogWorkspace)).rejects.toThrow(
       "Unregistered persisted codec fixture catalog",
     );
   });
 
-  test("validates the real bun:sqlite adapter and detects Err returned by a raw callback", () => {
+  test("validates the real bun:sqlite adapter and detects Err returned by a raw callback", async () => {
     const workspace = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2306,7 +2420,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
       sqliteTransactionAdapters: [transactionAdapter],
       operationalResultApis: [transactionAdapter.identity],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(
       findings.filter(
         ({ rule, identity }) =>
@@ -2325,7 +2439,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
     ).toContain("inspectAdapterOwnedStatus");
   });
 
-  test("rejects non-private sentinels and inexact Panic or driver classifiers", () => {
+  test("rejects non-private sentinels and inexact Panic or driver classifiers", async () => {
     const inexactAdapter = {
       ...transactionAdapter,
       rollbackSentinel: {
@@ -2346,14 +2460,14 @@ describe("Stage 6 persistence and SQLite architecture", () => {
       sqliteTransactionAdapters: [inexactAdapter],
       operationalResultApis: [inexactAdapter.identity],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toContain("rollback sentinel is exported instead of private");
     expect(findings[0]?.message).toContain("exact Panic classifier");
     expect(findings[0]?.message).toContain("exact SQLite driver classifier");
   });
 
-  test("requires exact captured-cause, thrown Panic, and callback-state SQLite proofs", () => {
+  test("requires exact captured-cause, thrown Panic, and callback-state SQLite proofs", async () => {
     const source = readFileSync(path.join(realRoot, "stage6-transactions.ts"), "utf8");
     const mutations = [
       [
@@ -2418,7 +2532,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
       ],
     ] as const;
 
-    for (const [before, after, expected] of mutations) {
+    const verify = async ([before, after, expected]: (typeof mutations)[number]) => {
       // Outside the repository: `bun run check` runs fmt and lint over this tree in parallel.
       const fixtureRoot = mkdtempSync(path.join(tmpdir(), "lilac-sqlite-contract-mutation-"));
       const relativeRoot = path.relative(REPOSITORY_ROOT, fixtureRoot);
@@ -2447,13 +2561,14 @@ describe("Stage 6 persistence and SQLite architecture", () => {
           sqliteTransactionAdapters: [transactionAdapter],
           operationalResultApis: [transactionAdapter.identity],
         } satisfies WorkspaceArchitecture;
-        const findings = analyze(workspace);
+        const findings = await analyze(workspace);
         expect(findings).toHaveLength(1);
         expect(findings[0]?.message).toContain(expected);
       } finally {
         rmSync(fixtureRoot, { recursive: true, force: true });
       }
-    }
+    };
+    await Promise.all(mutations.map(verify));
   }, 30_000);
 
   test("manifest integrity requires exact Panic identity and operational linkage", () => {
@@ -2507,7 +2622,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
     ).toThrow("must also be listed in operationalResultApis");
   });
 
-  test("requires transaction consumers to call the exact registered adapter", () => {
+  test("requires transaction consumers to call the exact registered adapter", async () => {
     const workspace = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2536,13 +2651,13 @@ describe("Stage 6 persistence and SQLite architecture", () => {
         { module: "stage6-transactions.ts", exportName: "badFixtureTransactionConsumer" },
       ],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe("architecture/sqlite-transaction-consumer");
     expect(findings[0]?.identity).toContain("badFixtureTransactionConsumer");
   });
 
-  test("fails closed for an unregistered SQLite transaction consumer", () => {
+  test("fails closed for an unregistered SQLite transaction consumer", async () => {
     const workspace = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2563,11 +2678,11 @@ describe("Stage 6 persistence and SQLite architecture", () => {
         { module: "stage6-transactions.ts", exportName: "badFixtureTransactionConsumer" },
       ],
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(workspace)).toThrow("Unregistered SQLite transaction consumer");
+    await expect(analyze(workspace)).rejects.toThrow("Unregistered SQLite transaction consumer");
   });
 
-  test("ignores calls that only share a name with a persistence target", () => {
-    const findings = analyze(BASE_WORKSPACE, {
+  test("ignores calls that only share a name with a persistence target", async () => {
+    const findings = await analyze(BASE_WORKSPACE, {
       analysis: {
         persistence: {
           persistedCodecs: [
@@ -2603,7 +2718,7 @@ describe("Stage 6 persistence and SQLite architecture", () => {
   });
 });
 
-describe("permanent architecture governance", () => {
+describe.concurrent("permanent architecture governance", () => {
   test("keeps active workspaces covered by permanent and exact registration rules", () => {
     expect(architectureManifest.workspaces.map(({ root }) => root).sort()).toEqual(
       ACTIVE_WORKSPACES.map(([root]) => root).sort(),
@@ -2829,19 +2944,19 @@ describe("permanent architecture governance", () => {
     ).toThrow("must also be listed in operationalResultApis");
   });
 
-  test("rejects stale operational Result identities", () => {
+  test("rejects stale operational Result identities", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       operationalResultApis: [{ module: "result.ts", exportName: "missingResultApi" }],
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(workspace)).toThrow(
+    await expect(analyze(workspace)).rejects.toThrow(
       "must resolve to exactly one callable implementation; found 0",
     );
   });
 });
 
-describe("real declaration integration", () => {
-  test("rejects manual Result branch discrimination through real better-result declarations and aliases", () => {
+describe.concurrent("real declaration integration", () => {
+  test("rejects manual Result branch discrimination through real better-result declarations and aliases", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-manual-result-branching",
@@ -2854,7 +2969,7 @@ describe("real declaration integration", () => {
         ],
       },
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
 
     expect(findings).toHaveLength(22);
     expect(findings.map((finding) => finding.location?.line)).toEqual([
@@ -2862,7 +2977,7 @@ describe("real declaration integration", () => {
     ]);
   });
 
-  test("permits structural domain statuses, serialized envelopes, and Result composition", () => {
+  test("permits structural domain statuses, serialized envelopes, and Result composition", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-valid-result-composition",
@@ -2876,10 +2991,10 @@ describe("real declaration integration", () => {
       },
     } satisfies WorkspaceArchitecture;
 
-    expect(analyze(workspace)).toEqual([]);
+    expect(await analyze(workspace)).toEqual([]);
   });
 
-  test("permits positive isErr guards on immutable locals and unchanged parameters", () => {
+  test("permits positive isErr guards on immutable locals and unchanged parameters", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-result-capture-settlement",
@@ -2893,10 +3008,10 @@ describe("real declaration integration", () => {
       },
     } satisfies WorkspaceArchitecture;
 
-    expect(analyze(workspace)).toEqual([]);
+    expect(await analyze(workspace)).toEqual([]);
   });
 
-  test("rejects other guards, nested guards, and reassigned receivers", () => {
+  test("rejects other guards, nested guards, and reassigned receivers", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-invalid-result-capture-settlement",
@@ -2909,7 +3024,7 @@ describe("real declaration integration", () => {
         ],
       },
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
 
     expect(findings).toHaveLength(10);
     expect(findings.every(({ rule }) => rule === "architecture/no-manual-result-branching")).toBe(
@@ -2917,7 +3032,7 @@ describe("real declaration integration", () => {
     );
   });
 
-  test("rejects repeated Result matches and continuations nested in match continuations", () => {
+  test("rejects repeated Result matches and continuations nested in match continuations", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-result-continuation",
@@ -2929,7 +3044,7 @@ describe("real declaration integration", () => {
         "architecture/no-nested-result-continuation": [{ include: "result-continuation.ts" }],
       },
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
 
     expect(
       findings
@@ -2945,7 +3060,7 @@ describe("real declaration integration", () => {
     ]);
   });
 
-  test("recognizes real installed zod and better-result 3.0 declarations", () => {
+  test("recognizes real installed zod and better-result 3.0 declarations", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries",
@@ -2960,7 +3075,7 @@ describe("real declaration integration", () => {
         ].map((rule) => [rule, [{ include: "fixture.ts" }]]),
       ),
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
     expect(
       findings.filter((finding) => finding.rule === "architecture/no-unregistered-decoder"),
     ).toHaveLength(1);
@@ -2972,7 +3087,7 @@ describe("real declaration integration", () => {
     ).toHaveLength(1);
   });
 
-  test("recursively rejects unknown error payloads through real better-result declarations", () => {
+  test("recursively rejects unknown error payloads through real better-result declarations", async () => {
     const resultDecoder = (exportName: string): ResultDecoderRegistration => ({
       identity: { module: "fixture.ts", exportName },
       category: "projection",
@@ -2992,14 +3107,14 @@ describe("real declaration integration", () => {
         resultDecoder("decodeRealResultWithUnknownCause"),
       ],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace);
+    const findings = await analyze(workspace);
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.identity).toContain("decodeRealResultWithUnknownCause");
     expect(findings[0]?.message).toContain("Result error type is not specific");
   });
 
-  test("enforces Stage 1 contracts and TaggedError redaction against real better-result declarations", () => {
+  test("enforces Stage 1 contracts and TaggedError redaction against real better-result declarations", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "real-libraries-stage1",
@@ -3044,7 +3159,7 @@ describe("real declaration integration", () => {
         { module: "stage1.ts", exportName: "wrongResultFallibleStream" },
       ],
     } satisfies WorkspaceArchitecture;
-    const findings = analyze(workspace, {
+    const findings = await analyze(workspace, {
       analysis: {
         packageRoots: [
           { packageName: workspace.packageName, root: path.join(REPOSITORY_ROOT, workspace.root) },
@@ -3119,7 +3234,7 @@ describe("real declaration integration", () => {
     expect(resultLeaks.every((finding) => finding.message.includes("JSON.stringify"))).toBeTrue();
   });
 
-  test("fails closed when a production module cannot be resolved", () => {
+  test("fails closed when a production module cannot be resolved", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "diagnostics",
@@ -3138,10 +3253,12 @@ describe("real declaration integration", () => {
         },
       ],
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(workspace)).toThrow("TypeScript cannot safely analyze diagnostics");
+    await expect(analyze(workspace)).rejects.toThrow(
+      "TypeScript cannot safely analyze diagnostics",
+    );
   });
 
-  test("does not request unrelated semantic diagnostics", () => {
+  test("does not request unrelated semantic diagnostics", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       name: "semantic-diagnostics",
@@ -3149,21 +3266,21 @@ describe("real declaration integration", () => {
       root: "scripts/architecture/fixtures/diagnostics",
       tsconfig: "scripts/architecture/fixtures/diagnostics/semantic-tsconfig.json",
     } satisfies WorkspaceArchitecture;
-    expect(() => analyze(workspace)).not.toThrow();
+    await expect(analyze(workspace)).resolves.toBeDefined();
   });
 });
 
-describe("architecture Program construction", () => {
-  test("checks production fixture modules while excluding test-owned fixture modules", () => {
-    withProgramFixture(
+describe.concurrent("architecture Program construction", () => {
+  test("checks production fixture modules while excluding test-owned fixture modules", async () => {
+    await withProgramFixture(
       {
         "src/fixtures/runtime.ts":
           "export function project(value: unknown) { return value as { id: string }; }\n",
         "tests/fixtures/support.ts":
           "export function project(value: unknown) { return value as { id: string }; }\n",
       },
-      ({ repositoryRoot, workspaceRoot, workspace }) => {
-        const findings = analyze(
+      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+        const findings = await analyze(
           {
             ...workspace,
             ruleZones: { "architecture/no-unknown-assertion": [{ include: "**" }] },
@@ -3177,8 +3294,8 @@ describe("architecture Program construction", () => {
     );
   });
 
-  test("filters non-production roots, retains declarations, and resolves imported dependencies", () => {
-    withProgramFixture(
+  test("filters non-production roots, retains declarations, and resolves imported dependencies", async () => {
+    await withProgramFixture(
       {
         "src/index.ts": [
           'import { decodeFixture } from "../tests/support.ts";',
@@ -3191,8 +3308,8 @@ describe("architecture Program construction", () => {
         "tests/contracts.d.ts": "declare const fixtureContract: unknown;\n",
         "dist/generated.ts": "export const generated = true;\n",
       },
-      ({ repositoryRoot, workspaceRoot, workspace }) => {
-        const findings = analyze(
+      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+        const findings = await analyze(
           {
             ...workspace,
             ruleZones: { "architecture/no-unknown-assertion": [{ include: "**" }] },
@@ -3215,7 +3332,7 @@ describe("architecture Program construction", () => {
             },
           ],
         } satisfies WorkspaceArchitecture;
-        expect(() => analyze(nonProductionRegistration, { repositoryRoot })).toThrow(
+        await expect(analyze(nonProductionRegistration, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one declaration; found 0",
         );
 
@@ -3227,7 +3344,7 @@ describe("architecture Program construction", () => {
             }),
           ],
         } satisfies WorkspaceArchitecture;
-        expect(() => analyze(nonProductionOpenProtocol, { repositoryRoot })).toThrow(
+        await expect(analyze(nonProductionOpenProtocol, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one callable implementation; found 0",
         );
 
@@ -3235,7 +3352,7 @@ describe("architecture Program construction", () => {
           ...workspace,
           operationalResultApis: [{ module: "tests/support.ts", exportName: "decodeFixture" }],
         } satisfies WorkspaceArchitecture;
-        expect(() => analyze(nonProductionOperationalApi, { repositoryRoot })).toThrow(
+        await expect(analyze(nonProductionOperationalApi, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one callable implementation; found 0",
         );
 
@@ -3246,45 +3363,45 @@ describe("architecture Program construction", () => {
           },
           unknownFreeModules: [{ module: "tests/support.ts" }],
         } satisfies WorkspaceArchitecture;
-        expect(() => analyze(nonProductionUnknownFreeModule, { repositoryRoot })).toThrow(
+        await expect(analyze(nonProductionUnknownFreeModule, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one source module; found 0",
         );
       },
     );
   });
 
-  test("requests blocking syntactic diagnostics only for production sources", () => {
-    withProgramFixture(
+  test("requests blocking syntactic diagnostics only for production sources", async () => {
+    await withProgramFixture(
       {
         "src/index.ts": 'import "../tests/broken.ts";\nexport const valid = true;\n',
         "tests/broken.ts": "export const broken = ;\n",
       },
-      ({ repositoryRoot, workspace }) => {
-        expect(() => analyze(workspace, { repositoryRoot })).not.toThrow();
+      async ({ repositoryRoot, workspace }) => {
+        await expect(analyze(workspace, { repositoryRoot })).resolves.toBeDefined();
       },
     );
-    withProgramFixture(
+    await withProgramFixture(
       { "src/broken.ts": "export const broken = ;\n" },
-      ({ repositoryRoot, workspace }) => {
-        expect(() => analyze(workspace, { repositoryRoot })).toThrow(
+      async ({ repositoryRoot, workspace }) => {
+        await expect(analyze(workspace, { repositoryRoot })).rejects.toThrow(
           "TypeScript cannot safely analyze program-fixture",
         );
       },
     );
-    withProgramFixture(
+    await withProgramFixture(
       {
         "src/first.ts": "export const first = 1;\n",
         "src/second.ts": "export const broken = ;\n",
         "src/third.ts": "export const third = 3;\n",
       },
-      ({ repositoryRoot, workspace }) => {
-        expect(() => analyze(workspace, { repositoryRoot })).toThrow("second.ts");
+      async ({ repositoryRoot, workspace }) => {
+        await expect(analyze(workspace, { repositoryRoot })).rejects.toThrow("second.ts");
       },
     );
-    withProgramFixture(
+    await withProgramFixture(
       { "src/contracts.d.ts": "export declare const broken: ;\n" },
-      ({ repositoryRoot, workspace }) => {
-        expect(() => analyze(workspace, { repositoryRoot })).toThrow(
+      async ({ repositoryRoot, workspace }) => {
+        await expect(analyze(workspace, { repositoryRoot })).rejects.toThrow(
           "TypeScript cannot safely analyze program-fixture",
         );
       },
@@ -3292,7 +3409,7 @@ describe("architecture Program construction", () => {
   });
 });
 
-describe("gate infrastructure", () => {
+describe.concurrent("gate infrastructure", () => {
   test("links the compiler version that the repository typechecks with", () => {
     const { devDependencies } = JSON.parse(
       readFileSync(path.join(REPOSITORY_ROOT, "package.json"), "utf8"),
@@ -3331,14 +3448,14 @@ describe("gate infrastructure", () => {
     );
   });
 
-  test("fingerprints tolerate line movement and unrelated surrounding edits", () => {
+  test("fingerprints tolerate line movement and unrelated surrounding edits", async () => {
     const assertion = [
       "export function decode(input: unknown) {",
       "  return input as { id: string };",
       "}",
     ];
-    const before = assertionFindings({ "a.ts": assertion.join("\n") });
-    const after = assertionFindings({
+    const before = await assertionFindings({ "a.ts": assertion.join("\n") });
+    const after = await assertionFindings({
       "a.ts": ["const unrelated = 1;", "", "", ...assertion].join("\n"),
     });
 
@@ -3349,20 +3466,20 @@ describe("gate infrastructure", () => {
     );
   });
 
-  test("fingerprints separate same-named symbols across modules and classes", () => {
+  test("fingerprints separate same-named symbols across modules and classes", async () => {
     const source = ["Left", "Right"]
       .map(
         (name) =>
           `export class ${name} { decode(input: unknown) { return input as { id: string }; } }`,
       )
       .join("\n");
-    const findings = assertionFindings({ "same.ts": source, "other.ts": source });
+    const findings = await assertionFindings({ "same.ts": source, "other.ts": source });
 
     expect(findings).toHaveLength(4);
     expect(new Set(findings.map(({ fingerprint }) => fingerprint)).size).toBe(4);
   });
 
-  test("judges each workspace of a manifest as it would on its own", () => {
+  test("judges each workspace of a manifest as it would on its own", async () => {
     const manifest = {
       version: 1,
       workspaces: [
@@ -3371,28 +3488,30 @@ describe("gate infrastructure", () => {
       ],
     } satisfies ArchitectureManifest;
     const analyses = planWorkspaceAnalyses(REPOSITORY_ROOT, manifest);
-    const together = analyzeWorkspaces(REPOSITORY_ROOT, analyses);
-    const alone = analyses.flatMap((analysis) => analyzeWorkspaces(REPOSITORY_ROOT, [analysis]));
+    const together = await analyzeWorkspaces(REPOSITORY_ROOT, analyses);
+    const alone = await Promise.all(
+      analyses.map((analysis) => analyzeWorkspaces(REPOSITORY_ROOT, [analysis])),
+    );
 
-    expect(together).toEqual(alone);
+    expect(together).toEqual(alone.flat());
     expect(
       together.map((outcome) => "findings" in outcome && outcome.findings.length > 50),
     ).toEqual([true, true]);
   });
 
-  test("reports the same findings in the same order from any number of checkers", () => {
+  test("reports the same findings in the same order from any number of checkers", async () => {
     const workspace = {
       ...BASE_WORKSPACE,
       ruleZones: PERMANENT_RULE_ZONES,
     } satisfies WorkspaceArchitecture;
-    const whole = analyze(workspace, { checkers: 1 });
+    const whole = await analyze(workspace, { checkers: 1 });
 
     expect(whole.length).toBeGreaterThan(50);
-    expect(analyze(workspace, { checkers: 3 })).toEqual(whole);
-    expect(analyze(workspace, { checkers: 16 })).toEqual(whole);
+    expect(await analyze(workspace, { checkers: 3 })).toEqual(whole);
+    expect(await analyze(workspace, { checkers: 16 })).toEqual(whole);
   });
 
-  test("recognizes a catch mapper whose capture another checker finds", () => {
+  test("recognizes a catch mapper whose capture another checker finds", async () => {
     const library = {
       "../node_modules/better-result/package.json": JSON.stringify({ types: "index.d.ts" }),
       "../node_modules/better-result/index.d.ts": [
@@ -3415,21 +3534,26 @@ describe("gate infrastructure", () => {
       'import { mapCause } from "./a-mapper";',
       "export const captured = Result.try({ try: () => 1, catch: mapCause });",
     ].join("\n");
-    const count = (files: Readonly<Record<string, string>>): number =>
+    const count = (files: Readonly<Record<string, string>>): Promise<number> =>
       withProgramFixture(
         files,
-        ({ repositoryRoot, workspace }) =>
-          analyze(
-            { ...workspace, ruleZones: { "architecture/no-domain-unknown": [{ include: "**" }] } },
-            { repositoryRoot, checkers: 2 },
+        async ({ repositoryRoot, workspace }) =>
+          (
+            await analyze(
+              {
+                ...workspace,
+                ruleZones: { "architecture/no-domain-unknown": [{ include: "**" }] },
+              },
+              { repositoryRoot, checkers: 2 },
+            )
           ).length,
       );
 
-    expect(count(library)).toBe(1);
-    expect(count({ ...library, "b-capture.ts": capture })).toBe(0);
+    expect(await count(library)).toBe(1);
+    expect(await count({ ...library, "b-capture.ts": capture })).toBe(0);
   });
 
-  test("judges a switch over what recursive functions return", () => {
+  test("judges a switch over what recursive functions return", async () => {
     const files = {
       "value.ts": [
         "function choose(depth: number): string {",
@@ -3472,7 +3596,7 @@ describe("gate infrastructure", () => {
         "}",
       ].join("\n"),
     };
-    const findings = withProgramFixture(files, ({ repositoryRoot, workspace }) =>
+    const findings = await withProgramFixture(files, ({ repositoryRoot, workspace }) =>
       analyze(
         {
           ...workspace,
@@ -3485,7 +3609,7 @@ describe("gate infrastructure", () => {
     expect(findings.map(({ location }) => location?.file)).toEqual(["helper.ts"]);
   });
 
-  test("judges JavaScript by its code and not by its JSDoc", () => {
+  test("judges JavaScript by its code and not by its JSDoc", async () => {
     const tsconfig = JSON.stringify({
       compilerOptions: {
         strict: true,
@@ -3525,7 +3649,7 @@ describe("gate infrastructure", () => {
         "export const size = (kind) => sizes[kind];",
       ].join("\n"),
     };
-    const findings = withProgramFixture(files, ({ repositoryRoot, workspace }) =>
+    const findings = await withProgramFixture(files, ({ repositoryRoot, workspace }) =>
       analyze({ ...workspace, ruleZones: PERMANENT_RULE_ZONES }, { repositoryRoot }),
     );
 
@@ -3591,7 +3715,7 @@ describe("gate infrastructure", () => {
     };
     const assertionRule = { "architecture/no-unknown-assertion": [{ include: "**" }] } as const;
 
-    function withCachedFixture(
+    async function withCachedFixture(
       run: (fixture: {
         readonly repositoryRoot: string;
         readonly workspace: WorkspaceArchitecture;
@@ -3600,10 +3724,10 @@ describe("gate infrastructure", () => {
         readonly analyzeWith: (
           cacheFile?: string,
           workspace?: Partial<WorkspaceArchitecture>,
-        ) => readonly ArchitectureDiagnostic[];
-      }) => void,
-    ): void {
-      withProgramFixture(files, ({ repositoryRoot, workspaceRoot, workspace }) => {
+        ) => Promise<readonly ArchitectureDiagnostic[]>;
+      }) => Promise<void>,
+    ): Promise<void> {
+      await withProgramFixture(files, async ({ repositoryRoot, workspaceRoot, workspace }) => {
         // Both packages share their files, as Bun links one package for two sets of peers.
         for (const file of ["package.json", "index.ts"]) {
           linkSync(
@@ -3625,34 +3749,34 @@ describe("gate infrastructure", () => {
             { repositoryRoot, cacheFile: file },
           );
         // Files as new as the first run are not cached until the second.
-        expect(analyzeWith(cacheFile)).toEqual([]);
-        expect(analyzeWith(cacheFile)).toEqual([]);
+        expect(await analyzeWith(cacheFile)).toEqual([]);
+        expect(await analyzeWith(cacheFile)).toEqual([]);
         expect(existsSync(cacheFile)).toBeTrue();
-        run({ repositoryRoot, workspace, workspaceRoot, cacheFile, analyzeWith });
+        await run({ repositoryRoot, workspace, workspaceRoot, cacheFile, analyzeWith });
       });
     }
 
-    test("is reused while nothing changes, and replaced when it cannot be read", () => {
-      withCachedFixture(({ cacheFile, analyzeWith }) => {
+    test("is reused while nothing changes, and replaced when it cannot be read", async () => {
+      await withCachedFixture(async ({ cacheFile, analyzeWith }) => {
         const saved = statSync(cacheFile, { bigint: true }).ino;
-        analyzeWith(cacheFile);
+        await analyzeWith(cacheFile);
         expect(statSync(cacheFile, { bigint: true }).ino).toBe(saved);
 
         writeFileSync(cacheFile, "{");
-        expect(analyzeWith(cacheFile)).toEqual([]);
+        expect(await analyzeWith(cacheFile)).toEqual([]);
         expect(JSON.parse(readFileSync(cacheFile, "utf8")).entries).toHaveLength(1);
       });
     });
 
-    test("keeps findings as the analyzer reported them", () => {
-      withCachedFixture(({ workspaceRoot, cacheFile, analyzeWith }) => {
+    test("keeps findings as the analyzer reported them", async () => {
+      await withCachedFixture(async ({ workspaceRoot, cacheFile, analyzeWith }) => {
         writeFileSync(
           path.join(workspaceRoot, "../shared/dependency/index.ts"),
           declares("unknown"),
         );
-        const findings = analyzeWith();
+        const findings = await analyzeWith();
         expect(findings).toHaveLength(1);
-        for (let run = 0; run < 3; run += 1) expect(analyzeWith(cacheFile)).toEqual(findings);
+        for (let run = 0; run < 3; run += 1) expect(await analyzeWith(cacheFile)).toEqual(findings);
       });
     });
 
@@ -3699,16 +3823,16 @@ describe("gate infrastructure", () => {
           writeFileSync(tsconfig, JSON.stringify(config));
         },
       ],
-    ])("notices %s", (_, apply) => {
-      withCachedFixture(({ workspaceRoot, cacheFile, analyzeWith }) => {
+    ])("notices %s", async (_, apply) => {
+      await withCachedFixture(async ({ workspaceRoot, cacheFile, analyzeWith }) => {
         apply(workspaceRoot);
-        expect(analyzeWith(cacheFile)).toHaveLength(1);
-        expect(analyzeWith(cacheFile)).toEqual(analyzeWith());
+        expect(await analyzeWith(cacheFile)).toHaveLength(1);
+        expect(await analyzeWith(cacheFile)).toEqual(await analyzeWith());
       });
     });
 
-    test("notices a change to a file that two workspaces share", () => {
-      withCachedFixture(({ repositoryRoot, workspace, workspaceRoot, cacheFile }) => {
+    test("notices a change to a file that two workspaces share", async () => {
+      await withCachedFixture(async ({ repositoryRoot, workspace, workspaceRoot, cacheFile }) => {
         const analyses = planWorkspaceAnalyses(repositoryRoot, {
           version: 1,
           workspaces: ["first", "second"].map((name) => ({
@@ -3718,21 +3842,21 @@ describe("gate infrastructure", () => {
             exceptionAdapters: [] as const,
           })),
         });
-        const count = (): readonly number[] =>
-          analyzeWorkspaces(repositoryRoot, analyses, { cacheFile }).map((outcome) =>
+        const count = async (): Promise<readonly number[]> =>
+          (await analyzeWorkspaces(repositoryRoot, analyses, { cacheFile })).map((outcome) =>
             "findings" in outcome ? outcome.findings.length : -1,
           );
 
-        expect(count()).toEqual([0, 0]);
+        expect(await count()).toEqual([0, 0]);
         writeFileSync(
           path.join(workspaceRoot, "../shared/dependency/index.ts"),
           declares("unknown"),
         );
-        expect(count()).toEqual([1, 1]);
+        expect(await count()).toEqual([1, 1]);
       });
     });
 
-    test("notices a package directory that now leads elsewhere", () => {
+    test("notices a package directory that now leads elsewhere", async () => {
       const declaration = "export declare function subscribeTopic(): void;";
       const files = {
         "../new/api/index.ts": declaration,
@@ -3744,7 +3868,7 @@ describe("gate infrastructure", () => {
           "}",
         ].join("\n"),
       };
-      withProgramFixture(files, ({ repositoryRoot, workspace }) => {
+      await withProgramFixture(files, async ({ repositoryRoot, workspace }) => {
         const packages = path.join(repositoryRoot, "packages");
         const cacheFile = path.join(repositoryRoot, "findings.json");
         const analyzeLinked = () =>
@@ -3759,39 +3883,41 @@ describe("gate infrastructure", () => {
             },
           });
         symlinkSync("old", packages, "dir");
-        expect(analyzeLinked()).toEqual([]);
-        expect(analyzeLinked()).toEqual([]);
+        expect(await analyzeLinked()).toEqual([]);
+        expect(await analyzeLinked()).toEqual([]);
         expect(existsSync(cacheFile)).toBeTrue();
 
         rmSync(packages);
         symlinkSync("new", packages, "dir");
-        expect(analyzeLinked).toThrow(
+        await expect(analyzeLinked()).rejects.toThrow(
           "consumer.ts#consume calls @fixture/linked-api#subscribeTopic.",
         );
       });
     });
 
-    test("notices a changed policy", () => {
-      withCachedFixture(({ workspaceRoot, cacheFile, analyzeWith }) => {
+    test("notices a changed policy", async () => {
+      await withCachedFixture(async ({ workspaceRoot, cacheFile, analyzeWith }) => {
         writeFileSync(
           path.join(workspaceRoot, "../shared/dependency/index.ts"),
           declares("unknown"),
         );
-        analyzeWith(cacheFile);
-        expect(analyzeWith(cacheFile)).toHaveLength(1);
-        expect(analyzeWith(cacheFile, { ruleZones: {} })).toEqual([]);
+        await analyzeWith(cacheFile);
+        expect(await analyzeWith(cacheFile)).toHaveLength(1);
+        expect(await analyzeWith(cacheFile, { ruleZones: {} })).toEqual([]);
       });
     });
   });
 
-  test("writes findings as ordered lines and tells clean workspaces apart", () => {
-    const check = (root: string): { readonly hasFindings: boolean; readonly lines: string[] } => {
+  test("writes findings as ordered lines and tells clean workspaces apart", async () => {
+    const check = async (
+      root: string,
+    ): Promise<{ readonly hasFindings: boolean; readonly lines: string[] }> => {
       const lines: string[] = [];
       const workspaces = workspaceRunnerFixtureManifest.workspaces.filter((workspace) =>
         workspace.root.endsWith(root),
       );
       const manifest = { version: 1, workspaces } satisfies ArchitectureManifest;
-      const outcomes = analyzeWorkspaces(
+      const outcomes = await analyzeWorkspaces(
         REPOSITORY_ROOT,
         planWorkspaceAnalyses(REPOSITORY_ROOT, manifest),
       );
@@ -3799,9 +3925,9 @@ describe("gate infrastructure", () => {
       return { hasFindings, lines };
     };
 
-    expect(check("/clean")).toEqual({ hasFindings: false, lines: [] });
+    expect(await check("/clean")).toEqual({ hasFindings: false, lines: [] });
 
-    const assertions = check("/findings");
+    const assertions = await check("/findings");
     expect(assertions.hasFindings).toBeTrue();
     const identities = assertions.lines.map((line) => {
       expect(line).toMatch(
@@ -3819,7 +3945,7 @@ describe("gate infrastructure", () => {
       "fixture.ts#secondProjection[AsExpression]@1",
     ]);
 
-    const branching = check("/manual-result");
+    const branching = await check("/manual-result");
     expect(branching.hasFindings).toBeTrue();
     expect(branching.lines[0]).toMatch(
       /^fixture-manual-result\/fixture\.ts:\d+:\d+ error architecture\/no-manual-result-branching: /,
@@ -3847,9 +3973,9 @@ describe("gate infrastructure", () => {
   });
 });
 
-function assertionFindings(
+async function assertionFindings(
   files: Readonly<Record<string, string>>,
-): readonly ArchitectureDiagnostic[] {
+): Promise<readonly ArchitectureDiagnostic[]> {
   return withProgramFixture(files, ({ repositoryRoot, workspace }) =>
     analyze(
       { ...workspace, ruleZones: { "architecture/no-unknown-assertion": [{ include: "**" }] } },

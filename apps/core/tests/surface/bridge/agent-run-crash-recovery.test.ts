@@ -20,7 +20,8 @@ import {
   outReqTopic,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { scriptedModelConfig } from "./bus-agent-runner-test-support";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
@@ -52,10 +53,9 @@ import {
   joinAgentRunRecoveryHeads,
   removeFullyReconciledAgentRunTerminalHeads,
   selectAgentRunAcceptedRecovery,
-} from "../../../src/runtime/create-core-runtime";
+} from "../../../src/runtime/agent-run-recovery";
 
 import {
-  SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
@@ -273,25 +273,38 @@ async function waitForTerminal(
   store: SqliteRequestDeliveryStore<unknown, CoreAcceptedRequestWork, unknown>,
   requestDeliveryIds: readonly string[],
 ): Promise<void> {
-  const deadline = performance.now() + 4_000;
-  while (performance.now() < deadline) {
-    if (
-      requestDeliveryIds.every(
-        (requestDeliveryId) => value(store.load(requestDeliveryId)).state === "terminal",
-      )
-    ) {
-      return;
-    }
-    await new Promise<void>((resolve) => setImmediate(resolve));
+  const allTerminal = () =>
+    requestDeliveryIds.every(
+      (requestDeliveryId) => value(store.load(requestDeliveryId)).state === "terminal",
+    );
+  if (allTerminal()) return;
+  const settled = Promise.withResolvers<void>();
+  const terminalize = store.terminalize.bind(store);
+  store.terminalize = (input) => {
+    const result = terminalize(input);
+    if (allTerminal()) settled.resolve();
+    return result;
+  };
+  const timeout = setTimeout(() => {
+    settled.reject(
+      new Error(
+        `Recovered requests did not become terminal: ${JSON.stringify(
+          requestDeliveryIds.map((requestDeliveryId) => ({
+            requestDeliveryId,
+            state: value(store.load(requestDeliveryId)).state,
+          })),
+        )}`,
+      ),
+    );
+  }, 4_000);
+  try {
+    await settled.promise;
+  } finally {
+    clearTimeout(timeout);
+    store.terminalize = terminalize;
   }
-  throw new Error(
-    `Recovered requests did not become terminal: ${JSON.stringify(
-      requestDeliveryIds.map((requestDeliveryId) => ({
-        requestDeliveryId,
-        state: value(store.load(requestDeliveryId)).state,
-      })),
-    )}`,
-  );
+  // Let the runner finish the turn that made the last request terminal.
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 async function reconstruct(input: {
@@ -353,9 +366,7 @@ async function reconstruct(input: {
     transcriptStore: input.transcriptStore,
     ...(input.nativeExecution ? { nativeExecution: input.nativeExecution } : {}),
     subscriptionId: `crash-recovery-${crypto.randomUUID()}`,
-    config: parseCoreConfigV2ToUniversal(
-      input.createAgent ? { agent: { retry: { enabled: false } } } : {},
-    ),
+    config: scriptedModelConfig(input.createAgent ? { agent: { retry: { enabled: false } } } : {}),
     pluginManager: manager,
     startPaused: true,
     issueControlCapability: () => ({
@@ -601,7 +612,7 @@ describe("agent run hard-crash recovery", () => {
       const accepted = acceptWork(initial.store, { label: "transcript-save-failure" }, Date.now());
       initial.store.close();
       initial.journal.close();
-      const transcripts = new SqliteTranscriptStore(":memory:");
+      const transcripts = new TemporaryTranscriptStore();
       const error = new TranscriptStoreSqliteDriverFailure({
         operation: "save-request-transcript",
         code: "SQLITE_FULL",
@@ -812,7 +823,7 @@ describe("agent run hard-crash recovery", () => {
       checkpoint(initial.journal, accepted, [summary, opening]);
       initial.journal.close();
       initial.store.close();
-      const transcripts = new SqliteTranscriptStore(":memory:");
+      const transcripts = new TemporaryTranscriptStore();
       const run = await reconstruct({
         dbPath: initial.dbPath,
         blobStore: initial.blobStore,

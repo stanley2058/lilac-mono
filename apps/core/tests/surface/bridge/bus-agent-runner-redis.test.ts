@@ -10,6 +10,7 @@ import {
   withBusDeadline,
 } from "../../helpers/real-core-bus";
 import {
+  FICTIONAL_OPENAI_MODELS,
   corePrimaryTestPluginManager,
   level1TestToolset,
   level1TextStep,
@@ -21,6 +22,7 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
   const transport = await createRealCoreBusFixture();
   const config = parseCoreConfigV2ToUniversal({});
   config.models.main = { model: "openai/redis-contract" };
+  config.models.capability = FICTIONAL_OPENAI_MODELS;
   config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
   const pluginManager = corePrimaryTestPluginManager(undefined, toolset);
   const runner = await startBusAgentRunner({

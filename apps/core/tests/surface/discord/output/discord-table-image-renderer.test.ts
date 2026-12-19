@@ -20,7 +20,7 @@ const executable =
   chromium.executablePath();
 
 // Headless Chrome rendering can exhaust GitHub-hosted runners; keep this suite for local checks.
-const describeLocal = describe.skipIf(process.env.GITHUB_ACTIONS === "true");
+const describeLocal = describe.concurrent.skipIf(process.env.GITHUB_ACTIONS === "true");
 
 describeLocal("table PNG rendering", () => {
   it("does not launch a browser for empty input", async () => {

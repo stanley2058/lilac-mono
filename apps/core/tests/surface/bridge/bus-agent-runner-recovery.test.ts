@@ -1,4 +1,5 @@
 import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
+import { migratedTranscriptDb, TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
 import {
   createNativeOutputPublisher,
   NativeOutputPublishFailed,
@@ -48,6 +49,8 @@ import {
 import type { AuthenticatedSurfaceOrigin } from "../../../src/surface/types";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
 import {
+  scriptedModelConfig,
+  FICTIONAL_OPENAI_MODELS,
   TEST_BLOB_STORE,
   startBusAgentRunner,
   transcriptResultValue,
@@ -78,6 +81,7 @@ describe("durable accepted runner recovery", () => {
       const bus = createLilacBus(createInMemoryRawBus());
       const config = parseCoreConfigV2ToUniversal({});
       config.models.main = { model: "openai/toolset-release" };
+      config.models.capability = FICTIONAL_OPENAI_MODELS;
       const buildStarted = deferred<void>();
       const finishBuild = deferred<void>();
       const released = deferred<void>();
@@ -177,7 +181,7 @@ describe("durable accepted runner recovery", () => {
       const runner = await startBusAgentRunner({
         bus,
         subscriptionId: `parent-preparation-${failureStage}`,
-        config: parseCoreConfigV2ToUniversal({}),
+        config: scriptedModelConfig(),
         pluginManager,
         workflowLiveParentBridge,
         onRequestSettled: (id) => {
@@ -256,7 +260,7 @@ describe("durable accepted runner recovery", () => {
         bus,
         subscriptionId: `durable-admission-${failureKind}`,
         reportFatalPanic: () => undefined,
-        config: parseCoreConfigV2ToUniversal({}),
+        config: scriptedModelConfig(),
         pluginManager,
         requestDelivery,
         issueControlCapability: () => ({
@@ -336,7 +340,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "accepted-reconcile",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       beforeRequestIntake: () => {
@@ -502,7 +506,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "retained-attached-control",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -698,7 +702,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "checkpointed-control",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -810,7 +814,9 @@ describe("durable accepted runner recovery", () => {
     let uploadReleased = false;
     let modelAdvancedBeforeUpload = false;
     const directory = await mkdtemp(path.join(tmpdir(), "lilac-runner-journal-background-"));
-    const transcriptStore = new SqliteTranscriptStore(path.join(directory, "transcripts.db"));
+    const transcriptStore = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(directory, "transcripts.db")),
+    );
     const baseBlobStore = transcriptResultValue(await createMemoryBlobStore());
     let uploadCount = 0;
     const blobStore: BlobStore = {
@@ -916,7 +922,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "journal-order",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1004,7 +1010,9 @@ describe("durable accepted runner recovery", () => {
     const releaseUpload = deferred<void>();
     const liveParentClosed = deferred<void>();
     const directory = await mkdtemp(path.join(tmpdir(), "lilac-runner-journal-failed-output-"));
-    const transcriptStore = new SqliteTranscriptStore(path.join(directory, "transcripts.db"));
+    const transcriptStore = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(directory, "transcripts.db")),
+    );
     const baseBlobStore = transcriptResultValue(await createMemoryBlobStore());
     let uploadCount = 0;
     const blobStore: BlobStore = {
@@ -1133,7 +1141,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "journal-terminal-publication-failure",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1319,7 +1327,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "journal-cleanup-order",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1422,7 +1430,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "journal-failure",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1578,7 +1586,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: "journal-reset-failure",
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1732,7 +1740,7 @@ describe("durable accepted runner recovery", () => {
       bus,
       subscriptionId: `journal-bounded-${failureStage}`,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestDelivery,
       agentRunJournal: journal,
@@ -1826,7 +1834,7 @@ describe("durable accepted runner recovery", () => {
       subscriptionId: "journal-reconstruction",
       startPaused: true,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({
         capability: "journal-reconstruction",
@@ -1924,7 +1932,9 @@ describe("durable accepted runner recovery", () => {
 
   it("restores loaded tools from a WAL checkpoint and persists them for the next descendant", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-tool-recovery-"));
-    const store = new SqliteTranscriptStore(path.join(dataDir, "transcripts.db"));
+    const store = new SqliteTranscriptStore(
+      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+    );
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
     pluginManager.buildLevel1ToolsetResult = async () => Result.ok(level1TestToolset());
@@ -1934,7 +1944,7 @@ describe("durable accepted runner recovery", () => {
       subscriptionId: "tool-authority-wal-recovery",
       startPaused: true,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       transcriptStore: store,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
@@ -2053,7 +2063,7 @@ describe("durable accepted runner recovery", () => {
   it.each(["delivery", "restart"] as const)(
     "keeps full history and saves when a grouped message was deleted before accepted %s intake",
     async (intake) => {
-      const store = new SqliteTranscriptStore(":memory:");
+      const store = new TemporaryTranscriptStore();
       const bus = createLilacBus(createInMemoryRawBus());
       const pluginManager = corePrimaryTestPluginManager();
       const sessionId = "deleted-grouped-message";
@@ -2148,7 +2158,7 @@ describe("durable accepted runner recovery", () => {
       const runner = await startBusAgentRunner({
         bus,
         subscriptionId: `deleted-grouped-message-${intake}`,
-        config: parseCoreConfigV2ToUniversal({}),
+        config: scriptedModelConfig(),
         pluginManager,
         transcriptStore: store,
         agentRunJournal: journal,
@@ -2276,7 +2286,7 @@ describe("durable accepted runner recovery", () => {
         subscriptionId: "journal-previous-checkpoint",
         startPaused: true,
         reportFatalPanic: () => undefined,
-        config: parseCoreConfigV2ToUniversal({}),
+        config: scriptedModelConfig(),
         pluginManager,
         agentRunJournal: journal,
         resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
@@ -2439,7 +2449,7 @@ describe("durable accepted runner recovery", () => {
       subscriptionId: "journal-accepted-fallback",
       startPaused: true,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       agentRunJournal: journal,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
@@ -2558,7 +2568,7 @@ describe("durable accepted runner recovery", () => {
       subscriptionId: "recovered-authority",
       startPaused: true,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestMessageCache,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
@@ -2653,7 +2663,7 @@ describe("durable accepted runner recovery", () => {
       subscriptionId: "invalid-recovered-authority",
       startPaused: true,
       reportFatalPanic: () => undefined,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       pluginManager,
       requestMessageCache,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
@@ -2734,7 +2744,7 @@ describe("durable accepted runner recovery", () => {
     const portableMessages = [
       { role: "user", content: "portable WAL checkpoint" },
     ] satisfies ModelMessage[];
-    const firstStore = new SqliteTranscriptStore(dbPath);
+    const firstStore = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const lineage = buildCoreLineageManifestV2([
       admitPrimarySurface(firstStore, sessionId, "portable-input", portableMessages),
     ]);
@@ -2754,7 +2764,7 @@ describe("durable accepted runner recovery", () => {
     );
     firstStore.close();
 
-    const store = new SqliteTranscriptStore(dbPath);
+    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     expect(
       store.getCorePrimaryClaudeSessionAttempt({
         providerId: "claude-code",
@@ -2938,12 +2948,12 @@ describe("native output runner durability", () => {
         const pluginManager = corePrimaryTestPluginManager();
         const settled = deferred<void>();
         const events: NativeOutputEvent[] = [];
-        const nativeTranscripts = new SqliteTranscriptStore(":memory:");
+        const nativeTranscripts = new TemporaryTranscriptStore();
         const runner = await startBusAgentRunner({
           bus,
           pluginManager,
           transcriptStore: nativeTranscripts,
-          config: parseCoreConfigV2ToUniversal({}),
+          config: scriptedModelConfig(),
           subscriptionId: `native-${mode}-${answer}`,
           nativeExecution: {
             validate: () => Result.ok({ safetyMode: "restricted" }),
@@ -3057,7 +3067,7 @@ describe("native output runner durability", () => {
       requestDelivery,
       bus,
       pluginManager,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       subscriptionId: "native-output-barrier",
       reportFatalPanic: (panic) => {
         throw panic;
@@ -3186,7 +3196,7 @@ describe("native output runner durability", () => {
       requestDelivery,
       bus,
       pluginManager,
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       subscriptionId: "native-output-failure",
       reportFatalPanic: (panic) => {
         throw panic;
@@ -3293,7 +3303,7 @@ describe("native output WAL recovery frontier", () => {
       pluginManager,
       startPaused: true,
       subscriptionId: "native-frontier-recovery",
-      config: parseCoreConfigV2ToUniversal({}),
+      config: scriptedModelConfig(),
       reportFatalPanic: (panic) => {
         throw panic;
       },

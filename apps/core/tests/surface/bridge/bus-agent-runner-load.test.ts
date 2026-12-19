@@ -12,6 +12,7 @@ import {
   withBusDeadline,
 } from "../../helpers/real-core-bus";
 import {
+  FICTIONAL_OPENAI_MODELS,
   corePrimaryTestPluginManager,
   level1ZeroUsage,
   ProductionPathDiscordAdapter,
@@ -22,6 +23,7 @@ it("drains a loaded session in order while another session and a slow output con
   const f = await createRealCoreBusFixture();
   const config = parseCoreConfigV2ToUniversal({});
   config.models.main = { model: "openai/redis-load" };
+  config.models.capability = FICTIONAL_OPENAI_MODELS;
   config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
   const pluginManager = corePrimaryTestPluginManager();
   const active = Promise.withResolvers<void>();

@@ -3,7 +3,12 @@ import { definePlugin, defineRule } from "@oxlint/plugins";
 // The workspace aliases the compiler-API build of TypeScript under this package name.
 import ts from "typescript-codegen";
 
+import { parseSyntaxSource } from "./syntax-rule-utils.mts";
+
 const JUSTIFICATION_PREFIX = "test-wait-justification:";
+
+/** Every wait calls something named `sleep` or `setTimeout`, possibly spelled with an escape. */
+const TIMER_NAME = /sleep|setTimeout|\\/u;
 
 export type TestWaitKind = "bun-sleep" | "node-timer-promise" | "promise-timeout";
 
@@ -590,24 +595,12 @@ function hasAdjacentJustification(statement: ts.Statement, sourceFile: ts.Source
   return !!match?.[1]?.trim();
 }
 
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (/\.tsx$/i.test(filePath)) return ts.ScriptKind.TSX;
-  if (/\.jsx$/i.test(filePath)) return ts.ScriptKind.JSX;
-  if (/\.[cm]?js$/i.test(filePath)) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
-}
-
 export function findTestWaitViolations(
   sourceText: string,
   filePath = "test.test.ts",
 ): TestWaitViolation[] {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindFor(filePath),
-  );
+  if (!TIMER_NAME.test(sourceText)) return [];
+  const sourceFile = parseSyntaxSource(sourceText, filePath);
   const aliases = collectAliases(sourceFile);
   const violations: TestWaitViolation[] = [];
   const reportedStatements = new Set<number>();
@@ -712,17 +705,15 @@ export const noFixedTestWaitRule = defineRule({
     schema: [],
   },
   create(context) {
-    return {
-      Program() {
-        const violations = findTestWaitViolations(context.sourceCode.text, context.filename);
-        for (const violation of violations) {
-          context.report({
-            loc: { line: violation.line, column: violation.column - 1 },
-            message: violation.message,
-          });
-        }
-      },
-    };
+    // The finder reads text, so report here and return no visitors: Oxlint then skips building its AST.
+    const violations = findTestWaitViolations(context.sourceCode.text, context.filename);
+    for (const violation of violations) {
+      context.report({
+        loc: { line: violation.line, column: violation.column - 1 },
+        message: violation.message,
+      });
+    }
+    return {};
   },
 });
 

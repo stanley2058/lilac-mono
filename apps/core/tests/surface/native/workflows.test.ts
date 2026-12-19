@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { rmSync } from "node:fs";
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "../../../src/surface/native/store";
 import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
 import { NativeWorkflows } from "../../../src/surface/native/workflows";
 import { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
+import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
 import { seedNativeSubagent } from "./subagent-fixture";
 import { seedNativeWorkflowRun } from "./workflow-fixture";
 
 let database: Database;
 let store: NativeStore;
+let workflowsPath: string;
 let workflows: DurableWorkflowStore;
 let surface: NativeSurfaceStore;
 let service: NativeWorkflows;
@@ -24,7 +27,8 @@ beforeEach(() => {
     ["bob", "participant"],
   ] as const)
     store.upsertUser({ id, providerId: id, displayName: id, role, toolMode: "full" }).unwrap();
-  workflows = new DurableWorkflowStore(":memory:");
+  workflowsPath = migratedWorkflowDb();
+  workflows = new DurableWorkflowStore(workflowsPath);
   surface = new NativeSurfaceStore(database, store);
   service = new NativeWorkflows({ native: store, surface, workflows });
 });
@@ -32,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   store.close();
   workflows.close();
+  rmSync(workflowsPath, { force: true });
 });
 
 const names = (items: WorkflowRunSummary[]) => items.map((item) => item.card.name);
@@ -379,6 +384,23 @@ test("the sidebar flag follows active runs and survives a restart through seedin
   expect(flag()).toBeUndefined();
 });
 
+/** Copies the newest run's row, each copy one millisecond newer, in one write. */
+function copyNewestRun(copies: number) {
+  using db = new Database(workflowsPath);
+  db.transaction(() => {
+    db.run(
+      "CREATE TEMP TABLE copy AS SELECT * FROM workflow_runs ORDER BY created_at DESC LIMIT 1",
+    );
+    for (let index = 1; index <= copies; index += 1) {
+      db.run(
+        "UPDATE copy SET run_id='wfrun:copy-' || ?, origin_request_id='copy-' || ?, created_at=created_at+1",
+        [index, index],
+      );
+      db.run("INSERT INTO workflow_runs SELECT * FROM copy");
+    }
+  })();
+}
+
 test("seeding restores the flag for an old run behind more than one page of newer runs", () => {
   const old = store.createThread("alice", { commandId: "old" }).unwrap();
   const busy = store.createThread("alice", { commandId: "busy" }).unwrap();
@@ -389,14 +411,15 @@ test("seeding restores the flag for an old run behind more than one page of newe
     threadId: old.id,
     createdAt: 1,
   });
-  for (let index = 0; index < 501; index += 1)
-    seedNativeWorkflowRun(workflows, {
-      id: `newer-${index}`,
-      name: "newer",
-      state: "paused",
-      threadId: busy.id,
-      createdAt: index + 2,
-    });
+  seedNativeWorkflowRun(workflows, {
+    id: "newer-0",
+    name: "newer",
+    state: "paused",
+    threadId: busy.id,
+    createdAt: 2,
+  });
+  copyNewestRun(500);
+  expect(workflows.countActiveRuns()).toBe(502);
   service.seedActive().unwrap();
   expect(store.getThread("alice", old.id).unwrap().hasActiveWorkflow).toBe(true);
 });

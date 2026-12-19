@@ -3,7 +3,7 @@ import type { Message } from "discord.js";
 
 import { startEmbedPusher } from "../../../../src/surface/discord/output/embed-pusher";
 
-describe("startEmbedPusher content phase", () => {
+describe.concurrent("startEmbedPusher content phase", () => {
   it("requests streaming content before streamDone and terminal content after it", async () => {
     let resolveDone: () => void = () => {};
     const streamDone = new Promise<void>((resolve) => {

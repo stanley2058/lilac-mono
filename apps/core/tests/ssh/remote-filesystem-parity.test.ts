@@ -18,8 +18,9 @@ import {
 } from "../../src/tools/fs/remote-fs";
 
 // Runs each filesystem operation locally and over the SSH shim against the native runner, on the
-// same files, and expects identical results. The shim runs remote commands through `sh -c` with a
-// separate HOME, standing in for an SSH host.
+// same files, and expects identical results. The shim stands in for an SSH host: it sets a separate
+// HOME and has a shell parse the joined command words, as sshd does. It evaluates them itself instead
+// of starting a second shell because this file makes about 500 remote calls.
 const HOST = "parity-host";
 const TEST_TIMEOUT_MS = 60_000;
 
@@ -74,9 +75,8 @@ beforeAll(async () => {
   const ssh = path.join(binDir, "ssh");
   await writeFile(
     ssh,
-    `#!/usr/bin/env bash
-set -euo pipefail
-while [ "$#" -gt 0 ]; do
+    `#!/bin/sh
+while :; do
   case "$1" in
     -T) shift ;;
     -o) shift 2 ;;
@@ -86,7 +86,7 @@ done
 shift
 export HOME=${JSON.stringify(remoteHome)}
 unset XDG_CACHE_HOME
-exec sh -c "$*"
+eval "exec $*"
 `,
   );
   await chmod(ssh, 0o755);
@@ -163,7 +163,7 @@ describe("remote filesystem parity", () => {
   it(
     "reads text windows identically",
     async () => {
-      for (const file of readFiles) {
+      const compareReads = async (file: string) => {
         for (const options of readCases) {
           const input = { path: file, ...options };
           const expected = await local().readFile(input);
@@ -176,7 +176,8 @@ describe("remote filesystem parity", () => {
             result: sameRealpathSyscall(expected),
           });
         }
-      }
+      };
+      await Promise.all(readFiles.map(compareReads));
     },
     TEST_TIMEOUT_MS,
   );
@@ -238,7 +239,7 @@ describe("remote filesystem parity", () => {
         { patterns: ["secret/**"] },
         { patterns: [path.join(tree, "docs/*.md")] },
       ];
-      for (const input of cases) {
+      const compareGlob = async (input: (typeof cases)[number]) => {
         const expected = withoutBackend(
           await local().glob({
             patterns: input.patterns,
@@ -257,7 +258,8 @@ describe("remote filesystem parity", () => {
                 entries: [...value.entries].sort((a, b) => a.path.localeCompare(b.path)),
               };
         expect({ input, result: sorted(actual) }).toEqual({ input, result: sorted(expected) });
-      }
+      };
+      await Promise.all(cases.map(compareGlob));
     },
     TEST_TIMEOUT_MS,
   );
@@ -286,7 +288,7 @@ describe("remote filesystem parity", () => {
         { pattern: "x", cwd: path.join(tree, "long.txt"), mode: "hashline" },
         { pattern: "nothing-matches-this" },
       ];
-      for (const input of cases) {
+      const compareGrep = async (input: (typeof cases)[number]) => {
         const cwd = input.cwd ?? tree;
         const expected = withoutBackend(
           await local(cwd).grep({
@@ -309,7 +311,8 @@ describe("remote filesystem parity", () => {
           ),
         });
         expect({ input, result: sorted(actual) }).toEqual({ input, result: sorted(expected) });
-      }
+      };
+      await Promise.all(cases.map(compareGrep));
     },
     TEST_TIMEOUT_MS,
   );

@@ -1,3 +1,4 @@
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
 import { parseRequestId } from "../../../src/surface/bridge/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -70,7 +71,6 @@ import type {
 
 import {
   CoreOwnedBlobIntegrityError,
-  SqliteTranscriptStore,
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
 import type { ModelMessage } from "ai";
@@ -1221,7 +1221,7 @@ describe("Discord request router context fallbacks", () => {
     const readMsg = spyOn(adapter, "readMsg").mockRejectedValue(
       new Panic({ message: "live message should not be read" }),
     );
-    const transcriptStore = new SqliteTranscriptStore(":memory:");
+    const transcriptStore = new TemporaryTranscriptStore();
     transcriptStore.saveRequestTranscript({
       requestId: "request",
       sessionId: "channel",
@@ -1254,7 +1254,7 @@ describe("Discord request router context fallbacks", () => {
 
   it("reads only the linked final text for replied-message gate context", async () => {
     const adapter = new FakeAdapter({});
-    const transcriptStore = new SqliteTranscriptStore(":memory:");
+    const transcriptStore = new TemporaryTranscriptStore();
     transcriptStore.saveRequestTranscript({
       requestId: "request",
       sessionId: "channel",
@@ -6644,7 +6644,7 @@ describe("startBusRequestRouter", () => {
         raw: { reference: { messageId: outputTwo, channelId: sessionId } },
       },
     });
-    const transcriptStore = new SqliteTranscriptStore(":memory:");
+    const transcriptStore = new TemporaryTranscriptStore();
     let failComposition = true;
     const workingResourceRegistry = createTestResourceRegistry();
     const resourceRegistry: ResourceRegistry = {

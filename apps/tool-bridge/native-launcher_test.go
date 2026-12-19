@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func shortSocketPath(t *testing.T) string {
@@ -25,6 +26,12 @@ func shortSocketPath(t *testing.T) string {
 }
 
 func TestHealthRequestDeadline(t *testing.T) {
+	productDeadline := healthDeadline
+	if productDeadline != 2*time.Second {
+		t.Fatalf("expected a two second product deadline, got %v", productDeadline)
+	}
+	healthDeadline = 50 * time.Millisecond
+	t.Cleanup(func() { healthDeadline = productDeadline })
 	socket := shortSocketPath(t)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {

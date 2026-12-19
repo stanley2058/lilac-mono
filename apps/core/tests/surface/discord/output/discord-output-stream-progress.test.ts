@@ -14,7 +14,7 @@ import {
   embedFieldValuesFromOptions,
 } from "./discord-output-stream-fixture";
 
-describe("compact subagent progress", () => {
+describe.concurrent("compact subagent progress", () => {
   function entry(
     toolCallId: string,
     updatedSeq: number,
@@ -372,7 +372,7 @@ describe("compact subagent progress", () => {
   });
 });
 
-describe("Discord initial output", () => {
+describe.concurrent("Discord initial output", () => {
   it("sends substantive content directly with reply, cancel, and creation correlation", async () => {
     const { client, operations } = createFakeDiscordClient();
     let createdMessageId: string | undefined;
@@ -475,7 +475,7 @@ describe("Discord initial output", () => {
   });
 });
 
-describe("Discord compact progress integration", () => {
+describe.concurrent("Discord compact progress integration", () => {
   it("moves a completed agent into history before newer tool activity", async () => {
     let resolveCompletedEdit: (options: unknown) => void = () => {};
     let resolveShiftedEdit: (options: unknown) => void = () => {};
@@ -614,7 +614,7 @@ describe("Discord compact progress integration", () => {
   });
 });
 
-describe("preview reanchor behavior", () => {
+describe.concurrent("preview reanchor behavior", () => {
   it("reports hidden reasoning as terminal without rendering it", async () => {
     const { client, operations } = createFakeDiscordClient();
     const out = new DiscordOutputStream({
@@ -715,7 +715,7 @@ describe("preview reanchor behavior", () => {
   });
 });
 
-describe("output operation failures", () => {
+describe.concurrent("output operation failures", () => {
   it("returns a classified failure when the first substantive send fails", async () => {
     const { client, createdMessageIds } = createFakeDiscordClient({ sendFailure: { status: 503 } });
     const out = new DiscordOutputStream({

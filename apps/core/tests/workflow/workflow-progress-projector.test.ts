@@ -50,6 +50,7 @@ import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store"
 import { startWorkflowActionResolver as startWorkflowActionResolverProduction } from "../../src/workflow/workflow-action-resolver";
 import { sha256 } from "../../src/workflow/workflow-definition";
 import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
+import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 
@@ -529,7 +530,7 @@ class FakeProjectionScheduler {
 describe("WorkflowProgressProjector", () => {
   it("ignores event projection for a null target and rejects explicit card creation", async () => {
     const dbPath = tempDbPath("workflow-null-target");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -559,7 +560,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("creates one durable binding and skips unchanged edits by rendered hash", async () => {
     const dbPath = tempDbPath("workflow-one-binding");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -606,7 +607,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("coalesces repeated wakeups into one changed-state edit", async () => {
     const dbPath = tempDbPath("workflow-coalescing");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const clock = { now: 100 };
@@ -651,7 +652,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("schedules an event projection before transport commit", async () => {
     const dbPath = tempDbPath("workflow-schedule-before-commit");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const raw = new CapturingRawBus();
     const bus = createLilacBus(raw);
@@ -690,7 +691,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("reconciles targeted runs at startup and recreates a missing bound card", async () => {
     const dbPath = tempDbPath("workflow-startup-reconcile");
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     let projector = createWorkflowProgressProjectorForTest({
@@ -709,7 +710,7 @@ describe("WorkflowProgressProjector", () => {
       await projector.stop();
       store.close();
       adapter.messages.delete(firstRef.messageId);
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       projector = createWorkflowProgressProjectorForTest({
         bus,
         store,
@@ -734,7 +735,7 @@ describe("WorkflowProgressProjector", () => {
     const dbPath = tempDbPath("workflow-startup-reconcile-pages");
     const failedPage = Promise.withResolvers<void>();
     const store = new ReconciliationFailureStore(
-      dbPath,
+      migratedWorkflowDb(dbPath),
       new Map([[2, new Error("transient reconciliation read failure")]]),
       (call) => {
         if (call === 2) failedPage.resolve();
@@ -835,7 +836,7 @@ describe("WorkflowProgressProjector", () => {
   it("backs off repeated reconciliation failures and eventually completes", async () => {
     const dbPath = tempDbPath("workflow-reconcile-repeated-retry");
     const store = new ReconciliationFailureStore(
-      dbPath,
+      migratedWorkflowDb(dbPath),
       new Map(
         Array.from({ length: 8 }, (_, index): readonly [number, Error] => [
           index + 1,
@@ -890,7 +891,7 @@ describe("WorkflowProgressProjector", () => {
   it("lets manual reconciliation preempt a pending retry without a concurrent drain", async () => {
     const dbPath = tempDbPath("workflow-reconcile-manual-retry");
     const store = new ReconciliationFailureStore(
-      dbPath,
+      migratedWorkflowDb(dbPath),
       new Map([[1, new Error("manual reconciliation retry")]]),
     );
     const adapter = new ProjectionAdapter();
@@ -927,7 +928,7 @@ describe("WorkflowProgressProjector", () => {
   it("cancels a pending reconciliation retry on stop", async () => {
     const dbPath = tempDbPath("workflow-reconcile-stop-retry");
     const store = new ReconciliationFailureStore(
-      dbPath,
+      migratedWorkflowDb(dbPath),
       new Map([[1, new Error("stopped reconciliation retry")]]),
     );
     const adapter = new ProjectionAdapter();
@@ -969,7 +970,7 @@ describe("WorkflowProgressProjector", () => {
     "repairs a persisted %s binding ref %s mismatch and does not duplicate after restart",
     async (platform, mismatch) => {
       const dbPath = tempDbPath(`workflow-binding-${mismatch}-mismatch-${platform}`);
-      let store = new DurableWorkflowStore(dbPath);
+      let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const discordAdapter = new ProjectionAdapter("discord");
       const githubAdapter = new ProjectionAdapter("github");
       const targetAdapter = platform === "discord" ? discordAdapter : githubAdapter;
@@ -1023,7 +1024,7 @@ describe("WorkflowProgressProjector", () => {
 
         await projector.stop();
         store.close();
-        store = new DurableWorkflowStore(dbPath);
+        store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
         projector = createWorkflowProgressProjectorForTest({
           bus,
           store,
@@ -1046,7 +1047,7 @@ describe("WorkflowProgressProjector", () => {
   );
   it("repairs stale terminal cards, skips clean history, and retries failed bindings", async () => {
     const dbPath = tempDbPath("workflow-terminal-reconcile");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
@@ -1111,7 +1112,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("persists projection failures and retries with backoff", async () => {
     const dbPath = tempDbPath("workflow-projector-retry");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const clock = { now: 100 };
@@ -1167,7 +1168,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("clears a missing edit target and recreates the card on the next projection", async () => {
     const dbPath = tempDbPath("workflow-projector-missing-edit");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
@@ -1209,7 +1210,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("recovers persisted partial GitHub creation at its deadline after hard restart", async () => {
     const dbPath = tempDbPath("workflow-projector-created-outcome");
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
     let sends = 0;
@@ -1265,7 +1266,7 @@ describe("WorkflowProgressProjector", () => {
 
       await projector.stop();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
         messageRef: createdRef,
         lastRenderedSha256: null,
@@ -1343,7 +1344,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("renders pause, resume, cancel, and terminal card states", async () => {
     const dbPath = tempDbPath("workflow-controls");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
@@ -1411,7 +1412,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("preserves workflow progress actions for GitHub cards", async () => {
     const dbPath = tempDbPath("workflow-github-controls");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter("github");
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -1448,7 +1449,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("does not republish or reproject completed durable action outbox entries after restart", async () => {
     const dbPath = tempDbPath("workflow-action-outbox");
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const raw = new CapturingRawBus();
     const bus = createLilacBus(raw);
@@ -1496,7 +1497,7 @@ describe("WorkflowProgressProjector", () => {
       await projecting.stop();
       await initialProjector.stop();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       resolver = await startWorkflowActionResolver({
         bus,
         store,
@@ -1525,7 +1526,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("rolls back state, consumption, and both outbox rows when SQLite rejects the second row", async () => {
     const dbPath = tempDbPath("workflow-action-outbox-atomic-driver-failure");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -1573,7 +1574,7 @@ describe("WorkflowProgressProjector", () => {
   it("preserves Panic identity and rolls back a surface action before consumption and outbox", async () => {
     const dbPath = tempDbPath("workflow-action-outbox-atomic-panic");
     const panic = new Panic({ message: "surface action atomicity defect" });
-    const store = new DurableWorkflowStore(dbPath, {
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath), {
       testHooks: {
         afterSurfaceActionStateChange: () => {
           throw panic;
@@ -1616,7 +1617,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("records external action outbox publication failures for durable retry", async () => {
     const dbPath = tempDbPath("workflow-action-outbox-publication-failure");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter();
     const raw = new CapturingRawBus();
     const bus = createLilacBus(raw);
@@ -1672,7 +1673,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("commits actions with mismatched refs or unregistered platforms as malformed", async () => {
     const dbPath = tempDbPath("workflow-malformed-action-commit");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
     const bus = createLilacBus(raw);
     const warning = spyOn(console, "warn").mockImplementation(() => {});
@@ -1716,7 +1717,7 @@ describe("WorkflowProgressProjector", () => {
   });
   it("waits for an in-flight projection during shutdown", async () => {
     const dbPath = tempDbPath("workflow-projector-shutdown");
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new BlockingProjectionAdapter();
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -1753,7 +1754,7 @@ describe("WorkflowProgressProjector", () => {
 describe.each(["discord", "github"] as const)("%s workflow progress port contract", (platform) => {
   it("creates, edits, recreates not-found cards, and recovers partial creation across restart", async () => {
     const dbPath = tempDbPath(`workflow-port-lifecycle-${platform}`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
@@ -1781,7 +1782,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
       await projector.stop();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       projector = createWorkflowProgressProjectorForTest({
         bus,
         store,
@@ -1823,7 +1824,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
     "retries %s failures with bounded backoff",
     async (reason) => {
       const dbPath = tempDbPath(`workflow-port-retry-${platform}-${reason}`);
-      const store = new DurableWorkflowStore(dbPath);
+      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const adapter = new ProjectionAdapter(platform);
       const send = spyOn(adapter, "sendMsg");
       const bus = createLilacBus(new CapturingRawBus());
@@ -1882,7 +1883,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("caps a huge provider retry deadline and schedules one safe host timer", async () => {
     const dbPath = tempDbPath(`workflow-port-huge-retry-${platform}`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     const clock = { now: 100 };
@@ -1925,7 +1926,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("honors a persisted retry deadline across startup, outbox, and event projection", async () => {
     const dbPath = tempDbPath(`workflow-port-deadline-${platform}`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     const initial = createWorkflowProgressProjectorForTest({
@@ -1962,7 +1963,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       await initial.stop();
       store.close();
 
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const clock = { now: 200 };
       const scheduler = new FakeProjectionScheduler(clock);
       const editStarted = Promise.withResolvers<void>();
@@ -2014,7 +2015,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("durably gates unsupported failures across events, terminal restart, and unblocks on configuration change", async () => {
     const dbPath = tempDbPath(`workflow-port-permanent-${platform}`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const send = spyOn(adapter, "sendMsg");
     const bus = createLilacBus(new CapturingRawBus());
@@ -2057,7 +2058,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
       await projector.stop();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       now = 40;
       projector = createWorkflowProgressProjectorForTest({
         bus,
@@ -2106,7 +2107,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("reconciles a permanent gate recorded after terminalization when configuration changes", async () => {
     const dbPath = tempDbPath(`workflow-port-terminal-gate-${platform}`);
-    let store = new DurableWorkflowStore(dbPath);
+    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const edit = spyOn(adapter, "editMsg");
     const bus = createLilacBus(new CapturingRawBus());
@@ -2141,7 +2142,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
       await projector.stop();
       store.close();
-      store = new DurableWorkflowStore(dbPath);
+      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       now = 50;
       projector = createWorkflowProgressProjectorForTest({
         bus,
@@ -2186,7 +2187,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("issues fresh usable actions when a configuration revision clears a permanent gate", async () => {
     const dbPath = tempDbPath(`workflow-port-config-actions-${platform}`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const basePorts = projectionPorts(adapter);
     const basePort = basePorts.get(platform);
@@ -2262,7 +2263,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("unblocks a permanent gate when the persisted target snapshot changes and repairs it to the run target", async () => {
     const dbPath = tempDbPath(`workflow-port-target-change-${platform}`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     let now = 20;
@@ -2372,7 +2373,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("authorizes actions only for the correlated identity, platform, channel, and message and commits outbox atomically", async () => {
     const dbPath = tempDbPath(`workflow-port-actions-${platform}`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     const projector = createWorkflowProgressProjectorForTest({
@@ -2432,7 +2433,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
     "preserves an independently selected %s progress target",
     async (targetKind) => {
       const dbPath = tempDbPath(`workflow-port-independent-${platform}-${targetKind}`);
-      const store = new DurableWorkflowStore(dbPath);
+      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const adapter = new ProjectionAdapter(platform);
       const bus = createLilacBus(new CapturingRawBus());
       let originPlatform: "discord" | "github" = platform;
@@ -2488,7 +2489,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
   it("rolls back a permanent gate when atomic action revocation fails", async () => {
     const dbPath = tempDbPath(`workflow-port-gate-atomicity-${platform}`);
-    const store = new DurableWorkflowStore(dbPath);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const adapter = new ProjectionAdapter(platform);
     const bus = createLilacBus(new CapturingRawBus());
     const inspection = new Database(dbPath);
@@ -2546,7 +2547,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
 
 it("consumes real Redis actions and projects authorized pause, resume, and cancellation", async () => {
   const f = await createRealCoreBusFixture();
-  const store = new DurableWorkflowStore(join(f.directory, "actions.sqlite"));
+  const store = new DurableWorkflowStore(migratedWorkflowDb(join(f.directory, "actions.sqlite")));
   const adapter = new ProjectionAdapter();
   let rendered = Promise.withResolvers<void>();
   const edit = adapter.editMsg.bind(adapter);
