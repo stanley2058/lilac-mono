@@ -1,13 +1,12 @@
 # Architecture Gate
 
-The permanent architecture gate combines TypeScript semantic analysis with focused production-syntax
-checks. It creates one TypeScript `Program` per active Bun workspace and reports every finding as an error
+The permanent architecture gate combines type-aware analysis with focused production-syntax
+checks. It analyzes one TypeScript `Program` per active Bun workspace and reports every finding as an error
 with an exact workspace, source location, rule, owning symbol, remediation, and fingerprint.
 
 ```sh
 # Standalone subsets for focused development
 bun scripts/architecture/runner.ts check
-bun scripts/architecture/runner.ts check --workers=2
 bun scripts/oxlint-plugins/check-production-syntax.mts
 bun test scripts/architecture/architecture.test.ts
 
@@ -22,8 +21,7 @@ architecture gate. `bun run check` overlaps independent generated-code, lint, te
 gates for local validation; `bun run ci` runs the same classes of checks conservatively in series.
 
 There is no baseline, suppression, inventory-expansion, or migration-status path. `runner.ts` accepts only
-`check`, with an optional positive `--workers=N`; new findings must be fixed or represented by one of the
-exact reviewed registrations below.
+`check`; new findings must be fixed or represented by one of the exact reviewed registrations below.
 
 ## Fail-Closed Inventory
 
@@ -64,8 +62,10 @@ catalog metadata, then update the digest and focused tests.
 
 `architecture/no-deprecated` promotes TypeScript's deprecated-reference suggestions to errors in every
 production workspace. It includes dependency declarations, follows aliases, and checks the selected
-overload. Diagnostics include the declaration's deprecation guidance when present. It reuses the TS6
-Program's runtime suggestion API and fails closed if that API is unavailable after a compiler upgrade.
+overload. Diagnostics include the declaration's deprecation guidance when present. It uses the compiler's
+suggestion diagnostics. TypeScript 7.1
+also reports a deprecated property where an object literal supplies it. The rule ignores that case and
+covers only references to deprecated declarations.
 The existing source exclusions apply; this is not a scan of dependency implementations or test files.
 
 Semantic rules enforce boundary decoding, domain-owned `unknown`, assertion and predicate safety, closed
@@ -197,30 +197,47 @@ The real-library fixtures use installed `better-result` 3.0 and `bun:sqlite` to 
 persistence outcomes plus commit, logical-Err rollback, recognized driver failure mapping, and exact
 Panic identity propagation against in-memory SQLite.
 
-## Performance
+## Implementation
 
-`runner.ts check` validates workspace inventory and manifest integrity once in the parent, then analyzes
-workspaces in isolated subprocesses. Each child resolves one workspace configuration, creates exactly one
-TypeScript `Program` rooted at production files and declarations, reports that workspace's diagnostics, and
-exits. The operating system then reclaims the Program, checker, source files, and lazy declaration indexes.
-Package-root, event-delivery, persistence, and approved-exception catalogs are still derived from the full
-manifest in every workspace analysis, so partitioning does not narrow cross-workspace rules.
+The policy is TypeScript and the analysis is Rust. `runner.ts check` validates the workspace inventory and
+manifest integrity, builds the crate in `native/`, sends it the manifest as one JSON request, and prints the
+findings in manifest order. `native.ts` owns that request, and `native/src/model.rs` is its other side.
 
-The default is one worker, preserving the lowest-memory serial path used by `lint` and CI. Local `check` runs two gates concurrently. Worker output is bounded, captured, and emitted in manifest order so diagnostics remain
-deterministic even when workers overlap. Exit status is aggregated so findings from any worker fail the
-parent command; an unexpected worker exit stops new scheduling and fails closed. Each worker constructs
-and validates its TypeScript Program, then reuses completed workspace diagnostics from a repository-scoped
-cache under the system temporary directory when every loaded source, compiler option, registration,
-analyzer implementation file, and TypeScript version has the same content hash. Entries are immutable and
-written with an atomic rename so overlapping workers and commands cannot observe partial data.
+The crate links the `tsrs` compiler crates, so a type question is a function call. It needs `cargo` on
+`PATH`; `native/rust-toolchain.toml` pins the toolchain. The first build in a checkout takes about a minute.
+Cargo runs again only when a digest of the crate's sources or the binary itself has changed.
 
-Focused integration tests spawn the real worker against checked-in `fixtures/workspace-runner` projects and
-assert its exact output and exit protocol. The fixture manifest is selected only for those direct test
-processes; `runner.ts check` removes the fixture selector from every production worker environment.
+The compiler crates expose internals without a stability promise. `native/Cargo.toml` pins them to the exact
+`tsrs` version in the root `package.json`, and a test compares the two. Upgrade them together, then expect
+to repair compile errors in `ts.rs` and `cx.rs` first.
 
-Measure architecture-runner changes with
-`/usr/bin/time -v bun scripts/architecture/runner.ts check` and the equivalent `--workers=2` command.
-Record wall time and maximum RSS for both when changing program creation, process partitioning, source
-traversal, registration resolution, or caching. Measure both a cold cache and an immediate warm rerun.
-Compare the same checkout and environment before and after the change; dated development-checkout
-snapshots are not permanent benchmarks.
+Every workspace runs on its own thread in one process, with one `Program` each. Programs share parsed files.
+Each program judges its production files with one checker per 512 KB of source, in three passes
+(`driver.rs`):
+
+1. The survey rejects unresolved imports of rule-critical packages and collects the Result calls that let a
+   function accept `unknown`.
+2. The second pass decides which error classifiers receive only captured failures.
+3. The last pass checks each registration with the file that it names (`registrations.rs`), then applies the
+   rules to each file.
+
+A checker sees the whole `Program` but judges only its own files, and types belong to one checker. A rule that
+collects facts across files must therefore collect them in the survey, as nodes or plain data. Findings must
+not depend on the number of checkers; tests compare several counts.
+
+TypeScript 7 adds types and casts from JSDoc to the syntax tree of a JavaScript file. Rules judge the written
+code, so they read a declared type with `written_type` and walk a file with `each_written_node`.
+
+Cross-workspace rules read the package-root, event-delivery, persistence, and approved-exception catalogs that
+`runner.ts` derives from the whole manifest. A workspace that cannot be judged fails the command after the
+findings of the other workspaces are printed.
+
+`native/target/findings.json` keeps the findings of the last run (`cache.rs`). A workspace is judged again when
+its part of the request, the analyzer, or any path that its program looked at has changed. Those paths include
+missing files that would change a module resolution. `disk.rs` records them, so the analyzer must read files only
+through the compiler host. Workspaces that cannot be judged are not kept. Delete the file to force a full run; CI
+starts without one.
+
+Measure changes without the cache file, on the same checkout before and after. The runner does not wait for the
+analyzer to exit, so `time` on the runner misses its CPU time and memory. In a compound condition, put syntax
+checks before checker calls.

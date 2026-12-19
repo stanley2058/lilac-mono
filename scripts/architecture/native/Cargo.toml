@@ -1,0 +1,28 @@
+[package]
+name = "lilac-architecture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Type-aware architecture rules that run inside the tsrs compiler."
+license = "MIT"
+
+[dependencies]
+mimalloc-safe = { version = "0.2.0", features = ["v3", "no_thp"] }
+regex = "1"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11.1"
+# The compiler crates expose internals, so they move together with tsrs in the root package.json.
+tsrs_ast = "=7.1.0"
+tsrs_checker = "=7.1.0"
+tsrs_compiler = "=7.1.0"
+tsrs_contentmapper = "=7.1.0"
+tsrs_core = "=7.1.0"
+tsrs_diagnostics = "=7.1.0"
+tsrs_scanner = "=7.1.0"
+tsrs_tsoptions = "=7.1.0"
+tsrs_vfs = "=7.1.0"
+
+[profile.release]
+panic = "unwind"

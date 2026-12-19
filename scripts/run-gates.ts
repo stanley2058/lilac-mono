@@ -57,8 +57,6 @@ export function gateSettings(mode: Options["mode"], cpus = CPUS) {
     // Six concurrent gates saturated a 32-core machine; more ran slower.
     pool: clamp(cpus / 5, 2, 6),
     coreTestWorkers: mode === "ci" ? clamp(cpus, 2, 16) : clamp(cpus / 2, 2, 16),
-    // In CI the architecture lint has a runner to itself and no warm cache.
-    architectureWorkers: mode === "ci" ? clamp(cpus, 1, 4) : clamp(cpus / 8, 1, 4),
   };
 }
 
@@ -110,13 +108,8 @@ export function buildGates(
     {
       id: "lint architecture",
       group: "architecture",
-      command: [
-        "bun",
-        "scripts/architecture/runner.ts",
-        "check",
-        `--workers=${settings.architectureWorkers}`,
-      ],
-      weight: 40,
+      command: ["bun", "scripts/architecture/runner.ts", "check"],
+      weight: 10,
     },
     script("lint architecture syntax", "static", "lint:architecture:syntax", 8),
     script("typecheck root", "static", "typecheck:root", 2),
@@ -155,9 +148,9 @@ export function buildGates(
     },
     {
       id: "test architecture",
-      group: "static",
+      group: "architecture",
       command: ["bun", "run", "test:architecture", "--", "--only-failures"],
-      weight: 35,
+      weight: 10,
     },
   ];
   for (const workspace of workspaces) {

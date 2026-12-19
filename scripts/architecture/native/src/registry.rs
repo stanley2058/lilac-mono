@@ -1,0 +1,205 @@
+//! Finds the declarations that registrations name.
+
+use crate::cx::{Cx, Fallible};
+use crate::model::{PackageSymbolIdentity, SymbolIdentity};
+use crate::paths::{ProductionFiles, module_path};
+use crate::ts::*;
+
+pub fn function_has_implementation(node: Node) -> bool {
+    if is_function_value(node) {
+        return true;
+    }
+    matches!(
+        node.kind(),
+        Kind::FunctionDeclaration
+            | Kind::MethodDeclaration
+            | Kind::GetAccessor
+            | Kind::SetAccessor
+            | Kind::Constructor
+    ) && node.body().is_some()
+}
+
+pub fn is_callable_implementation(node: Node) -> bool {
+    (is_function_declaration(node) || is_method_declaration(node))
+        && function_has_implementation(node)
+}
+
+pub fn is_implemented_callable(node: Node) -> bool {
+    is_function_like(node) && function_has_implementation(node)
+}
+
+pub fn is_named_callable_declaration(node: Node) -> bool {
+    is_function_declaration(node)
+        || is_method_declaration(node)
+        || (is_method_signature_declaration(node) && is_interface_declaration(node.up()))
+}
+
+fn is_registered_declaration_candidate(node: Node) -> bool {
+    is_variable_declaration(node)
+        || is_class_declaration(node)
+        || is_implemented_callable(node)
+        || is_method_signature_declaration(node)
+}
+
+/// Production files of any package in the program, by module path.
+pub fn production_modules(
+    program: &'static tsrs_compiler::Program,
+    production: &ProductionFiles,
+    root: &str,
+) -> Vec<(String, SourceFile)> {
+    let files = program.get_source_files().iter().copied();
+    files
+        .filter(|file| {
+            let name = file.get().file_name();
+            !is_declaration_file_name(name) && production.contains(name, root)
+        })
+        .map(|file| (module_path(root, file.get().file_name()), file))
+        .collect()
+}
+
+impl Cx<'_> {
+    fn modules_in(&mut self, root: &'static str) -> &'static Map<String, SourceFile> {
+        if root == self.root {
+            return &self.shared.modules;
+        }
+        if let Some(&known) = self.facts.modules.get(root) {
+            return known;
+        }
+        let modules = production_modules(self.shared.program, &self.shared.production, root);
+        let modules: &'static _ = Box::leak(Box::new(modules.into_iter().collect()));
+        self.facts.modules.insert(root.to_owned(), modules);
+        modules
+    }
+
+    pub fn production_module(&self, module: &str) -> Option<SourceFile> {
+        self.shared.modules.get(module).copied()
+    }
+
+    /// Declarations in a module by symbol path, in source order.
+    pub fn registered_declarations(
+        &mut self,
+        root: &'static str,
+        module: &str,
+    ) -> &'static Map<String, Vec<Node>> {
+        let key = (root.to_owned(), module.to_owned());
+        if let Some(&known) = self.facts.declarations.get(&key) {
+            return known;
+        }
+        let mut declarations: Map<String, Vec<Node>> = Map::default();
+        if let Some(&file) = self.modules_in(root).get(module) {
+            each_node(file.node(), &mut |node| {
+                if !is_registered_declaration_candidate(node) {
+                    return;
+                }
+                let variable = if is_variable_declaration(node) {
+                    node.name()
+                } else {
+                    None
+                };
+                let name = match variable.filter(|name| is_identifier(*name)) {
+                    Some(name) => name.txt(),
+                    None => self.identity_in(node, root).symbol_path.as_str(),
+                };
+                if name != "<module>" {
+                    declarations.entry(name.to_owned()).or_default().push(node);
+                }
+            });
+        }
+        let declarations: &'static _ = Box::leak(Box::new(declarations));
+        self.facts.declarations.insert(key, declarations);
+        declarations
+    }
+
+    pub fn registered_nodes(
+        &mut self,
+        package: Option<&str>,
+        identity: &SymbolIdentity,
+        accepts: impl Fn(Node) -> bool,
+    ) -> Vec<Node> {
+        let Some(root) = self.identity_root(package) else {
+            return Vec::new();
+        };
+        let candidates = self.registered_declarations(root, &identity.module);
+        let candidates = candidates
+            .get(&identity.export_name)
+            .map_or(&[][..], Vec::as_slice);
+        candidates
+            .iter()
+            .copied()
+            .filter(|node| accepts(*node))
+            .collect()
+    }
+
+    /// The single declaration a registration names. `package` is `None` for this workspace.
+    pub fn require_registered_node(
+        &mut self,
+        description: &str,
+        package: Option<&str>,
+        identity: &SymbolIdentity,
+        accepts: impl Fn(Node) -> bool,
+    ) -> Fallible<Node> {
+        let matches = self.registered_nodes(package, identity, accepts);
+        if let [only] = matches.as_slice() {
+            return Ok(*only);
+        }
+        Err(format!(
+            "{description} {}/{} must resolve to exactly one declaration; found {}.",
+            package.unwrap_or(&self.ws.name),
+            identity.key(),
+            matches.len(),
+        ))
+    }
+
+    pub fn resolved_call_matches_identity(
+        &mut self,
+        call: Node,
+        target: &PackageSymbolIdentity,
+    ) -> bool {
+        let Some(declaration) = self.resolved_signature(call).declaration() else {
+            return false;
+        };
+        let Some(root) = self.identity_root(target.package.as_deref()) else {
+            return false;
+        };
+        crate::identity::identity_matches(&target.identity, self.identity_in(declaration, root))
+    }
+
+    /// The symbols a file exports, with aliases resolved.
+    pub fn exported_symbols(&mut self, file: SourceFile) -> Set<Symbol> {
+        let Some(module) = self.symbol_at(file) else {
+            return Set::default();
+        };
+        let exports = self.c.get_exports_of_module_exported(module);
+        exports
+            .into_iter()
+            .map(|symbol| self.canonical_symbol(symbol))
+            .collect()
+    }
+}
+
+/// Expressions a function can return, without those of functions nested in it.
+pub fn function_return_expressions(function: Node) -> Vec<Node> {
+    let body = function_has_implementation(function)
+        .then(|| function.body())
+        .flatten();
+    let Some(body) = body else { return Vec::new() };
+    if !is_block(body) {
+        return vec![body];
+    }
+    let mut returned = Vec::new();
+    collect_returns(body, body, &mut returned);
+    returned
+}
+
+fn collect_returns(node: Node, body: Node, returned: &mut Vec<Node>) {
+    if node != body && is_function_like(node) {
+        return;
+    }
+    if is_return_statement(node)
+        && let Some(expression) = node.expression()
+    {
+        returned.push(expression);
+        return;
+    }
+    each_child(node, |child| collect_returns(child, body, returned));
+}

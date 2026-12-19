@@ -5,6 +5,9 @@ inputs:
   rust:
     description: Install the pinned Rust toolchain for the remote runner build.
     default: "false"
+  architecture-lint:
+    description: Install the pinned Rust toolchain for the architecture analyzer build.
+    default: "false"
   go:
     description: Install Go for the tools CLI build.
     default: "false"
@@ -42,6 +45,20 @@ runs:
       with:
         workspaces: apps/remote-runner
         shared-key: remote-runner
+
+    # scripts/architecture/native/rust-toolchain.toml pins the compiler and rustfmt.
+    - name: Setup Rust for the architecture analyzer
+      if: inputs.architecture-lint == 'true'
+      shell: bash
+      run: rustup toolchain install
+      working-directory: scripts/architecture/native
+
+    - name: Cache the architecture analyzer build
+      if: inputs.architecture-lint == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: scripts/architecture/native
+        shared-key: architecture-analyzer
 
     - name: Install system dependencies
       if: inputs.system-tools == 'true'

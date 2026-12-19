@@ -35,12 +35,8 @@ describe("check gates", () => {
   });
 
   test("worker counts fit the machine", () => {
-    expect(gateSettings("check", 32)).toEqual({
-      pool: 6,
-      coreTestWorkers: 16,
-      architectureWorkers: 4,
-    });
-    expect(gateSettings("ci", 4)).toEqual({ pool: 2, coreTestWorkers: 4, architectureWorkers: 4 });
+    expect(gateSettings("check", 32)).toEqual({ pool: 6, coreTestWorkers: 16 });
+    expect(gateSettings("ci", 4)).toEqual({ pool: 2, coreTestWorkers: 4 });
   });
 });
 
