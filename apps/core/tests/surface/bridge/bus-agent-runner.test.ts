@@ -2586,6 +2586,7 @@ describe("startBusAgentRunner production path", () => {
       try {
         await rawBus.redeliverRequest(requestId);
         await expect(lifecycle.terminal).resolves.toBe("resolved");
+        await runner.waitForIdle();
         expect(intakeAttempts).toBe(2);
         expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
       } finally {

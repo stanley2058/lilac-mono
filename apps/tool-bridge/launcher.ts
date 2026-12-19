@@ -87,7 +87,7 @@ async function runWorker(socketPath: string): Promise<void> {
   await warmCliWorker();
   let server: ReturnType<typeof Bun.serve>;
   const stop = (force: boolean): void => {
-    server.stop(force);
+    void server.stop(force);
     rmSync(socketPath, { force: true });
   };
   server = Bun.serve({

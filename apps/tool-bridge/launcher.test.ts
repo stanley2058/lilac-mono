@@ -46,8 +46,8 @@ async function runLauncher(params: {
     stderr: "pipe",
   });
   if (params.stdin !== undefined && process.stdin) {
-    process.stdin.write(params.stdin);
-    process.stdin.end();
+    void process.stdin.write(params.stdin);
+    void process.stdin.end();
   }
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(process.stdout).text(),
@@ -286,7 +286,7 @@ describe("resident tools worker", () => {
           if ((error as NodeJS.ErrnoException).code !== "ESRCH") cleanupErrors.push(error);
         }
       }
-      backend.stop(true);
+      await backend.stop(true);
       await fs.rm(root, { recursive: true, force: true });
     }
     expect(cleanupErrors).toEqual([]);
@@ -338,7 +338,7 @@ describe("resident tools worker", () => {
       expect(JSON.parse(normal.stdout)).toEqual({ operatorToken: null });
     } finally {
       stopWorker(worker);
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(root, { recursive: true, force: true });
     }
   });
@@ -438,7 +438,7 @@ describe("resident tools worker", () => {
       expect((await readWorkerHealth(workerDir)).pid).toBe(worker.pid);
     } finally {
       stopWorker(worker);
-      server.stop(true);
+      await server.stop(true);
       await Promise.all([
         fs.rm(workerDir, { recursive: true, force: true }),
         fs.rm(cwdA, { recursive: true, force: true }),
@@ -489,7 +489,7 @@ describe("resident tools worker", () => {
           process.exited,
         ]);
         clearTimeout(guard);
-        if (process.stdin) process.stdin.end();
+        if (process.stdin) void process.stdin.end();
 
         expect(exitCode).toBe(testCase.exitCode);
         if (testCase.exitCode === 0) expect(stderr).toBe("");
@@ -507,7 +507,7 @@ describe("resident tools worker", () => {
         const health = (await response.json()) as WorkerHealth;
         stopWorker(health);
       }
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(workerDir, { recursive: true, force: true });
     }
   });
@@ -566,7 +566,7 @@ describe("resident tools worker", () => {
         exitCode: 0,
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(workerDir, { recursive: true, force: true });
     }
   });
@@ -618,8 +618,8 @@ describe("resident tools worker", () => {
       currentWorker = await readWorkerHealth(workerDir);
     } finally {
       stopWorker(currentWorker);
-      oldWorker.stop(true);
-      backend.stop(true);
+      await oldWorker.stop(true);
+      await backend.stop(true);
       await fs.rm(workerDir, { recursive: true, force: true });
     }
   });
@@ -672,7 +672,7 @@ describe("resident tools worker", () => {
     } finally {
       requestAborted.resolve();
       stopWorker(worker);
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(workerDir, { recursive: true, force: true });
     }
   });

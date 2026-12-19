@@ -164,7 +164,7 @@ export function buildGates(
     gates.push({
       id: `typecheck ${workspace.dir}`,
       group: "static",
-      command: ["bunx", "tsc", "-p", `${workspace.dir}/tsconfig.json`, "--noEmit"],
+      command: ["bunx", "tsrs", "-p", `${workspace.dir}/tsconfig.json`, "--noEmit"],
       workspaces: [workspace.dir],
       weight: workspace.dir === "apps/core" ? 25 : 4,
     });

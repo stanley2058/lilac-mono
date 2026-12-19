@@ -48,7 +48,7 @@ function expectPortReleased(port: number): void {
     port,
     fetch: () => new Response("probe"),
   });
-  probe.stop(true);
+  void probe.stop(true);
 }
 
 function deferred<T>(): {

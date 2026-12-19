@@ -727,7 +727,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
             },
             message(socket, message) {
               if (socket.data.viewer) {
-                socket.data.viewer.receive(message);
+                void socket.data.viewer.receive(message);
                 return;
               }
               const operation = deliverSocketMessage(socket, message);
@@ -777,7 +777,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
     sockets.clear();
     for (const controller of httpConnections.keys()) controller.abort();
     for (const controller of requestControllers) controller.abort();
-    server?.stop(true);
+    void server?.stop(true);
     server = undefined;
     stopPromise = drainRequests();
     return stopPromise;

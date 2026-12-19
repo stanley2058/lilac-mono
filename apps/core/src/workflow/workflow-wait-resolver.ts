@@ -316,51 +316,49 @@ export class WorkflowWaitResolver {
   private async captureWorkflowWaitResolverConsumerGroupRetirement(
     subscription: WorkflowWaitResolverSubscription,
   ): Promise<ResultType<void, WorkflowWaitResolverConsumerGroupRetirementFailed>> {
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          const retired = await this.input.bus.retireTopicConsumerGroup(
-            "evt.adapter",
-            this.input.subscriptionId,
-            this.input.confirmLegacyGroupSingleVersionRollout ?? false,
-          );
-          return retired
-            .map(() => undefined)
-            .mapError(
-              (cause) =>
-                new WorkflowWaitResolverConsumerGroupRetirementFailed({
-                  cause,
-                  message: "Workflow wait resolver consumer-group retirement failed",
-                }),
-            );
-        },
-        catch: captureError,
-      });
-
-      if (attempt.isErr()) {
-        const cause = attempt.error.cause;
-        if (Panic.is(cause)) {
-          const stopped = await subscription.stop();
-          stopped.match({
-            ok: () => undefined,
-            err: (error) =>
-              this.logger.error(
-                "Workflow wait resolver subscription cleanup failed",
-                formatTaggedErrorForLog(error),
-              ),
-          });
-          this.releaseLease();
-          preserveToolPanic(cause);
-        }
-        return Result.err(
-          new WorkflowWaitResolverConsumerGroupRetirementFailed({
-            cause,
-            message: "Workflow wait resolver consumer-group retirement failed",
-          }),
+    const attempt = await Result.tryPromise({
+      try: async () => {
+        const retired = await this.input.bus.retireTopicConsumerGroup(
+          "evt.adapter",
+          this.input.subscriptionId,
+          this.input.confirmLegacyGroupSingleVersionRollout ?? false,
         );
+        return retired
+          .map(() => undefined)
+          .mapError(
+            (cause) =>
+              new WorkflowWaitResolverConsumerGroupRetirementFailed({
+                cause,
+                message: "Workflow wait resolver consumer-group retirement failed",
+              }),
+          );
+      },
+      catch: captureError,
+    });
+
+    if (attempt.isErr()) {
+      const cause = attempt.error.cause;
+      if (Panic.is(cause)) {
+        const stopped = await subscription.stop();
+        stopped.match({
+          ok: () => undefined,
+          err: (error) =>
+            this.logger.error(
+              "Workflow wait resolver subscription cleanup failed",
+              formatTaggedErrorForLog(error),
+            ),
+        });
+        this.releaseLease();
+        preserveToolPanic(cause);
       }
-      return attempt.value;
+      return Result.err(
+        new WorkflowWaitResolverConsumerGroupRetirementFailed({
+          cause,
+          message: "Workflow wait resolver consumer-group retirement failed",
+        }),
+      );
     }
+    return attempt.value;
   }
 
   private async failWorkflowWaitResolverActivation(

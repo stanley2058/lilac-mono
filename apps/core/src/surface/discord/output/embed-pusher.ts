@@ -161,7 +161,7 @@ export async function startEmbedPusher(params: {
   >
 > {
   let streaming = true;
-  params.streamDone.then(() => {
+  void params.streamDone.then(() => {
     streaming = false;
   });
 

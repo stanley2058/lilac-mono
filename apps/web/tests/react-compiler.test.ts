@@ -14,7 +14,7 @@ const knownBails = [
   "src/components/MonacoEditor.tsx: MonacoEditor: (BuildHIR::lowerExpression) Handle Import expressions",
   "src/components/QuestionDemo.tsx: useQuestionReplyDemo: Cannot access refs during render",
   "src/components/ResourcePreview.tsx: AttachmentPreviewBody: [PruneHoistedContexts] Unexpected hoisted function",
-  "src/components/SubagentPanel.tsx: SubagentPanelView: Existing memoization could not be preserved",
+  "src/components/SubagentPanel.tsx: SubagentPanelView: Found missing/extra memoization dependencies",
   "src/components/ThreadReferenceView.tsx: ThreadReferenceView: (BuildHIR::lowerStatement) Handle for-await loops",
   "src/components/WorkspaceTree.tsx: WorkspaceTreeView: Cannot access variable while it is being initialized",
   "src/components/ui/toast.tsx: ToastAction: (BuildHIR::node.lowerReorderableExpression) Expression type `JSXElement` cannot be safely reordered",

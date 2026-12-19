@@ -1291,302 +1291,300 @@ function argumentError(message: string): ResultType<never, BridgeArgumentInvalid
 }
 
 export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeArgumentInvalid> {
-  {
-    const firstArg = args[0];
+  const firstArg = args[0];
 
-    if (firstArg === "--version") return Result.ok({ type: "version" } satisfies ParsedArgs);
+  if (firstArg === "--version") return Result.ok({ type: "version" } satisfies ParsedArgs);
 
-    // Alias / fallback: tools --help <callableId>
-    if (firstArg === "--help") {
-      const maybeTool = args[1];
-      if (maybeTool && !maybeTool.startsWith("--")) {
-        return Result.ok({ type: "help", callableId: maybeTool } satisfies ParsedArgs);
-      }
-      return Result.ok({ type: "help" } satisfies ParsedArgs);
+  // Alias / fallback: tools --help <callableId>
+  if (firstArg === "--help") {
+    const maybeTool = args[1];
+    if (maybeTool && !maybeTool.startsWith("--")) {
+      return Result.ok({ type: "help", callableId: maybeTool } satisfies ParsedArgs);
     }
-
-    if (firstArg === "--list") {
-      const showHidden = args.some((a) => {
-        if (a === "--show-hidden") return true;
-        if (a.startsWith("--show-hidden=")) {
-          const eq = a.indexOf("=");
-          const v = eq === -1 ? "" : a.slice(eq + 1);
-          return parseBooleanLike(v) === true;
-        }
-        return false;
-      });
-      return Result.ok({ type: "list", showHidden } satisfies ParsedArgs);
-    }
-
-    if (firstArg === "onboard") {
-      const restArgs = args.slice(1);
-      let outputMode: OutputMode = "json";
-      let dataDir: string | undefined;
-      let userName: string | undefined;
-      let userEmail: string | undefined;
-      let sign: boolean | undefined;
-      let yes = false;
-
-      for (let i = 0; i < restArgs.length; i++) {
-        const a = restArgs[i];
-        if (a === "-y") {
-          yes = true;
-          continue;
-        }
-        if (!a || !a.startsWith("--")) {
-          return argumentError(`Unexpected argument '${a ?? ""}'. Expected --key=value`);
-        }
-
-        const eq = a.indexOf("=");
-        const k = eq === -1 ? a : a.slice(0, eq);
-        const v = eq === -1 ? "" : a.slice(eq + 1);
-        const hasValue = eq !== -1;
-
-        if (k === "--help") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          if (value !== false) {
-            return Result.ok({ type: "help", callableId: "onboard" } satisfies ParsedArgs);
-          }
-          continue;
-        }
-
-        if (k === "--output") {
-          if (!hasValue) {
-            return argumentError("--output requires a value: --output=json|json-pretty");
-          }
-          if (v !== "json" && v !== "json-pretty") {
-            return argumentError(`Invalid --output value '${v}' (expected json|json-pretty)`);
-          }
-          outputMode = v;
-          continue;
-        }
-
-        if (k === "--yes") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          if (value !== false) yes = true;
-          continue;
-        }
-
-        if (k === "--data-dir") {
-          if (!hasValue) return argumentError("--data-dir requires a value: --data-dir=<path>");
-          dataDir = normalizeMaybePath("dataDir", v);
-          continue;
-        }
-
-        if (k === "--name") {
-          if (!hasValue) return argumentError("--name requires a value: --name=<string>");
-          userName = v;
-          continue;
-        }
-
-        if (k === "--email") {
-          if (!hasValue) return argumentError("--email requires a value: --email=<string>");
-          userEmail = v;
-          continue;
-        }
-
-        if (k === "--sign") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          sign = value ?? true;
-          continue;
-        }
-
-        if (k === "--no-sign") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          if (value !== false) sign = false;
-          continue;
-        }
-
-        return argumentError(`Unknown flag '${k}' for onboard`);
-      }
-
-      return Result.ok({
-        type: "onboard",
-        outputMode,
-        dataDir,
-        userName,
-        userEmail,
-        sign,
-        yes,
-      } satisfies ParsedArgs);
-    }
-
-    if (firstArg && !firstArg.startsWith("--")) {
-      const callableId = firstArg;
-
-      const fieldInputs: { field: string; value: string | boolean }[] = [];
-      const jsonFieldInputs: { field: string; source: JsonSource }[] = [];
-      const positionalArgs: string[] = [];
-
-      const seenCanonicalFields = new Map<string, string>();
-
-      let baseInput: JsonSource | undefined;
-      let outputMode: OutputMode = "json";
-
-      let stdinConsumer: string | undefined;
-
-      function parseClaimedJsonSource(
-        value: string,
-        consumer: string,
-      ): ResultType<JsonSource, BridgeArgumentInvalid> {
-        const parsed = resultOutcome(parseJsonSource(value));
-        if (!parsed.ok) return Result.err(parsed.error);
-        if (parsed.value.kind !== "stdin") return Result.ok(parsed.value);
-        const claimed = resultOutcome(claimStdin(consumer));
-        if (!claimed.ok) return Result.err(claimed.error);
-        return Result.ok(parsed.value);
-      }
-
-      function claimStdin(consumer: string): ResultType<void, BridgeArgumentInvalid> {
-        if (stdinConsumer && stdinConsumer !== consumer) {
-          return argumentError(
-            `Stdin can only be used once per invocation (already used by ${stdinConsumer}, cannot use for ${consumer}).`,
-          );
-        }
-        stdinConsumer = consumer;
-        return Result.ok(undefined);
-      }
-
-      const restArgs = args.slice(1);
-      for (let i = 0; i < restArgs.length; i++) {
-        const a = restArgs[i];
-        if (!a) continue;
-
-        if (a === "--") {
-          positionalArgs.push(...restArgs.slice(i + 1));
-          break;
-        }
-
-        if (!a.startsWith("--")) {
-          positionalArgs.push(a);
-          continue;
-        }
-
-        const eq = a.indexOf("=");
-        const k = eq === -1 ? a : a.slice(0, eq);
-        const v = eq === -1 ? "" : a.slice(eq + 1);
-        const hasValue = eq !== -1;
-        if (!k || k === "--") continue;
-
-        // Special-case: tools <tool> --help / --help=true
-        if (k === "--help") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          if (value !== false) {
-            return Result.ok({ type: "help", callableId } satisfies ParsedArgs);
-          }
-          continue;
-        }
-
-        if (k === "--output") {
-          if (!hasValue) {
-            return argumentError("--output requires a value: --output=json|json-pretty");
-          }
-          if (v !== "json" && v !== "json-pretty") {
-            return argumentError(`Invalid --output value '${v}' (expected json|json-pretty)`);
-          }
-          outputMode = v;
-          continue;
-        }
-
-        // Whole payload JSON.
-        if (k === "--stdin") {
-          const value = hasValue ? parseBooleanLike(v) : true;
-          if (value === false) continue;
-
-          if (baseInput) {
-            return argumentError("Only one of --stdin/--input may be provided");
-          }
-          baseInput = { kind: "stdin" };
-          const claimed = resultOutcome(claimStdin("--stdin"));
-          if (!claimed.ok) return Result.err(claimed.error);
-          continue;
-        }
-
-        if (k === "--input") {
-          if (!hasValue) {
-            return argumentError(
-              "--input requires a value: --input=@file.json, --input=@-, or --input='<json>'",
-            );
-          }
-
-          if (baseInput) {
-            return argumentError("Only one of --stdin/--input may be provided");
-          }
-
-          const source = resultOutcome(parseClaimedJsonSource(v, "--input=@-"));
-          if (!source.ok) return Result.err(source.error);
-          baseInput = source.value;
-          continue;
-        }
-
-        const fieldRaw = k.slice(2);
-        if (!fieldRaw) continue;
-
-        if (fieldRaw.endsWith(":json")) {
-          const rawField = fieldRaw.slice(0, -":json".length);
-          const field = kebabToCamelCase(rawField);
-          if (!field) {
-            return argumentError(`Invalid JSON field flag '${k}'`);
-          }
-
-          const previous = seenCanonicalFields.get(field);
-          if (previous && previous !== rawField) {
-            return argumentError(
-              `Duplicate field '${field}' via flags '--${previous}' and '--${rawField}'. Use only one casing.`,
-            );
-          }
-          if (!previous) seenCanonicalFields.set(field, rawField);
-
-          if (!hasValue) {
-            return argumentError(
-              `--${field}:json requires a value: --${rawField}:json=<json|@file|@->`,
-            );
-          }
-
-          const source = resultOutcome(parseClaimedJsonSource(v, `--${field}:json=@-`));
-          if (!source.ok) return Result.err(source.error);
-          jsonFieldInputs.push({ field, source: source.value });
-          continue;
-        }
-
-        // Default: treat as primitive string/bool.
-        const field = kebabToCamelCase(fieldRaw);
-        const previous = seenCanonicalFields.get(field);
-        if (previous && previous !== fieldRaw) {
-          return argumentError(
-            `Duplicate field '${field}' via flags '--${previous}' and '--${fieldRaw}'. Use only one casing.`,
-          );
-        }
-        if (!previous) seenCanonicalFields.set(field, fieldRaw);
-
-        let parsedValue: string | boolean = true;
-
-        if (hasValue) {
-          const boolValue = parseBooleanLike(v);
-          parsedValue = boolValue ?? v;
-        }
-
-        if (typeof parsedValue === "string") {
-          parsedValue = normalizeMaybePath(field, parsedValue);
-        }
-
-        fieldInputs.push({ field, value: parsedValue });
-      }
-
-      return Result.ok({
-        type: "call",
-        callableId,
-        outputMode,
-        baseInput,
-        fieldInputs,
-        jsonFieldInputs,
-        positionalArgs,
-        usesStdin: stdinConsumer !== undefined,
-      } satisfies ParsedArgs);
-    }
-
-    return Result.ok({ type: "unknown" } satisfies ParsedArgs);
+    return Result.ok({ type: "help" } satisfies ParsedArgs);
   }
+
+  if (firstArg === "--list") {
+    const showHidden = args.some((a) => {
+      if (a === "--show-hidden") return true;
+      if (a.startsWith("--show-hidden=")) {
+        const eq = a.indexOf("=");
+        const v = eq === -1 ? "" : a.slice(eq + 1);
+        return parseBooleanLike(v) === true;
+      }
+      return false;
+    });
+    return Result.ok({ type: "list", showHidden } satisfies ParsedArgs);
+  }
+
+  if (firstArg === "onboard") {
+    const restArgs = args.slice(1);
+    let outputMode: OutputMode = "json";
+    let dataDir: string | undefined;
+    let userName: string | undefined;
+    let userEmail: string | undefined;
+    let sign: boolean | undefined;
+    let yes = false;
+
+    for (let i = 0; i < restArgs.length; i++) {
+      const a = restArgs[i];
+      if (a === "-y") {
+        yes = true;
+        continue;
+      }
+      if (!a || !a.startsWith("--")) {
+        return argumentError(`Unexpected argument '${a ?? ""}'. Expected --key=value`);
+      }
+
+      const eq = a.indexOf("=");
+      const k = eq === -1 ? a : a.slice(0, eq);
+      const v = eq === -1 ? "" : a.slice(eq + 1);
+      const hasValue = eq !== -1;
+
+      if (k === "--help") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        if (value !== false) {
+          return Result.ok({ type: "help", callableId: "onboard" } satisfies ParsedArgs);
+        }
+        continue;
+      }
+
+      if (k === "--output") {
+        if (!hasValue) {
+          return argumentError("--output requires a value: --output=json|json-pretty");
+        }
+        if (v !== "json" && v !== "json-pretty") {
+          return argumentError(`Invalid --output value '${v}' (expected json|json-pretty)`);
+        }
+        outputMode = v;
+        continue;
+      }
+
+      if (k === "--yes") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        if (value !== false) yes = true;
+        continue;
+      }
+
+      if (k === "--data-dir") {
+        if (!hasValue) return argumentError("--data-dir requires a value: --data-dir=<path>");
+        dataDir = normalizeMaybePath("dataDir", v);
+        continue;
+      }
+
+      if (k === "--name") {
+        if (!hasValue) return argumentError("--name requires a value: --name=<string>");
+        userName = v;
+        continue;
+      }
+
+      if (k === "--email") {
+        if (!hasValue) return argumentError("--email requires a value: --email=<string>");
+        userEmail = v;
+        continue;
+      }
+
+      if (k === "--sign") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        sign = value ?? true;
+        continue;
+      }
+
+      if (k === "--no-sign") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        if (value !== false) sign = false;
+        continue;
+      }
+
+      return argumentError(`Unknown flag '${k}' for onboard`);
+    }
+
+    return Result.ok({
+      type: "onboard",
+      outputMode,
+      dataDir,
+      userName,
+      userEmail,
+      sign,
+      yes,
+    } satisfies ParsedArgs);
+  }
+
+  if (firstArg && !firstArg.startsWith("--")) {
+    const callableId = firstArg;
+
+    const fieldInputs: { field: string; value: string | boolean }[] = [];
+    const jsonFieldInputs: { field: string; source: JsonSource }[] = [];
+    const positionalArgs: string[] = [];
+
+    const seenCanonicalFields = new Map<string, string>();
+
+    let baseInput: JsonSource | undefined;
+    let outputMode: OutputMode = "json";
+
+    let stdinConsumer: string | undefined;
+
+    function parseClaimedJsonSource(
+      value: string,
+      consumer: string,
+    ): ResultType<JsonSource, BridgeArgumentInvalid> {
+      const parsed = resultOutcome(parseJsonSource(value));
+      if (!parsed.ok) return Result.err(parsed.error);
+      if (parsed.value.kind !== "stdin") return Result.ok(parsed.value);
+      const claimed = resultOutcome(claimStdin(consumer));
+      if (!claimed.ok) return Result.err(claimed.error);
+      return Result.ok(parsed.value);
+    }
+
+    function claimStdin(consumer: string): ResultType<void, BridgeArgumentInvalid> {
+      if (stdinConsumer && stdinConsumer !== consumer) {
+        return argumentError(
+          `Stdin can only be used once per invocation (already used by ${stdinConsumer}, cannot use for ${consumer}).`,
+        );
+      }
+      stdinConsumer = consumer;
+      return Result.ok(undefined);
+    }
+
+    const restArgs = args.slice(1);
+    for (let i = 0; i < restArgs.length; i++) {
+      const a = restArgs[i];
+      if (!a) continue;
+
+      if (a === "--") {
+        positionalArgs.push(...restArgs.slice(i + 1));
+        break;
+      }
+
+      if (!a.startsWith("--")) {
+        positionalArgs.push(a);
+        continue;
+      }
+
+      const eq = a.indexOf("=");
+      const k = eq === -1 ? a : a.slice(0, eq);
+      const v = eq === -1 ? "" : a.slice(eq + 1);
+      const hasValue = eq !== -1;
+      if (!k || k === "--") continue;
+
+      // Special-case: tools <tool> --help / --help=true
+      if (k === "--help") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        if (value !== false) {
+          return Result.ok({ type: "help", callableId } satisfies ParsedArgs);
+        }
+        continue;
+      }
+
+      if (k === "--output") {
+        if (!hasValue) {
+          return argumentError("--output requires a value: --output=json|json-pretty");
+        }
+        if (v !== "json" && v !== "json-pretty") {
+          return argumentError(`Invalid --output value '${v}' (expected json|json-pretty)`);
+        }
+        outputMode = v;
+        continue;
+      }
+
+      // Whole payload JSON.
+      if (k === "--stdin") {
+        const value = hasValue ? parseBooleanLike(v) : true;
+        if (value === false) continue;
+
+        if (baseInput) {
+          return argumentError("Only one of --stdin/--input may be provided");
+        }
+        baseInput = { kind: "stdin" };
+        const claimed = resultOutcome(claimStdin("--stdin"));
+        if (!claimed.ok) return Result.err(claimed.error);
+        continue;
+      }
+
+      if (k === "--input") {
+        if (!hasValue) {
+          return argumentError(
+            "--input requires a value: --input=@file.json, --input=@-, or --input='<json>'",
+          );
+        }
+
+        if (baseInput) {
+          return argumentError("Only one of --stdin/--input may be provided");
+        }
+
+        const source = resultOutcome(parseClaimedJsonSource(v, "--input=@-"));
+        if (!source.ok) return Result.err(source.error);
+        baseInput = source.value;
+        continue;
+      }
+
+      const fieldRaw = k.slice(2);
+      if (!fieldRaw) continue;
+
+      if (fieldRaw.endsWith(":json")) {
+        const rawField = fieldRaw.slice(0, -":json".length);
+        const field = kebabToCamelCase(rawField);
+        if (!field) {
+          return argumentError(`Invalid JSON field flag '${k}'`);
+        }
+
+        const previous = seenCanonicalFields.get(field);
+        if (previous && previous !== rawField) {
+          return argumentError(
+            `Duplicate field '${field}' via flags '--${previous}' and '--${rawField}'. Use only one casing.`,
+          );
+        }
+        if (!previous) seenCanonicalFields.set(field, rawField);
+
+        if (!hasValue) {
+          return argumentError(
+            `--${field}:json requires a value: --${rawField}:json=<json|@file|@->`,
+          );
+        }
+
+        const source = resultOutcome(parseClaimedJsonSource(v, `--${field}:json=@-`));
+        if (!source.ok) return Result.err(source.error);
+        jsonFieldInputs.push({ field, source: source.value });
+        continue;
+      }
+
+      // Default: treat as primitive string/bool.
+      const field = kebabToCamelCase(fieldRaw);
+      const previous = seenCanonicalFields.get(field);
+      if (previous && previous !== fieldRaw) {
+        return argumentError(
+          `Duplicate field '${field}' via flags '--${previous}' and '--${fieldRaw}'. Use only one casing.`,
+        );
+      }
+      if (!previous) seenCanonicalFields.set(field, fieldRaw);
+
+      let parsedValue: string | boolean = true;
+
+      if (hasValue) {
+        const boolValue = parseBooleanLike(v);
+        parsedValue = boolValue ?? v;
+      }
+
+      if (typeof parsedValue === "string") {
+        parsedValue = normalizeMaybePath(field, parsedValue);
+      }
+
+      fieldInputs.push({ field, value: parsedValue });
+    }
+
+    return Result.ok({
+      type: "call",
+      callableId,
+      outputMode,
+      baseInput,
+      fieldInputs,
+      jsonFieldInputs,
+      positionalArgs,
+      usesStdin: stdinConsumer !== undefined,
+    } satisfies ParsedArgs);
+  }
+
+  return Result.ok({ type: "unknown" } satisfies ParsedArgs);
 }
 
 export async function buildToolInput(

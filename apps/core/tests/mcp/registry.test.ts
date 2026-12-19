@@ -414,7 +414,7 @@ describe("McpRegistry startup and discovery", () => {
       expect(requests[2]?.headers.get("mcp-name")).toBe("modern-http-tool");
     } finally {
       await registry.shutdown();
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -465,7 +465,7 @@ describe("McpRegistry startup and discovery", () => {
       expect(registry.getTools()).toEqual([]);
     } finally {
       await registry.shutdown();
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -583,7 +583,7 @@ describe("McpRegistry startup and discovery", () => {
         ]);
       } finally {
         await registry.shutdown();
-        server.stop(true);
+        await server.stop(true);
       }
     });
   }
@@ -627,7 +627,7 @@ describe("McpRegistry startup and discovery", () => {
       expect(registry.getTools()).toEqual([]);
     } finally {
       await registry.shutdown();
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -710,7 +710,7 @@ describe("McpRegistry startup and discovery", () => {
         expect(registry.getTools()).toEqual([]);
       } finally {
         await registry.shutdown();
-        server.stop(true);
+        await server.stop(true);
       }
     });
   }
@@ -764,7 +764,7 @@ describe("McpRegistry startup and discovery", () => {
         expect(registry.getTools()).toEqual([]);
       } finally {
         await registry.shutdown();
-        server.stop(true);
+        await server.stop(true);
       }
     });
   }
@@ -911,7 +911,7 @@ describe("McpRegistry startup and discovery", () => {
       expect(registry.getTools().map((tool) => tool.rawName)).toEqual(["native-http-tool"]);
     } finally {
       await registry.shutdown();
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -1005,7 +1005,7 @@ describe("McpRegistry startup and discovery", () => {
     } finally {
       releaseSessionGet.resolve();
       await registry.shutdown();
-      server.stop(true);
+      await server.stop(true);
     }
   });
 

@@ -268,9 +268,8 @@ export class DockerCli implements RunnerDocker {
     const error = removed.match({ ok: () => null, err: (value) => value });
     if (!error) return Result.ok(undefined);
     const remaining = await this.list();
-    return remaining.andThen(
-      (items): ResultType<void, GatewayFailure> =>
-        items.some((item) => item.id === id) ? Result.err(error) : Result.ok(undefined),
+    return remaining.andThen((items): ResultType<void, GatewayFailure> =>
+      items.some((item) => item.id === id) ? Result.err(error) : Result.ok(undefined),
     );
   }
 

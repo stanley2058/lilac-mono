@@ -1641,6 +1641,7 @@ describe("durable accepted runner recovery", () => {
         });
         await expect(lifecycles[index]!.terminal).resolves.toBe("resolved");
       }
+      await runner.waitForIdle();
       expect(modelCalls).toBe(2);
       expect(journalCalls.open).toBe(4);
       expect(journalCalls.checkpoint).toBe(2);
@@ -1793,6 +1794,7 @@ describe("durable accepted runner recovery", () => {
           text: `request ${index + 1}`,
         });
         await expect(lifecycles[index]!.terminal).resolves.toBe("resolved");
+        await runner.waitForIdle();
       }
       expect(modelCalls).toBe(2);
       expect(journalCalls.open).toBe(5);
@@ -2448,6 +2450,7 @@ describe("durable accepted runner recovery", () => {
       runner.activate();
       await expect(lifecycle.terminal).resolves.toBe("resolved");
 
+      await runner.waitForIdle();
       expect(issuedSafetyMode).toBe("trusted");
       expect(issuedOrigin).toEqual({
         platform: "discord",

@@ -109,6 +109,10 @@ applies the permanent package-wide nested-ternary, local-record-guard, `max-dept
 rules to production code. Syntax registrations use the same exact manifest identities as semantic analysis; there is no
 separate syntax exception catalog.
 
+`no-unused-private-class-members` is off because Oxlint does not follow `this` into a bound
+`Result.gen(async function* (this: Owner) { ... }, this)` callback and reports members used only there.
+Turn it on once Oxlint resolves an explicit `this` parameter.
+
 ### Unified blob storage
 
 `BLOB_STORAGE_ARCHITECTURE_POLICY` registers the storage workspace, adapter construction owners, Core

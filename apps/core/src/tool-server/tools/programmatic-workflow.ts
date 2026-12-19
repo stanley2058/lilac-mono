@@ -712,7 +712,7 @@ export class ProgrammaticWorkflow implements ServerTool {
         workflowStore,
       }).then(workflowDefinitionResult);
       this.definitionsStores.set(canonicalRoot, definitions);
-      definitions.then((result) =>
+      void definitions.then((result) =>
         result.match({
           ok: () => undefined,
           err: () => this.definitionsStores.delete(canonicalRoot),

@@ -143,7 +143,7 @@ export function removeQueuedEntriesByReference(
   const targets = new Set(removed);
   const before = queue.length;
 
-  for (let i = 0; i < queue.length; ) {
+  for (let i = 0; i < queue.length;) {
     if (!targets.has(queue[i]!)) {
       i += 1;
       continue;
@@ -330,7 +330,7 @@ export function mergeQueuedControlsForRecovery(
   const reapplied: Enqueued[] = [];
   const discarded: Enqueued[] = [];
 
-  for (let index = 0; index < queue.length; ) {
+  for (let index = 0; index < queue.length;) {
     const entry = queue[index]!;
     const control = parseRequestControlFromRaw(entry.raw);
     const targetsRecoveredRun = entry.requestId === first.requestId || control.requiresActive;
@@ -378,7 +378,7 @@ export function mergeQueuedForSameRequest(
 
   // Pull in any already-queued items for the same request id so they become
   // additional user messages in the same initial run.
-  for (let i = 0; i < queue.length; ) {
+  for (let i = 0; i < queue.length;) {
     const next = queue[i]!;
     if (next.requestId !== first.requestId || reservedQueueEntries.has(next)) {
       i += 1;

@@ -86,7 +86,7 @@ test("startup authenticates HTTP and socket with headers and forwards bootstrap 
   const result = await createTuiSession(server.url.origin, auth(), new MemoryNativeCache());
   expect(result.isOk()).toBe(true);
   if (result.isErr()) {
-    server.stop(true);
+    await server.stop(true);
     return;
   }
   const session = result.value;
@@ -98,7 +98,7 @@ test("startup authenticates HTTP and socket with headers and forwards bootstrap 
   expect(observed.socketHeader).toBe("Bearer fixture-token");
   expect(events).toContain("bootstrap");
   await session.dispose();
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("upload streams authenticated bytes with progress and stops on cancellation", async () => {
@@ -134,7 +134,7 @@ test("upload streams authenticated bytes with progress and stops on cancellation
   );
   expect(canceled.match({ ok: () => "", err: (error) => error.code })).toBe("canceled");
   expect(received).toBe("hello");
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("bootstrap rejects sign-in and protocol failures before exposing a client", async () => {
@@ -150,7 +150,7 @@ test("bootstrap rejects sign-in and protocol failures before exposing a client",
   status = 200;
   const incompatible = await createTuiSession(server.url.origin, auth(), new MemoryNativeCache());
   expect(incompatible.match({ ok: () => "", err: (error) => error.code })).toBe("incompatible");
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("exit stops renewal and awaits cleanup despite an in-flight heartbeat failure", async () => {
@@ -203,6 +203,6 @@ test("exit stops renewal and awaits cleanup despite an in-flight heartbeat failu
     cleanup.resolve(Result.ok());
     await session.dispose();
     jest.useRealTimers();
-    server.stop(true);
+    await server.stop(true);
   }
 });

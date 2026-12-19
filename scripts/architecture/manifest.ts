@@ -2772,12 +2772,10 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
     module: "src/surface/native/conversation-source.ts",
     exportName,
   })),
-].map(
-  (identity): PersistedStoreConsumerRegistration => ({
-    identity,
-    codecs: [CORE_NATIVE_RECORD_PERSISTED_CODEC.identity],
-  }),
-);
+].map((identity): PersistedStoreConsumerRegistration => ({
+  identity,
+  codecs: [CORE_NATIVE_RECORD_PERSISTED_CODEC.identity],
+}));
 
 const CORE_THREAD_PERSISTED_CODECS = [
   {
@@ -2800,12 +2798,10 @@ const CORE_THREAD_PERSISTED_CONSUMERS = [
   "ConversationThreadStore.search",
   "ConversationThreadStore.searchAnyTerm",
   "ConversationThreadStore.searchSemantic",
-].map(
-  (exportName): PersistedStoreConsumerRegistration => ({
-    identity: { module: "src/conversation/thread-store.ts", exportName },
-    codecs: [CORE_THREAD_PERSISTED_CODECS[0].identity],
-  }),
-);
+].map((exportName): PersistedStoreConsumerRegistration => ({
+  identity: { module: "src/conversation/thread-store.ts", exportName },
+  codecs: [CORE_THREAD_PERSISTED_CODECS[0].identity],
+}));
 
 const CORE_TRANSCRIPT_PERSISTED_CODECS = [
   ["decodeTranscriptCompactionContext", "transcriptCompactionContextCodecCases"],
@@ -2816,25 +2812,23 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
   ["decodeRecentAgentWriteRow", "recentAgentWriteRowCodecCases"],
   ["decodeDiscoveryRecordRow", "discoveryRecordRowCodecCases"],
   ["decodeSurfaceMessageLinkRow", "surfaceMessageLinkRowCodecCases"],
-].map(
-  ([exportName, fixtureExportName]): PersistedCodecRegistration => ({
-    identity: {
-      module: "src/transcript/transcript-persistence-codec.ts",
-      exportName,
-    },
-    inputParameter: 0,
-    fixtureCatalog: {
-      module: "src/transcript/transcript-persistence-codec.ts",
-      exportName: fixtureExportName,
-    },
-    provenance:
-      exportName === "decodeRecentAgentWriteRow" ||
-      exportName === "decodeDiscoveryRecordRow" ||
-      exportName === "decodeSurfaceMessageLinkRow"
-        ? ["current", "migrated"]
-        : ["current", "migrated", "missing-defaulted"],
-  }),
-);
+].map(([exportName, fixtureExportName]): PersistedCodecRegistration => ({
+  identity: {
+    module: "src/transcript/transcript-persistence-codec.ts",
+    exportName,
+  },
+  inputParameter: 0,
+  fixtureCatalog: {
+    module: "src/transcript/transcript-persistence-codec.ts",
+    exportName: fixtureExportName,
+  },
+  provenance:
+    exportName === "decodeRecentAgentWriteRow" ||
+    exportName === "decodeDiscoveryRecordRow" ||
+    exportName === "decodeSurfaceMessageLinkRow"
+      ? ["current", "migrated"]
+      : ["current", "migrated", "missing-defaulted"],
+}));
 
 const CORE_RESOURCE_PERSISTED_CODEC = {
   identity: {
@@ -2866,17 +2860,15 @@ const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
   ["decodeRecentAgentWriteRow", [5]],
   ["decodeDiscoveryRecordRow", [6]],
   ["decodeSurfaceMessageLinkRow", [7]],
-].map(
-  ([exportName, codecIndexes]): PersistedStoreConsumerRegistration => ({
-    identity: {
-      module: "src/transcript/transcript-store.ts",
-      exportName: String(exportName),
-    },
-    codecs: (codecIndexes as number[]).map(
-      (index) => CORE_TRANSCRIPT_PERSISTED_CODECS[index]!.identity,
-    ),
-  }),
-);
+].map(([exportName, codecIndexes]): PersistedStoreConsumerRegistration => ({
+  identity: {
+    module: "src/transcript/transcript-store.ts",
+    exportName: String(exportName),
+  },
+  codecs: (codecIndexes as number[]).map(
+    (index) => CORE_TRANSCRIPT_PERSISTED_CODECS[index]!.identity,
+  ),
+}));
 
 const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
   identity: {
@@ -2965,12 +2957,10 @@ const CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS = [
   "decodeWorkflowRequestTerminalReceiptRow",
   "decodeWorkflowActionOutboxRow",
   "decodeWorkflowArtifactRow",
-].map(
-  (exportName): PersistedStoreConsumerRegistration => ({
-    identity: { module: "src/workflow/workflow-store-rows.ts", exportName },
-    codecs: [CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity],
-  }),
-);
+].map((exportName): PersistedStoreConsumerRegistration => ({
+  identity: { module: "src/workflow/workflow-store-rows.ts", exportName },
+  codecs: [CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity],
+}));
 
 const CORE_WORKFLOW_STORE_READ_RESULT_APIS = [
   "captureWorkflowRead",
@@ -3234,12 +3224,10 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     module: "src/jobs/job-store.ts",
     exportName,
   })),
-].map(
-  (identity): SqliteTransactionConsumerRegistration => ({
-    identity,
-    adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,
-  }),
-);
+].map((identity): SqliteTransactionConsumerRegistration => ({
+  identity,
+  adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,
+}));
 
 const CORE_EVENT_DELIVERY_CONSUMERS = [
   {
@@ -5361,19 +5349,17 @@ function exceptionAdapterRelationship(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG = ARCHITECTURE_WORKSPACES.flatMap((workspace) =>
-  workspace.exceptionAdapters.map(
-    (adapter): ApprovedExceptionAdapter => ({
-      workspace: workspace.name,
-      callable: adapter.identity,
-      category: adapter.category,
-      externalApi: adapter.externalApi,
-      mode: adapter.direction,
-      syntaxKinds: exceptionAdapterSyntaxKinds(adapter.direction),
-      relationship: exceptionAdapterRelationship(workspace.name, workspace.packageName, adapter),
-      provenance: exceptionAdapterProvenance(workspace.name, adapter),
-      reason: adapter.reason,
-    }),
-  ),
+  workspace.exceptionAdapters.map((adapter): ApprovedExceptionAdapter => ({
+    workspace: workspace.name,
+    callable: adapter.identity,
+    category: adapter.category,
+    externalApi: adapter.externalApi,
+    mode: adapter.direction,
+    syntaxKinds: exceptionAdapterSyntaxKinds(adapter.direction),
+    relationship: exceptionAdapterRelationship(workspace.name, workspace.packageName, adapter),
+    provenance: exceptionAdapterProvenance(workspace.name, adapter),
+    reason: adapter.reason,
+  })),
 );
 
 function approvedExceptionAdapterCatalogSha256(

@@ -174,50 +174,48 @@ export async function deleteGithubAcknowledgement(
   },
   api: GithubAcknowledgementApi,
 ): Promise<ResultType<void, GithubAcknowledgementDeleteFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        const meta = getGithubRequestMeta(input.requestId);
-        const thread = (() => {
-          if (meta?.repoFullName) {
-            const [owner, repo] = meta.repoFullName.split("/");
-            if (owner && repo) return { owner, repo };
-          }
-          return parseGithubSessionId(input.sessionId);
-        })();
-        if (input.ack.target.kind === "issue") {
-          await api.deleteIssueReactionById({
-            owner: thread.owner,
-            repo: thread.repo,
-            issueNumber: input.ack.target.issueNumber,
-            reactionId: input.ack.reactionId,
-          });
-        } else {
-          await api.deleteIssueCommentReactionById({
-            owner: thread.owner,
-            repo: thread.repo,
-            commentId: input.ack.target.commentId,
-            reactionId: input.ack.reactionId,
-          });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      const meta = getGithubRequestMeta(input.requestId);
+      const thread = (() => {
+        if (meta?.repoFullName) {
+          const [owner, repo] = meta.repoFullName.split("/");
+          if (owner && repo) return { owner, repo };
         }
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+        return parseGithubSessionId(input.sessionId);
+      })();
+      if (input.ack.target.kind === "issue") {
+        await api.deleteIssueReactionById({
+          owner: thread.owner,
+          repo: thread.repo,
+          issueNumber: input.ack.target.issueNumber,
+          reactionId: input.ack.reactionId,
+        });
+      } else {
+        await api.deleteIssueCommentReactionById({
+          owner: thread.owner,
+          repo: thread.repo,
+          commentId: input.ack.target.commentId,
+          reactionId: input.ack.reactionId,
+        });
+      }
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      preserveGithubRelayPolicyPanic(cause);
-      return Result.err(
-        new GithubAcknowledgementDeleteFailed({
-          cause,
-          isNotFound: cause instanceof GithubApiError && cause.status === 404,
-          message: "Failed to delete GitHub acknowledgement reaction",
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    preserveGithubRelayPolicyPanic(cause);
+    return Result.err(
+      new GithubAcknowledgementDeleteFailed({
+        cause,
+        isNotFound: cause instanceof GithubApiError && cause.status === 404,
+        message: "Failed to delete GitHub acknowledgement reaction",
+      }),
+    );
   }
+  return attempt.value;
 }
 
 async function clearGithubIngressAcknowledgement(

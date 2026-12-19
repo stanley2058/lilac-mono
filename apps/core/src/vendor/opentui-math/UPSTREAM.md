@@ -15,4 +15,4 @@ This vendor contains only the standalone Unicode cell parser, layout engine, and
 1. Pin a new upstream commit and fetch the same paths from it.
 2. Review upstream license, API, and test changes.
 3. Replace the vendored files without local edits and update this record.
-4. Run `bun test apps/core/tests/vendor/opentui-math.test.ts` and `bunx tsc -p apps/core/tsconfig.json --noEmit` from the repository root.
+4. Run `bun test apps/core/tests/vendor/opentui-math.test.ts` and `bunx tsrs -p apps/core/tsconfig.json --noEmit` from the repository root.

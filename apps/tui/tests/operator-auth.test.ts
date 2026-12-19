@@ -32,7 +32,7 @@ test("operator client keeps credentials in headers and renews and ends the same 
     expect(sessions.size).toBe(1);
     expect(methods).toEqual(["POST", "POST", "DELETE"]);
   } finally {
-    server.stop(true);
+    await server.stop(true);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -84,7 +84,7 @@ test.each(["complete", "timeout"])(
     } finally {
       cleanup.resolve();
       deadlines.mockRestore();
-      server.stop(true);
+      await server.stop(true);
       await rm(root, { recursive: true, force: true });
     }
   },

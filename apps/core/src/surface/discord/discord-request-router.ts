@@ -506,54 +506,50 @@ async function captureRouterRouting(
   topic: "evt.request" | "evt.adapter",
   operation: () => Promise<void | ResultType<void, BusRequestRouterRoutingError>>,
 ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return (await operation()) ?? Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return (await operation()) ?? Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new BusRequestRouterRoutingError({
-          topic,
-          cause,
-          message: `Bus request router failed while handling ${topic}`,
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new BusRequestRouterRoutingError({
+        topic,
+        cause,
+        message: `Bus request router failed while handling ${topic}`,
+      }),
+    );
   }
+  return attempt.value;
 }
 
 async function captureRouterActiveBatchGate(
   sessionId: string,
   operation: () => Promise<RouterGateDecision>,
 ): Promise<ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await operation());
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await operation());
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new BusRequestRouterActiveBatchGateFailed({
-          sessionId,
-          cause,
-          message: "Active-batch router gate failed",
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new BusRequestRouterActiveBatchGateFailed({
+        sessionId,
+        cause,
+        message: "Active-batch router gate failed",
+      }),
+    );
   }
+  return attempt.value;
 }
 
 async function captureRouterDebounceFlush(input: {
@@ -561,31 +557,29 @@ async function captureRouterDebounceFlush(input: {
   readonly operation: () => Promise<void>;
   readonly reportFatalPanic: (panic: Panic) => void;
 }): Promise<ResultType<void, BusRequestRouterDebounceFlushFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        await input.operation();
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      await input.operation();
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      if (isPanic(cause)) {
-        input.reportFatalPanic(cause);
-        return Result.ok(undefined);
-      }
-      return Result.err(
-        new BusRequestRouterDebounceFlushFailed({
-          sessionId: input.sessionId,
-          cause,
-          message: "Bus request router debounce flush failed",
-        }),
-      );
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    if (isPanic(cause)) {
+      input.reportFatalPanic(cause);
+      return Result.ok(undefined);
     }
-    return attempt.value;
+    return Result.err(
+      new BusRequestRouterDebounceFlushFailed({
+        sessionId: input.sessionId,
+        cause,
+        message: "Bus request router debounce flush failed",
+      }),
+    );
   }
+  return attempt.value;
 }
 
 type RouterSubscriptionRollbackOutcome = {
@@ -1265,33 +1259,31 @@ export async function startDiscordRequestRouter(
     readonly sessionId: string;
     readonly gateInput: RouterGateInput;
   }): Promise<RouterGateDecision> {
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          return await evaluateRouterGate(input.gateInput);
-        },
-        catch: captureError,
-      });
+    const attempt = await Result.tryPromise({
+      try: async () => {
+        return await evaluateRouterGate(input.gateInput);
+      },
+      catch: captureError,
+    });
 
-      if (attempt.isErr()) {
-        const cause = attempt.error.cause;
-        if (isPanic(cause)) throw cause;
-        const failure = new BusRequestRouterActiveBatchGateFailed({
+    if (attempt.isErr()) {
+      const cause = attempt.error.cause;
+      if (isPanic(cause)) throw cause;
+      const failure = new BusRequestRouterActiveBatchGateFailed({
+        sessionId: input.sessionId,
+        cause,
+        message: "Direct-reply router gate failed",
+      });
+      logger.error(
+        "router direct-reply gate failed; forwarding",
+        formatBridgeTaggedErrorForLog(failure, {
           sessionId: input.sessionId,
-          cause,
-          message: "Direct-reply router gate failed",
-        });
-        logger.error(
-          "router direct-reply gate failed; forwarding",
-          formatBridgeTaggedErrorForLog(failure, {
-            sessionId: input.sessionId,
-            ...extractAiErrorLogDetails(cause),
-          }),
-        );
-        return { forward: true, reason: "error-fail-open" };
-      }
-      return attempt.value;
+          ...extractAiErrorLogDetails(cause),
+        }),
+      );
+      return { forward: true, reason: "error-fail-open" };
     }
+    return attempt.value;
   }
 
   const startedSubscriptions: RouterDeliverySubscription[] = [];

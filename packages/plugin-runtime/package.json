@@ -12,7 +12,7 @@
     "test": "bun test"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5"
+    "@types/bun": "^1.5.0"
   },
   "dependencies": {
     "ai": "^7.0.130",
@@ -21,6 +21,6 @@
     "zod": "^4.3.6"
   },
   "peerDependencies": {
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

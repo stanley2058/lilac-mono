@@ -261,7 +261,7 @@ describe("MCP tool compatibility through registry and executor", () => {
       expect(requests).toBe(0);
       expect(transport.calls).not.toContain("tools/call");
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 

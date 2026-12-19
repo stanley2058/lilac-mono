@@ -39,19 +39,17 @@ export function pendingMessageParts(
   }
   return [
     ...(text ? [{ type: "text" as const, text }] : []),
-    ...attachments.map(
-      (attachment): DisplayPart => ({
-        type: "data-resource",
-        id: attachment.key,
-        data: {
-          resourceId: attachment.resourceId ?? attachment.key,
-          name: (attachment.file ?? attachment.reference).name,
-          mediaType: (attachment.file ?? attachment.reference).type || "application/octet-stream",
-          size: (attachment.file ?? attachment.reference).size,
-          state: attachment.preview || attachment.state === "ready" ? "ready" : "pending",
-          progress: attachment.progress,
-        },
-      }),
-    ),
+    ...attachments.map((attachment): DisplayPart => ({
+      type: "data-resource",
+      id: attachment.key,
+      data: {
+        resourceId: attachment.resourceId ?? attachment.key,
+        name: (attachment.file ?? attachment.reference).name,
+        mediaType: (attachment.file ?? attachment.reference).type || "application/octet-stream",
+        size: (attachment.file ?? attachment.reference).size,
+        state: attachment.preview || attachment.state === "ready" ? "ready" : "pending",
+        progress: attachment.progress,
+      },
+    })),
   ];
 }

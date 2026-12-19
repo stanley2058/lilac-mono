@@ -41,28 +41,26 @@ async function captureCoreConfigWatchRead(
   configPath: string,
   read: () => Promise<string>,
 ): Promise<ResultType<string, CoreConfigWatchReadFailed>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await read());
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await read());
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (Panic.is(cause)) throw cause;
-      return Result.err(
-        new CoreConfigWatchReadFailed({
-          configPath,
-          code: errorCode(cause),
-          cause,
-          message: "Core config watcher read failed",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(
+      new CoreConfigWatchReadFailed({
+        configPath,
+        code: errorCode(cause),
+        cause,
+        message: "Core config watcher read failed",
+      }),
+    );
   }
+  return captured.value;
 }
 
 export async function handleCoreConfigWatchEvent(

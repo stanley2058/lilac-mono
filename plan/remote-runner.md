@@ -144,7 +144,7 @@ directory used for `~`, because `FileSystem` now runs in Core. `apply-patch-core
 - [x] `apps/remote-runner` is a Bun workspace whose `index.ts` exports the target list and dist paths
       and whose `test` script runs `cargo fmt --check` and `cargo test`. The toolchain is pinned in
       `rust-toolchain.toml`.
-- [x] Docker builds all four targets in a `rust:1.94-slim-trixie` stage with zig and copies them into
+- [x] Docker builds all four targets in the Dockerfile's `remote-runner` stage with zig and copies them into
       the runtime image (verified with `docker build --target remote-runner`).
 - [x] CI installs the pinned toolchain and caches the crate build; Core's test script builds the host
       target.

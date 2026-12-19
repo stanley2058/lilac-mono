@@ -1347,23 +1347,21 @@ async function listRecentMessagesEndingAt(params: {
 }
 
 function compareDiscordSnowflakeLike(a: string, b: string): number {
-  {
-    const attempt = Result.try({
-      try: () => {
-        const ai = BigInt(a);
-        const bi = BigInt(b);
-        if (ai < bi) return -1;
-        if (ai > bi) return 1;
-        return 0;
-      },
-      catch: captureError,
-    });
+  const attempt = Result.try({
+    try: () => {
+      const ai = BigInt(a);
+      const bi = BigInt(b);
+      if (ai < bi) return -1;
+      if (ai > bi) return 1;
+      return 0;
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      return a.localeCompare(b);
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    return a.localeCompare(b);
   }
+  return attempt.value;
 }
 
 function compareDiscordMsgPosition(

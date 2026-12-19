@@ -187,12 +187,10 @@ describe("blob-backed agent run checkpoints", () => {
       },
     ] satisfies StoredMessageV1[];
     resultValue(identityProjection.remember(providerMessages, storedMessages));
-    const agentClone = providerMessages.map(
-      (message): ModelMessage => ({
-        ...message,
-        content: message.content.map((part) => ({ ...part })),
-      }),
-    );
+    const agentClone = providerMessages.map((message): ModelMessage => ({
+      ...message,
+      content: message.content.map((part) => ({ ...part })),
+    }));
 
     const persisted = resultValue(
       await persistBlobBackedAgentRunCheckpoint({
@@ -237,12 +235,10 @@ describe("blob-backed agent run checkpoints", () => {
       },
     ] satisfies StoredMessageV1[];
     resultValue(identityProjection.remember(providerMessages, storedMessages));
-    const agentClone = providerMessages.map(
-      (message): ModelMessage => ({
-        ...message,
-        content: message.content.map((part) => ({ ...part })),
-      }),
-    );
+    const agentClone = providerMessages.map((message): ModelMessage => ({
+      ...message,
+      content: message.content.map((part) => ({ ...part })),
+    }));
     const cropRead = localImageRead({
       toolCallId: "read-crop",
       path: "/tmp/crop.png",

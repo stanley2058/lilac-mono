@@ -51,7 +51,7 @@ export function createDockerViewerRelay(
   const child = started.value;
   const relay = new BinaryRelay(
     async (data) => {
-      child.stdin.write(data);
+      void child.stdin.write(data);
       await child.stdin.flush();
     },
     () => {

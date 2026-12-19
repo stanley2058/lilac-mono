@@ -41,7 +41,7 @@ test("binary relay closes on revoked access, text frames, and oversized buffered
         closed = true;
       },
     );
-    relay.receive(invalid);
+    void relay.receive(invalid);
     expect(closed).toBe(true);
   }
   let allowed = true;

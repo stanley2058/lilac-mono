@@ -114,8 +114,8 @@ export function useTimelineScroll({
   }>(undefined);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
 
-  const currentMode = useEventCallback(
-    (): ScrollMode => (positioning ? "position" : modeRef.current),
+  const currentMode = useEventCallback((): ScrollMode =>
+    positioning ? "position" : modeRef.current,
   );
   const setMode = useEventCallback((next: "follow" | "read") => {
     modeRef.current = next;

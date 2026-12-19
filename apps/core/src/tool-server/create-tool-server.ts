@@ -270,20 +270,18 @@ function safeToolInputPreview(callableId: string, input: ToolJsonObject): string
 }
 
 function frameworkErrorLogProjection<TError>(error: TError): Readonly<Record<string, string>> {
-  {
-    const attempt = Result.try({
-      try: () => {
-        if (TaggedError.is(error)) return formatTaggedErrorForLog(error);
-        return { errorMessage: opaquePluginExceptionMessage(error) };
-      },
-      catch: captureError,
-    });
+  const attempt = Result.try({
+    try: () => {
+      if (TaggedError.is(error)) return formatTaggedErrorForLog(error);
+      return { errorMessage: opaquePluginExceptionMessage(error) };
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      return { errorMessage: "Unknown framework error" };
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    return { errorMessage: "Unknown framework error" };
   }
+  return attempt.value;
 }
 
 function toolServerTaggedErrorLogProjection(

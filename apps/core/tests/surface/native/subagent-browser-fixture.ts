@@ -152,6 +152,6 @@ console.info(
 );
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
-    control.stop(true);
+    void control.stop(true);
     void fixture.close().then(() => process.exit(0));
   });

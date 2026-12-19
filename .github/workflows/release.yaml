@@ -149,7 +149,7 @@ jobs:
           printf '%s\n' "$DIGEST" > "digests/$DIGEST_FILE"
 
       - name: Upload image digest
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.image }}-${{ matrix.architecture }}
           path: digests/*.digest
@@ -168,7 +168,7 @@ jobs:
       runner: ${{ steps.merge.outputs.runner }}
     steps:
       - name: Download platform digests
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: digest-*
           path: digests
@@ -277,7 +277,7 @@ jobs:
           cp "apps/installer/dist/lilac-$TARGET" release-cli/
 
       - name: Upload standalone clients
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: release-cli/*
@@ -295,7 +295,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download standalone installers
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: cli-*
           path: release

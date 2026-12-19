@@ -1765,7 +1765,7 @@ describe("Core runtime event delivery", () => {
       expect(options.postCommitObserver).toBe(postCommitObserver);
 
       const panic = new Panic({ message: "delivery invariant failed" });
-      options.reportFatal!.report(panic, {
+      void options.reportFatal!.report(panic, {
         topic: "cmd.request",
         cursor: "1-0",
         phase: "handler",
@@ -1821,12 +1821,12 @@ describe("Core runtime event delivery", () => {
       phase: "delivery-action" as const,
     };
 
-    reporter.report(panic, context);
-    reporter.report(panic, context);
-    reporter.report(defect, context);
-    reporter.report(defect, context);
-    reporter.report(nonErrorDefect, context);
-    reporter.report(nonErrorDefect, context);
+    void reporter.report(panic, context);
+    void reporter.report(panic, context);
+    void reporter.report(defect, context);
+    void reporter.report(defect, context);
+    void reporter.report(nonErrorDefect, context);
+    void reporter.report(nonErrorDefect, context);
 
     expect(reported).toHaveLength(3);
     expect(reported[0]).toBe(panic);

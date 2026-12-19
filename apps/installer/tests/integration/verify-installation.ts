@@ -193,7 +193,7 @@ try {
     "Installation boot passed: healthy Core, auth info, local login, operator tools, native model reply.",
   );
 } finally {
-  model.stop(true);
+  void model.stop(true);
   if (await Bun.file(join(root, "compose.yaml")).exists()) {
     // Do not print Core logs: they can include temporary auth and model request data.
     await run([...compose, "down", "-v", "--remove-orphans"]);

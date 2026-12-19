@@ -1387,23 +1387,21 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     operation: string,
     read: () => T,
   ): ResultType<T, TranscriptStoreSqliteDriverFailure> {
-    {
-      const captured = Result.try({
-        try: () => {
-          return Result.ok(read());
-        },
-        catch: captureError,
-      });
+    const captured = Result.try({
+      try: () => {
+        return Result.ok(read());
+      },
+      catch: captureError,
+    });
 
-      if (captured.isErr()) {
-        const cause = captured.error.cause;
-        if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
-        const failure = classifyTranscriptSqliteDriverFailure(operation, cause);
-        if (failure) return Result.err(failure);
-        return adaptToolResultToHost(Result.err(cause));
-      }
-      return captured.value;
+    if (captured.isErr()) {
+      const cause = captured.error.cause;
+      if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+      const failure = classifyTranscriptSqliteDriverFailure(operation, cause);
+      if (failure) return Result.err(failure);
+      return adaptToolResultToHost(Result.err(cause));
     }
+    return captured.value;
   }
 
   private migrate() {

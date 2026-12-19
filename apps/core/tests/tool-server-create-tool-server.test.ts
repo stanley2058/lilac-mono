@@ -157,6 +157,12 @@ export default {
   );
 }
 
+function observeHttpStop(server: ReturnType<typeof createToolServer>): Promise<void> {
+  const stopped = Promise.withResolvers<void>();
+  server.app.onStop(() => stopped.resolve());
+  return stopped.promise;
+}
+
 describe("createToolServer", () => {
   it("serves and cleans up the configured unix socket", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-socket-"));
@@ -297,8 +303,7 @@ describe("createToolServer", () => {
     const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
     process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
     const server = createToolServer({ tools: [] });
-    const httpStopped = Promise.withResolvers<void>();
-    server.app.onStop(() => httpStopped.resolve());
+    const httpStopped = observeHttpStop(server);
     try {
       const child = Bun.spawnSync([
         process.execPath,
@@ -310,7 +315,7 @@ describe("createToolServer", () => {
       const starting = server.start(0);
       await server.stop();
       await starting;
-      await httpStopped.promise;
+      await httpStopped;
       expect(server.app.server).toBeNull();
       expect(await fs.readdir(root)).toEqual([]);
       expect((await server.getHealthSnapshot()).ready).toBe(false);
@@ -401,15 +406,17 @@ describe("createToolServer", () => {
     });
 
     try {
+      const httpStopped = observeHttpStop(server);
       await server.init();
       await server.start(0);
       const originalStop = server.app.stop.bind(server.app);
       jest.spyOn(server.app, "stop").mockImplementation(() => {
-        originalStop();
+        void originalStop();
         throw stopFailure;
       });
 
       await expect(server.stop()).rejects.toBe(destroyFailure);
+      await httpStopped;
       expect(server.app.server).toBeNull();
       expect(await Bun.file(socketPath).exists()).toBe(false);
       expect(chunks.join("\n")).not.toContain(secret);
@@ -438,15 +445,17 @@ describe("createToolServer", () => {
     });
 
     try {
+      const httpStopped = observeHttpStop(server);
       await server.init();
       await server.start(0);
       const originalStop = server.app.stop.bind(server.app);
       jest.spyOn(server.app, "stop").mockImplementation(() => {
-        originalStop();
+        void originalStop();
         throw cleanupPanic;
       });
 
       await expect(server.stop()).rejects.toBe(cleanupPanic);
+      await httpStopped;
       expect(server.app.server).toBeNull();
       expect(await Bun.file(socketPath).exists()).toBe(false);
     } finally {
@@ -460,16 +469,18 @@ describe("createToolServer", () => {
   it("surfaces an ordinary transport cleanup failure after shutdown", async () => {
     const stopFailure = new Error("http stop failed");
     const server = createToolServer({ tools: [] });
+    const httpStopped = observeHttpStop(server);
     await server.init();
     await server.start(0);
     const originalStop = server.app.stop.bind(server.app);
     jest.spyOn(server.app, "stop").mockImplementation(() => {
-      originalStop();
+      void originalStop();
       throw stopFailure;
     });
 
     try {
       await expect(server.stop()).rejects.toBe(stopFailure);
+      await httpStopped;
       expect(server.app.server).toBeNull();
     } finally {
       jest.restoreAllMocks();
@@ -4179,10 +4190,12 @@ describe("createToolServer", () => {
       getStatuses: () => [],
     };
     const server = createToolServer({ pluginManager });
+    const httpStopped = observeHttpStop(server);
     await server.init();
     await server.start(0);
 
     await expect(server.stop()).rejects.toBe(panic);
+    await httpStopped;
     expect(server.app.server).toBeNull();
   });
 

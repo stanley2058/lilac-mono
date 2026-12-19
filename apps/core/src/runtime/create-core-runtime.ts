@@ -2206,27 +2206,25 @@ export async function createCoreRuntime(
             operation: ConversationThreadSummarizationRuntimeOperation,
             effect: () => Promise<T>,
           ): Promise<ResultType<T, ConversationThreadSummarizationRuntimeError>> => {
-            {
-              const captured = await Result.tryPromise({
-                try: async () => {
-                  return Result.ok(await effect());
-                },
-                catch: captureError,
-              });
+            const captured = await Result.tryPromise({
+              try: async () => {
+                return Result.ok(await effect());
+              },
+              catch: captureError,
+            });
 
-              if (captured.isErr()) {
-                const cause = captured.error.cause;
-                rethrowPanic(cause);
-                return Result.err(
-                  new ConversationThreadSummarizationRuntimeError({
-                    operation,
-                    cause,
-                    message: errorMessage(cause),
-                  }),
-                );
-              }
-              return captured.value;
+            if (captured.isErr()) {
+              const cause = captured.error.cause;
+              rethrowPanic(cause);
+              return Result.err(
+                new ConversationThreadSummarizationRuntimeError({
+                  operation,
+                  cause,
+                  message: errorMessage(cause),
+                }),
+              );
             }
+            return captured.value;
           };
           const runInProcessSummarization = (input: ConversationThreadRunSummarizationInput = {}) =>
             captureSummarizationRuntimeOperation("in-process", () =>

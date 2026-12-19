@@ -182,9 +182,10 @@ describe("web tool direct fetch", () => {
     const direct = createDirectHttpPageAcquisition({
       pageContent: new PageContent(),
     });
-    const browser = jest.fn(
-      async (): Promise<PageContentResult> => ({ isError: true, error: "browser ran" }),
-    );
+    const browser = jest.fn(async (): Promise<PageContentResult> => ({
+      isError: true,
+      error: "browser ran",
+    }));
     const tool = createTool({ direct: direct.acquire.bind(direct), browser });
 
     await expect(
@@ -371,18 +372,14 @@ describe("web tool mode orchestration", () => {
   });
 
   it("uses the configured mode when mode is omitted", async () => {
-    const direct = jest.fn(
-      async (): Promise<PageContentResult> => ({
-        isError: false,
-        content: content("direct"),
-      }),
-    );
-    const extract = jest.fn(
-      async (): Promise<PageContentResult> => ({
-        isError: false,
-        content: content("Configured extract content", { title: "Configured Extract" }),
-      }),
-    );
+    const direct = jest.fn(async (): Promise<PageContentResult> => ({
+      isError: false,
+      content: content("direct"),
+    }));
+    const extract = jest.fn(async (): Promise<PageContentResult> => ({
+      isError: false,
+      content: content("Configured extract content", { title: "Configured Extract" }),
+    }));
     const tool = createTool({
       mode: "extract",
       providers: [configuredProvider("exa")],
@@ -401,12 +398,10 @@ describe("web tool mode orchestration", () => {
   });
 
   it("provider-only returns provider errors without browser fallback", async () => {
-    const browser = jest.fn(
-      async (): Promise<PageContentResult> => ({
-        isError: true,
-        error: "browser fallback ran",
-      }),
-    );
+    const browser = jest.fn(async (): Promise<PageContentResult> => ({
+      isError: true,
+      error: "browser fallback ran",
+    }));
     const tool = createTool({
       providers: [configuredProvider("exa")],
       browser,
@@ -1031,9 +1026,10 @@ describe("web search and permits", () => {
       }),
       firecrawlPermits: pool,
     });
-    const browser = jest.fn(
-      async (): Promise<PageContentResult> => ({ isError: true, error: "browser ran" }),
-    );
+    const browser = jest.fn(async (): Promise<PageContentResult> => ({
+      isError: true,
+      error: "browser ran",
+    }));
     const tool = createTool({
       fetchPermits: pool,
       firecrawlPolicy: { maxConcurrency: 1, queueTtlMs: 3_000 },

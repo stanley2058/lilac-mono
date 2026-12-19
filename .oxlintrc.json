@@ -12,6 +12,27 @@
   "globals": {
     "Bun": "readonly"
   },
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "no-unused-private-class-members": "off",
+    "typescript/no-floating-promises": "error",
+    "typescript/await-thenable": "off",
+    "typescript/no-array-delete": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-duplicate-type-constituents": "off",
+    "typescript/no-for-in-array": "off",
+    "typescript/no-implied-eval": "off",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-misused-spread": "off",
+    "typescript/no-redundant-type-constituents": "off",
+    "typescript/no-unsafe-unary-minus": "off",
+    "typescript/no-useless-default-assignment": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
+    "typescript/unbound-method": "off"
+  },
   "overrides": [
     {
       "files": ["apps/**/*.{js,jsx,cjs,mjs,ts,tsx}", "packages/**/*.{js,jsx,cjs,mjs,ts,tsx}"],
@@ -43,6 +64,12 @@
         "lilac/no-local-is-record": "off",
         "max-depth": "off",
         "max-nested-callbacks": "off"
+      }
+    },
+    {
+      "files": ["scripts/architecture/fixtures/**"],
+      "rules": {
+        "typescript/no-floating-promises": "off"
       }
     }
   ]

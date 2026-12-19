@@ -252,50 +252,46 @@ export function createToolServerHealthState(options: ToolServerHealthStateOption
     options.runtimeDiagnosticSampler ?? ownedRuntimeDiagnosticSampler.sample;
 
   function captureRuntimeDiagnostics(includeLinux: boolean): RuntimeDiagnosticSample | undefined {
-    {
-      const attempt = Result.try({
-        try: () => {
-          return sampleRuntimeDiagnostics({ includeLinux });
-        },
-        catch: captureError,
-      });
+    const attempt = Result.try({
+      try: () => {
+        return sampleRuntimeDiagnostics({ includeLinux });
+      },
+      catch: captureError,
+    });
 
-      if (attempt.isErr()) {
-        const cause = attempt.error.cause;
-        if (Panic.is(cause)) throw cause;
-        return undefined;
-      }
-      return attempt.value;
+    if (attempt.isErr()) {
+      const cause = attempt.error.cause;
+      if (Panic.is(cause)) throw cause;
+      return undefined;
     }
+    return attempt.value;
   }
 
   function captureActiveLevel1Work(): readonly ToolServerActiveLevel1Work[] {
-    {
-      const attempt = Result.try({
-        try: () => {
-          return (options.activeLevel1WorkProvider?.() ?? []).map((work) => ({
-            requestId: work.requestId,
-            requestClient: work.requestClient,
-            runProfile: work.runProfile,
-            phase: work.phase,
-            runAgeMs: work.runAgeMs,
-            tools: work.tools.map((tool) => ({
-              toolCallId: tool.toolCallId,
-              toolName: tool.toolName,
-              ageMs: tool.ageMs,
-            })),
-          }));
-        },
-        catch: captureError,
-      });
+    const attempt = Result.try({
+      try: () => {
+        return (options.activeLevel1WorkProvider?.() ?? []).map((work) => ({
+          requestId: work.requestId,
+          requestClient: work.requestClient,
+          runProfile: work.runProfile,
+          phase: work.phase,
+          runAgeMs: work.runAgeMs,
+          tools: work.tools.map((tool) => ({
+            toolCallId: tool.toolCallId,
+            toolName: tool.toolName,
+            ageMs: tool.ageMs,
+          })),
+        }));
+      },
+      catch: captureError,
+    });
 
-      if (attempt.isErr()) {
-        const cause = attempt.error.cause;
-        if (Panic.is(cause)) throw cause;
-        return [];
-      }
-      return attempt.value;
+    if (attempt.isErr()) {
+      const cause = attempt.error.cause;
+      if (Panic.is(cause)) throw cause;
+      return [];
     }
+    return attempt.value;
   }
 
   function memoryUsageFromSnapshot(snapshot: ToolServerHealthSnapshot): ToolServerMemoryUsage {

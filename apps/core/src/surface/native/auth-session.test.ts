@@ -83,15 +83,13 @@ function setup() {
       providerUserId,
       (state.opened.get(providerUserId) ?? new Set()).add(sessionId),
     );
-    return (await resolveUser(providerUserId)).map(
-      (user): NativePrincipal => ({
-        ...user,
-        providerUserId,
-        provider: "clerk",
-        expiresAt: clock + 60,
-        sessionId,
-      }),
-    );
+    return (await resolveUser(providerUserId)).map((user): NativePrincipal => ({
+      ...user,
+      providerUserId,
+      provider: "clerk",
+      expiresAt: clock + 60,
+      sessionId,
+    }));
   };
   const auth = createNativeSessionAuthenticator(
     {

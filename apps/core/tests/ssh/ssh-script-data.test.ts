@@ -11,7 +11,7 @@ it("keeps heredoc markers inside command data", async () => {
     stdout: "pipe",
     stderr: "pipe",
   });
-  child.stdin.write(script);
+  void child.stdin.write(script);
   await child.stdin.flush();
   expect(await new Response(child.stdout).text()).toBe("__LILAC_CMD__\n");
   expect(await child.exited).toBe(0);

@@ -933,7 +933,7 @@ function writeJobRequest(
   }
   return captureSshOperation({
     run: () => {
-      stdin.write(text);
+      void stdin.write(text);
       void stdin.flush();
     },
     fallback: "Opaque SSH stdin write failure",

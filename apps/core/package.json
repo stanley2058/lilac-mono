@@ -21,12 +21,12 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@orpc/client": "1.15.1",
     "@orpc/contract": "1.15.1",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/mdast": "^4.0.4",
     "@types/web-push": "^3.6.4"
   },
   "peerDependencies": {
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.83",
@@ -50,7 +50,7 @@
     "@stanley2058/lilac-utils": "workspace:*",
     "@stanley2058/simple-module-logger": "^0.0.4",
     "@tavily/core": "^0.7.2",
-    "@types/jsdom": "^28.0.1",
+    "@types/jsdom": "^28.0.3",
     "@types/turndown": "^5.0.6",
     "ai": "^7.0.130",
     "ajv": "^8.20.0",

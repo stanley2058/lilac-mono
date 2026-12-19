@@ -478,8 +478,8 @@ function createBashArtifactSource(params: {
   async function* content() {
     yield (
       "<bash_tool_full_output>\n" +
-        `requestId: ${params.requestId ?? "unknown"}\n` +
-        `toolCallId: ${params.toolCallId ?? "unknown"}\n\n`
+      `requestId: ${params.requestId ?? "unknown"}\n` +
+      `toolCallId: ${params.toolCallId ?? "unknown"}\n\n`
     );
     yield "--- stdout ---\n";
     if (params.stdoutOverflowPath) yield* createReadStream(params.stdoutOverflowPath);

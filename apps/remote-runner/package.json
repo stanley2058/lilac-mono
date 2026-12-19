@@ -16,9 +16,9 @@
   "scripts": {
     "build": "bun ../../scripts/build-remote-runner.ts",
     "test": "sh -c 'cargo fmt --check && cargo test --locked' --",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsrs --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5"
+    "@types/bun": "^1.5.0"
   }
 }

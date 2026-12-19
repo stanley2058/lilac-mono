@@ -1056,7 +1056,7 @@ export async function startCodexOAuthLogin(
   })();
 
   const stopServer = () => {
-    server?.stop();
+    void server?.stop();
     server = undefined;
   };
 

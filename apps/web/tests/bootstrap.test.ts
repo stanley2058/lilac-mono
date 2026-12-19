@@ -46,7 +46,7 @@ function setup(options: WebSessionOptions = {}) {
     websocket: { message() {} },
   });
   cleanup.push(() => {
-    server.stop(true);
+    void server.stop(true);
     cache.close();
   });
   const fetchBootstrap = options.bootstrap ?? (async () => bootstrap);

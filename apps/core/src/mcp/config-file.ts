@@ -207,34 +207,32 @@ async function superviseMcpConfigFilePanicCleanup<T>(
   operation: () => Promise<T>,
   cleanup: () => Promise<void>,
 ): Promise<T> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        return await operation();
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      return await operation();
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (!Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
-      {
-        const captured = await Result.tryPromise({
-          try: async () => {
-            await cleanup();
-          },
-          catch: captureError,
-        });
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (!Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+    {
+      const captured = await Result.tryPromise({
+        try: async () => {
+          await cleanup();
+        },
+        catch: captureError,
+      });
 
-        if (captured.isErr()) {
-          void captured.error.cause;
-        }
+      if (captured.isErr()) {
+        void captured.error.cause;
       }
-      rethrowPanic(cause);
-      return adaptToolResultToHost(Result.err(cause));
     }
-    return captured.value;
+    rethrowPanic(cause);
+    return adaptToolResultToHost(Result.err(cause));
   }
+  return captured.value;
 }
 
 function serializeConfig(

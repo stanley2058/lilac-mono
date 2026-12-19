@@ -11,7 +11,7 @@ afterEach(() => {
 function upstream(fetch: (request: Request) => Response | Promise<Response>) {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch });
   cleanup.push(() => {
-    server.stop(true);
+    void server.stop(true);
   });
   return new URL(`http://public.example:${server.port}/image`);
 }

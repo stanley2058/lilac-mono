@@ -45,7 +45,7 @@ function enterChat() {
   if (sessionStarted) return;
   sessionStarted = true;
   requireConnectionCredentials(() => providerTokenRequired(authInfo));
-  start();
+  void start();
 }
 const start = () => {
   return sessions.start();

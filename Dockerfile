@@ -210,8 +210,8 @@ RUN (cd apps/tool-bridge && bun build.ts --worker-only)
 
 # The native runner Core uploads to SSH hosts. Linux targets link with rust-lld and macOS targets
 # with zig, so one Linux builder produces all four binaries.
-FROM rust:1.94-slim-trixie AS remote-runner
-ARG ZIG_VERSION=0.17.0
+FROM rust:1.100-slim-trixie AS remote-runner
+ARG ZIG_VERSION=0.17.1
 RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates \
   curl \

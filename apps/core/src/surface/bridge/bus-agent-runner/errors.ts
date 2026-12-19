@@ -78,39 +78,37 @@ export async function captureBusAgentRunnerOperation<T>(
   run: () => T | Promise<T>,
   beforePanicRethrow?: (panic: Panic) => void,
 ): Promise<ResultType<Awaited<T>, BusAgentRunnerOperationFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await run());
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await run());
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      rethrowBusAgentRunnerPanic(cause, beforePanicRethrow);
-      const projection = projectBusAgentRunnerError(cause, `${operation} failed`);
-      let failureKind: BusAgentRunnerOperationFailed["failureKind"] = "other";
-      if (cause instanceof AgentIdleTimeoutError) failureKind = "idle-timeout";
-      if (cause instanceof PreAgentRunCancelledError) failureKind = "pre-agent-cancelled";
-      if (cause instanceof ShutdownDrainingAbort) failureKind = "shutdown-draining";
-      return Result.err(
-        new BusAgentRunnerOperationFailed({
-          operation,
-          cause,
-          failureKind,
-          displayMessage: formatUnknownErrorForDisplay(cause),
-          details: projection.details,
-          ...(projection.causeTag ? { causeTag: projection.causeTag } : {}),
-          ...(projection.errorName ? { errorName: projection.errorName } : {}),
-          ...(projection.errorCode ? { errorCode: projection.errorCode } : {}),
-          ...(projection.errorStack ? { errorStack: projection.errorStack } : {}),
-          message: projection.message,
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    rethrowBusAgentRunnerPanic(cause, beforePanicRethrow);
+    const projection = projectBusAgentRunnerError(cause, `${operation} failed`);
+    let failureKind: BusAgentRunnerOperationFailed["failureKind"] = "other";
+    if (cause instanceof AgentIdleTimeoutError) failureKind = "idle-timeout";
+    if (cause instanceof PreAgentRunCancelledError) failureKind = "pre-agent-cancelled";
+    if (cause instanceof ShutdownDrainingAbort) failureKind = "shutdown-draining";
+    return Result.err(
+      new BusAgentRunnerOperationFailed({
+        operation,
+        cause,
+        failureKind,
+        displayMessage: formatUnknownErrorForDisplay(cause),
+        details: projection.details,
+        ...(projection.causeTag ? { causeTag: projection.causeTag } : {}),
+        ...(projection.errorName ? { errorName: projection.errorName } : {}),
+        ...(projection.errorCode ? { errorCode: projection.errorCode } : {}),
+        ...(projection.errorStack ? { errorStack: projection.errorStack } : {}),
+        message: projection.message,
+      }),
+    );
   }
+  return attempt.value;
 }
 
 export function signalBusAgentRunnerHostFailure(

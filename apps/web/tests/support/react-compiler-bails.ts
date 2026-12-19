@@ -84,7 +84,10 @@ export async function reactCompilerBails(root: string): Promise<CompilerBail[]> 
     if (file.includes("/generated/")) continue;
     const filename = path.join(root, file);
     const code = await Bun.file(filename).text();
-    const result = transformSync(filename, code, { jsx: "preserve", reactCompiler: {} });
+    const result = transformSync(filename, code, {
+      jsx: "preserve",
+      reactCompiler: { reportDiagnostics: true },
+    });
     if (result.errors.length === 0) continue;
     const bytes = Buffer.from(code);
     const functions = outermostFunctions(parseSync(filename, code).program as unknown as Node);

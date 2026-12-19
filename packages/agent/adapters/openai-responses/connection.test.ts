@@ -352,7 +352,7 @@ test("official SDK socket remains usable across separate leases", async () => {
     second.release({ reusable: true });
   } finally {
     pool.close();
-    server.stop(true);
+    await server.stop(true);
   }
 });
 

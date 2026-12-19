@@ -63,7 +63,7 @@ describe("conversation thread periodic worker", () => {
     });
 
     expect(scheduled.map((entry) => entry.delayMs)).toEqual([123]);
-    scheduled[0]!.task();
+    void scheduled[0]!.task();
     expect(await dispatched.promise).toEqual({ wait: true, limit: 17, trigger: "periodic" });
     await worker.stop();
     expect(scheduled).toEqual([]);
@@ -93,7 +93,7 @@ describe("conversation thread periodic worker", () => {
         },
       });
 
-      scheduled[0]!.task();
+      void scheduled[0]!.task();
       await dispatched.promise;
       await worker.stop();
       expect(scheduled).toEqual([]);

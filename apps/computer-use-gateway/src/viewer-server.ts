@@ -47,7 +47,7 @@ export function createComputerGatewayServer(lifecycle: ComputerLifecycle, bearer
         socket.data.expiry = setInterval(() => socket.data.relay.check(), 1000);
       },
       message(socket: Bun.ServerWebSocket<ViewerData>, message: string | Buffer) {
-        socket.data.relay.receive(message);
+        void socket.data.relay.receive(message);
       },
       close(socket: Bun.ServerWebSocket<ViewerData>) {
         clearInterval(socket.data.expiry);

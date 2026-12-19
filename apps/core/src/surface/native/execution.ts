@@ -111,7 +111,7 @@ export function createNativeExecution(options: {
       const previous = previousRequestId
         ? yield* (
             options.transcriptStore.getRequestTranscript?.({ requestId: previousRequestId }) ??
-              Result.ok(null)
+            Result.ok(null)
           )
         : null;
       return Result.ok({
@@ -187,7 +187,7 @@ export function createNativeExecution(options: {
         if (!previous || previous.position < source.position) return Result.ok(null);
         const snapshot = yield* (
           options.transcriptStore.getRequestTranscript?.({ requestId: previous.requestId }) ??
-            Result.ok(null)
+          Result.ok(null)
         );
         if (!snapshot) return Result.ok(null);
         turn = previous;
@@ -222,7 +222,7 @@ export function createNativeExecution(options: {
         if (!messages) {
           const snapshot = yield* (
             options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
-              Result.ok(null)
+            Result.ok(null)
           );
           if (!snapshot) return Result.ok(empty);
           messages = snapshot.messages;
@@ -284,7 +284,7 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("invalid", "Canonical history has no retained turn"));
       const latestSnapshot = yield* (
         options.transcriptStore.getRequestTranscript?.({ requestId: latestRequestId }) ??
-          Result.ok(null)
+        Result.ok(null)
       );
       if (!latestSnapshot) return Result.ok(null);
       if (input.canonicalHistoryStartRequestId === input.requestId) return Result.ok(empty);
@@ -303,7 +303,7 @@ export function createNativeExecution(options: {
       while (turn && turn.position >= start.position) {
         snapshot ??= yield* (
           options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
-            Result.ok(null)
+          Result.ok(null)
         );
         if (!snapshot) return Result.ok(empty);
         if (snapshot.contextMeta || !opensNativeTurn(snapshot.messages[0], turn.requestId)) {

@@ -370,13 +370,11 @@ export async function discoverThemes(options: {
   ]);
   const replaced = new Set(custom.themes.map((theme) => theme.id));
   const themes = [...builtin.themes.filter((theme) => !replaced.has(theme.id)), ...custom.themes];
-  const dropped = themes.slice(MAX_INSTALLED_THEMES).map(
-    (theme): ThemeIssue => ({
-      theme: theme.id,
-      message: `only the first ${MAX_INSTALLED_THEMES} themes load`,
-      level: "error",
-    }),
-  );
+  const dropped = themes.slice(MAX_INSTALLED_THEMES).map((theme): ThemeIssue => ({
+    theme: theme.id,
+    message: `only the first ${MAX_INSTALLED_THEMES} themes load`,
+    level: "error",
+  }));
   return {
     themes: themes.slice(0, MAX_INSTALLED_THEMES),
     issues: [...builtin.issues, ...custom.issues, ...dropped],

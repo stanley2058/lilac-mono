@@ -82,7 +82,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
 
     const text = `${replyPrefix}${this.text}`.trim();
     const capacity = 65_536 - markGithubAgentComment("").length - 1;
-    for (let offset = 0; offset < text.length || offset === 0; ) {
+    for (let offset = 0; offset < text.length || offset === 0;) {
       let end = Math.min(text.length, offset + capacity);
       const lastCodeUnit = text.charCodeAt(end - 1);
       if (end < text.length && lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) end--;

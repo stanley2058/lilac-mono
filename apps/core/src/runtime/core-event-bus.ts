@@ -164,123 +164,115 @@ type CoreEventBusOwnership = {
 function captureCoreRedisConstruction(
   redisUrl: string,
 ): ResultType<Redis, CoreEventBusSetupFailed> {
-  {
-    const captured = Result.try({
-      try: () => {
-        return Result.ok(new Redis(redisUrl));
-      },
-      catch: captureError,
-    });
+  const captured = Result.try({
+    try: () => {
+      return Result.ok(new Redis(redisUrl));
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusSetupFailed({
-          operation: "create-redis",
-          cause,
-          message: "Core event bus setup failed during create-redis",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusSetupFailed({
+        operation: "create-redis",
+        cause,
+        message: "Core event bus setup failed during create-redis",
+      }),
+    );
   }
+  return captured.value;
 }
 
 async function captureCoreWorkspacePreparation(
   cwd: string,
 ): Promise<ResultType<string, CoreEventBusSetupFailed>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        await fs.mkdir(cwd, { recursive: true });
-        return Result.ok(await fs.realpath(cwd));
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      await fs.mkdir(cwd, { recursive: true });
+      return Result.ok(await fs.realpath(cwd));
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusSetupFailed({
-          operation: "prepare-workspace",
-          cause,
-          message: "Core event bus setup failed during prepare-workspace",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusSetupFailed({
+        operation: "prepare-workspace",
+        cause,
+        message: "Core event bus setup failed during prepare-workspace",
+      }),
+    );
   }
+  return captured.value;
 }
 
 async function captureCoreRedisConnection(
   redis: Redis,
 ): Promise<ResultType<void, CoreEventBusSetupFailed>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        await redis.ping();
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      await redis.ping();
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusSetupFailed({
-          operation: "ping-redis",
-          cause,
-          message: "Core event bus setup failed during ping-redis",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusSetupFailed({
+        operation: "ping-redis",
+        cause,
+        message: "Core event bus setup failed during ping-redis",
+      }),
+    );
   }
+  return captured.value;
 }
 
 function captureCoreRawBusConstruction(
   redis: Redis,
 ): ResultType<CoreEventBusRaw, CoreEventBusSetupFailed> {
-  {
-    const captured = Result.try({
-      try: () => {
-        return Result.ok(
-          createRedisStreamsBus({
-            redis,
-            ownsRedis: true,
-            subscriberPool: {
-              // Blocking XREAD/XREADGROUP calls use capped, prewarmed dedicated connections.
-              max: 16,
-              warm: 8,
-              autoscale: {
-                enabled: true,
-                min: 16,
-                cap: 256,
-                cooldownMs: 30_000,
-              },
+  const captured = Result.try({
+    try: () => {
+      return Result.ok(
+        createRedisStreamsBus({
+          redis,
+          ownsRedis: true,
+          subscriberPool: {
+            // Blocking XREAD/XREADGROUP calls use capped, prewarmed dedicated connections.
+            max: 16,
+            warm: 8,
+            autoscale: {
+              enabled: true,
+              min: 16,
+              cap: 256,
+              cooldownMs: 30_000,
             },
-          }),
-        );
-      },
-      catch: captureError,
-    });
-
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusSetupFailed({
-          operation: "create-raw-bus",
-          cause,
-          message: "Core event bus setup failed during create-raw-bus",
+          },
         }),
       );
-    }
-    return captured.value;
+    },
+    catch: captureError,
+  });
+
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusSetupFailed({
+        operation: "create-raw-bus",
+        cause,
+        message: "Core event bus setup failed during create-raw-bus",
+      }),
+    );
   }
+  return captured.value;
 }
 
 function captureCoreLilacBusConstruction(params: {
@@ -292,84 +284,78 @@ function captureCoreLilacBusConstruction(params: {
   readonly reportFatalError: (error: Error) => void;
   readonly postCommitObserver?: CreateLilacBusOptions["postCommitObserver"];
 }): ResultType<LilacBus, CoreEventBusSetupFailed> {
-  {
-    const captured = Result.try({
-      try: () => {
-        return Result.ok(
-          createLilacBus(
-            params.raw,
-            createCoreEventBusDeliveryOptions({
-              redis: params.redis,
-              deadLetterEncryptionKey: params.deadLetterEncryptionKey,
-              evidenceBlobStore: params.evidenceBlobStore,
-              logger: params.logger,
-              reportFatalError: params.reportFatalError,
-              ...(params.postCommitObserver
-                ? { postCommitObserver: params.postCommitObserver }
-                : {}),
-            }),
-          ),
-        );
-      },
-      catch: captureError,
-    });
-
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusSetupFailed({
-          operation: "create-lilac-bus",
-          cause,
-          message: "Core event bus setup failed during create-lilac-bus",
-        }),
+  const captured = Result.try({
+    try: () => {
+      return Result.ok(
+        createLilacBus(
+          params.raw,
+          createCoreEventBusDeliveryOptions({
+            redis: params.redis,
+            deadLetterEncryptionKey: params.deadLetterEncryptionKey,
+            evidenceBlobStore: params.evidenceBlobStore,
+            logger: params.logger,
+            reportFatalError: params.reportFatalError,
+            ...(params.postCommitObserver ? { postCommitObserver: params.postCommitObserver } : {}),
+          }),
+        ),
       );
-    }
-    return captured.value;
+    },
+    catch: captureError,
+  });
+
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusSetupFailed({
+        operation: "create-lilac-bus",
+        cause,
+        message: "Core event bus setup failed during create-lilac-bus",
+      }),
+    );
   }
+  return captured.value;
 }
 
 export async function captureCoreEventBusCleanup(
   ownership: CoreEventBusOwnership,
 ): Promise<ResultType<void, CoreEventBusCleanupFailed>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        if (ownership.bus) {
-          const closed = await ownership.bus.close();
-          return closed.match<ResultType<void, CoreEventBusCleanupFailed>>({
-            ok: () => Result.ok(undefined),
-            err: (error) =>
-              Result.err(
-                new CoreEventBusCleanupFailed({
-                  cause: error,
-                  message: "Core event bus cleanup failed",
-                }),
-              ),
-          });
-        }
-        if (ownership.raw) {
-          await ownership.raw.close();
-          return Result.ok(undefined);
-        }
-        await ownership.redis.quit();
+  const captured = await Result.tryPromise({
+    try: async () => {
+      if (ownership.bus) {
+        const closed = await ownership.bus.close();
+        return closed.match<ResultType<void, CoreEventBusCleanupFailed>>({
+          ok: () => Result.ok(undefined),
+          err: (error) =>
+            Result.err(
+              new CoreEventBusCleanupFailed({
+                cause: error,
+                message: "Core event bus cleanup failed",
+              }),
+            ),
+        });
+      }
+      if (ownership.raw) {
+        await ownership.raw.close();
         return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+      }
+      await ownership.redis.quit();
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (isPanic(cause)) throw cause;
-      return Result.err(
-        new CoreEventBusCleanupFailed({
-          cause,
-          message: "Core event bus cleanup failed",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return Result.err(
+      new CoreEventBusCleanupFailed({
+        cause,
+        message: "Core event bus cleanup failed",
+      }),
+    );
   }
+  return captured.value;
 }
 
 async function coreEventBusSetupFailureWithCleanup(

@@ -99,7 +99,7 @@ describe("link previews", () => {
     const result = await readPublicPage(new URL(server.url), AbortSignal.timeout(1000));
     expect(result.isErr()).toBe(true);
     expect(requests).toBe(0);
-    server.stop(true);
+    await server.stop(true);
   });
   test("resolves relative redirects and metadata against the final page", async () => {
     const visited: string[] = [];

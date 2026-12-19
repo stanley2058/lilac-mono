@@ -228,31 +228,29 @@ export async function captureBusToAdapterEffect<T>(
   operation: BusToAdapterEffect,
   effect: () => Promise<T>,
 ): Promise<ResultType<T, BusToAdapterEffectFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await effect());
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await effect());
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      rethrowBusToAdapterPanic(cause);
-      if (cause instanceof BusToAdapterEffectFailed) return Result.err(cause);
-      return Result.err(
-        new BusToAdapterEffectFailed({
-          operation,
-          failureKind: "external-effect",
-          surfaceErrorTag: null,
-          created: null,
-          cause,
-          message: `Bus-to-adapter effect failed: ${operation}`,
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    rethrowBusToAdapterPanic(cause);
+    if (cause instanceof BusToAdapterEffectFailed) return Result.err(cause);
+    return Result.err(
+      new BusToAdapterEffectFailed({
+        operation,
+        failureKind: "external-effect",
+        surfaceErrorTag: null,
+        created: null,
+        cause,
+        message: `Bus-to-adapter effect failed: ${operation}`,
+      }),
+    );
   }
+  return attempt.value;
 }
 
 function classifySurfaceOperationForRelay(

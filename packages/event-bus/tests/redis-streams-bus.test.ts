@@ -2138,12 +2138,14 @@ describe("RedisStreamsBus", () => {
     const recovered = Promise.withResolvers<void>();
     const send = Redis.prototype.sendCommand;
     let watchReads = false;
-    const spy = spyOn(Redis.prototype, "sendCommand").mockImplementation(
-      function (this: Redis, command, stream) {
-        if (watchReads && command.name === "xreadgroup") firstReadHandled ??= handled;
-        return send.call(this, command, stream);
-      },
-    );
+    const spy = spyOn(Redis.prototype, "sendCommand").mockImplementation(function (
+      this: Redis,
+      command,
+      stream,
+    ) {
+      if (watchReads && command.name === "xreadgroup") firstReadHandled ??= handled;
+      return send.call(this, command, stream);
+    });
     try {
       for (let i = 0; i < 3; i++)
         await raw.publish(

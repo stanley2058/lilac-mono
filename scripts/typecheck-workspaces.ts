@@ -16,6 +16,6 @@ for (const root of ["apps", "packages"]) {
   }
 }
 process.exitCode = await runCommands(
-  configs.sort().map((config) => ["bunx", "tsc", "-p", config, "--noEmit"]),
+  configs.sort().map((config) => ["bunx", "tsrs", "-p", config, "--noEmit"]),
   4,
 );

@@ -51,8 +51,8 @@ async function runToolBridgeCli(params: {
     if (!proc.stdin) {
       throw new Error("expected writable stdin");
     }
-    proc.stdin.write(params.stdin);
-    proc.stdin.end();
+    void proc.stdin.write(params.stdin);
+    void proc.stdin.end();
   }
 
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -132,7 +132,7 @@ describe("tool-bridge CLI runtime", () => {
         requests[0]?.headers.get("x-lilac-request-id"),
       );
     } finally {
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(root, { recursive: true, force: true });
     }
   });
@@ -218,7 +218,7 @@ describe("tool-bridge CLI runtime", () => {
         expect(request.headers.get("x-lilac-workflow-capability")).toBeNull();
       }
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -288,7 +288,7 @@ describe("tool-bridge CLI runtime", () => {
         },
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
       await fs.rm(invocationCwd, { recursive: true, force: true });
     }
   });
@@ -314,7 +314,7 @@ describe("tool-bridge CLI runtime", () => {
         exitCode: 0,
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -369,7 +369,7 @@ describe("tool-bridge CLI runtime", () => {
         { callableId: "onboarding.git_identity", input: { mode: "test" } },
       ]);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -408,7 +408,7 @@ describe("tool-bridge CLI runtime", () => {
         exitCode: 3,
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -437,7 +437,7 @@ describe("tool-bridge CLI runtime", () => {
       expect(result.stdout).toContain('Failure writes {"status":"error","error"');
       expect(result.stdout).not.toContain("compact");
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -494,7 +494,7 @@ describe("tool-bridge CLI runtime", () => {
         },
       ]);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -548,7 +548,7 @@ describe("tool-bridge CLI runtime", () => {
         },
       ]);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -603,7 +603,7 @@ describe("tool-bridge CLI runtime", () => {
         });
       }
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -637,7 +637,7 @@ describe("tool-bridge CLI runtime", () => {
         exitCode: 5,
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -690,7 +690,7 @@ describe("tool-bridge CLI runtime", () => {
         },
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -735,7 +735,7 @@ describe("tool-bridge CLI runtime", () => {
         });
       }
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -781,7 +781,7 @@ describe("tool-bridge CLI runtime", () => {
       });
       expect(legacy.stderr).not.toContain(secret);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -814,7 +814,7 @@ describe("tool-bridge CLI runtime", () => {
       });
       expect(result.stderr).not.toContain(secret);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -867,7 +867,7 @@ describe("tool-bridge CLI runtime", () => {
         },
       });
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 
@@ -918,7 +918,7 @@ describe("tool-bridge CLI runtime", () => {
       } finally {
         clearTimeout(guard);
         proc.kill();
-        server.stop(true);
+        await server.stop(true);
       }
     }
   });
@@ -1137,6 +1137,6 @@ it("runs --yes onboarding through a resident TTY invocation without opening prom
     expect(response.stderr).toContain("Reached onboarding");
     expect(response.stderr).not.toContain("Interactive onboarding");
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 });

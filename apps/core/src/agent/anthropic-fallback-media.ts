@@ -177,25 +177,23 @@ async function renderAnthropicFallbackImageCandidate(params: {
   width: number;
   quality: number;
 }): Promise<{ bytes?: Uint8Array; error?: string }> {
-  {
-    const attempt = await Result.tryPromise({
-      try: () =>
-        new Bun.Image(params.data, { autoOrient: true })
-          .resize(params.width, params.width, {
-            fit: "inside",
-            withoutEnlargement: true,
-          })
-          .jpeg({ progressive: false, quality: params.quality })
-          .bytes(),
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: () =>
+      new Bun.Image(params.data, { autoOrient: true })
+        .resize(params.width, params.width, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ progressive: false, quality: params.quality })
+        .bytes(),
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const message = opaqueErrorMessage(attempt.error.cause, "Unknown media conversion failure");
-      return { error: message };
-    }
-    return { bytes: attempt.value };
+  if (attempt.isErr()) {
+    const message = opaqueErrorMessage(attempt.error.cause, "Unknown media conversion failure");
+    return { error: message };
   }
+  return { bytes: attempt.value };
 }
 
 async function fitImageForAnthropicFallback(params: {

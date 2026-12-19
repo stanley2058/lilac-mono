@@ -59,14 +59,14 @@ function fixture() {
 
 test("presence reports and clears focus without browser push APIs or preferences", () => {
   using f = fixture();
-  f.presence.view("thread-one");
+  void f.presence.view("thread-one");
   const focused = f.reports.at(-1)!;
   expect(focused).toEqual({ clientId: expect.any(String), threadId: "thread-one" });
   f.tick();
   expect(f.reports.at(-1)).toEqual(focused);
-  f.presence.view("thread-two");
+  void f.presence.view("thread-two");
   expect(f.reports.at(-1)).toEqual({ ...focused, threadId: "thread-two" });
-  f.presence.view();
+  void f.presence.view();
   expect(f.reports.at(-1)).toEqual({ clientId: focused.clientId, threadId: undefined });
   const count = f.reports.length;
   f.tick();
@@ -76,7 +76,7 @@ test("presence reports and clears focus without browser push APIs or preferences
 test("reconnect reports current focus and disposal clears it", () => {
   const f = fixture();
   f.setOnline(false);
-  f.presence.view("thread-one");
+  void f.presence.view("thread-one");
   expect(f.reports).toHaveLength(1);
   f.setOnline(true);
   f.online();
@@ -88,23 +88,23 @@ test("reconnect reports current focus and disposal clears it", () => {
 
 test("each tab has its own presence identity and unavailable reports are best effort", async () => {
   using f = fixture();
-  f.presence.view("thread-one");
+  void f.presence.view("thread-one");
   const first = f.reports.at(-1)!.clientId;
-  createThreadPresence(f.client).view("thread-one");
+  void createThreadPresence(f.client).view("thread-one");
   expect(f.reports.at(-1)!.clientId).not.toBe(first);
   f.reject();
-  f.presence.view();
+  void f.presence.view();
   await Promise.resolve();
   expect(f.reports.at(-1)?.threadId).toBeUndefined();
 });
 
 test("repeating the current view sends nothing until a report fails", async () => {
   using f = fixture();
-  f.presence.view("thread-one");
+  void f.presence.view("thread-one");
   const count = f.reports.length;
   // Window focus, blur and visibility changes all repeat the view while the same thread is open.
-  f.presence.view("thread-one");
-  f.presence.view("thread-one");
+  void f.presence.view("thread-one");
+  void f.presence.view("thread-one");
   expect(f.reports).toHaveLength(count);
   f.reject();
   await f.presence.view("thread-two");

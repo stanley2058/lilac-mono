@@ -108,20 +108,18 @@ export class DefaultBrowserPageAcquisition implements BrowserPageAcquisition {
   }
 
   private async pathExecutable(path: string): Promise<boolean> {
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          await fs.access(path, fsConstants.X_OK);
-          return true;
-        },
-        catch: captureError,
-      });
+    const attempt = await Result.tryPromise({
+      try: async () => {
+        await fs.access(path, fsConstants.X_OK);
+        return true;
+      },
+      catch: captureError,
+    });
 
-      if (attempt.isErr()) {
-        return false;
-      }
-      return attempt.value;
+    if (attempt.isErr()) {
+      return false;
     }
+    return attempt.value;
   }
 
   private async findSystemChromiumExecutable(): Promise<string | null> {

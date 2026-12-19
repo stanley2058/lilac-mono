@@ -48,5 +48,5 @@ Run from the repository root:
 
 ```sh
 bun run --filter=@stanley2058/lilac-client-protocol test
-bunx tsc -p packages/client-protocol/tsconfig.json --noEmit
+bunx tsrs -p packages/client-protocol/tsconfig.json --noEmit
 ```

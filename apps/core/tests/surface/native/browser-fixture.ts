@@ -807,7 +807,7 @@ export async function startNativeBrowserFixture(
       );
     },
   }).catch((error: unknown) => {
-    voice.stop();
+    void voice.stop();
     throw error;
   });
   if (!threads) throw new Error("Browser fixture data was not seeded");

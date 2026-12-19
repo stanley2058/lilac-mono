@@ -34,7 +34,7 @@ describe("image script execution", () => {
       Object.assign(env.providers[name], { apiKey: undefined, baseUrl: undefined });
   });
   afterEach(async () => {
-    server?.stop(true);
+    await server?.stop(true);
     server = undefined;
     for (const name of names) Object.assign(env.providers[name], originalProviders[name]);
     await fs.rm(cwd, { recursive: true, force: true });

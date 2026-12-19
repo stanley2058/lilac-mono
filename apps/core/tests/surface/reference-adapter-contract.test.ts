@@ -286,12 +286,13 @@ const DISCORD_REFERENCE: ReferenceContract = {
     }),
   observeOutputAborts: (abortReasons) => {
     const abort = DiscordOutputStream.prototype.abort;
-    const observed = spyOn(DiscordOutputStream.prototype, "abort").mockImplementation(
-      function (this: DiscordOutputStream, reason) {
-        abortReasons.push(reason);
-        return abort.call(this, reason);
-      },
-    );
+    const observed = spyOn(DiscordOutputStream.prototype, "abort").mockImplementation(function (
+      this: DiscordOutputStream,
+      reason,
+    ) {
+      abortReasons.push(reason);
+      return abort.call(this, reason);
+    });
     return () => observed.mockRestore();
   },
   assertOutputCreated: (created, finished) => {
@@ -371,12 +372,13 @@ const GITHUB_REFERENCE: ReferenceContract = {
     }),
   observeOutputAborts: (abortReasons) => {
     const abort = GithubOutputStream.prototype.abort;
-    const observed = spyOn(GithubOutputStream.prototype, "abort").mockImplementation(
-      function (this: GithubOutputStream, reason) {
-        abortReasons.push(reason);
-        return abort.call(this, reason);
-      },
-    );
+    const observed = spyOn(GithubOutputStream.prototype, "abort").mockImplementation(function (
+      this: GithubOutputStream,
+      reason,
+    ) {
+      abortReasons.push(reason);
+      return abort.call(this, reason);
+    });
     return () => observed.mockRestore();
   },
   assertOutputCreated: (created) => {

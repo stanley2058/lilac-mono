@@ -1064,7 +1064,7 @@ describe("workflow subagent convergence", () => {
         status: "resolved",
         finalText: "done",
       });
-      parent.acknowledge([run.runId]);
+      void parent.acknowledge([run.runId]);
       expect(parent.snapshot().hasPendingCompletions).toBe(false);
       expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
         pendingCompletionCount: 0,

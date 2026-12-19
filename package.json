@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "catalog": {
     "better-result": "3.0.1"
   },
@@ -41,10 +41,10 @@
     "test:root": "bun test",
     "test:workspaces": "CORE_TEST_PARALLEL=${CORE_TEST_PARALLEL:-8} bun run --parallel --workspaces test",
     "typecheck": "bun run typecheck:workspaces && bun run typecheck:extras",
-    "typecheck:architecture": "bunx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --allowImportingTsExtensions --types bun scripts/architecture/*.ts && bun node_modules/typescript-codegen/bin/tsc -p scripts/architecture/fixtures/stage0/tsconfig.json --noEmit && bun node_modules/typescript-codegen/bin/tsc -p scripts/architecture/fixtures/real-libraries/tsconfig.json --noEmit",
-    "typecheck:codegen": "bunx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --types bun scripts/generate-provider-option-schema.ts",
-    "typecheck:lint-plugins": "bunx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --allowImportingTsExtensions --types bun scripts/oxlint-plugins/*.mts",
-    "typecheck:root": "bunx tsc -p tsconfig.json --noEmit",
+    "typecheck:architecture": "bunx tsrs --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --allowImportingTsExtensions --types bun scripts/architecture/*.ts && bunx tsrs -p scripts/architecture/fixtures/stage0/tsconfig.json --noEmit && bunx tsrs -p scripts/architecture/fixtures/real-libraries/tsconfig.json --noEmit",
+    "typecheck:codegen": "bunx tsrs --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --types bun scripts/generate-provider-option-schema.ts",
+    "typecheck:lint-plugins": "bunx tsrs --ignoreConfig --noEmit --strict --skipLibCheck --target ESNext --module Preserve --moduleResolution bundler --allowImportingTsExtensions --types bun scripts/oxlint-plugins/*.mts",
+    "typecheck:root": "bunx tsrs -p tsconfig.json --noEmit",
     "typecheck:extras": "bun run --parallel --no-exit-on-error typecheck:root typecheck:codegen typecheck:lint-plugins typecheck:architecture",
     "typecheck:workspaces": "bun scripts/typecheck-workspaces.ts",
     "fmt": "oxfmt --write \"apps/**/*.{ts,tsx,js,cjs,mjs,json}\" \"packages/**/*.{ts,tsx,js,cjs,mjs,json}\" \"workers/**/*.{ts,js,json}\" \"scripts/*.{ts,mts,json}\" \"scripts/architecture/**/*.{ts,mts,json}\" \"scripts/oxlint-plugins/**/*.{ts,mts}\" \"examples/**/*.{ts,tsx,js,cjs,mjs,json}\" \"__tests__/**/*.{ts,tsx,js,cjs,mjs,json}\" \"*.json\"",
@@ -55,7 +55,7 @@
     "test:computer-use:docker": "LILAC_COMPUTER_DOCKER_TEST=1 bun run --filter='@stanley2058/lilac-computer-use-gateway' test",
     "build:installer": "bun apps/installer/build.ts",
     "test:installer": "bun run --filter=@stanley2058/lilac-installer test",
-    "typecheck:installer": "bunx tsc -p apps/installer/tsconfig.json --noEmit",
+    "typecheck:installer": "bunx tsrs -p apps/installer/tsconfig.json --noEmit",
     "dev:tui": "bun --cwd=apps/tui run dev",
     "test:tui": "bun run --filter=@stanley2058/lilac-tui test",
     "typecheck:tui": "bun run --filter=@stanley2058/lilac-tui typecheck",
@@ -67,11 +67,12 @@
     "codegen:client-protocol-compat:check": "bun apps/core/scripts/generate-client-protocol-compat.ts --check"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.75.0",
-    "@types/bun": "^1.4.5",
-    "oxfmt": "^0.44.0",
-    "oxlint": "1.75.0",
-    "typescript": "^7.0.2",
+    "@oxlint/plugins": "1.98.0",
+    "@types/bun": "^1.5.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
+    "typescript": "^7.1.2",
     "typescript-codegen": "npm:typescript@6.0.3"
   },
   "workspaces": [
@@ -80,7 +81,7 @@
   ],
   "patchedDependencies": {
     "@ai-sdk/mcp@2.0.83": "patches/@ai-sdk%2Fmcp@2.0.83.patch",
-    "bun-types@1.4.5": "patches/bun-types@1.4.5.patch",
+    "bun-types@1.5.0": "patches/bun-types@1.5.0.patch",
     "openai@7.10.0": "patches/openai@7.10.0.patch",
     "just-bash@3.0.1": "patches/just-bash@3.0.1.patch"
   }

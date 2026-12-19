@@ -7,7 +7,7 @@ import type { ResponsesDiagnostics, ResponsesDiagnosticFields } from "./diagnost
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 afterEach(() => {
-  for (const server of servers.splice(0)) server.stop(true);
+  for (const server of servers.splice(0)) void server.stop(true);
 });
 
 function serve(handler: (ws: Bun.ServerWebSocket<undefined>, message: string | Buffer) => void) {
@@ -421,12 +421,14 @@ test("native close Panic wins over closing diagnostic Panic and still closes the
   const harness = serve(() => {});
   const socket = (await harness.connect(new AbortController().signal, diagnostics)).unwrap();
   const originalClose = NodeWebSocket.prototype.close;
-  const close = spyOn(NodeWebSocket.prototype, "close").mockImplementation(
-    function (this: NodeWebSocket, code, reason) {
-      originalClose.call(this, code, reason);
-      throw native;
-    },
-  );
+  const close = spyOn(NodeWebSocket.prototype, "close").mockImplementation(function (
+    this: NodeWebSocket,
+    code,
+    reason,
+  ) {
+    originalClose.call(this, code, reason);
+    throw native;
+  });
   try {
     expect(() => socket.close()).toThrow(native);
   } finally {

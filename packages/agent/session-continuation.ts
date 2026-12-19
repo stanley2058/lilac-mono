@@ -511,9 +511,8 @@ export function projectCanonicalMessagesV1(
         const content =
           typeof message.content === "string"
             ? [{ type: "text" as const, text: message.content }]
-            : message.content.map(
-                (part): CanonicalContentPartV1 =>
-                  part.type === "text" ? { type: "text", text: part.text } : projectFilePart(part),
+            : message.content.map((part): CanonicalContentPartV1 =>
+                part.type === "text" ? { type: "text", text: part.text } : projectFilePart(part),
               );
         return { role: "user", content };
       }
@@ -723,8 +722,8 @@ function sanitizeReplayValue(
       const sanitized:
         | { ok: true; value: StrictJsonValue }
         | { ok: false; error: OpaqueAgentValue } = resultOutcome(
-        captureAgentOperation(
-          (): StrictJsonValue => sanitizeReplayValue(value[index], options, ancestors),
+        captureAgentOperation((): StrictJsonValue =>
+          sanitizeReplayValue(value[index], options, ancestors),
         ),
       );
       if (sanitized.ok) result.push(sanitized.value);
@@ -757,8 +756,8 @@ function sanitizeReplayValue(
     }
     const sanitized: { ok: true; value: StrictJsonValue } | { ok: false; error: OpaqueAgentValue } =
       resultOutcome(
-        captureAgentOperation(
-          (): StrictJsonValue => sanitizeReplayValue(value[key], options, ancestors),
+        captureAgentOperation((): StrictJsonValue =>
+          sanitizeReplayValue(value[key], options, ancestors),
         ),
       );
     if (sanitized.ok) entries.push([key, sanitized.value]);

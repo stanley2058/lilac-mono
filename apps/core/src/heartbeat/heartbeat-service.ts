@@ -95,53 +95,49 @@ export type HeartbeatService = {
 async function reloadHeartbeatCoreConfig(): Promise<
   ResultType<CoreConfig, HeartbeatConfigReloadError>
 > {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await getCoreConfig());
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await getCoreConfig());
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const caught = captured.error.cause;
-      if (isPanic(caught)) preserveToolPanic(caught);
-      return Result.err(
-        new HeartbeatConfigReloadError({
-          cause: opaqueErrorCause(caught, "Opaque core-config reload failure"),
-          message: "Core config reload failed",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const caught = captured.error.cause;
+    if (isPanic(caught)) preserveToolPanic(caught);
+    return Result.err(
+      new HeartbeatConfigReloadError({
+        cause: opaqueErrorCause(caught, "Opaque core-config reload failure"),
+        message: "Core config reload failed",
+      }),
+    );
   }
+  return captured.value;
 }
 
 function computeHeartbeatCronAtMs(
   cron: string,
   currentMs: number,
 ): ResultType<number, HeartbeatCronInvalidError> {
-  {
-    const captured = Result.try({
-      try: () => {
-        return Result.ok(computeNextCronAtMs({ expr: cron }, currentMs));
-      },
-      catch: captureError,
-    });
+  const captured = Result.try({
+    try: () => {
+      return Result.ok(computeNextCronAtMs({ expr: cron }, currentMs));
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const caught = captured.error.cause;
-      if (isPanic(caught)) preserveToolPanic(caught);
-      return Result.err(
-        new HeartbeatCronInvalidError({
-          cron,
-          cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
-          message: "Heartbeat cron is invalid",
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const caught = captured.error.cause;
+    if (isPanic(caught)) preserveToolPanic(caught);
+    return Result.err(
+      new HeartbeatCronInvalidError({
+        cron,
+        cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
+        message: "Heartbeat cron is invalid",
+      }),
+    );
   }
+  return captured.value;
 }
 
 export function applyHeartbeatLifecycleDeliveryPolicy(

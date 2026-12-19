@@ -39,7 +39,7 @@ test("restricted bash preserves native performance getters in nested HTTP tools"
     });
     expect(globalThis.performance).toBe(originalPerformance);
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 });
 

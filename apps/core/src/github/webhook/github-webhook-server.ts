@@ -181,51 +181,47 @@ async function captureGithubWebhookOperation<T>(
   operation: string,
   run: () => Promise<T>,
 ): Promise<ResultType<T, GithubWebhookOperationError>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await run());
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await run());
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (Panic.is(cause)) throw cause;
-      return Result.err(
-        new GithubWebhookOperationError({
-          operation,
-          cause,
-          message: EventPublishContractInvalid.is(cause)
-            ? `GitHub webhook ${operation} failed (${cause._tag}: ${cause.message})`
-            : `GitHub webhook ${operation} failed`,
-        }),
-      );
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(
+      new GithubWebhookOperationError({
+        operation,
+        cause,
+        message: EventPublishContractInvalid.is(cause)
+          ? `GitHub webhook ${operation} failed (${cause._tag}: ${cause.message})`
+          : `GitHub webhook ${operation} failed`,
+      }),
+    );
   }
+  return captured.value;
 }
 
 export async function superviseGithubWebhookHandler<T>(options: {
   readonly run: () => Promise<T>;
   readonly reportFatalError: (error: Error) => void;
 }): Promise<ResultType<T, GithubWebhookOperationError>> {
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        return await captureGithubWebhookOperation("handler", options.run);
-      },
-      catch: captureError,
-    });
+  const captured = await Result.tryPromise({
+    try: async () => {
+      return await captureGithubWebhookOperation("handler", options.run);
+    },
+    catch: captureError,
+  });
 
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      if (!Panic.is(cause)) throw cause;
-      options.reportFatalError(cause);
-      throw cause;
-    }
-    return captured.value;
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (!Panic.is(cause)) throw cause;
+    options.reportFatalError(cause);
+    throw cause;
   }
+  return captured.value;
 }
 
 function timingSafeEqualHex(a: string, b: string): boolean {

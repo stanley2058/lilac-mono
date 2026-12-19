@@ -47,7 +47,7 @@ let buffered = "";
 function send(value) {
   const line = `${jsonStringify(value)}\n`;
   if (line.length > MAX_PROTOCOL_BYTES) throw new Error("Sandbox protocol output exceeded limit");
-  bunRuntime.write(bunRuntime.stdout, encoder.encode(line));
+  void bunRuntime.write(bunRuntime.stdout, encoder.encode(line));
 }
 
 function jsonClone(value, label) {

@@ -752,10 +752,10 @@ test("transcript pagination bounds large messages and omits private provider dat
         { type: "text", text: "a".repeat(MAX_REPLAY_TEXT_LENGTH * 2 + 1) },
       ],
     },
-    ...Array.from(
-      { length: 22 },
-      (_, index): StoredMessageV1 => ({ role: "assistant", content: `Message ${index}` }),
-    ),
+    ...Array.from({ length: 22 }, (_, index): StoredMessageV1 => ({
+      role: "assistant",
+      content: `Message ${index}`,
+    })),
   ]);
   const latest = f.read().unwrap();
   expect(latest.messages).toHaveLength(20);
@@ -826,19 +826,19 @@ test("live text follows the output streaming mode", () => {
 
 test("incremental transcript reads bridge growth with bounded forward pages", () => {
   const f = fixture();
-  const messages = Array.from(
-    { length: 100 },
-    (_, index): StoredMessageV1 => ({ role: "assistant", content: `Message ${index}` }),
-  );
+  const messages = Array.from({ length: 100 }, (_, index): StoredMessageV1 => ({
+    role: "assistant",
+    content: `Message ${index}`,
+  }));
   f.setSaved(messages);
   const latest = f.read().unwrap();
   expect(latest.offset).toBe(80);
   f.setSaved([
     ...messages,
-    ...Array.from(
-      { length: 60 },
-      (_, index): StoredMessageV1 => ({ role: "assistant", content: `Message ${index + 100}` }),
-    ),
+    ...Array.from({ length: 60 }, (_, index): StoredMessageV1 => ({
+      role: "assistant",
+      content: `Message ${index + 100}`,
+    })),
   ]);
   const next = f.service
     .read("owner", { threadId: f.thread.id, agentId: f.run.runId, from: latest.offset })

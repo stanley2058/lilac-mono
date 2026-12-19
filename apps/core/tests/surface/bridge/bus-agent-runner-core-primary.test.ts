@@ -1302,6 +1302,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       corePrimaryLineage: firstManifest,
     });
     await expect(firstLifecycle.terminal).resolves.toBe("resolved");
+    await runner.waitForIdle();
     const firstBinding = getPrimaryBinding(store, {
       providerId: "claude-code",
       requestClient: "discord",

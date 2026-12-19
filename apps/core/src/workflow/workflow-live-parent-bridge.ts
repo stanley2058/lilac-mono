@@ -116,40 +116,38 @@ async function captureRunEvent(
   runId: string,
   handle: () => Promise<void | ResultType<void, WorkflowLiveParentTopicError>>,
 ): Promise<ResultType<void, WorkflowLiveParentRunEventFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        const handled = await handle();
-        if (handled) {
-          return handled
-            .map(() => undefined)
-            .mapError(
-              (cause) =>
-                new WorkflowLiveParentRunEventFailed({
-                  cause,
-                  runId,
-                  message: "Live-parent workflow event handling failed",
-                }),
-            );
-        }
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      const handled = await handle();
+      if (handled) {
+        return handled
+          .map(() => undefined)
+          .mapError(
+            (cause) =>
+              new WorkflowLiveParentRunEventFailed({
+                cause,
+                runId,
+                message: "Live-parent workflow event handling failed",
+              }),
+          );
+      }
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      preserveToolPanic(cause);
-      return Result.err(
-        new WorkflowLiveParentRunEventFailed({
-          cause,
-          runId,
-          message: "Live-parent workflow event handling failed",
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    preserveToolPanic(cause);
+    return Result.err(
+      new WorkflowLiveParentRunEventFailed({
+        cause,
+        runId,
+        message: "Live-parent workflow event handling failed",
+      }),
+    );
   }
+  return attempt.value;
 }
 
 async function captureChildActivity(
@@ -157,29 +155,27 @@ async function captureChildActivity(
   childRequestId: string,
   handle: () => Promise<void>,
 ): Promise<ResultType<void, WorkflowLiveParentChildActivityFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        await handle();
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      await handle();
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      preserveToolPanic(cause);
-      return Result.err(
-        new WorkflowLiveParentChildActivityFailed({
-          cause,
-          runId,
-          childRequestId,
-          message: "Live-parent child activity handling failed",
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    preserveToolPanic(cause);
+    return Result.err(
+      new WorkflowLiveParentChildActivityFailed({
+        cause,
+        runId,
+        childRequestId,
+        message: "Live-parent child activity handling failed",
+      }),
+    );
   }
+  return attempt.value;
 }
 
 function requireSubscriptionStart(

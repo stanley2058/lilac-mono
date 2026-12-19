@@ -276,27 +276,25 @@ function requireWorkflowEngineSubscriptionStart(
 export async function runWorkflowTimerTick(
   operation: () => Promise<void>,
 ): Promise<ResultType<void, WorkflowTimerTickFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        await operation();
-        return Result.ok(undefined);
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      await operation();
+      return Result.ok(undefined);
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      preserveToolPanic(cause);
-      return Result.err(
-        new WorkflowTimerTickFailed({
-          cause,
-          message: `Workflow timer tick failed: ${boundedError(cause)}`,
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    preserveToolPanic(cause);
+    return Result.err(
+      new WorkflowTimerTickFailed({
+        cause,
+        message: `Workflow timer tick failed: ${boundedError(cause)}`,
+      }),
+    );
   }
+  return attempt.value;
 }
 
 function fetchWorkflowTerminalReceipt(
@@ -322,26 +320,24 @@ function fetchWorkflowTerminalReceipt(
 export async function captureWorkflowTerminalReceiptAdoption<T>(
   adopt: () => Promise<T>,
 ): Promise<ResultType<T, WorkflowTerminalReceiptAdoptionFailed>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await adopt());
-      },
-      catch: captureError,
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await adopt());
+    },
+    catch: captureError,
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      preserveToolPanic(cause);
-      return Result.err(
-        new WorkflowTerminalReceiptAdoptionFailed({
-          cause,
-          message: `Workflow terminal receipt could not be adopted: ${boundedError(cause)}`,
-        }),
-      );
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.cause;
+    preserveToolPanic(cause);
+    return Result.err(
+      new WorkflowTerminalReceiptAdoptionFailed({
+        cause,
+        message: `Workflow terminal receipt could not be adopted: ${boundedError(cause)}`,
+      }),
+    );
   }
+  return attempt.value;
 }
 
 export async function captureWorkflowIdleCancellationPublication(

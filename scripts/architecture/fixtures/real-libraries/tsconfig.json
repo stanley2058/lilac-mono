@@ -6,8 +6,6 @@
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "types": ["bun"],
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
     "paths": {
       "@stanley2058/simple-module-logger": [
         "../../../../apps/core/node_modules/@stanley2058/simple-module-logger/dist/index.d.mts"

@@ -516,23 +516,21 @@ async function captureDiscordOperation<T>(
   operation: SurfaceOperation,
   effect: () => Promise<T>,
 ): Promise<SurfaceOperationResult<T>> {
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return Result.ok(await effect());
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
+  const attempt = await Result.tryPromise({
+    try: async () => {
+      return Result.ok(await effect());
+    },
+    catch: (cause) => ({ restoreCause: () => cause }),
+  });
 
-    if (attempt.isErr()) {
-      const cause = attempt.error.restoreCause();
-      if (Panic.is(cause)) throw cause;
-      const classified = classifyDiscordSurfaceError(operation, cause);
-      if (classified) return Result.err(classified);
-      throw cause;
-    }
-    return attempt.value;
+  if (attempt.isErr()) {
+    const cause = attempt.error.restoreCause();
+    if (Panic.is(cause)) throw cause;
+    const classified = classifyDiscordSurfaceError(operation, cause);
+    if (classified) return Result.err(classified);
+    throw cause;
   }
+  return attempt.value;
 }
 
 async function removeDiscordReaction(

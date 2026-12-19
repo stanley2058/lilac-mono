@@ -253,11 +253,13 @@ describe("SqliteAgentRunJournal", () => {
           .match({ ok: () => false, err: () => true }),
       ).toBe(true);
       database.run(
-        `DROP TRIGGER ${[
-          "reject_agent_run_checkpoint_delete",
-          "reject_agent_run_checkpoint_insert",
-          "reject_agent_run_checkpoint_promote_update",
-        ][index]!}`,
+        `DROP TRIGGER ${
+          [
+            "reject_agent_run_checkpoint_delete",
+            "reject_agent_run_checkpoint_insert",
+            "reject_agent_run_checkpoint_promote_update",
+          ][index]!
+        }`,
       );
       const recovery = journal.loadRecoveryHeads().match({
         ok: (value) => value,

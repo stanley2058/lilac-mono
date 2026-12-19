@@ -125,16 +125,14 @@ class ControlledMemoryBackend extends MemoryBlobBackend {
 
   override async openSink(objectId: string, generation: string) {
     const opened = await super.openSink(objectId, generation);
-    return opened.map(
-      (sink): BlobSink => ({
-        write: async (chunk) =>
-          this.failSinkWrite ? Result.err(adapterFailure("sink write")) : sink.write(chunk),
-        finish: async () =>
-          this.failSinkFinish ? Result.err(adapterFailure("sink finish")) : sink.finish(),
-        abort: async () =>
-          this.failSinkAbort ? Result.err(adapterFailure("sink abort")) : sink.abort(),
-      }),
-    );
+    return opened.map((sink): BlobSink => ({
+      write: async (chunk) =>
+        this.failSinkWrite ? Result.err(adapterFailure("sink write")) : sink.write(chunk),
+      finish: async () =>
+        this.failSinkFinish ? Result.err(adapterFailure("sink finish")) : sink.finish(),
+      abort: async () =>
+        this.failSinkAbort ? Result.err(adapterFailure("sink abort")) : sink.abort(),
+    }));
   }
 }
 

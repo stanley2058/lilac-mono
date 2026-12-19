@@ -22,7 +22,7 @@ runs:
 
     - name: Setup Go for tools CLI boundary tests
       if: inputs.go == 'true'
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version: stable
         # There is no go.mod, so key the build cache on the launcher source. A cold cache compiles
