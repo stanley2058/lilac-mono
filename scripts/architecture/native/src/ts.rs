@@ -45,6 +45,17 @@ pub trait NodeExt: Copy {
         self.node().parent().unwrap_or(self.node())
     }
 
+    /// Whether the compiler made this node from a JSDoc comment in JavaScript. Rules judge only what
+    /// the code itself declares.
+    fn is_from_jsdoc(self) -> bool {
+        self.node().flags().intersects(NodeFlags::Reparsed)
+    }
+
+    /// `node.type`, which does not include a type from JSDoc.
+    fn written_type(self) -> Option<Node> {
+        self.node().type_node().filter(|node| !node.is_from_jsdoc())
+    }
+
     fn start(self) -> u32 {
         tsrs_scanner::get_token_pos_of_node(self.node(), self.source_file(), false)
     }
@@ -118,6 +129,18 @@ pub fn each_child(node: Node, mut visit: impl FnMut(Node)) {
 pub fn each_node(node: Node, visit: &mut dyn FnMut(Node)) {
     visit(node);
     each_child(node, |child| each_node(child, visit));
+}
+
+/// Like `each_node`, without the nodes from JSDoc. A cast from JSDoc still holds written code.
+pub fn each_written_node(node: Node, visit: &mut dyn FnMut(Node)) {
+    let from_jsdoc = node.is_from_jsdoc();
+    if from_jsdoc && is_type_node(node) {
+        return;
+    }
+    if !from_jsdoc {
+        visit(node);
+    }
+    each_child(node, |child| each_written_node(child, visit));
 }
 
 /// TypeScript 7 represents an array-pattern hole as a binding element without a name.

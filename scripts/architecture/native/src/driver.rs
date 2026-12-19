@@ -282,7 +282,7 @@ fn judge_file(cx: &mut Cx, file: SourceFile) -> Vec<Finding> {
         cx.analyze_repeated_result_matches(file);
     }
     let visitor = FileVisitor::new(cx, file, active);
-    each_node(file.node(), &mut |node| visitor.visit(cx, node));
+    each_written_node(file.node(), &mut |node| visitor.visit(cx, node));
     std::mem::take(&mut cx.findings)
 }
 

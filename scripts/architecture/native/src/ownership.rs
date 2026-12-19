@@ -38,7 +38,7 @@ pub fn declared_type_node(node: Node) -> Option<Node> {
             | Kind::PropertyDeclaration
             | Kind::PropertySignature
     );
-    if annotates { node.type_node() } else { None }
+    if annotates { node.written_type() } else { None }
 }
 
 fn property_source(object: Node, property_name: &str) -> Option<Node> {
@@ -86,7 +86,7 @@ impl Cx<'_> {
         }
         if is_parenthesized_type_node(node) {
             return node
-                .type_node()
+                .written_type()
                 .is_some_and(|inner| self.type_node_is_project_owned(inner, seen_symbols));
         }
         if let Some(members) = combined_type_nodes(node) {
@@ -108,7 +108,7 @@ impl Cx<'_> {
         self.are_project_declarations(declarations)
             && declarations.iter().all(|declaration| {
                 let source = match declaration.kind() {
-                    Kind::TypeAliasDeclaration => declaration.type_node(),
+                    Kind::TypeAliasDeclaration => declaration.written_type(),
                     Kind::TypeParameter => declaration.as_type_parameter_declaration().constraint(),
                     _ => return true,
                 };
@@ -163,7 +163,7 @@ impl Cx<'_> {
                 }
                 let mut seen_symbols = Set::from_iter([alias]);
                 declaration
-                    .type_node()
+                    .written_type()
                     .is_some_and(|node| self.type_node_is_project_owned(node, &mut seen_symbols))
             })
     }

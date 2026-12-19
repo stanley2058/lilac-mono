@@ -27,7 +27,7 @@ fn property_signature_type(members: &[Node], property_name: &str) -> Option<Node
         .iter()
         .filter(|member| is_property_signature_declaration(**member))
         .find_map(|member| {
-            let declared = member.type_node()?;
+            let declared = member.written_type()?;
             (property_name_text(member.name()?) == Some(property_name)).then_some(declared)
         })
 }
@@ -53,13 +53,19 @@ impl Cx<'_> {
             Kind::SatisfiesExpression => {
                 let mut resolution =
                     self.map_resolution_from_expression(expression.inner(), seen_symbols)?;
-                resolution.contracts.checked.extend(expression.type_node());
+                resolution
+                    .contracts
+                    .checked
+                    .extend(expression.written_type());
                 Some(resolution)
             }
             Kind::AsExpression | Kind::TypeAssertionExpression => {
                 let mut resolution =
                     self.map_resolution_from_expression(expression.inner(), seen_symbols)?;
-                resolution.contracts.asserted.extend(expression.type_node());
+                resolution
+                    .contracts
+                    .asserted
+                    .extend(expression.written_type());
                 Some(resolution)
             }
             Kind::ObjectLiteralExpression => Some(MapResolution {
@@ -95,7 +101,10 @@ impl Cx<'_> {
         let mut resolution =
             self.map_resolution_from_expression(declaration.initializer()?, seen_symbols)?;
         if !is_property_assignment(declaration) {
-            resolution.contracts.checked.extend(declaration.type_node());
+            resolution
+                .contracts
+                .checked
+                .extend(declaration.written_type());
         }
         Some(resolution)
     }
@@ -122,7 +131,7 @@ impl Cx<'_> {
         {
             for declaration in symbol.declarations() {
                 if is_type_alias_declaration(*declaration)
-                    && let Some(aliased) = declaration.type_node()
+                    && let Some(aliased) = declaration.written_type()
                 {
                     self.collect_domains(aliased, seen_aliases, domains);
                 }
@@ -177,7 +186,7 @@ impl Cx<'_> {
         }
         if is_parenthesized_type_node(node) || is_type_operator_node(node) {
             return node
-                .type_node()
+                .written_type()
                 .is_some_and(|inner| self.type_node_is_map_contract(inner, seen_aliases));
         }
         if let Some(members) = combined_type_nodes(node) {
@@ -209,7 +218,7 @@ impl Cx<'_> {
             is_type_alias_declaration(*declaration)
                 && self.is_project_declaration(*declaration)
                 && declaration
-                    .type_node()
+                    .written_type()
                     .is_some_and(|aliased| self.type_node_is_map_contract(aliased, seen_aliases))
         })
     }
@@ -262,7 +271,7 @@ impl Cx<'_> {
         seen_symbols: &mut Set<Symbol>,
     ) -> Option<Node> {
         if is_parenthesized_type_node(contract) || is_type_operator_node(contract) {
-            let inner = contract.type_node()?;
+            let inner = contract.written_type()?;
             return self.property_type_node_in_contract(inner, property_name, seen_symbols);
         }
         if let Some(members) = combined_type_nodes(contract) {
@@ -285,7 +294,7 @@ impl Cx<'_> {
             .iter()
             .find_map(|declaration| match declaration.kind() {
                 Kind::TypeAliasDeclaration => self.property_type_node_in_contract(
-                    declaration.type_node()?,
+                    declaration.written_type()?,
                     property_name,
                     seen_symbols,
                 ),
@@ -328,7 +337,7 @@ impl Cx<'_> {
                 continue;
             }
             let selected = owner
-                .type_node()
+                .written_type()
                 .and_then(|root| self.select_property_contract_path(root, &path));
             contracts.checked.extend(selected);
             return contracts;
@@ -353,7 +362,7 @@ impl Cx<'_> {
                 _ => return expression,
             };
             if let Some(group) = group
-                && let Some(root) = wrapper.type_node()
+                && let Some(root) = wrapper.written_type()
             {
                 group.extend(self.select_property_contract_path(root, path));
             }
@@ -387,7 +396,7 @@ impl Cx<'_> {
             self.nested_property_contracts(node)
         } else {
             Contracts {
-                checked: node.type_node().into_iter().collect(),
+                checked: node.written_type().into_iter().collect(),
                 asserted: Vec::new(),
             }
         };

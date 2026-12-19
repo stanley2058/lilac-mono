@@ -104,7 +104,7 @@ impl Cx<'_> {
         if !is_variable_declaration(node) {
             return false;
         }
-        let (Some(declared), Some(initializer)) = (node.type_node(), node.initializer()) else {
+        let (Some(declared), Some(initializer)) = (node.written_type(), node.initializer()) else {
             return false;
         };
         self.type_from_type_node(declared).has(TypeFlags::Never)

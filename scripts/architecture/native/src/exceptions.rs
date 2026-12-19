@@ -618,7 +618,7 @@ impl Cx<'_> {
         let protocol = &adapter.external_protocol;
         let parameter = node.parameters().get(adapter.protocol_parameter);
         let input_valid = parameter
-            .and_then(|parameter| parameter.type_node())
+            .and_then(|parameter| parameter.written_type())
             .is_some_and(|declared| {
                 self.type_node_is_exact_external_protocol(
                     declared,

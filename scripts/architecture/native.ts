@@ -19,8 +19,10 @@ const CRATE = path.join(import.meta.dir, "native");
 const TARGET = path.join(CRATE, "target");
 const BINARY = path.join(TARGET, "release/lilac-architecture");
 const BUILT_FROM = `${BINARY}.built-from`;
-const CRATE_SOURCES = "{Cargo.toml,Cargo.lock,rust-toolchain.toml,src/**/*.rs}";
-const FINDINGS_CACHE = path.join(TARGET, "findings.json");
+// Bun matches nothing when one brace group holds both plain names and a path with `**`.
+const CRATE_SOURCES = ["*.{toml,lock}", "src/**/*.rs"];
+/** Findings of the last `check`. */
+export const FINDINGS_CACHE = path.join(TARGET, "findings.json");
 
 export interface WorkspacePackageRoot {
   readonly packageName: string;
@@ -84,12 +86,13 @@ export function buildAnalyzer(): void {
   writeFileSync(BUILT_FROM, buildRecord(sources));
 }
 
-function sourcesDigest(): string {
+export function sourcesDigest(crate = CRATE): string {
+  const files = CRATE_SOURCES.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync(crate)]);
   const hash = new Bun.CryptoHasher("sha256");
-  for (const file of [...new Bun.Glob(CRATE_SOURCES).scanSync(CRATE)].toSorted()) {
+  for (const file of files.toSorted()) {
     hash
       .update(`${file}\0`)
-      .update(readFileSync(path.join(CRATE, file)))
+      .update(readFileSync(path.join(crate, file)))
       .update("\0");
   }
   return hash.digest("hex");
@@ -122,11 +125,12 @@ export function analyzeWorkspaces(
 }
 
 /** Like `analyzeWorkspaces`, but does not wait while the analyzer saves its findings and exits. */
-export async function analyzeWorkspacesWithCache(
+export async function analyzeWorkspacesAsync(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
+  options: AnalysisOptions = {},
 ): Promise<readonly WorkspaceOutcome[]> {
-  const request = encodeRequest(repositoryRoot, analyses, { cacheFile: FINDINGS_CACHE });
+  const request = encodeRequest(repositoryRoot, analyses, options);
   return readOutcomes(startAnalyzer(request), analyses.length);
 }
 

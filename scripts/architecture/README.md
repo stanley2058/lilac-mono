@@ -225,6 +225,9 @@ A checker sees the whole `Program` but judges only its own files, and types belo
 collects facts across files must therefore collect them in the survey, as nodes or plain data. Findings must
 not depend on the number of checkers; tests compare several counts.
 
+TypeScript 7 adds types and casts from JSDoc to the syntax tree of a JavaScript file. Rules judge the written
+code, so they read a declared type with `written_type` and walk a file with `each_written_node`.
+
 Cross-workspace rules read the package-root, event-delivery, persistence, and approved-exception catalogs that
 `runner.ts` derives from the whole manifest. A workspace that cannot be judged fails the command after the
 findings of the other workspaces are printed.

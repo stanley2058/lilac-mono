@@ -8,8 +8,10 @@ import {
 } from "./manifest.ts";
 import type { ArchitectureDiagnostic } from "./model.ts";
 import {
-  analyzeWorkspacesWithCache,
+  type AnalysisOptions,
+  analyzeWorkspacesAsync,
   buildAnalyzer,
+  FINDINGS_CACHE,
   type WorkspaceAnalysis,
   type WorkspaceOutcome,
 } from "./native.ts";
@@ -80,12 +82,14 @@ export async function checkArchitecture(
   repositoryRoot: string,
   manifest: ArchitectureManifest,
   write: (line: string) => void,
+  options: Pick<AnalysisOptions, "cacheFile"> = {},
 ): Promise<boolean> {
   assertArchitectureManifestIntegrity(manifest);
   buildAnalyzer();
-  const outcomes = await analyzeWorkspacesWithCache(
+  const outcomes = await analyzeWorkspacesAsync(
     repositoryRoot,
     planWorkspaceAnalyses(repositoryRoot, manifest),
+    options,
   );
   return reportOutcomes(manifest, outcomes, write);
 }
@@ -100,8 +104,11 @@ async function main(): Promise<void> {
   }
   if (options.length > 0) throw new Error(`Unknown architecture option '${options[0]}'.`);
   await validateWorkspaceInventory(repositoryRoot);
-  const hasFindings = await checkArchitecture(repositoryRoot, architectureManifest, (line) =>
-    console.error(line),
+  const hasFindings = await checkArchitecture(
+    repositoryRoot,
+    architectureManifest,
+    (line) => console.error(line),
+    { cacheFile: FINDINGS_CACHE },
   );
   if (hasFindings) process.exitCode = 1;
 }

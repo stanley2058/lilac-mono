@@ -85,7 +85,7 @@ impl Cx<'_> {
 
     /// The type a declaration writes out, or the type the compiler infers for it.
     fn written_or_inferred_type(&mut self, node: Node) -> Type {
-        match node.type_node() {
+        match node.written_type() {
             Some(written) => self.type_from_type_node(written),
             None => self.type_at(node),
         }
@@ -181,7 +181,7 @@ impl Cx<'_> {
     fn unknown_free_declaration_type(&mut self, node: Node) -> Option<Type> {
         if is_type_alias_declaration(node) {
             return node
-                .type_node()
+                .written_type()
                 .map(|aliased| self.type_from_type_node(aliased));
         }
         if is_parameter(node)

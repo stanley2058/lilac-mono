@@ -1,5 +1,7 @@
 import path from "node:path";
 import {
+  appendFileSync,
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -38,6 +40,7 @@ import {
   type AnalysisOptions,
   analyzeWorkspaces,
   buildAnalyzer,
+  sourcesDigest,
   type WorkspaceAnalysis,
 } from "./native.ts";
 import { checkArchitecture, planWorkspaceAnalyses, reportOutcomes } from "./runner.ts";
@@ -3426,6 +3429,86 @@ describe("gate infrastructure", () => {
     expect(count({ ...library, "b-capture.ts": capture })).toBe(0);
   });
 
+  test("judges JavaScript by its code and not by its JSDoc", () => {
+    const tsconfig = JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: "ESNext",
+        module: "Preserve",
+        moduleResolution: "bundler",
+        noEmit: true,
+        allowJs: true,
+      },
+    });
+    const files = {
+      "tsconfig.json": tsconfig,
+      "cast.js": [
+        "/** @param {any} input */",
+        "export function decode(input) {",
+        "  /** @type {unknown} */",
+        "  const value = input;",
+        "  return /** @type {{ id: string }} */ (value);",
+        "}",
+      ].join("\n"),
+      "predicate.js": [
+        "/**",
+        " * @param {unknown} input",
+        " * @returns {input is { id: string }}",
+        " */",
+        "export const isRecord = (input) => Boolean(input);",
+      ].join("\n"),
+      "callback.js": [
+        "/** @type {{ read?: (input: unknown) => string }} */",
+        "export const callbacks = {};",
+      ].join("\n"),
+      "map.js": [
+        '/** @typedef {"first" | "second"} Kind */',
+        "/** @type {Record<Kind, number>} */",
+        "const sizes = { first: 1, second: 2 };",
+        "/** @param {Kind} kind */",
+        "export const size = (kind) => sizes[kind];",
+      ].join("\n"),
+    };
+    const findings = withProgramFixture(files, ({ repositoryRoot, workspace }) =>
+      analyze({ ...workspace, ruleZones: PERMANENT_RULE_ZONES }, { repositoryRoot }),
+    );
+
+    expect(
+      findings
+        .map(({ rule, location }) => `${location?.file}:${location?.line} ${rule}`)
+        .toSorted(),
+    ).toEqual([
+      "map.js:3 architecture/closed-union-map-exhaustiveness",
+      "predicate.js:5 architecture/no-domain-unknown",
+      "predicate.js:5 architecture/no-unknown-member-read",
+    ]);
+  });
+
+  test.each([
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "src/main.rs",
+    "src/nested/added.rs",
+  ])("builds the analyzer again after a change to %s", (file) => {
+    const crate = mkdtempSync(path.join(tmpdir(), "lilac-architecture-crate-"));
+    try {
+      for (const source of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src"]) {
+        cpSync(path.join(import.meta.dir, "native", source), path.join(crate, source), {
+          recursive: true,
+        });
+      }
+      const before = sourcesDigest(crate);
+      expect(before).toBe(sourcesDigest());
+
+      mkdirSync(path.dirname(path.join(crate, file)), { recursive: true });
+      appendFileSync(path.join(crate, file), "\n");
+      expect(sourcesDigest(crate)).not.toBe(before);
+    } finally {
+      rmSync(crate, { recursive: true, force: true });
+    }
+  });
+
   describe("findings cache", () => {
     const declares = (type: string): string => `export declare const value: ${type};`;
     const record = "{ readonly id: string }";
@@ -3478,6 +3561,7 @@ describe("gate infrastructure", () => {
           path.join(workspaceRoot, "node_modules/@fixture/linked"),
           "dir",
         );
+        symlinkSync("../shared/later.ts", path.join(workspaceRoot, "later.ts"));
         const cacheFile = path.join(repositoryRoot, "findings.json");
         const analyzeWith = (file?: string, changes: Partial<WorkspaceArchitecture> = {}) =>
           analyze(
@@ -3535,6 +3619,14 @@ describe("gate infrastructure", () => {
         (root) => writeFileSync(path.join(root, "../shared/dependency.ts"), declares("unknown")),
       ],
       [
+        "a target for a link that led nowhere",
+        (root) =>
+          writeFileSync(
+            path.join(root, "../shared/later.ts"),
+            `export const read = (input: unknown) => input as ${record};`,
+          ),
+      ],
+      [
         "a package link to other dependencies",
         (root) => {
           const link = path.join(root, "node_modules/@fixture/linked");
@@ -3581,6 +3673,45 @@ describe("gate infrastructure", () => {
           declares("unknown"),
         );
         expect(count()).toEqual([1, 1]);
+      });
+    });
+
+    test("notices a package directory that now leads elsewhere", () => {
+      const declaration = "export declare function subscribeTopic(): void;";
+      const files = {
+        "../new/api/index.ts": declaration,
+        "../old/api/index.ts": declaration,
+        "consumer.ts": [
+          'import { subscribeTopic } from "../new/api";',
+          "export function consume(): void {",
+          "  subscribeTopic();",
+          "}",
+        ].join("\n"),
+      };
+      withProgramFixture(files, ({ repositoryRoot, workspace }) => {
+        const packages = path.join(repositoryRoot, "packages");
+        const cacheFile = path.join(repositoryRoot, "findings.json");
+        const analyzeLinked = () =>
+          analyze(workspace, {
+            repositoryRoot,
+            cacheFile,
+            analysis: {
+              packageRoots: [
+                { packageName: "@fixture/linked-api", root: path.join(packages, "api") },
+              ],
+              eventDeliveryApiPackages: ["@fixture/linked-api"],
+            },
+          });
+        symlinkSync("old", packages, "dir");
+        expect(analyzeLinked()).toEqual([]);
+        expect(analyzeLinked()).toEqual([]);
+        expect(existsSync(cacheFile)).toBeTrue();
+
+        rmSync(packages);
+        symlinkSync("new", packages, "dir");
+        expect(analyzeLinked).toThrow(
+          "consumer.ts#consume calls @fixture/linked-api#subscribeTopic.",
+        );
       });
     });
 

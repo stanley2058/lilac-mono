@@ -44,7 +44,7 @@ fn aliases_callable(node: Node) -> bool {
     if !is_type_alias_declaration(node) {
         return false;
     }
-    node.type_node().is_some_and(|aliased| {
+    node.written_type().is_some_and(|aliased| {
         is_function_type_node(aliased)
             || (is_type_literal_node(aliased)
                 && aliased

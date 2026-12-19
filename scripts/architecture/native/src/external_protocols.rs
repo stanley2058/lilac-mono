@@ -49,7 +49,7 @@ impl Cx<'_> {
         seen_symbols: &mut Set<Symbol>,
     ) -> bool {
         if is_parenthesized_type_node(node) {
-            return node.type_node().is_some_and(|inner| {
+            return node.written_type().is_some_and(|inner| {
                 self.type_node_is_exact_external_protocol(
                     inner,
                     package_name,
@@ -78,7 +78,7 @@ impl Cx<'_> {
         !aliases.is_empty()
             && aliases.into_iter().all(|alias| {
                 self.is_project_declaration(alias)
-                    && alias.type_node().is_some_and(|aliased| {
+                    && alias.written_type().is_some_and(|aliased| {
                         self.type_node_is_exact_external_protocol(
                             aliased,
                             package_name,

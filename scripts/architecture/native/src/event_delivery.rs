@@ -183,7 +183,7 @@ impl Cx<'_> {
         if !is_as_expression(node) && !is_type_assertion(node) {
             return;
         }
-        if !node.type_node().is_some_and(|asserted| {
+        if !node.written_type().is_some_and(|asserted| {
             self.type_node_specializes_message(asserted, &registration.message_type)
         }) {
             return;

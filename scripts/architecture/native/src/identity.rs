@@ -5,7 +5,7 @@ use tsrs_scanner::Scanner;
 
 use crate::cx::{Cx, SourceIndex};
 use crate::model::{Finding, Location, SymbolIdentity};
-use crate::paths::{module_path, resolve};
+use crate::paths::module_path;
 use crate::ts::*;
 
 pub struct NodeIdentity {
@@ -160,11 +160,7 @@ impl Cx<'_> {
         if let Some(&known) = self.facts.canonical_paths.get(path) {
             return known;
         }
-        let real = std::fs::canonicalize(path)
-            .ok()
-            .and_then(|real| real.to_str().map(str::to_owned))
-            .unwrap_or_else(|| resolve(self.root, path));
-        let canonical: &'static str = real.leak();
+        let canonical: &'static str = self.shared.program.host().fs().realpath(path).leak();
         self.facts
             .canonical_paths
             .insert(path.to_owned(), canonical);

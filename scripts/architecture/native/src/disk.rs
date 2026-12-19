@@ -188,6 +188,16 @@ impl WorkspaceDisk {
     }
 }
 
+/// The symbolic links in a directory. `Entries` leaves out those that lead nowhere, and their
+/// targets can appear without a change to the directory.
+fn links(directory: &str) -> Vec<String> {
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
 fn record(paths: &SyncMap<String, ()>, path: &str) {
     if paths.load(path).is_none() {
         paths.store(path.to_owned(), ());
@@ -217,7 +227,7 @@ impl FS for WorkspaceDisk {
     fn get_accessible_entries(&self, path: &str) -> Entries {
         self.record_read(path);
         let entries = self.disk.inner.get_accessible_entries(path);
-        for link in entries.symlinks.iter().flatten() {
+        for link in links(path) {
             self.probe(&format!("{path}/{link}"));
         }
         entries

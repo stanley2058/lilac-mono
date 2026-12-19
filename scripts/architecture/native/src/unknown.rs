@@ -453,7 +453,7 @@ impl Cx<'_> {
         if !is_unknown(self.type_at(node.inner())) {
             return;
         }
-        let Some(asserted) = node.type_node() else {
+        let Some(asserted) = node.written_type() else {
             return;
         };
         if !is_structured(self.type_from_type_node(asserted)) {
@@ -496,7 +496,7 @@ impl Cx<'_> {
     }
 
     fn promises_structure_from_unknown(&mut self, node: Node) -> bool {
-        if !node.type_node().is_some_and(is_type_predicate_node) {
+        if !node.written_type().is_some_and(is_type_predicate_node) {
             return false;
         }
         let signature = self.declared_signature(node);
