@@ -29,7 +29,7 @@ jobs:
       - name: Run static gates
         run: bun scripts/run-gates.ts ci --group=static
 
-  # The architecture lint takes most of the static time on a cold runner, so it gets its own.
+  # The analyzer is a Rust build that no other static gate needs, so it gets its own runner.
   architecture:
     name: Architecture lint
     runs-on: ubuntu-26.04
@@ -40,8 +40,10 @@ jobs:
 
       - name: Set up the workspace
         uses: ./.github/actions/setup-workspace
+        with:
+          architecture-lint: "true"
 
-      - name: Run the architecture lint
+      - name: Run the architecture lint and its tests
         run: bun scripts/run-gates.ts ci --group=architecture
 
   core-tests:

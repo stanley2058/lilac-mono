@@ -163,6 +163,9 @@ Other gates read the whole repository. Passes are recorded under `node_modules/.
 `bun scripts/run-gates.ts check --no-reuse` runs everything again. Architecture-controlled changes also need the checks and registrations
 described in [the architecture gate guide](scripts/architecture/README.md).
 
+The architecture lint is a Rust crate in `scripts/architecture/native`, so `bun run lint` and
+`bun run check` need `cargo` on `PATH`. The first run in a checkout builds it, which takes about a minute.
+
 ### Bus contract tests
 
 Bus integration tests use Redis through the production typed bus. Core tests also use the durable
