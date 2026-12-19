@@ -8,7 +8,6 @@ import { type ModelMessage, type ToolSet } from "ai";
 import type { DurableResolvedModelRequest, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import {
   type AdapterPlatform,
-  type CorePrimaryLineageV2,
   type RequestOrigin,
   type RequestQueueMode,
   type RequestRunPolicy,
@@ -19,6 +18,7 @@ import {
   type AgentInputQueueId,
   type HistoryProviderState,
 } from "@stanley2058/lilac-agent";
+import type { RunCorePrimaryLineage } from "../../../shared/core-primary-lineage";
 import type { WorkflowLiveParentBridge } from "../../../workflow/workflow-live-parent-bridge";
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "../../../heartbeat/common";
@@ -54,7 +54,7 @@ export type Enqueued = {
   origin?: RequestOrigin;
   messages: ModelMessage[];
   storedMessages: StoredMessageV1[];
-  corePrimaryLineage?: CorePrimaryLineageV2;
+  corePrimaryLineage?: RunCorePrimaryLineage;
   modelOverride?: string;
   raw?: AgentRunnerRaw;
   authenticatedOrigin?: AuthenticatedSurfaceOrigin;
@@ -75,7 +75,7 @@ export type Enqueued = {
   previousRecoveryCheckpoint?: AgentRunCheckpointV1;
   loadedCatalogIds?: readonly string[];
   questionResultIds?: readonly string[];
-  acceptedCorePrimaryLineage?: CorePrimaryLineageV2;
+  acceptedCorePrimaryLineage?: RunCorePrimaryLineage;
   acceptedCurrentTurnUserId?: string;
   retainedRequestDeliveries?: readonly AgentRunnerRetainedRequestDelivery[];
   journalHandle?: AgentRunJournalHandle;
@@ -250,7 +250,7 @@ export type SessionQueue = {
     messages: ModelMessage[];
     storedMessages: StoredMessageV1[];
     anthropicThinkingRepaired?: boolean;
-    corePrimaryLineage?: CorePrimaryLineageV2;
+    corePrimaryLineage?: RunCorePrimaryLineage;
     toolAuthority: LineageToolAuthority;
     questionContinuation: QuestionContinuation;
     modelOverride?: string;

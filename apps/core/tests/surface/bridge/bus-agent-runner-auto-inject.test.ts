@@ -4,6 +4,10 @@ import { decodeCorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { type ModelMessage } from "ai";
 import { Result } from "better-result";
+import {
+  createFreshOnlyLineage,
+  type RunCorePrimaryLineage,
+} from "../../../src/shared/core-primary-lineage";
 import type {
   ConversationThreadAutoInjectUsageAccumulator,
   ConversationThreadToolService,
@@ -203,6 +207,22 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
     expect(decodeCorePrimaryLineageV2(first, [...sourceMessages, ...injected]).status).toBe("ok");
   });
 
+  it("keeps the verified history of a fresh-only source lineage", () => {
+    const verifiedHistory = { compatibleFamilies: ["ai-sdk" as const], loadedCatalogIds: ["tool"] };
+    expect(
+      appendGeneratedContextLineage({
+        lineage: { ...createFreshOnlyLineage("regrouped-surface-lineage"), verifiedHistory },
+        canonicalMessages: [{ role: "user", content: "current" }],
+        injectedMessages: buildAutoInjectedThreadSearchMessages({
+          toolCallId: "auto-thread-fresh",
+          entries: [
+            { surface: "discord" as const, threadId: "thread-1", title: "Relevant thread" },
+          ],
+        }),
+      }),
+    ).toMatchObject({ state: "fresh-only", verifiedHistory });
+  });
+
   it("fails closed for missing, fresh-only, malformed, or unaligned source lineage", () => {
     const canonicalMessages = [{ role: "user", content: "current" }] satisfies ModelMessage[];
     const injectedMessages = buildAutoInjectedThreadSearchMessages({
@@ -223,7 +243,7 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
         canonicalMessages,
       },
     ]);
-    const cases: unknown[] = [
+    const cases: (RunCorePrimaryLineage | undefined)[] = [
       undefined,
       degradeCorePrimaryLineageForMutation("already-fresh", 0),
       { ...complete, segments: [] },

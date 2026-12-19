@@ -24,6 +24,7 @@ import { formatBridgeTaggedErrorForLog } from "../bridge-log";
 import type { startBusAgentRunner } from "../bus-agent-runner";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 import { projectBusAgentRunnerError } from "./errors";
+import { checkpointCorePrimaryLineage } from "./lineage";
 import { settlesBefore, type Enqueued, type SessionQueue } from "./session-queue";
 
 type RunCheckpointWriterParams = Pick<
@@ -160,7 +161,9 @@ export function createRunCheckpointWriter(context: {
       blobStore: params.blobStore,
       transcriptStore: params.transcriptStore,
       shouldAbandon: () => run.checkpointWriter.abandoned,
-      ...(run.corePrimaryLineage ? { corePrimaryLineage: run.corePrimaryLineage } : {}),
+      ...(run.corePrimaryLineage
+        ? { corePrimaryLineage: checkpointCorePrimaryLineage(run.corePrimaryLineage) }
+        : {}),
       loadedCatalogIds: run.toolAuthority.snapshot(),
       anthropicThinkingRepaired,
       questionResultIds: run.questionContinuation.checkpoint(messages),

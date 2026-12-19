@@ -1,3 +1,7 @@
+import {
+  createFreshOnlyLineage,
+  type RunCorePrimaryLineage,
+} from "../../../src/shared/core-primary-lineage";
 import { discordSkippedReply, skipReplyTool } from "../../../src/tools/skip-reply";
 import { createNativeOutputPublisher } from "../../../src/surface/native/output";
 import {
@@ -837,6 +841,17 @@ describe("subagent model selection", () => {
         lineage: syntheticAssistantLineage,
       }).containsCrossFamilyTurns,
     ).toBe(true);
+  });
+
+  it("treats only the listed families as compatible with fresh-only history", () => {
+    const lineage: RunCorePrimaryLineage = {
+      ...createFreshOnlyLineage("regrouped-surface-lineage", 1),
+      verifiedHistory: { compatibleFamilies: ["ai-sdk"], loadedCatalogIds: [] },
+    };
+    const crossFamily = (targetFamily: "ai-sdk" | "claude-code") =>
+      resolveCorePrimaryTranscriptProviderState({ targetFamily, lineage }).containsCrossFamilyTurns;
+    expect(crossFamily("ai-sdk")).toBe(false);
+    expect(crossFamily("claude-code")).toBe(true);
   });
 
   it("marks queue, follow-up, steering, recovery, and synthetic transforms fresh-only", () => {

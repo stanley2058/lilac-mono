@@ -35,6 +35,7 @@ import { createRequestMessageCache } from "../../../src/tool-server/request-mess
 import {
   AgentRunJournalConflict,
   AgentRunJournalSqliteFailure,
+  type AgentRunJournal,
   type AgentRunCheckpointV1,
   type AgentRunRecoveryHead,
 } from "../../../src/surface/bridge/agent-run-journal";
@@ -2050,7 +2051,7 @@ describe("durable accepted runner recovery", () => {
   });
 
   it.each(["delivery", "restart"] as const)(
-    "saves the transcript when a grouped message was deleted before accepted %s intake",
+    "keeps full history and saves when a grouped message was deleted before accepted %s intake",
     async (intake) => {
       const store = new SqliteTranscriptStore(":memory:");
       const bus = createLilacBus(createInMemoryRawBus());
@@ -2075,21 +2076,63 @@ describe("durable accepted runner recovery", () => {
           ownedBlobs: [],
         }),
       );
-      const lineage = buildCoreLineageManifestV2([
-        {
-          atoms: [
-            {
-              kind: "surface",
-              requestClient: "discord",
-              surfaceId: `discord:${sessionId}`,
-              sessionId,
-              messageId: "kept",
-            },
-          ],
-          canonicalMessages: keptMessages,
+      const priorRequestId = `discord:${sessionId}:prior`;
+      const priorAnswer = "prior answer ".repeat(40);
+      transcriptResultValue(
+        store.saveRequestTranscript({
+          requestId: priorRequestId,
+          sessionId,
+          requestClient: "discord",
+          messages: [{ role: "assistant", content: priorAnswer }],
+          finalText: priorAnswer,
+          providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+          loadedCatalogIds: ["catalog-id"],
+        }),
+      );
+      const lineage = extendPrimaryManifest({
+        store,
+        sessionId,
+        previous: buildCoreLineageManifestV2([
+          {
+            atoms: [
+              {
+                kind: "surface",
+                requestClient: "discord",
+                surfaceId: `discord:${sessionId}`,
+                sessionId,
+                messageId: "kept",
+              },
+            ],
+            canonicalMessages: keptMessages,
+          },
+        ]),
+        completedRequestId: priorRequestId,
+        outputMessageId: "prior-output",
+        currentMessageId: "current",
+        currentMessages: [{ role: "user", content: "current" }],
+      });
+      const prompts: string[] = [];
+      const checkpointLineages: unknown[] = [];
+      const journal: AgentRunJournal = {
+        openRun: (owner) =>
+          Result.ok({
+            runId: owner.requestDeliveryId,
+            requestId: owner.requestId,
+            sessionId: owner.sessionId,
+            sequence: 1,
+          }),
+        writeCheckpoint: (handle, checkpoint) => {
+          checkpointLineages.push(checkpoint.corePrimaryLineage);
+          return Result.ok({ ...handle, sequence: handle.sequence + 1 });
         },
-        admitPrimarySurface(store, sessionId, "current", [{ role: "user", content: "current" }]),
-      ]);
+        promotePreviousCheckpoint: (handle) =>
+          Result.ok({ ...handle, sequence: handle.sequence + 1 }),
+        markTerminal: (handle) => Result.ok({ ...handle, sequence: handle.sequence + 1 }),
+        loadRecoveryHeads: () => Result.ok({ heads: [], resets: [] }),
+        resetRun: () => Result.ok(undefined),
+        resetAll: () => Result.ok(undefined),
+        removeReconciled: () => Result.ok(undefined),
+      };
       const messages = transcriptResultValue(
         projectStoredMessagesV1(lineage.segments.flatMap((segment) => segment.canonicalMessages)),
       );
@@ -2108,6 +2151,7 @@ describe("durable accepted runner recovery", () => {
         config: parseCoreConfigV2ToUniversal({}),
         pluginManager,
         transcriptStore: store,
+        agentRunJournal: journal,
         requestDelivery: {
           handleDelivery: async () => Result.ok({ disposition: "accepted", record: accepted }),
           terminalize: async () => Result.ok(undefined),
@@ -2121,7 +2165,10 @@ describe("durable accepted runner recovery", () => {
             ...options,
             model: new MockLanguageModelV4({
               modelId: "deleted-grouped-message",
-              doStream: async () => level1TextStep("answer"),
+              doStream: async (call) => {
+                prompts.push(JSON.stringify(call.prompt));
+                return level1TextStep("answer");
+              },
             }),
           }),
       });
@@ -2142,7 +2189,22 @@ describe("durable accepted runner recovery", () => {
           });
         }
         await expect(lifecycle.terminal).resolves.toBe("resolved");
-        expect(getRequestTranscript(store, { requestId })?.finalText).toBe("answer");
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toContain(priorAnswer);
+        expect(getRequestTranscript(store, { requestId })).toMatchObject({
+          finalText: "answer",
+          providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+          loadedCatalogIds: ["catalog-id"],
+        });
+        expect(checkpointLineages.length).toBeGreaterThan(0);
+        for (const checkpointLineage of checkpointLineages) {
+          expect(checkpointLineage).toEqual({
+            state: "fresh-only",
+            lineageVersion: 2,
+            currentCanonicalStart: 2,
+            reason: "regrouped-surface-lineage",
+          });
+        }
       } finally {
         await lifecycle.stop();
         await runner.stop();

@@ -48,6 +48,7 @@ import type {
   ResourceStore,
   ResourceUnretainedFinalization,
 } from "../resource/store";
+import { mergeProjectedSurfaceMessages } from "./surface-projection-messages";
 import type { MsgRef } from "../surface/types";
 import { projectBuiltinSurfaceMessageRef } from "../surface/builtin-surface-protocols";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
@@ -99,6 +100,8 @@ import {
 
 const logger = createLogger({ module: "transcript-store" });
 export const TRANSCRIPT_SCHEMA_VERSION = TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION;
+/** Every reference and message is intact, and only the stored message grouping differs. */
+export const REGROUPED_SURFACE_LINEAGE = "regrouped-surface-lineage";
 const MAX_DEFERRED_TRANSCRIPT_EVENTS = 128;
 const TRANSCRIPT_OWNED_BLOB_RESERVATION_MS = 5 * 60 * 1_000;
 const CORE_OWNED_BLOB_DELETION_CLAIM_LEASE_MS = 30 * 60 * 1_000;
@@ -3185,6 +3188,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         return Result.ok("malformed-lineage");
       }
       const manifest = decodedManifest;
+      let regroupedSurface = false;
       for (const segment of manifest.segments) {
         for (const atom of segment.atoms) {
           if (atom.kind === "surface") {
@@ -3261,30 +3265,60 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             if (!linkedOutput) return Result.ok("stale-checkpoint-lineage");
           }
         }
-        const surfaceAtoms = segment.atoms.filter((atom) => atom.kind === "surface");
-        if (surfaceAtoms.length > 0) {
-          const surfaceMessageIds = surfaceAtoms.map((atom) => atom.messageId);
-          const storedMessages = yield* parseNormalizedCanonicalMessages(segment.canonicalMessages);
-          const segmentDigest = (yield* hashCanonicalStoredMessagesV2(storedMessages)).hash;
-          for (const atom of surfaceAtoms) {
-            const projection = yield* this.getCoreSurfaceProjection({
-              requestClient: input.requestClient,
-              surfaceId: atom.surfaceId,
-              sessionId: atom.sessionId,
-              messageId: atom.messageId,
-              projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-            });
-            if (
-              !projection ||
-              !isDeepStrictEqual(projection.sourceFacts["segmentMessageIds"], surfaceMessageIds) ||
-              projection.sourceFacts["segmentDigest"] !== segmentDigest
-            ) {
-              return Result.ok("transformed-surface-lineage");
-            }
-          }
+        const surfaceReason = yield* this.validateSurfaceSegmentGrouping(
+          segment,
+          input.requestClient,
+        );
+        if (surfaceReason === REGROUPED_SURFACE_LINEAGE) {
+          regroupedSurface = true;
+          continue;
+        }
+        if (surfaceReason) return Result.ok(surfaceReason);
+      }
+      // Callers keep provider history for this reason, so it must be the only mismatch.
+      return Result.ok(regroupedSurface ? REGROUPED_SURFACE_LINEAGE : null);
+    }, this);
+  }
+
+  private validateSurfaceSegmentGrouping(
+    segment: CoreLineageManifestV2["segments"][number],
+    requestClient: AdapterPlatform,
+  ): ResultType<string | null, TranscriptStoreReadError | CoreOwnedBlobIntegrityError> {
+    return Result.gen(function* (this: SqliteTranscriptStore) {
+      const surfaceAtoms = segment.atoms.filter((atom) => atom.kind === "surface");
+      if (surfaceAtoms.length === 0) return Result.ok(null);
+      const surfaceMessageIds = surfaceAtoms.map((atom) => atom.messageId);
+      const storedMessages = yield* parseNormalizedCanonicalMessages(segment.canonicalMessages);
+      const segmentDigest = (yield* hashCanonicalStoredMessagesV2(storedMessages)).hash;
+      const projectedMessages: StoredMessageV1[] = [];
+      let regrouped = false;
+      for (const atom of surfaceAtoms) {
+        const projection = yield* this.getCoreSurfaceProjection({
+          requestClient,
+          surfaceId: atom.surfaceId,
+          sessionId: atom.sessionId,
+          messageId: atom.messageId,
+          projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+        });
+        if (!projection) return Result.ok("stale-surface-lineage");
+        projectedMessages.push(...projection.canonicalMessages);
+        if (!isDeepStrictEqual(projection.sourceFacts["segmentMessageIds"], surfaceMessageIds)) {
+          regrouped = true;
+          continue;
+        }
+        if (projection.sourceFacts["segmentDigest"] !== segmentDigest) {
+          return Result.ok("transformed-surface-lineage");
         }
       }
-      return Result.ok(null);
+      if (!regrouped) return Result.ok(null);
+      const projectedDigest = (yield* hashCanonicalStoredMessagesV2(
+        mergeProjectedSurfaceMessages(projectedMessages),
+      )).hash;
+      return Result.ok(
+        projectedDigest === segmentDigest
+          ? REGROUPED_SURFACE_LINEAGE
+          : "transformed-surface-lineage",
+      );
     }, this);
   }
 

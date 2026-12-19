@@ -1,5 +1,6 @@
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "../../tools/skip-reply";
 import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
+import { mergeProjectedSurfaceMessages } from "../../transcript/surface-projection-messages";
 import { captureError } from "../../shared/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
@@ -167,48 +168,6 @@ function surfaceProjectionKey(sessionId: string, messageId: string) {
     messageId,
     projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   };
-}
-
-function mergeProjectedSurfaceMessages(messages: readonly StoredMessageV1[]): StoredMessageV1[] {
-  if (messages.length <= 1) return [...messages];
-  const role = messages[0]?.role;
-  if (role === "assistant" && messages.every((message) => message.role === "assistant")) {
-    const content = messages
-      .map((message) =>
-        typeof message.content === "string"
-          ? message.content
-          : message.content
-              .filter((part) => part.type === "text")
-              .map((part) => part.text)
-              .join("\n\n"),
-      )
-      .filter(Boolean)
-      .join("\n\n");
-    return [{ role: "assistant", content }];
-  }
-  if (role !== "user" || !messages.every((message) => message.role === "user")) {
-    return [...messages];
-  }
-
-  const multipart = messages.some((message) => typeof message.content !== "string");
-  if (!multipart) {
-    return [
-      {
-        role: "user",
-        content: messages
-          .map((message) => (typeof message.content === "string" ? message.content : ""))
-          .join("\n\n"),
-      },
-    ];
-  }
-
-  const parts: Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string> = [];
-  for (const [index, message] of messages.entries()) {
-    if (index > 0) parts.push({ type: "text", text: "\n\n" });
-    if (typeof message.content === "string") parts.push({ type: "text", text: message.content });
-    else parts.push(...message.content);
-  }
-  return [{ role: "user", content: parts }];
 }
 
 function storedProjectionSegmentIds(projection: CoreSurfaceProjection | null): string[] | null {
@@ -449,6 +408,21 @@ function collectStoredBoundaryBreaks(input: {
   return breaks;
 }
 
+/** Runner intake still reports the changed grouping, so the manifest itself is never saved. */
+function isReducedSurfaceGroup(
+  atoms: readonly CoreLineageAtomV2[],
+  stored: readonly CoreLineageAtomV2[],
+): boolean {
+  return (
+    atoms.length > 0 &&
+    atoms.length < stored.length &&
+    atoms.every(
+      (atom) =>
+        atom.kind === "surface" && stored.some((candidate) => isDeepStrictEqual(atom, candidate)),
+    )
+  );
+}
+
 function appendPersistedSyntheticSuffix(input: {
   segmentInputs: StoredLineageSegmentInputV2[];
   requestId: string;
@@ -474,11 +448,12 @@ function appendPersistedSyntheticSuffix(input: {
     const stored = manifestValue.segments[index];
     return (
       stored !== undefined &&
-      isDeepStrictEqual(segment.atoms, stored.atoms) &&
-      areCoreCanonicalMessagesIdentityEqualV2(
-        segment.canonicalMessages,
-        stored.canonicalMessages,
-      ) &&
+      ((isDeepStrictEqual(segment.atoms, stored.atoms) &&
+        areCoreCanonicalMessagesIdentityEqualV2(
+          segment.canonicalMessages,
+          stored.canonicalMessages,
+        )) ||
+        isReducedSurfaceGroup(segment.atoms, stored.atoms)) &&
       isDeepStrictEqual(segment.requestSource, stored.requestSource)
     );
   });
@@ -1003,7 +978,7 @@ async function composeSelectedDiscordChain(input: {
       const built = buildCoreLineageManifestV2(segmentInputs, {
         currentSegmentIndex,
       });
-      corePrimaryLineage = built.match({
+      corePrimaryLineage = built.match<CorePrimaryLineageV2>({
         ok: (value) => value,
         err: () => createFreshOnlyLineage("lineage-manifest-build-failed", currentCanonicalStart),
       });

@@ -26,6 +26,7 @@ import {
   type EventDeliveryStopFailed,
   type EvtAdapterMessageCreatedData,
   type LilacBus,
+  type CorePrimaryLineageV2,
 } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -2277,7 +2278,7 @@ export async function startDiscordRequestRouter(
         })),
         { currentSegmentIndex },
       );
-      return built.match({
+      return built.match<CorePrimaryLineageV2>({
         ok: (value) => value,
         err: () =>
           createFreshOnlyLineage(

@@ -1,5 +1,9 @@
-import { isGeneratedMessage } from "@stanley2058/lilac-agent";
-import { createFreshOnlyLineage } from "../../../shared/core-primary-lineage";
+import { historyProviderFamilySchema, isGeneratedMessage } from "@stanley2058/lilac-agent";
+import { shouldReplayCorePrimaryHistory } from "../../../agent/core-primary-continuation";
+import {
+  createFreshOnlyLineage,
+  type RunCorePrimaryLineage,
+} from "../../../shared/core-primary-lineage";
 import { type ModelMessage } from "ai";
 import {
   corePrimaryLineageV2Schema,
@@ -11,11 +15,15 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { type HistoryProviderState } from "@stanley2058/lilac-agent";
-import { type TranscriptStore } from "../../../transcript/transcript-store";
+import {
+  REGROUPED_SURFACE_LINEAGE,
+  type TranscriptStore,
+} from "../../../transcript/transcript-store";
 import { projectStoredMessagesV1 } from "../../../transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "../../../transcript/transcript-persistence-codec";
 import { type AgentRunProfile } from "./raw";
 import { signalBusAgentRunnerHostFailure } from "./errors";
+import { resolveCorePrimaryLoadedCatalogIds } from "./lineage-tool-authority";
 
 export function validateCorePrimaryLineageAtRunnerIntake(input: {
   requestClient: AdapterPlatform;
@@ -24,7 +32,7 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
   messages: readonly StoredMessageV1[];
   corePrimaryLineage: unknown;
   transcriptStore?: TranscriptStore;
-}): CorePrimaryLineageV2 | undefined {
+}): RunCorePrimaryLineage | undefined {
   if (input.requestClient !== "discord" || input.runProfile !== "primary") return undefined;
   const fallbackCurrentCanonicalStart = Math.max(
     0,
@@ -36,32 +44,54 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
     return createFreshOnlyLineage("missing-manifest", fallbackCurrentCanonicalStart);
   }
   const decoded = decodeCorePrimaryLineageV2(input.corePrimaryLineage, input.messages);
-  const continueDecoded = decoded.match<() => CorePrimaryLineageV2>({
-    err: () => () =>
-      createFreshOnlyLineage("malformed-or-unaligned-manifest", fallbackCurrentCanonicalStart),
-    ok: (lineage) => () => {
-      if (lineage.state !== "complete") return lineage;
-      if (!input.sessionId) {
-        return createFreshOnlyLineage("missing-lineage-scope", lineage.currentCanonicalStart);
-      }
-      if (!input.transcriptStore?.validateCorePrimaryLineageReferences) {
-        return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
-      }
-      const invalidReason = input.transcriptStore.validateCorePrimaryLineageReferences({
-        manifest: lineage,
-        requestClient: input.requestClient,
-        sessionId: input.sessionId,
-        surfaceId: `discord:${input.sessionId}`,
-      });
-      if (invalidReason.isErr()) {
-        return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
-      }
-      return invalidReason.value
-        ? createFreshOnlyLineage(invalidReason.value, lineage.currentCanonicalStart)
-        : lineage;
-    },
+  if (decoded.isErr()) {
+    return createFreshOnlyLineage("malformed-or-unaligned-manifest", fallbackCurrentCanonicalStart);
+  }
+  const lineage = decoded.value;
+  if (lineage.state !== "complete") return lineage;
+  if (!input.sessionId) {
+    return createFreshOnlyLineage("missing-lineage-scope", lineage.currentCanonicalStart);
+  }
+  if (!input.transcriptStore?.validateCorePrimaryLineageReferences) {
+    return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
+  }
+  const invalidReason = input.transcriptStore.validateCorePrimaryLineageReferences({
+    manifest: lineage,
+    requestClient: input.requestClient,
+    sessionId: input.sessionId,
+    surfaceId: `discord:${input.sessionId}`,
   });
-  return continueDecoded();
+  if (invalidReason.isErr()) {
+    return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
+  }
+  if (!invalidReason.value) return lineage;
+  const freshOnly = createFreshOnlyLineage(invalidReason.value, lineage.currentCanonicalStart);
+  if (invalidReason.value !== REGROUPED_SURFACE_LINEAGE) return freshOnly;
+  return { ...freshOnly, verifiedHistory: verifyRegroupedHistory(lineage, input.transcriptStore) };
+}
+
+function verifyRegroupedHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
+  // A deferred batch can hold replies after the current start, and the saved provider state
+  // describes those too.
+  const historicalEnd = lineage.segments.at(-1)?.canonicalEnd ?? 0;
+  return {
+    compatibleFamilies: historyProviderFamilySchema.options.filter(
+      (targetFamily) =>
+        !shouldReplayCorePrimaryHistory({
+          lineage,
+          historicalEnd,
+          store: transcriptStore,
+          targetFamily,
+        }),
+    ),
+    loadedCatalogIds: resolveCorePrimaryLoadedCatalogIds({ lineage, transcriptStore }),
+  };
+}
+
+/** Recovery discards verified history, and the checkpoint schema rejects it. */
+export function checkpointCorePrimaryLineage(lineage: RunCorePrimaryLineage): CorePrimaryLineageV2 {
+  if (lineage.state === "complete") return lineage;
+  return createFreshOnlyLineage(lineage.reason, lineage.currentCanonicalStart);
 }
 
 export function degradeCorePrimaryLineageForMutation(
@@ -83,12 +113,15 @@ export function corePrimaryLineageHasCompactionCheckpoint(
 const AUTO_INJECTED_THREAD_SEARCH_LINEAGE_SOURCE = "conversation-thread-auto-inject";
 
 export function appendGeneratedContextLineage(input: {
-  lineage: unknown;
+  lineage: RunCorePrimaryLineage | undefined;
   /** Stored form: the lineage cannot align with messages whose attachments are loaded as files. */
   canonicalMessages: readonly StoredMessageV1[];
   injectedMessages: readonly ModelMessage[];
   source?: "conversation-thread-auto-inject" | "heartbeat-context";
-}): CorePrimaryLineageV2 {
+}): RunCorePrimaryLineage {
+  if (input.lineage?.state === "fresh-only") {
+    return { ...input.lineage, reason: "synthetic-thread-search-insertion" };
+  }
   const parsedShape = corePrimaryLineageV2Schema.safeParse(input.lineage);
   const fallbackCurrentCanonicalStart = parsedShape.success
     ? parsedShape.data.currentCanonicalStart
@@ -174,7 +207,7 @@ export function mapCorePrimaryCompactionCurrentCanonicalStart(input: {
   );
 }
 
-export function persistedCompleteLineage(lineage: CorePrimaryLineageV2 | undefined): {
+export function persistedCompleteLineage(lineage: RunCorePrimaryLineage | undefined): {
   corePrimaryLineage?: CoreLineageManifestV2;
 } {
   return lineage?.state === "complete" ? { corePrimaryLineage: lineage } : {};
@@ -189,11 +222,13 @@ export function requireStoredMessageHash(messages: readonly StoredMessageV1[]): 
 
 export function resolveCorePrimaryTranscriptProviderState(input: {
   targetFamily: HistoryProviderState["lastFamily"];
-  lineage?: CorePrimaryLineageV2;
+  lineage?: RunCorePrimaryLineage;
   transcriptStore?: TranscriptStore;
 }): HistoryProviderState {
   const lineage = input.lineage;
-  let containsCrossFamilyTurns = lineage?.state !== "complete";
+  let containsCrossFamilyTurns =
+    lineage?.state !== "complete" &&
+    !lineage?.verifiedHistory?.compatibleFamilies.includes(input.targetFamily);
   if (lineage?.state === "complete") {
     for (const segment of lineage.segments) {
       const atom = segment.atoms[0];

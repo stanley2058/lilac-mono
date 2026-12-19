@@ -1,3 +1,4 @@
+import type { RunCorePrimaryLineage } from "../shared/core-primary-lineage";
 import { captureError } from "../shared/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
@@ -172,13 +173,16 @@ export function selectCorePrimaryClaudePrefix(input: {
 }
 
 export function shouldReplayCorePrimaryHistory(input: {
-  readonly lineage: CorePrimaryLineageV2 | undefined;
+  readonly lineage: RunCorePrimaryLineage | undefined;
   readonly historicalEnd: number;
   readonly store: Pick<TranscriptStore, "getRequestTranscript">;
   readonly targetFamily: "claude-code" | "ai-sdk";
 }): boolean {
   if (input.historicalEnd <= 0) return false;
-  if (input.lineage?.state !== "complete") return true;
+  if (!input.lineage) return true;
+  if (input.lineage.state === "fresh-only") {
+    return !input.lineage.verifiedHistory?.compatibleFamilies.includes(input.targetFamily);
+  }
   for (const segment of input.lineage.segments) {
     if (segment.canonicalStart >= input.historicalEnd) break;
     const atom = segment.atoms[0];
@@ -330,7 +334,7 @@ export function createCorePrimaryClaudeRuntime(input: {
   readonly reasoning: string;
   readonly executionScopeHash: string;
   readonly executionCwd: string;
-  readonly getLineage: () => CorePrimaryLineageV2 | undefined;
+  readonly getLineage: () => RunCorePrimaryLineage | undefined;
   readonly projectCanonicalStoredMessages?: (
     messages: readonly ModelMessage[],
   ) => ResultType<StoredMessageV1[], StoredMessageProjectionError>;

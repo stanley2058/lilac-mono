@@ -1,6 +1,7 @@
 import type { StoredResourceProviderTarget } from "../transcript/stored-message-materialization";
 import type { ResolvedModelPlan, ModelCapabilityInfo } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset } from "../plugins";
+import type { RunCorePrimaryLineage } from "../shared/core-primary-lineage";
 import {
   buildExperimentalDownloadForAnthropicFallback,
   isAnthropicModelSpec,
@@ -44,7 +45,6 @@ import {
   createOpenAIResponsesSseModelProvider,
 } from "@stanley2058/lilac-utils/model-provider";
 import { resolveOpenAIResponsesConnectionOptions } from "@stanley2058/lilac-utils/openai-responses-connection";
-import type { CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import type { AgentRunProfile } from "../surface/bridge/bus-agent-runner/raw";
 import type { TranscriptStore, TranscriptSnapshot } from "../transcript/transcript-store";
 import {
@@ -191,7 +191,7 @@ export function createCoreAgentComposition(input: {
   readonly getAgent: () => AiSdkPiAgent<ToolSet>;
   readonly runProfile: AgentRunProfile;
   readonly hasNamedContinuation: boolean;
-  readonly getLineage: () => CorePrimaryLineageV2 | undefined;
+  readonly getLineage: () => RunCorePrimaryLineage | undefined;
   readonly transcriptStore: TranscriptStore | undefined;
   readonly sourceMessages: readonly ModelMessage[];
   readonly sourceTranscript: TranscriptSnapshot | null;

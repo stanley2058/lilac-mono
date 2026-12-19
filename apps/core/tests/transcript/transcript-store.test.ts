@@ -3669,30 +3669,64 @@ describe("SqliteTranscriptStore", () => {
       ...checkpointMessages,
       { role: "user", content: "surface" },
     ] satisfies StoredMessageV1[];
+    const checkpointSegment = {
+      atoms: [
+        {
+          kind: "checkpoint" as const,
+          requestId: "checkpoint",
+          transcriptDigest: hashCanonicalStoredMessagesV2(checkpointMessages).hash,
+        },
+      ],
+      canonicalMessages: checkpointMessages,
+    };
+    const surfaceAtoms = [
+      {
+        kind: "surface" as const,
+        requestClient: "discord",
+        surfaceId: "discord:session",
+        sessionId: "session",
+        messageId: "surface-message",
+      },
+    ];
     const manifest = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "checkpoint",
-            requestId: "checkpoint",
-            transcriptDigest: hashCanonicalStoredMessagesV2(checkpointMessages).hash,
-          },
-        ],
-        canonicalMessages: checkpointMessages,
-      },
-      {
-        atoms: [
-          {
-            kind: "surface",
-            requestClient: "discord",
-            surfaceId: "discord:session",
-            sessionId: "session",
-            messageId: "surface-message",
-          },
-        ],
-        canonicalMessages: [{ role: "user", content: "surface" }],
-      },
+      checkpointSegment,
+      { atoms: surfaceAtoms, canonicalMessages: [{ role: "user", content: "surface" }] },
     ]);
+    admitCoreSurfaceProjection(store, {
+      ...projectionKey,
+      messageId: "kept",
+      canonicalMessages: [{ role: "user", content: "kept" }],
+      sourceFacts: {
+        segmentMessageIds: ["kept", "deleted"],
+        segmentDigest: hashCanonicalStoredMessagesV2([{ role: "user", content: "kept\n\ndeleted" }])
+          .hash,
+      },
+      ownedBlobs: [],
+    });
+    admitCoreSurfaceProjection(store, {
+      ...projectionKey,
+      messageId: "missing-digest",
+      canonicalMessages: [{ role: "user", content: "same" }],
+      sourceFacts: { segmentMessageIds: ["missing-digest"] },
+      ownedBlobs: [],
+    });
+    const validateSurface = (messageId: string, content: string) =>
+      validateCorePrimaryLineageReferences(store, {
+        manifest: buildCoreLineageManifestV2([
+          {
+            atoms: [{ ...surfaceAtoms[0]!, messageId }],
+            canonicalMessages: [{ role: "user", content }],
+          },
+          checkpointSegment,
+        ]),
+        requestClient: "discord",
+        sessionId: "session",
+        surfaceId: "discord:session",
+      });
+    expect(validateSurface("kept", "kept")).toBe("regrouped-surface-lineage");
+    expect(validateSurface("kept", "edited")).toBe("transformed-surface-lineage");
+    expect(validateSurface("surface-message", "edited")).toBe("transformed-surface-lineage");
+    expect(validateSurface("missing-digest", "same")).toBe("transformed-surface-lineage");
     store.saveRequestTranscript({
       requestId: "destination",
       sessionId: "session",
@@ -3713,6 +3747,7 @@ describe("SqliteTranscriptStore", () => {
         surfaceId: "discord:session",
       }),
     ).toBe("stale-checkpoint-lineage");
+    expect(validateSurface("kept", "kept")).toBe("stale-checkpoint-lineage");
     expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "checkpoint" })).toBe(false);
     const constrained = new Database(dbPath);
     constrained.run("PRAGMA foreign_keys = ON");

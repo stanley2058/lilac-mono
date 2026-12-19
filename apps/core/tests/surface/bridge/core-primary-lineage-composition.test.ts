@@ -16,6 +16,7 @@ import {
   composeRequestMessages as composeRequestMessagesResult,
   composeSingleMessageWithLineage as composeSingleMessageWithLineageResult,
 } from "../../../src/surface/bridge/request-composition";
+import { validateCorePrimaryLineageAtRunnerIntake } from "../../../src/surface/bridge/bus-agent-runner/lineage";
 import type { SurfaceOperationResult, SurfaceOutputStream } from "../../../src/surface/adapter";
 import type {
   ContentOpts,
@@ -188,6 +189,7 @@ function admitSurfaceProjection(input: {
   authorName: string;
   ts: number;
   messages: readonly StoredMessageV1[];
+  segmentMessageIds?: readonly string[];
 }): void {
   resultValue(
     input.store.admitCoreSurfaceProjection({
@@ -203,7 +205,7 @@ function admitSurfaceProjection(input: {
         messageTs: input.ts,
         reactions: [],
         attachments: [],
-        segmentMessageIds: [input.messageId],
+        segmentMessageIds: [...(input.segmentMessageIds ?? [input.messageId])],
       },
       ownedBlobs: [],
     }),
@@ -1164,6 +1166,158 @@ describe("Core primary lineage composition", () => {
     expect(decodeCorePrimaryLineageV2(composed.corePrimaryLineage, composed.messages).status).toBe(
       "ok",
     );
+    store.close();
+  });
+
+  it("keeps a synthetic suffix and verified history after a grouped message is deleted", async () => {
+    const { store } = await createStore();
+    const deleted = surfaceMessage({ id: "input-0", text: "deleted", ts: 1 });
+    const kept = surfaceMessage({ id: "input-1", text: "kept", ts: 2 });
+    const output = surfaceMessage({ id: "output-1", text: "response", ts: 3, userId: "bot" });
+    const next = surfaceMessage({ id: "input-2", text: "next", ts: 4 });
+    const compose = (messages: SurfaceMessage[], currentMessageIds: string[]) =>
+      composeRecentChannelMessages(new MutableAdapter(messages), {
+        platform: "discord",
+        sessionId: "channel",
+        botUserId: "bot",
+        botName: "lilac",
+        limit: 8,
+        currentMessageIds,
+        transcriptStore: store,
+      });
+    const first = await compose([deleted, kept], ["input-0", "input-1"]);
+    if (first.corePrimaryLineage.state !== "complete") throw new Error("expected lineage");
+    const injected = [{ role: "user", content: "search context" }] satisfies StoredMessageV1[];
+    resultValue(
+      store.saveRequestTranscript({
+        requestId: "request-1",
+        sessionId: "channel",
+        requestClient: "discord",
+        messages: [{ role: "assistant", content: "response" }],
+        providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+        loadedCatalogIds: ["catalog-id"],
+        corePrimaryLineage: buildCoreLineageManifestV2(
+          [
+            ...first.corePrimaryLineage.segments,
+            {
+              atoms: [
+                {
+                  kind: "synthetic",
+                  source: "conversation-thread-auto-inject",
+                  messageDigest: resultValue(hashCanonicalStoredMessagesV2(injected)).hash,
+                },
+              ],
+              canonicalMessages: injected,
+            },
+          ],
+          { currentSegmentIndex: 0 },
+        ),
+      }),
+    );
+    store.linkSurfaceMessagesToRequest({
+      requestId: "request-1",
+      created: [output.ref],
+      last: output.ref,
+    });
+
+    const composed = await compose([kept, output, next], ["input-2"]);
+
+    if (composed.corePrimaryLineage.state !== "complete") throw new Error("expected lineage");
+    expect(composed.corePrimaryLineage.segments.map((segment) => segment.atoms[0]?.kind)).toEqual([
+      "surface",
+      "synthetic",
+      "request",
+      "surface",
+    ]);
+    expect(
+      validateCorePrimaryLineageAtRunnerIntake({
+        requestClient: "discord",
+        sessionId: "channel",
+        runProfile: "primary",
+        messages: composed.corePrimaryLineage.segments.flatMap(
+          (segment) => segment.canonicalMessages as StoredMessageV1[],
+        ),
+        corePrimaryLineage: composed.corePrimaryLineage,
+        transcriptStore: store,
+      }),
+    ).toMatchObject({
+      state: "fresh-only",
+      reason: "regrouped-surface-lineage",
+      verifiedHistory: { compatibleFamilies: ["ai-sdk"], loadedCatalogIds: ["catalog-id"] },
+    });
+    store.close();
+  });
+
+  it("checks provider families past the current start", async () => {
+    const { store } = await createStore();
+    const current = [{ role: "user", content: "current" }] satisfies StoredMessageV1[];
+    admitSurfaceProjection({
+      store,
+      messageId: "current",
+      authorId: "user",
+      authorName: "User",
+      ts: 1,
+      messages: current,
+      segmentMessageIds: ["current", "deleted"],
+    });
+    const response = [{ role: "assistant", content: "claude reply" }] satisfies StoredMessageV1[];
+    admitSurfaceProjection({
+      store,
+      messageId: "output",
+      authorId: "bot",
+      authorName: "lilac",
+      ts: 2,
+      messages: response,
+    });
+    resultValue(
+      store.saveRequestTranscript({
+        requestId: "claude-turn",
+        sessionId: "channel",
+        requestClient: "discord",
+        messages: response,
+        providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
+      }),
+    );
+    const output = { platform: "discord", channelId: "channel", messageId: "output" } as const;
+    store.linkSurfaceMessagesToRequest({
+      requestId: "claude-turn",
+      created: [output],
+      last: output,
+    });
+    const metadata = resultValue(store.getCoreRequestAtomMetadata({ requestId: "claude-turn" }));
+    if (!metadata) throw new Error("expected request metadata");
+    const scope = { requestClient: "discord", surfaceId: "discord:channel", sessionId: "channel" };
+    const intake = (corePrimaryLineage: unknown) =>
+      validateCorePrimaryLineageAtRunnerIntake({
+        requestClient: "discord",
+        sessionId: "channel",
+        runProfile: "primary",
+        messages: [...current, ...response],
+        corePrimaryLineage,
+        transcriptStore: store,
+      });
+
+    expect(
+      intake(
+        buildCoreLineageManifestV2(
+          [
+            {
+              atoms: [{ kind: "surface", ...scope, messageId: "current" }],
+              canonicalMessages: current,
+            },
+            {
+              atoms: [{ kind: "request", ...metadata }],
+              canonicalMessages: response,
+              requestSource: { aliases: [{ ...scope, messageId: "output" }] },
+            },
+          ],
+          { currentSegmentIndex: 0 },
+        ),
+      ),
+    ).toMatchObject({
+      reason: "regrouped-surface-lineage",
+      verifiedHistory: { compatibleFamilies: ["claude-code"] },
+    });
     store.close();
   });
 
