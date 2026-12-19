@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import ts from "typescript-codegen";
+import * as ts from "./compiler.ts";
 
 import type { ArchitectureRule } from "./model.ts";
 
@@ -16,14 +16,9 @@ export interface FingerprintInput {
 function normalizedStructuralContext(node: ts.Node): string {
   const sourceFile = node.getSourceFile();
   const tokens: string[] = [];
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
-    false,
-    sourceFile.languageVariant,
-    node.getText(sourceFile),
-  );
+  const scanner = ts.createScanner(false, sourceFile.languageVariant, node.getText(sourceFile));
 
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFile; token = scanner.scan()) {
     if (token === ts.SyntaxKind.WhitespaceTrivia || token === ts.SyntaxKind.NewLineTrivia) continue;
     if (
       token === ts.SyntaxKind.SingleLineCommentTrivia ||
@@ -45,7 +40,7 @@ function callablePart(node: ts.Node): string | undefined {
     return node.name.getText();
   if (ts.isConstructorDeclaration(node)) return "constructor";
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-    if (node.name) return node.name.text;
+    if (ts.isFunctionExpression(node) && node.name) return node.name.text;
     if (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name))
       return node.parent.name.text;
     if (ts.isPropertyAssignment(node.parent)) return node.parent.name.getText();
@@ -92,7 +87,7 @@ function structuralOccurrence(input: FingerprintInput): number {
 }
 
 export function createFingerprintIdentity(input: FingerprintInput): string {
-  const kind = ts.SyntaxKind[input.node.kind];
+  const kind = ts.syntaxKindName(input.node);
   const site = structuralOccurrence(input);
   return `${input.module}#${input.symbolPath}[${kind}]@${site}`;
 }
@@ -112,6 +107,10 @@ export function createFingerprint(input: FingerprintInput): string {
   ].join("|");
 }
 
+export function modulePath(workspaceRoot: string, fileName: string): string {
+  return path.relative(workspaceRoot, fileName).split(path.sep).join("/");
+}
+
 export function relativeModulePath(workspaceRoot: string, sourceFile: ts.SourceFile): string {
-  return path.relative(workspaceRoot, sourceFile.fileName).split(path.sep).join("/");
+  return modulePath(workspaceRoot, sourceFile.fileName);
 }

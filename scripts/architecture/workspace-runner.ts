@@ -1,8 +1,12 @@
 import path from "node:path";
 
-import type { ArchitectureManifest } from "./manifest.ts";
+import { analyzeWorkspace, type FilePartition, indexResultBoundaries } from "./analyzer.ts";
+import { Compiler } from "./compiler.ts";
+import type { ArchitectureManifest, WorkspaceArchitecture } from "./manifest.ts";
 import { architectureManifest } from "./manifest.ts";
+import { openWorkspaceProgram, validateWorkspaceProgram } from "./program.ts";
 import {
+  type ArchitectureAnalysisContext,
   analyzeArchitectureWorkspace,
   createArchitectureAnalysisContext,
   printDiagnostic,
@@ -11,6 +15,9 @@ import {
   ARCHITECTURE_FINDINGS_EXIT_CODE,
   ARCHITECTURE_WORKSPACE_FIXTURE_ENV,
   ARCHITECTURE_WORKSPACE_FIXTURE_VALUE,
+  parsePartitionOption,
+  type PartitionInstruction,
+  type PartitionReport,
 } from "./workspace-runner-protocol.ts";
 import { WorkspaceAnalysisCache } from "./workspace-analysis-cache.ts";
 
@@ -24,6 +31,59 @@ async function selectedManifest(): Promise<ArchitectureManifest> {
   return fixtureModule.workspaceRunnerFixtureManifest;
 }
 
+/** Resolves once the report is written, since a large one is lost if the process exits earlier. */
+function send(report: PartitionReport): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!process.send) throw new Error("An architecture partition needs a parent process.");
+    process.send(report, undefined, undefined, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+async function analyzePartition(
+  repositoryRoot: string,
+  workspace: WorkspaceArchitecture,
+  context: ArchitectureAnalysisContext,
+  partition: FilePartition,
+): Promise<void> {
+  const instruction = new Promise<PartitionInstruction>((resolve) => {
+    process.once("message", resolve);
+  });
+  const compiler = new Compiler(repositoryRoot);
+  try {
+    const loaded = openWorkspaceProgram(repositoryRoot, workspace, compiler);
+    // Every partition sees the same program, so one of them vouches for it.
+    if (partition.start === 0) validateWorkspaceProgram(workspace, loaded);
+    await send({
+      kind: "boundaries",
+      boundaries: indexResultBoundaries(
+        workspace,
+        loaded.root,
+        loaded.program,
+        context.packageRoots,
+        partition,
+      ),
+    });
+    const { boundaries } = await instruction;
+    await send({
+      kind: "findings",
+      findings: analyzeWorkspace(
+        workspace,
+        loaded.root,
+        loaded.program,
+        context.packageRoots,
+        context.activeEventDeliveryApiPackages,
+        context.activePersistenceInfrastructure,
+        context.approvedExceptionAdapters,
+        partition,
+        boundaries,
+      ),
+    });
+  } finally {
+    compiler.close();
+    process.disconnect?.();
+  }
+}
+
 async function main(): Promise<void> {
   const repositoryRoot = path.resolve(import.meta.dir, "../..");
   const workspaceRoot = Bun.argv[2];
@@ -34,6 +94,11 @@ async function main(): Promise<void> {
   }
 
   const context = createArchitectureAnalysisContext(repositoryRoot, manifest);
+  const partition = Bun.argv[3];
+  if (partition !== undefined) {
+    await analyzePartition(repositoryRoot, workspace, context, parsePartitionOption(partition));
+    return;
+  }
   const cache = new WorkspaceAnalysisCache(repositoryRoot);
   const findings = analyzeArchitectureWorkspace(
     repositoryRoot,

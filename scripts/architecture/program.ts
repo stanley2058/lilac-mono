@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import ts from "typescript-codegen";
+import * as ts from "./compiler.ts";
 
 import type { WorkspaceArchitecture } from "./manifest.ts";
 import { isProductionFileName } from "./source-policy.ts";
@@ -15,7 +15,7 @@ export type WorkspaceProgramFactory = (
   workspace: WorkspaceArchitecture,
 ) => WorkspaceProgram;
 
-interface LoadedWorkspaceProgram extends WorkspaceProgram {
+export interface LoadedWorkspaceProgram extends WorkspaceProgram {
   readonly parsed: ts.ParsedCommandLine;
 }
 
@@ -57,6 +57,26 @@ function moduleSpecifier(node: ts.Node): ts.StringLiteralLike | undefined {
   return undefined;
 }
 
+function unresolvedModule(
+  sourceFile: ts.SourceFile,
+  specifier: ts.StringLiteralLike,
+): ts.Diagnostic {
+  const pos = specifier.getStart(sourceFile);
+  const startPosition = sourceFile.getLineAndCharacterOfPosition(pos);
+  const { line } = startPosition;
+  return {
+    category: ts.DiagnosticCategory.Error,
+    code: 2307,
+    fileName: sourceFile.fileName,
+    pos,
+    end: specifier.end,
+    startPosition,
+    endPosition: sourceFile.getLineAndCharacterOfPosition(specifier.end),
+    sourceLines: [{ line, text: sourceFile.text.split(/\r?\n/u)[line] ?? "" }],
+    text: `Cannot find module '${specifier.text}' or its corresponding type declarations.`,
+  };
+}
+
 function architectureResolutionDiagnostics(
   workspace: WorkspaceArchitecture,
   workspaceRoot: string,
@@ -83,12 +103,15 @@ function architectureResolutionDiagnostics(
     ].flatMap((sink) => (sink.kind === "local" ? [sink.module] : [])),
   );
   const checker = program.getTypeChecker();
+  const sourceFileNames = program
+    .getSourceFileNames()
+    .filter(
+      (fileName) =>
+        !ts.isDeclarationFileName(fileName) && isProductionFileName(fileName, workspaceRoot),
+    );
   const diagnostics: ts.Diagnostic[] = [];
 
-  for (const sourceFile of program.getSourceFiles()) {
-    if (sourceFile.isDeclarationFile || !isProductionFileName(sourceFile.fileName, workspaceRoot)) {
-      continue;
-    }
+  for (const sourceFile of program.getSourceFiles(sourceFileNames)) {
     const sourceModule = path
       .relative(workspaceRoot, sourceFile.fileName)
       .split(path.sep)
@@ -104,14 +127,7 @@ function architectureResolutionDiagnostics(
           )) &&
         !checker.getSymbolAtLocation(specifier)
       ) {
-        diagnostics.push({
-          category: ts.DiagnosticCategory.Error,
-          code: 2307,
-          file: sourceFile,
-          start: specifier.getStart(sourceFile),
-          length: specifier.getWidth(sourceFile),
-          messageText: `Cannot find module '${specifier.text}' or its corresponding type declarations.`,
-        });
+        diagnostics.push(unresolvedModule(sourceFile, specifier));
       }
       ts.forEachChild(node, visit);
     };
@@ -126,10 +142,11 @@ function failOnArchitectureBlockingDiagnostics(
   parsed: ts.ParsedCommandLine,
   program: ts.Program,
 ): void {
-  const syntacticDiagnostics = program
-    .getSourceFiles()
-    .filter((sourceFile) => isProductionFileName(sourceFile.fileName, workspaceRoot))
-    .flatMap((sourceFile) => program.getSyntacticDiagnostics(sourceFile));
+  const syntacticDiagnostics = program.getSyntacticDiagnostics(
+    program
+      .getSourceFileNames()
+      .filter((fileName) => isProductionFileName(fileName, workspaceRoot)),
+  );
   const diagnostics: ts.Diagnostic[] = [
     ...parsed.errors,
     ...program.getConfigFileParsingDiagnostics(),
@@ -140,7 +157,7 @@ function failOnArchitectureBlockingDiagnostics(
   const unique = [
     ...new Map(
       diagnostics.map((diagnostic) => [
-        `${diagnostic.file?.fileName ?? "<config>"}:${diagnostic.start ?? 0}:${diagnostic.code}`,
+        `${diagnostic.fileName ?? "<config>"}:${diagnostic.pos}:${diagnostic.code}`,
         diagnostic,
       ]),
     ).values(),
@@ -149,38 +166,28 @@ function failOnArchitectureBlockingDiagnostics(
   const formatted = ts.formatDiagnosticsWithColorAndContext(unique, {
     getCanonicalFileName: (fileName) => fileName,
     getCurrentDirectory: () => workspaceRoot,
-    getNewLine: () => ts.sys.newLine,
+    getNewLine: () => "\n",
   });
-  throw new Error(`TS6 cannot safely analyze ${workspace.name}:\n${formatted}`);
+  throw new Error(`TypeScript cannot safely analyze ${workspace.name}:\n${formatted}`);
 }
 
-function loadWorkspaceProgram(
+/** Opens a program without checking that the rules can trust it. */
+export function openWorkspaceProgram(
   repositoryRoot: string,
   workspace: WorkspaceArchitecture,
+  compiler: ts.Compiler,
 ): LoadedWorkspaceProgram {
   const tsconfig = path.resolve(repositoryRoot, workspace.tsconfig);
-  const parsed = ts.getParsedCommandLineOfConfigFile(
-    tsconfig,
-    { noEmit: true },
-    {
-      ...ts.sys,
-      onUnRecoverableConfigFileDiagnostic(diagnostic) {
-        const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-        throw new Error(`Cannot load ${tsconfig}: ${message}`);
-      },
-    },
-  );
-  if (!parsed) throw new Error(`Cannot load ${tsconfig}`);
-
+  const parsed = compiler.parseConfigFile(tsconfig);
   const root = path.resolve(repositoryRoot, workspace.root);
   const rootNames = parsed.fileNames.filter(
     (fileName) => /\.d\.[cm]?ts$/u.test(fileName) || isProductionFileName(fileName, root),
   );
-  const program = ts.createProgram({ rootNames, options: parsed.options });
+  const program = compiler.createProgram(rootNames, { ...parsed.options, noEmit: true });
   return { root, parsed, program };
 }
 
-function validateLoadedWorkspaceProgram(
+export function validateWorkspaceProgram(
   workspace: WorkspaceArchitecture,
   loaded: LoadedWorkspaceProgram,
 ): WorkspaceProgram {
@@ -191,8 +198,12 @@ function validateLoadedWorkspaceProgram(
 export function createWorkspaceProgram(
   repositoryRoot: string,
   workspace: WorkspaceArchitecture,
+  compiler: ts.Compiler = new ts.Compiler(repositoryRoot),
 ): WorkspaceProgram {
-  return validateLoadedWorkspaceProgram(workspace, loadWorkspaceProgram(repositoryRoot, workspace));
+  return validateWorkspaceProgram(
+    workspace,
+    openWorkspaceProgram(repositoryRoot, workspace, compiler),
+  );
 }
 
 export function createCachingWorkspaceProgramFactory(): WorkspaceProgramFactory {
@@ -201,9 +212,9 @@ export function createCachingWorkspaceProgramFactory(): WorkspaceProgramFactory 
     const key = `${path.resolve(repositoryRoot, workspace.root)}\0${path.resolve(repositoryRoot, workspace.tsconfig)}`;
     let loaded = programs.get(key);
     if (!loaded) {
-      loaded = loadWorkspaceProgram(repositoryRoot, workspace);
+      loaded = openWorkspaceProgram(repositoryRoot, workspace, new ts.Compiler(repositoryRoot));
       programs.set(key, loaded);
     }
-    return validateLoadedWorkspaceProgram(workspace, loaded);
+    return validateWorkspaceProgram(workspace, loaded);
   };
 }

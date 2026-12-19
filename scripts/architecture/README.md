@@ -1,7 +1,7 @@
 # Architecture Gate
 
 The permanent architecture gate combines TypeScript semantic analysis with focused production-syntax
-checks. It creates one TypeScript `Program` per active Bun workspace and reports every finding as an error
+checks. It analyzes one TypeScript `Program` per active Bun workspace and reports every finding as an error
 with an exact workspace, source location, rule, owning symbol, remediation, and fingerprint.
 
 ```sh
@@ -64,8 +64,10 @@ catalog metadata, then update the digest and focused tests.
 
 `architecture/no-deprecated` promotes TypeScript's deprecated-reference suggestions to errors in every
 production workspace. It includes dependency declarations, follows aliases, and checks the selected
-overload. Diagnostics include the declaration's deprecation guidance when present. It reuses the TS6
-Program's runtime suggestion API and fails closed if that API is unavailable after a compiler upgrade.
+overload. Diagnostics include the declaration's deprecation guidance when present. It uses the compiler's
+suggestion diagnostics and fails closed if they are unavailable after a compiler upgrade. TypeScript 7.1
+also reports a deprecated property where an object literal supplies it. The rule ignores that case and
+covers only references to deprecated declarations.
 The existing source exclusions apply; this is not a scan of dependency implementations or test files.
 
 Semantic rules enforce boundary decoding, domain-owned `unknown`, assertion and predicate safety, closed
@@ -199,27 +201,55 @@ Panic identity propagation against in-memory SQLite.
 
 ## Performance
 
-`runner.ts check` validates workspace inventory and manifest integrity once in the parent, then analyzes
-workspaces in isolated subprocesses. Each child resolves one workspace configuration, creates exactly one
-TypeScript `Program` rooted at production files and declarations, reports that workspace's diagnostics, and
-exits. The operating system then reclaims the Program, checker, source files, and lazy declaration indexes.
-Package-root, event-delivery, persistence, and approved-exception catalogs are still derived from the full
-manifest in every workspace analysis, so partitioning does not narrow cross-workspace rules.
+`runner.ts check` validates workspace inventory and manifest integrity once in the parent. The parent then
+opens one `tsrs --api` server, loads every workspace `Program` in it, and compares each with the cache.
+Unchanged workspaces are answered from there. Every other workspace is split into partitions of at least
+1 MB of source, and each partition runs in its own subprocess with its own server. Package-root,
+event-delivery, persistence, and approved-exception catalogs are still derived from the full manifest in
+every partition, so partitioning does not narrow cross-workspace rules.
 
-The default is one worker, preserving the lowest-memory serial path used by `lint` and CI. Local `check` runs two gates concurrently. Worker output is bounded, captured, and emitted in manifest order so diagnostics remain
-deterministic even when workers overlap. Exit status is aggregated so findings from any worker fail the
-parent command; an unexpected worker exit stops new scheduling and fails closed. Each worker constructs
-and validates its TypeScript Program, then reuses completed workspace diagnostics from a repository-scoped
-cache under the system temporary directory when every loaded source, compiler option, registration,
-analyzer implementation file, and TypeScript version has the same content hash. Entries are immutable and
-written with an atomic rename so overlapping workers and commands cannot observe partial data.
+A partition sees the whole `Program` but judges only its own files. Two parts need more than that:
+
+- Registration checks run in the first partition only.
+- Whether a function may accept `unknown` depends on Result calls anywhere in the workspace. Each partition
+  first reports the calls in its files, waits for the combined index, and then judges its files.
+
+A new rule that collects facts across files must extend `ResultBoundaryIndex` or run with the registration
+checks. `analyzeWorkspace` without a partition gives the same findings in one process, and tests compare the
+two.
+
+The default worker count is half the available processors, up to 10. A cold
+run with 10 workers peaks near 8 GB in total, and one with 4 near 6 GB. Pass a lower `--workers=N` when
+memory or processors are short, as `scripts/run-gates.ts` does.
+Output is bounded, captured, and emitted in manifest order so diagnostics remain deterministic when workers
+overlap. Findings from any partition fail the parent command; an unexpected exit stops new scheduling and
+fails closed.
+
+The cache lives under the system temporary directory, scoped to the repository. An entry applies when every
+loaded source, compiler option, registration, analyzer implementation file, and TypeScript version has the
+same content hash. Entries are immutable and written with an atomic rename so overlapping commands cannot
+observe partial data. Findings are not stored when a source changed while the analysis ran.
+
+### Compiler access
+
+The analyzer imports `compiler.ts`, never `tsrs` directly. TypeScript 7.1 runs out of process, so each type
+question is a round trip and the cost of a rule is mostly the number of questions it asks:
+
+- `compiler-transport.ts` talks to the server over blocking pipes, because the packaged synchronous client
+  does not work under Bun.
+- `compiler-semantics.ts` holds the checker, symbols, types, and signatures. It caches answers and requests
+  node facts for similar nodes ahead of time.
+- `DeclarationSite` gives a declaration's kind and file without loading its syntax. Use `sites` before
+  `declarations` when those are enough.
+
+In a compound condition, put syntax checks before checker calls.
 
 Focused integration tests spawn the real worker against checked-in `fixtures/workspace-runner` projects and
 assert its exact output and exit protocol. The fixture manifest is selected only for those direct test
 processes; `runner.ts check` removes the fixture selector from every production worker environment.
 
 Measure architecture-runner changes with
-`/usr/bin/time -v bun scripts/architecture/runner.ts check` and the equivalent `--workers=2` command.
+`/usr/bin/time -v bun scripts/architecture/runner.ts check` and the equivalent `--workers=1` command.
 Record wall time and maximum RSS for both when changing program creation, process partitioning, source
 traversal, registration resolution, or caching. Measure both a cold cache and an immediate warm rerun.
 Compare the same checkout and environment before and after the change; dated development-checkout

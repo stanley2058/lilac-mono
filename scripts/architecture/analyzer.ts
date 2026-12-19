@@ -1,8 +1,14 @@
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import ts from "typescript-codegen";
+import * as ts from "./compiler.ts";
 
-import { createFingerprint, createFingerprintIdentity, relativeModulePath } from "./fingerprint.ts";
+import {
+  createFingerprint,
+  createFingerprintIdentity,
+  modulePath,
+  relativeModulePath,
+} from "./fingerprint.ts";
 import { APPROVED_EXCEPTION_ADAPTER_CATALOG, PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
 import {
   CORE_FATAL_SIGNAL_IDENTITIES,
@@ -73,9 +79,10 @@ interface SourceAnalysisIndex {
   readonly calls: readonly ts.CallExpression[];
 }
 
+/** Production files by name. Their syntax is loaded only when something reads it. */
 interface ProgramProductionSourceIndex {
-  readonly files: readonly ts.SourceFile[];
-  readonly modules: ReadonlyMap<string, ts.SourceFile>;
+  readonly fileNames: readonly string[];
+  readonly modules: ReadonlyMap<string, string>;
 }
 
 const SOURCE_ANALYSIS_INDEXES = new WeakMap<ts.SourceFile, SourceAnalysisIndex>();
@@ -99,11 +106,11 @@ const MUTATED_SYMBOL_INDEXES = new WeakMap<
 >();
 const TYPE_FLAG_FACTS = new WeakMap<
   ts.TypeChecker,
-  WeakMap<ts.Node, WeakMap<ts.Type, Map<ts.TypeFlags, boolean>>>
+  WeakMap<object, Map<ts.TypeFlags, TypeFlagFacts>>
 >();
 const PACKAGE_TYPE_FACTS = new WeakMap<
   ts.TypeChecker,
-  WeakMap<readonly WorkspacePackageRoot[], WeakMap<ts.Node, WeakMap<ts.Type, Map<string, boolean>>>>
+  WeakMap<readonly WorkspacePackageRoot[], WeakMap<object, Map<string, PackageTypeFacts>>>
 >();
 const INTRINSIC_RESULT_CATCH_MAPPERS = new WeakMap<
   ts.TypeChecker,
@@ -122,16 +129,20 @@ function normalizedPath(value: string): string {
   return value.split(path.sep).join("/");
 }
 
+function existingRealPath(value: string): string {
+  try {
+    return realpathSync(value);
+  } catch {
+    return value;
+  }
+}
+
 function canonicalPath(value: string): string {
   const cached = canonicalPathCache.get(value);
   if (cached) return cached;
-  const canonical = normalizedPath(path.resolve(ts.sys.realpath?.(value) ?? value));
+  const canonical = normalizedPath(path.resolve(existingRealPath(value)));
   canonicalPathCache.set(value, canonical);
   return canonical;
-}
-
-function isProductionSource(sourceFile: ts.SourceFile, workspaceRoot: string): boolean {
-  return !sourceFile.isDeclarationFile && isProductionFileName(sourceFile.fileName, workspaceRoot);
 }
 
 function productionSourceIndex(
@@ -147,14 +158,15 @@ function productionSourceIndex(
   const cached = programIndexes.get(root);
   if (cached) return cached;
 
-  const files = program
-    .getSourceFiles()
-    .filter((sourceFile) => isProductionSource(sourceFile, workspaceRoot));
+  const fileNames = program
+    .getSourceFileNames()
+    .filter(
+      (fileName) =>
+        !ts.isDeclarationFileName(fileName) && isProductionFileName(fileName, workspaceRoot),
+    );
   const index = {
-    files,
-    modules: new Map(
-      files.map((sourceFile) => [relativeModulePath(workspaceRoot, sourceFile), sourceFile]),
-    ),
+    fileNames,
+    modules: new Map(fileNames.map((fileName) => [modulePath(workspaceRoot, fileName), fileName])),
   };
   programIndexes.set(root, index);
   return index;
@@ -368,6 +380,61 @@ export function declarationPackageName(
   return packageName;
 }
 
+const FILE_TEXT_MATCHES = new Map<string, Map<string, boolean>>();
+
+/** Reading a file is far cheaper than loading its syntax tree from the compiler. */
+function fileTextMatches(fileName: string, pattern: string): boolean {
+  let matches = FILE_TEXT_MATCHES.get(pattern);
+  if (!matches) {
+    matches = new Map();
+    FILE_TEXT_MATCHES.set(pattern, matches);
+  }
+  const known = matches.get(fileName);
+  if (known !== undefined) return known;
+  let matched = true;
+  try {
+    matched = new RegExp(pattern, "u").test(readFileSync(fileName, "utf8"));
+  } catch {
+    // An unreadable file rules nothing out, so the syntax tree decides.
+  }
+  matches.set(fileName, matched);
+  return matched;
+}
+
+/**
+ * A file outside a package can declare something for it only through an ambient `declare module`,
+ * which names it.
+ */
+function declarationComesFrom(
+  site: ts.DeclarationSite,
+  packageName: string,
+  packageRoots: readonly WorkspacePackageRoot[],
+): boolean {
+  const mayMatch =
+    site.path.includes(`/${packageName}/`) ||
+    packageRoots.some((candidate) => candidate.packageName === packageName) ||
+    fileTextMatches(site.path, `\\bmodule\\s+["']${RegExp.escape(packageName)}["']`);
+  return mayMatch && declarationPackageName(site.node, packageRoots) === packageName;
+}
+
+function signatureComesFrom(
+  signature: ts.Signature | undefined,
+  packageName: string,
+  packageRoots: readonly WorkspacePackageRoot[],
+): boolean {
+  const site = signature?.declarationSite;
+  return site !== undefined && declarationComesFrom(site, packageName, packageRoots);
+}
+
+function signatureIsNamed(signature: ts.Signature | undefined, name: string): boolean {
+  const site = signature?.declarationSite;
+  return (
+    site !== undefined &&
+    fileTextMatches(site.path, RegExp.escape(name)) &&
+    declarationName(site.node) === name
+  );
+}
+
 function packageForSignature(
   signature: ts.Signature | undefined,
   packageRoots: readonly WorkspacePackageRoot[],
@@ -398,7 +465,7 @@ function rawCallablePart(node: ts.Node): string | undefined {
     return node.name.getText();
   if (ts.isConstructorDeclaration(node)) return "constructor";
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-    if (node.name) return node.name.text;
+    if (ts.isFunctionExpression(node) && node.name) return node.name.text;
     if (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name))
       return node.parent.name.text;
     if (ts.isPropertyDeclaration(node.parent)) return node.parent.name.getText();
@@ -571,36 +638,75 @@ function isUnknown(type: ts.Type): boolean {
 interface UnknownTraversalState {
   readonly inspectMethodProperties: boolean;
   readonly seen: Set<ts.Type>;
+  readonly absent?: ReadonlyMap<ts.Type, number>;
   remainingProperties: number;
+  skippedProperties?: number;
+}
+
+/**
+ * Walks of one location share what they prove. `absent` holds every type whose reachable types lack
+ * the flags, with an upper bound on the properties a full walk of it would visit.
+ */
+interface TypeFlagFacts {
+  readonly results: Map<ts.Type, boolean>;
+  readonly absent: Map<ts.Type, number>;
+}
+
+/** Most locations cannot change the type of a symbol, so walks from all of them share one entry. */
+function typeWalkScope(location: ts.Node, checker: ts.TypeChecker): object {
+  return ts.mayNarrowSymbols(location) ? location : checker;
 }
 
 const CLOSED_PLATFORM_TYPE_NAMES = new Set(["ArrayBuffer", "SharedArrayBuffer", "Uint8Array"]);
 
+function declaredOnlyIn(symbol: ts.Symbol, matches: (fileName: string) => boolean): boolean {
+  return symbol.sites.length > 0 && symbol.sites.every((site) => matches(site.path));
+}
+
 function isClosedPlatformType(type: ts.Type): boolean {
   const symbol = type.aliasSymbol ?? type.symbol;
   if (!symbol) return false;
-  const declarations = symbol.declarations ?? [];
-  if (declarations.length === 0) return false;
   if (CLOSED_PLATFORM_TYPE_NAMES.has(symbol.name)) {
-    return declarations.every(isDefaultLibraryDeclaration);
+    return declaredOnlyIn(symbol, isDefaultLibraryPath);
   }
   if (symbol.name === "URL") {
-    return declarations.every(
-      (declaration) =>
-        isDefaultLibraryDeclaration(declaration) ||
-        /(?:^|\/)@types\/node\/url\.d\.ts$/u.test(
-          normalizedPath(declaration.getSourceFile().fileName),
-        ),
+    return declaredOnlyIn(
+      symbol,
+      (fileName) =>
+        isDefaultLibraryPath(fileName) ||
+        /(?:^|\/)@types\/node\/url\.d\.ts$/u.test(normalizedPath(fileName)),
     );
   }
   return (
     symbol.name === "Buffer" &&
-    declarations.every((declaration) =>
-      /(?:^|\/)@types\/node\/buffer(?:\.buffer)?\.d\.ts$/u.test(
-        normalizedPath(declaration.getSourceFile().fileName),
-      ),
+    declaredOnlyIn(symbol, (fileName) =>
+      /(?:^|\/)@types\/node\/buffer(?:\.buffer)?\.d\.ts$/u.test(normalizedPath(fileName)),
     )
   );
+}
+
+function typeFlagFacts(
+  forbiddenFlags: ts.TypeFlags,
+  checker: ts.TypeChecker,
+  location: ts.Node,
+): TypeFlagFacts {
+  let checkerCache = TYPE_FLAG_FACTS.get(checker);
+  if (!checkerCache) {
+    checkerCache = new WeakMap();
+    TYPE_FLAG_FACTS.set(checker, checkerCache);
+  }
+  const scope = typeWalkScope(location, checker);
+  let scopeCache = checkerCache.get(scope);
+  if (!scopeCache) {
+    scopeCache = new Map();
+    checkerCache.set(scope, scopeCache);
+  }
+  let facts = scopeCache.get(forbiddenFlags);
+  if (!facts) {
+    facts = { results: new Map(), absent: new Map() };
+    scopeCache.set(forbiddenFlags, facts);
+  }
+  return facts;
 }
 
 function typeContainsFlags(
@@ -611,34 +717,41 @@ function typeContainsFlags(
   state?: UnknownTraversalState,
 ): boolean {
   if (!state) {
-    let checkerCache = TYPE_FLAG_FACTS.get(checker);
-    if (!checkerCache) {
-      checkerCache = new WeakMap();
-      TYPE_FLAG_FACTS.set(checker, checkerCache);
-    }
-    let locationCache = checkerCache.get(location);
-    if (!locationCache) {
-      locationCache = new WeakMap();
-      checkerCache.set(location, locationCache);
-    }
-    let typeCache = locationCache.get(type);
-    if (!typeCache) {
-      typeCache = new Map();
-      locationCache.set(type, typeCache);
-    }
-    const cached = typeCache.get(forbiddenFlags);
+    const { results, absent } = typeFlagFacts(forbiddenFlags, checker, location);
+    const cached = results.get(type);
     if (cached !== undefined) return cached;
-    const result = typeContainsFlags(type, forbiddenFlags, checker, location, {
+    const shared: UnknownTraversalState = {
       inspectMethodProperties: true,
       seen: new Set(),
+      absent,
       remainingProperties: MAX_VISITED_PROPERTIES,
-    });
-    typeCache.set(forbiddenFlags, result);
+      skippedProperties: 0,
+    };
+    let result = typeContainsFlags(type, forbiddenFlags, checker, location, shared);
+    const skipped = shared.skippedProperties ?? 0;
+    if (!result && skipped >= shared.remainingProperties) {
+      // The skipped types could have used up the property budget, which counts as containing.
+      result = typeContainsFlags(type, forbiddenFlags, checker, location, {
+        inspectMethodProperties: true,
+        seen: new Set(),
+        remainingProperties: MAX_VISITED_PROPERTIES,
+      });
+    }
+    if (!result) {
+      const visited = MAX_VISITED_PROPERTIES - shared.remainingProperties + skipped;
+      for (const seen of shared.seen) absent.set(seen, visited);
+    }
+    results.set(type, result);
     return result;
   }
   if ((type.flags & forbiddenFlags) !== 0) return true;
   if (isClosedPlatformType(type)) return false;
   if (state.seen.has(type)) return false;
+  const absentProperties = state.absent?.get(type);
+  if (absentProperties !== undefined) {
+    state.skippedProperties = (state.skippedProperties ?? 0) + absentProperties;
+    return false;
+  }
   state.seen.add(type);
 
   if (
@@ -680,10 +793,9 @@ function typeContainsFlags(
       }
     }
     for (const parameter of signature.parameters) {
-      const declaration = parameter.valueDeclaration ?? parameter.declarations?.[0] ?? location;
       if (
         typeContainsFlags(
-          checker.getTypeOfSymbolAtLocation(parameter, declaration),
+          declaredTypeOfSymbol(parameter, checker, location),
           forbiddenFlags,
           checker,
           location,
@@ -702,24 +814,13 @@ function typeContainsFlags(
   }
   for (const property of checker.getPropertiesOfType(type)) {
     if (state.remainingProperties <= 0) return true;
-    const declarations = property.declarations ?? [];
-    const propertyType = checker.getTypeOfSymbolAtLocation(
-      property,
-      property.valueDeclaration ?? property.declarations?.[0] ?? location,
-    );
     if (
-      declarations.length > 0 &&
-      (declarations.some(isDefaultLibraryDeclaration) ||
-        (!state.inspectMethodProperties &&
-          declarations.every(
-            (declaration) =>
-              ts.isMethodDeclaration(declaration) ||
-              ts.isMethodSignature(declaration) ||
-              ts.isFunctionDeclaration(declaration),
-          )))
+      property.sites.some(({ path }) => isDefaultLibraryPath(path)) ||
+      (!state.inspectMethodProperties && property.isMethod())
     ) {
       continue;
     }
+    const propertyType = declaredTypeOfSymbol(property, checker, location);
     if (
       !state.inspectMethodProperties &&
       (checker.getSignaturesOfType(propertyType, ts.SignatureKind.Call).length > 0 ||
@@ -739,6 +840,17 @@ function typeContainsUnknown(type: ts.Type, checker: ts.TypeChecker, location: t
   return typeContainsFlags(type, ts.TypeFlags.Unknown, checker, location);
 }
 
+/** A declaration as the location never narrows its symbol, so `location` matters only without one. */
+function declaredTypeOfSymbol(
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+  location: ts.Node,
+): ts.Type {
+  return symbol.sites.length > 0
+    ? checker.getTypeOfSymbol(symbol)
+    : checker.getTypeOfSymbolAtLocation(symbol, location);
+}
+
 function isStructured(type: ts.Type): boolean {
   if ((type.flags & ts.TypeFlags.Object) !== 0) return true;
   if (type.isUnionOrIntersection()) return type.types.some(isStructured);
@@ -751,30 +863,67 @@ function symbolComesFromPackage(
   packageRoots: readonly WorkspacePackageRoot[],
 ): boolean {
   return (
-    symbol?.declarations?.some(
-      (declaration) => declarationPackageName(declaration, packageRoots) === packageName,
-    ) ?? false
+    symbol?.sites.some((site) => declarationComesFrom(site, packageName, packageRoots)) ?? false
   );
 }
 
 interface TypeTraversalState {
   readonly seen: Set<ts.Type>;
+  readonly absent?: ReadonlySet<ts.Type>;
   remainingProperties: number;
+  skipped?: boolean;
+  truncated?: boolean;
+}
+
+/** `absent` holds every type whose reachable types were all visited without a match. */
+interface PackageTypeFacts {
+  readonly results: Map<ts.Type, boolean>;
+  readonly absent: Set<ts.Type>;
+}
+
+function packageTypeFacts(
+  packageName: string,
+  symbolNames: ReadonlySet<string>,
+  checker: ts.TypeChecker,
+  packageRoots: readonly WorkspacePackageRoot[],
+  location: ts.Node,
+): PackageTypeFacts {
+  let checkerCache = PACKAGE_TYPE_FACTS.get(checker);
+  if (!checkerCache) {
+    checkerCache = new WeakMap();
+    PACKAGE_TYPE_FACTS.set(checker, checkerCache);
+  }
+  let rootsCache = checkerCache.get(packageRoots);
+  if (!rootsCache) {
+    rootsCache = new WeakMap();
+    checkerCache.set(packageRoots, rootsCache);
+  }
+  const scope = typeWalkScope(location, checker);
+  let scopeCache = rootsCache.get(scope);
+  if (!scopeCache) {
+    scopeCache = new Map();
+    rootsCache.set(scope, scopeCache);
+  }
+  const key = `${packageName}\0${[...symbolNames].sort().join("\0")}`;
+  let facts = scopeCache.get(key);
+  if (!facts) {
+    facts = { results: new Map(), absent: new Set() };
+    scopeCache.set(key, facts);
+  }
+  return facts;
 }
 
 function typeArguments(type: ts.Type, checker: ts.TypeChecker): readonly ts.Type[] {
   const argumentsFromAlias = type.aliasTypeArguments ?? [];
   if ((type.flags & ts.TypeFlags.Object) === 0) return argumentsFromAlias;
-  const objectType = type as ts.ObjectType;
-  if ((objectType.objectFlags & ts.ObjectFlags.Reference) === 0) return argumentsFromAlias;
-  return [...argumentsFromAlias, ...checker.getTypeArguments(objectType as ts.TypeReference)];
+  if ((type.objectFlags & ts.ObjectFlags.Reference) === 0) return argumentsFromAlias;
+  return [...argumentsFromAlias, ...checker.getTypeArguments(type)];
 }
 
-function baseTypes(type: ts.Type): readonly ts.BaseType[] {
+function baseTypes(type: ts.Type): readonly ts.Type[] {
   if ((type.flags & ts.TypeFlags.Object) === 0) return [];
-  const objectType = type as ts.ObjectType;
-  if ((objectType.objectFlags & (ts.ObjectFlags.Class | ts.ObjectFlags.Interface)) === 0) return [];
-  return objectType.getBaseTypes() ?? [];
+  if ((type.objectFlags & (ts.ObjectFlags.Class | ts.ObjectFlags.Interface)) === 0) return [];
+  return type.getBaseTypes();
 }
 
 function typeContainsPackageType(
@@ -788,51 +937,60 @@ function typeContainsPackageType(
   depth = 0,
 ): boolean {
   if (!state) {
-    let checkerCache = PACKAGE_TYPE_FACTS.get(checker);
-    if (!checkerCache) {
-      checkerCache = new WeakMap();
-      PACKAGE_TYPE_FACTS.set(checker, checkerCache);
-    }
-    let rootsCache = checkerCache.get(packageRoots);
-    if (!rootsCache) {
-      rootsCache = new WeakMap();
-      checkerCache.set(packageRoots, rootsCache);
-    }
-    let locationCache = rootsCache.get(location);
-    if (!locationCache) {
-      locationCache = new WeakMap();
-      rootsCache.set(location, locationCache);
-    }
-    let typeCache = locationCache.get(type);
-    if (!typeCache) {
-      typeCache = new Map();
-      locationCache.set(type, typeCache);
-    }
-    const key = `${packageName}\0${[...symbolNames].sort().join("\0")}`;
-    const cached = typeCache.get(key);
-    if (cached !== undefined) return cached;
-    const result = typeContainsPackageType(
-      type,
-      checker,
-      packageRoots,
+    const { results, absent } = packageTypeFacts(
       packageName,
       symbolNames,
+      checker,
+      packageRoots,
       location,
-      { seen: new Set(), remainingProperties: MAX_VISITED_PROPERTIES },
-      depth,
     );
-    typeCache.set(key, result);
+    const cached = results.get(type);
+    if (cached !== undefined) return cached;
+    const walk = (walkState: TypeTraversalState): boolean =>
+      typeContainsPackageType(
+        type,
+        checker,
+        packageRoots,
+        packageName,
+        symbolNames,
+        location,
+        walkState,
+        depth,
+      );
+    const shared: TypeTraversalState = {
+      seen: new Set(),
+      absent,
+      remainingProperties: MAX_VISITED_PROPERTIES,
+    };
+    let result = walk(shared);
+    if (!result && !shared.truncated) {
+      for (const seen of shared.seen) absent.add(seen);
+    } else if (shared.skipped) {
+      // Skipping left more depth and property budget than a full walk has, so repeat it in full.
+      result = walk({ seen: new Set(), remainingProperties: MAX_VISITED_PROPERTIES });
+    }
+    results.set(type, result);
     return result;
   }
-  if (depth > MAX_TYPE_DEPTH || state.seen.has(type)) return false;
+  if (state.seen.has(type)) return false;
+  if (state.absent?.has(type)) {
+    state.skipped = true;
+    return false;
+  }
+  if (depth > MAX_TYPE_DEPTH) {
+    state.truncated = true;
+    return false;
+  }
   state.seen.add(type);
 
+  const name = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName();
   if (
-    symbolComesFromPackage(type.aliasSymbol, packageName, packageRoots) ||
-    symbolComesFromPackage(type.getSymbol(), packageName, packageRoots)
+    name &&
+    symbolNames.has(name) &&
+    (symbolComesFromPackage(type.aliasSymbol, packageName, packageRoots) ||
+      symbolComesFromPackage(type.getSymbol(), packageName, packageRoots))
   ) {
-    const name = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName();
-    if (name && symbolNames.has(name)) return true;
+    return true;
   }
   if (
     type.isUnionOrIntersection() &&
@@ -905,17 +1063,11 @@ function typeContainsPackageType(
   }
 
   for (const property of checker.getPropertiesOfType(type)) {
-    if (state.remainingProperties <= 0) return false;
-    if (
-      property.declarations?.every(
-        (declaration) =>
-          ts.isMethodDeclaration(declaration) ||
-          ts.isMethodSignature(declaration) ||
-          ts.isFunctionDeclaration(declaration),
-      )
-    ) {
-      continue;
+    if (state.remainingProperties <= 0) {
+      state.truncated = true;
+      return false;
     }
+    if (property.isMethod()) continue;
     state.remainingProperties -= 1;
     const propertyType = checker.getTypeOfSymbolAtLocation(property, location);
     if (
@@ -1033,9 +1185,9 @@ function typeContainsTaggedError(
   ) {
     return true;
   }
-  const toJSON = type.getProperty("toJSON");
   return Boolean(
-    type.getProperty("_tag") && symbolComesFromPackage(toJSON, "better-result", packageRoots),
+    type.getProperty("_tag") &&
+    symbolComesFromPackage(type.getProperty("toJSON"), "better-result", packageRoots),
   );
 }
 
@@ -1056,8 +1208,10 @@ function typeIsTaggedError(
   ) {
     return true;
   }
-  const toJSON = type.getProperty("toJSON");
-  if (type.getProperty("_tag") && symbolComesFromPackage(toJSON, "better-result", packageRoots)) {
+  if (
+    type.getProperty("_tag") &&
+    symbolComesFromPackage(type.getProperty("toJSON"), "better-result", packageRoots)
+  ) {
     return true;
   }
   if (
@@ -1174,6 +1328,35 @@ function isDirectImmutableResultCaptureCall(
   );
 }
 
+const ALIAS_DECLARATION_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.VariableDeclaration,
+  ts.SyntaxKind.Parameter,
+  ts.SyntaxKind.BindingElement,
+]);
+const CALLABLE_DECLARATION_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.FunctionDeclaration,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.VariableDeclaration,
+]);
+const INITIALIZED_DECLARATION_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.VariableDeclaration,
+  ts.SyntaxKind.PropertyDeclaration,
+  ts.SyntaxKind.PropertyAssignment,
+]);
+
+/**
+ * Declarations that can hold a body or an initializer worth following. Declaration files hold
+ * neither, and loading their syntax is slow.
+ */
+function* implementedDeclarations(
+  sites: readonly ts.DeclarationSite[],
+  kinds: ReadonlySet<ts.SyntaxKind>,
+): Generator<ts.Node> {
+  for (const site of sites) {
+    if (kinds.has(site.kind) && !ts.isDeclarationFileName(site.path)) yield site.node;
+  }
+}
+
 function callableExpressionDeclaration(
   expression: ts.Expression,
   checker: ts.TypeChecker,
@@ -1185,7 +1368,10 @@ function callableExpressionDeclaration(
   const resolvedSymbol = symbol && canonicalSymbol(symbol, checker);
   if (!resolvedSymbol || seenSymbols.has(resolvedSymbol)) return undefined;
   seenSymbols.add(resolvedSymbol);
-  for (const declaration of resolvedSymbol?.declarations ?? []) {
+  for (const declaration of implementedDeclarations(
+    resolvedSymbol.sites,
+    CALLABLE_DECLARATION_KINDS,
+  )) {
     if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) {
       if (declaration.body) return declaration;
       continue;
@@ -1307,7 +1493,7 @@ function mapperHasExplicitExceptionChannel(
       const signature = resolvedSignature(checker, node);
       const member = declarationName(signature?.declaration) ?? expressionName(node.expression);
       if (
-        packageForSignature(signature, packageRoots) === "better-result" &&
+        signatureComesFrom(signature, "better-result", packageRoots) &&
         member !== undefined &&
         RESULT_CAPTURE_MEMBERS.has(member) &&
         isDirectImmutableResultCaptureCall(node, checker)
@@ -1321,7 +1507,7 @@ function mapperHasExplicitExceptionChannel(
         visit(nestedMapper.body);
         return;
       }
-      if (packageForSignature(signature, packageRoots) === "better-result" && member === "match") {
+      if (signatureComesFrom(signature, "better-result", packageRoots) && member === "match") {
         const input = resultMatchInputExpression(node, signature, checker, packageRoots);
         const handlers = resultMatchHandlersArgument(node, signature, checker, packageRoots);
         if (input && handlers && resolvesToDirectLocalResultCapture(input, checker, packageRoots)) {
@@ -1504,7 +1690,7 @@ function analyzeSqliteTransactionCallback(
       if (ts.isCallExpression(child)) {
         const childSignature = resolvedSignature(checker, child);
         if (
-          packageForSignature(childSignature, packageRoots) === "better-result" &&
+          signatureComesFrom(childSignature, "better-result", packageRoots) &&
           declarationName(childSignature?.declaration) === "err"
         ) {
           resultErrCall = child;
@@ -1529,9 +1715,18 @@ function analyzeSqliteTransactionCallback(
   void signature;
 }
 
+function isDefaultLibraryPath(fileName: string): boolean {
+  return /(?:^|\/)lib\.[^/]+\.d\.ts$/u.test(normalizedPath(fileName));
+}
+
+function signatureIsDefaultLibrary(signature: ts.Signature): boolean {
+  const site = signature.declarationSite;
+  return site !== undefined && isDefaultLibraryPath(site.path);
+}
+
 function isDefaultLibraryDeclaration(node: ts.Node | undefined): boolean {
   if (!node) return false;
-  return /(?:^|\/)lib\.[^/]+\.d\.ts$/u.test(normalizedPath(node.getSourceFile().fileName));
+  return isDefaultLibraryPath(node.getSourceFile().fileName);
 }
 
 function outputIdentityMatches(
@@ -1540,15 +1735,19 @@ function outputIdentityMatches(
   workspaceRoot: string,
   packageRoots: readonly WorkspacePackageRoot[],
 ): boolean {
-  if (!signature?.declaration) return false;
+  const site = signature?.declarationSite;
+  if (!site) return false;
   switch (identity.kind) {
     case "external":
       return (
-        packageForSignature(signature, packageRoots) === identity.package &&
-        declarationName(signature.declaration) === identity.exportName
+        signatureComesFrom(signature, identity.package, packageRoots) &&
+        declarationName(site.node) === identity.exportName
       );
     case "local":
-      return identityMatches(identity, nodeIdentity(signature.declaration, workspaceRoot));
+      return (
+        site.path.toLowerCase().endsWith(identity.module.toLowerCase()) &&
+        identityMatches(identity, nodeIdentity(site.node, workspaceRoot))
+      );
   }
 }
 
@@ -1942,18 +2141,7 @@ function makeDiagnostic(
   };
 }
 
-interface SuggestionProgram extends ts.Program {
-  getSuggestionDiagnostics(sourceFile: ts.SourceFile): readonly ts.DiagnosticWithLocation[];
-}
-
-function hasSuggestionDiagnostics(program: ts.Program): program is SuggestionProgram {
-  return (
-    "getSuggestionDiagnostics" in program && typeof program.getSuggestionDiagnostics === "function"
-  );
-}
-
-function diagnosticNode(sourceFile: ts.SourceFile, start: number, length: number): ts.Node {
-  const end = start + length;
+function diagnosticNode(sourceFile: ts.SourceFile, start: number, end: number): ts.Node {
   const find = (node: ts.Node): ts.Node => {
     return (
       ts.forEachChild(node, (child) => {
@@ -1965,6 +2153,78 @@ function diagnosticNode(sourceFile: ts.SourceFile, start: number, length: number
   return find(sourceFile);
 }
 
+function isDestructuringTarget(pattern: ts.Node): boolean {
+  let current = pattern;
+  while (current.parent) {
+    const { parent } = current;
+    if (ts.isBinaryExpression(parent)) {
+      return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === current;
+    }
+    if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) {
+      return parent.initializer === current;
+    }
+    if (
+      !ts.isParenthesizedExpression(parent) &&
+      !ts.isPropertyAssignment(parent) &&
+      !ts.isObjectLiteralExpression(parent) &&
+      !ts.isArrayLiteralExpression(parent) &&
+      !ts.isSpreadAssignment(parent) &&
+      !ts.isSpreadElement(parent)
+    ) {
+      return false;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+function providedObjectMember(node: ts.Node): ts.Node | undefined {
+  const member = node.parent;
+  if (!member || !ts.isObjectLiteralExpression(member.parent)) return undefined;
+  if (!("name" in member) || member.name !== node) return undefined;
+  return isDestructuringTarget(member.parent) ? undefined : member;
+}
+
+function deprecatedTagText(declaration: ts.Node): string | undefined {
+  return ts
+    .getAllJSDocTagsOfKind(declaration, ts.SyntaxKind.JSDocDeprecatedTag)
+    .at(0)
+    ?.getText(declaration.getSourceFile());
+}
+
+/**
+ * TypeScript 7.1 also reports a deprecated property where an object literal supplies it. The rule
+ * covers references to deprecated declarations, so a literal member counts only when it is a
+ * shorthand whose value is itself deprecated.
+ */
+function deprecatedTagTexts(
+  diagnostic: ts.Diagnostic,
+  node: ts.Node,
+  program: ts.Program,
+): readonly string[] | undefined {
+  const checker = program.getTypeChecker();
+  const member = providedObjectMember(node);
+  if (!member) {
+    const related = diagnostic.relatedInformation ?? [];
+    if (related.length > 0) {
+      return related.flatMap(({ fileName, pos, end }) => {
+        const file = fileName && program.getSourceFile(fileName);
+        return file ? [file.text.slice(pos, end)] : [];
+      });
+    }
+    // The compiler leaves the tag out for some variables, so read it from the declaration.
+    const referenced = checker.getSymbolAtLocation(node);
+    return ((referenced && canonicalSymbol(referenced, checker).declarations) ?? []).flatMap(
+      (declaration) => deprecatedTagText(declaration) ?? [],
+    );
+  }
+  if (!ts.isShorthandPropertyAssignment(member)) return undefined;
+  const value = checker.getShorthandAssignmentValueSymbol(member);
+  const declarations = (value && canonicalSymbol(value, checker).declarations) ?? [];
+  const texts = declarations.map(deprecatedTagText);
+  return texts.length > 0 && texts.every((text) => text !== undefined) ? texts : undefined;
+}
+
 function analyzeDeprecatedReferences(
   program: ts.Program,
   sourceFile: ts.SourceFile,
@@ -1972,27 +2232,24 @@ function analyzeDeprecatedReferences(
   workspaceRoot: string,
   diagnostics: ArchitectureDiagnostic[],
 ): void {
-  // TS6 exposes editor suggestions on Program at runtime but omits this method from its public types.
-  // Reusing it preserves TypeScript's alias and overload handling without creating a second Program.
-  if (!hasSuggestionDiagnostics(program)) {
+  if (typeof program.getSuggestionDiagnostics !== "function") {
     throw new Error(
       `TypeScript ${ts.version} cannot provide architecture deprecation diagnostics.`,
     );
   }
-  for (const diagnostic of program.getSuggestionDiagnostics(sourceFile)) {
+  for (const diagnostic of program.getSuggestionDiagnostics([sourceFile.fileName])) {
     if (!diagnostic.reportsDeprecated) continue;
-    const guidance = diagnostic.relatedInformation
-      ?.flatMap((related) => {
-        if (!related.file || related.start === undefined || related.length === undefined) return [];
-        const text = related.file.text.slice(related.start, related.start + related.length);
-        if (!text.startsWith("@deprecated")) return [];
-        return [
-          text
-            .replace(/^@deprecated\s*/u, "")
-            .replace(/\n\s*\*\s?/gu, "\n")
-            .trim(),
-        ];
-      })
+    const node = diagnosticNode(sourceFile, diagnostic.pos, diagnostic.end);
+    const tagTexts = deprecatedTagTexts(diagnostic, node, program);
+    if (!tagTexts) continue;
+    const guidance = tagTexts
+      .filter((text) => text.startsWith("@deprecated"))
+      .map((text) =>
+        text
+          .replace(/^@deprecated\s*/u, "")
+          .replace(/\n\s*\*\s?/gu, "\n")
+          .trim(),
+      )
       .filter(Boolean)
       .join(" ");
     diagnostics.push(
@@ -2000,8 +2257,8 @@ function analyzeDeprecatedReferences(
         workspace,
         workspaceRoot,
         "architecture/no-deprecated",
-        diagnosticNode(sourceFile, diagnostic.start, diagnostic.length),
-        ts.flattenDiagnosticMessageText(diagnostic.messageText, " "),
+        node,
+        ts.flattenDiagnosticMessage(diagnostic, " "),
         guidance || "Replace this deprecated API.",
       ),
     );
@@ -2024,7 +2281,7 @@ function literalPropertyName(
 function assignmentPatternSource(
   node: ts.PropertyAssignment | ts.ShorthandPropertyAssignment,
 ): ts.Expression | undefined {
-  let pattern: ts.Expression = node.parent;
+  let pattern: ts.Node = node.parent;
   while (ts.isParenthesizedExpression(pattern.parent)) pattern = pattern.parent;
   const assignment = pattern.parent;
   return ts.isBinaryExpression(assignment) &&
@@ -2120,7 +2377,7 @@ function isRegisteredSqliteRollbackStatusRead(
   if (!callbackCall) return false;
   const signature = resolvedSignature(checker, callbackCall.call);
   if (
-    packageForSignature(signature, packageRoots) !== "bun:sqlite" ||
+    !signatureComesFrom(signature, "bun:sqlite", packageRoots) ||
     declarationName(signature?.declaration) !== "transaction"
   ) {
     return false;
@@ -2184,12 +2441,11 @@ function betterResultBranchMemberFromExpression(
     const canonical = canonicalSymbol(symbol, checker);
     if (seenSymbols.has(canonical)) return undefined;
     seenSymbols.add(canonical);
-    const declarations = canonical.declarations ?? [];
-    const localDeclarations = declarations.filter(
-      (declaration) => declarationPackageName(declaration, packageRoots) !== "better-result",
+    const localSites = canonical.sites.filter(
+      (site) => !declarationComesFrom(site, "better-result", packageRoots),
     );
-    if (localDeclarations.length > 0) {
-      for (const declaration of localDeclarations) {
+    if (localSites.length > 0) {
+      for (const declaration of implementedDeclarations(localSites, ALIAS_DECLARATION_KINDS)) {
         let source: ts.Expression | undefined;
         if (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) {
           source = declaration.initializer;
@@ -2230,14 +2486,9 @@ function betterResultBranchMemberFromExpression(
     checker.getTypeAtLocation(unwrapped),
     ts.SignatureKind.Call,
   )) {
+    if (!signatureComesFrom(signature, "better-result", packageRoots)) continue;
     const member = declarationName(signature.declaration);
-    if (
-      packageForSignature(signature, packageRoots) === "better-result" &&
-      member &&
-      MANUAL_RESULT_BRANCH_MEMBERS.has(member)
-    ) {
-      return member;
-    }
+    if (member && MANUAL_RESULT_BRANCH_MEMBERS.has(member)) return member;
   }
   return undefined;
 }
@@ -2263,9 +2514,9 @@ function directResultCaptureCall(
   if (ts.isAwaitExpression(value)) value = unwrapExpression(value.expression);
   if (!ts.isCallExpression(value)) return undefined;
   const signature = resolvedSignature(checker, value);
+  if (!signatureComesFrom(signature, "better-result", packageRoots)) return undefined;
   const member = declarationName(signature?.declaration) ?? expressionName(value.expression);
-  return packageForSignature(signature, packageRoots) === "better-result" &&
-    member !== undefined &&
+  return member !== undefined &&
     RESULT_CAPTURE_MEMBERS.has(member) &&
     isDirectImmutableResultCaptureCall(value, checker) &&
     resultCaptureCatchMapper(value, checker)
@@ -2365,11 +2616,11 @@ function expressionReferencesBetterResultStaticMatch(
     const canonical = canonicalSymbol(symbol, checker);
     if (seenSymbols.has(canonical)) return false;
     seenSymbols.add(canonical);
-    const localDeclarations = (canonical.declarations ?? []).filter(
-      (declaration) => declarationPackageName(declaration, packageRoots) !== "better-result",
+    const localSites = canonical.sites.filter(
+      (site) => !declarationComesFrom(site, "better-result", packageRoots),
     );
-    if (localDeclarations.length > 0) {
-      for (const declaration of localDeclarations) {
+    if (localSites.length > 0) {
+      for (const declaration of implementedDeclarations(localSites, ALIAS_DECLARATION_KINDS)) {
         let source: ts.Expression | undefined;
         if (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) {
           source = declaration.initializer;
@@ -2395,7 +2646,7 @@ function expressionReferencesBetterResultStaticMatch(
     .getSignaturesOfType(checker.getTypeAtLocation(unwrapped), ts.SignatureKind.Call)
     .some(
       (signature) =>
-        packageForSignature(signature, packageRoots) === "better-result" &&
+        signatureComesFrom(signature, "better-result", packageRoots) &&
         declarationName(signature.declaration) === "match" &&
         Boolean(signature.declaration && ts.isCallSignatureDeclaration(signature.declaration)),
     );
@@ -2408,7 +2659,7 @@ function resultMatchHandlersArgument(
   packageRoots: readonly WorkspacePackageRoot[],
 ): ts.Expression | undefined {
   if (
-    packageForSignature(signature, packageRoots) !== "better-result" ||
+    !signatureComesFrom(signature, "better-result", packageRoots) ||
     declarationName(signature?.declaration) !== "match"
   ) {
     return undefined;
@@ -2837,6 +3088,9 @@ function analyzeManualResultStatusRead(
   );
 }
 
+/** Packages whose own members the call rules govern. */
+const CALL_RULE_PACKAGES = ["better-result", "zod", "bun:sqlite"] as const;
+
 function analyzeCall(
   node: ts.CallExpression,
   checker: ts.TypeChecker,
@@ -2847,8 +3101,14 @@ function analyzeCall(
   diagnostics: ArchitectureDiagnostic[],
 ): void {
   const signature = resolvedSignature(checker, node);
-  const sourcePackage = packageForSignature(signature, packageRoots);
-  const member = declarationName(signature?.declaration);
+  const sourcePackage = CALL_RULE_PACKAGES.find((name) =>
+    signatureComesFrom(signature, name, packageRoots),
+  );
+  const member = sourcePackage && declarationName(signature?.declaration);
+  const callsStringify =
+    signature !== undefined &&
+    signatureIsDefaultLibrary(signature) &&
+    signatureIsNamed(signature, "stringify");
   const manualResultBranchMember = activeRules.has("architecture/no-manual-result-branching")
     ? invokedBetterResultBranchMember(node, checker, packageRoots)
     : undefined;
@@ -3015,11 +3275,9 @@ function analyzeCall(
   }
 
   if (activeRules.has("architecture/no-result-wire-leak")) {
-    const intrinsicStringify =
-      member === "stringify" && isDefaultLibraryDeclaration(signature?.declaration);
     const serialized = node.arguments[0];
     if (
-      intrinsicStringify &&
+      callsStringify &&
       serialized &&
       typeContainsResult(checker.getTypeAtLocation(serialized), checker, packageRoots, serialized)
     ) {
@@ -3064,9 +3322,7 @@ function analyzeCall(
 
   if (activeRules.has("architecture/no-unredacted-tagged-error-log")) {
     const receiver = callReceiver(node);
-    const intrinsicStringify =
-      member === "stringify" && isDefaultLibraryDeclaration(signature?.declaration);
-    if (intrinsicStringify) {
+    if (callsStringify) {
       const value = node.arguments[0];
       if (
         value &&
@@ -3090,8 +3346,8 @@ function analyzeCall(
         );
       }
     } else if (
-      member === "toJSON" &&
       receiver &&
+      signatureIsNamed(signature, "toJSON") &&
       typeContainsTaggedError(checker.getTypeAtLocation(receiver), checker, packageRoots, receiver)
     ) {
       diagnostics.push(
@@ -3206,16 +3462,16 @@ function analyzeResultContract(
   reported: Set<string>,
   exports: ReadonlySet<ts.Symbol>,
 ): void {
+  const identity = nodeIdentity(node, workspaceRoot);
+  const operational = workspace.operationalResultApis.some((api) => identityMatches(api, identity));
+  if (!operational && !isExportedContract(node, checker, exports)) return;
   const signature = checker.getSignatureFromDeclaration(node);
   if (!signature) return;
   const returnType = checker.getReturnTypeOfSignature(signature);
-  const identity = nodeIdentity(node, workspaceRoot);
   const key = `${identity.module}#${identity.symbolPath}`;
 
   if (
     activeRules.has("architecture/no-unhandled-exception-contract") &&
-    (isExportedContract(node, checker, exports) ||
-      workspace.operationalResultApis.some((api) => identityMatches(api, identity))) &&
     typeContainsUnhandledException(returnType, checker, packageRoots, node) &&
     !reported.has(`unhandled:${key}`)
   ) {
@@ -3232,11 +3488,10 @@ function analyzeResultContract(
     );
   }
 
-  const expectedError = resultExpectedErrorType(returnType, checker, packageRoots, node);
+  const expectedError = activeRules.has("architecture/no-unhandled-exception-contract")
+    ? resultExpectedErrorType(returnType, checker, packageRoots, node)
+    : undefined;
   if (
-    activeRules.has("architecture/no-unhandled-exception-contract") &&
-    (isExportedContract(node, checker, exports) ||
-      workspace.operationalResultApis.some((api) => identityMatches(api, identity))) &&
     expectedError &&
     ((expectedError.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 ||
       typeContainsPanic(expectedError, checker, packageRoots, node)) &&
@@ -3257,7 +3512,7 @@ function analyzeResultContract(
 
   if (
     activeRules.has("architecture/fallible-api-result") &&
-    workspace.operationalResultApis.some((api) => identityMatches(api, identity)) &&
+    operational &&
     !ts.isFunctionTypeNode(node) &&
     !isFallibleResultContract(returnType, checker, packageRoots) &&
     !reported.has(`fallible:${key}`)
@@ -3404,14 +3659,7 @@ function typeDirectlyContainsUnknown(
   }
   return checker
     .getPropertiesOfType(type)
-    .some((property) =>
-      isUnknown(
-        checker.getTypeOfSymbolAtLocation(
-          property,
-          property.valueDeclaration ?? property.declarations?.[0] ?? location,
-        ),
-      ),
-    );
+    .some((property) => isUnknown(declaredTypeOfSymbol(property, checker, location)));
 }
 
 function analyzeUnknownMemberRead(
@@ -3476,11 +3724,10 @@ function declarationOwnerName(declaration: ts.Declaration | undefined): string |
 function expressionIsIntrinsicCoercer(expression: ts.Expression, checker: ts.TypeChecker): boolean {
   const signatures = checker.getTypeAtLocation(expression).getCallSignatures();
   return signatures.some((signature) => {
-    const declaration = signature.declaration;
     return (
-      isDefaultLibraryDeclaration(declaration) &&
+      signatureIsDefaultLibrary(signature) &&
       ["BooleanConstructor", "NumberConstructor", "StringConstructor"].includes(
-        declarationOwnerName(declaration) ?? "",
+        declarationOwnerName(signature.declaration) ?? "",
       )
     );
   });
@@ -3498,8 +3745,8 @@ function intrinsicFromCallSignatures(
   checker: ts.TypeChecker,
 ): UnknownExtractionIntrinsic | undefined {
   for (const signature of checker.getTypeAtLocation(expression).getCallSignatures()) {
-    const declaration = signature.declaration;
-    if (!isDefaultLibraryDeclaration(declaration)) continue;
+    if (!signatureIsDefaultLibrary(signature)) continue;
+    const { declaration } = signature;
     const owner = declarationOwnerName(declaration);
     const name = declaration && "name" in declaration ? declaration.name : undefined;
     const callableName = name && ts.isIdentifier(name) ? name.text : undefined;
@@ -3750,6 +3997,13 @@ function analyzeCustomDecoder(
   const identity = nodeIdentity(node, workspaceRoot);
   const callableName = identity.symbolPath.split(".").at(-1) ?? identity.symbolPath;
   const decoderName = /^(?:decode|normalize|parse|project|read[A-Z])/u.test(callableName);
+  const key = `${identity.module}#${identity.symbolPath}`;
+  if (node.parameters.length === 0 || reported.has(key)) return;
+  if (registeredUnknownInterpreterOwns(workspace, identity)) return;
+  const signature = checker.getSignatureFromDeclaration(node);
+  if (!signature) return;
+  const returnType = checker.getReturnTypeOfSignature(signature);
+  if (!isStructured(returnType)) return;
   if (
     !node.parameters.some((parameter) =>
       typeDirectlyContainsUnknown(checker.getTypeAtLocation(parameter), checker, parameter),
@@ -3757,14 +4011,8 @@ function analyzeCustomDecoder(
   ) {
     return;
   }
-  const signature = checker.getSignatureFromDeclaration(node);
-  if (!signature) return;
-  const returnType = checker.getReturnTypeOfSignature(signature);
-  if (!isStructured(returnType) || typeContainsUnknown(returnType, checker, node)) return;
+  if (typeContainsUnknown(returnType, checker, node)) return;
   if (!decoderName && !functionInterpretsUnknown(node, node.body, checker)) return;
-  if (registeredUnknownInterpreterOwns(workspace, identity)) return;
-  const key = `${identity.module}#${identity.symbolPath}`;
-  if (reported.has(key)) return;
   reported.add(key);
   diagnostics.push(
     makeDiagnostic(
@@ -3955,11 +4203,11 @@ function typeIsProjectOwned(
 
 function literalKey(type: ts.Type, checker: ts.TypeChecker): readonly [string, string] | undefined {
   if ((type.flags & ts.TypeFlags.StringLiteral) !== 0) {
-    const value = (type as ts.StringLiteralType).value;
+    const value = String(type.value);
     return [`string:${value}`, JSON.stringify(value)];
   }
   if ((type.flags & ts.TypeFlags.NumberLiteral) !== 0) {
-    const value = (type as ts.NumberLiteralType).value;
+    const value = Number(type.value);
     return [`number:${value}`, String(value)];
   }
   if ((type.flags & ts.TypeFlags.EnumLiteral) !== 0) {
@@ -4500,7 +4748,9 @@ function mapResolutionFromExpression(
   const symbol = canonicalSymbol(located, checker);
   if (!symbol || seenSymbols.has(symbol)) return undefined;
   seenSymbols.add(symbol);
-  const declaration = symbol.declarations?.find(
+  const declaration = [
+    ...implementedDeclarations(symbol.sites, INITIALIZED_DECLARATION_KINDS),
+  ].find(
     (
       candidate,
     ): candidate is ts.VariableDeclaration | ts.PropertyDeclaration | ts.PropertyAssignment =>
@@ -4773,7 +5023,7 @@ function nestedPropertyContracts(
     if (!name) return { asserted, checked };
     path.unshift(name);
     const object = property.parent;
-    let expression: ts.Expression = object;
+    let expression: ts.Node = object;
     while (true) {
       const wrapper = expression.parent;
       if (ts.isParenthesizedExpression(wrapper) && wrapper.expression === expression) {
@@ -4985,8 +5235,7 @@ function discriminantValue(
   const property = checker.getPropertyOfType(type, discriminant);
   if (!property) return undefined;
   const propertyType = checker.getTypeOfSymbolAtLocation(property, location);
-  if ((propertyType.flags & ts.TypeFlags.StringLiteral) === 0) return undefined;
-  return (propertyType as ts.StringLiteralType).value;
+  return propertyType.isStringLiteral() ? propertyType.value : undefined;
 }
 
 function isClosedLocalDiscriminatedUnion(
@@ -5150,15 +5399,18 @@ function registeredNodes<T extends ts.Node>(
       ? workspaceRoot
       : packageRoots.find(({ packageName }) => packageName === identity.package)?.root;
   if (!identityRoot) return [];
-  const candidates = registeredDeclarationIndex(program, identityRoot)
-    .get(identity.module)
-    ?.get(identity.exportName);
+  const candidates = registeredDeclarations(program, identityRoot, identity.module).get(
+    identity.exportName,
+  );
   return (candidates ?? []).filter(predicate);
 }
 
-type ModuleDeclarationIndex = ReadonlyMap<string, ReadonlyMap<string, readonly ts.Node[]>>;
+type ModuleDeclarations = ReadonlyMap<string, readonly ts.Node[]>;
 
-const PROGRAM_DECLARATION_INDEXES = new WeakMap<ts.Program, Map<string, ModuleDeclarationIndex>>();
+const PROGRAM_DECLARATION_INDEXES = new WeakMap<
+  ts.Program,
+  Map<string, Map<string, ModuleDeclarations>>
+>();
 
 function isRegisteredDeclarationCandidate(node: ts.Node): boolean {
   return (
@@ -5168,39 +5420,48 @@ function isRegisteredDeclarationCandidate(node: ts.Node): boolean {
   );
 }
 
-function registeredDeclarationIndex(
+function productionModule(
+  program: ts.Program,
+  workspaceRoot: string,
+  module: string,
+): ts.SourceFile | undefined {
+  const fileName = productionSourceIndex(program, workspaceRoot).modules.get(module);
+  return fileName === undefined ? undefined : program.getSourceFile(fileName);
+}
+
+function registeredDeclarations(
   program: ts.Program,
   identityRoot: string,
-): ModuleDeclarationIndex {
+  module: string,
+): ModuleDeclarations {
   const canonicalRoot = canonicalPath(identityRoot);
   const programIndexes = PROGRAM_DECLARATION_INDEXES.get(program) ?? new Map();
   PROGRAM_DECLARATION_INDEXES.set(program, programIndexes);
-  const cached = programIndexes.get(canonicalRoot);
+  const modules = programIndexes.get(canonicalRoot) ?? new Map<string, ModuleDeclarations>();
+  programIndexes.set(canonicalRoot, modules);
+  const cached = modules.get(module);
   if (cached) return cached;
 
-  const modules = new Map<string, Map<string, ts.Node[]>>();
-  for (const sourceFile of productionSourceIndex(program, identityRoot).files) {
-    const module = relativeModulePath(identityRoot, sourceFile);
-    const identities = new Map<string, ts.Node[]>();
-    const visit = (node: ts.Node): void => {
-      if (isRegisteredDeclarationCandidate(node)) {
-        const exportName =
-          ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
-            ? node.name.text
-            : nodeIdentity(node, identityRoot).symbolPath;
-        if (exportName !== "<module>") {
-          const declarations = identities.get(exportName) ?? [];
-          declarations.push(node);
-          identities.set(exportName, declarations);
-        }
+  const identities = new Map<string, ts.Node[]>();
+  modules.set(module, identities);
+  const sourceFile = productionModule(program, identityRoot, module);
+  if (!sourceFile) return identities;
+  const visit = (node: ts.Node): void => {
+    if (isRegisteredDeclarationCandidate(node)) {
+      const exportName =
+        ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+          ? node.name.text
+          : nodeIdentity(node, identityRoot).symbolPath;
+      if (exportName !== "<module>") {
+        const declarations = identities.get(exportName) ?? [];
+        declarations.push(node);
+        identities.set(exportName, declarations);
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
-    modules.set(module, identities);
-  }
-  programIndexes.set(canonicalRoot, modules);
-  return modules;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return identities;
 }
 
 function requireOneRegisteredNode<T extends ts.Node>(
@@ -5234,7 +5495,7 @@ function objectLiteralInitializer(
 }
 
 function propertyStringValue(
-  property: ts.ObjectLiteralElementLike,
+  property: ts.ObjectLiteralElementLike & { readonly name?: ts.PropertyName },
   checker: ts.TypeChecker,
 ): string | undefined {
   const name = property.name;
@@ -5243,9 +5504,7 @@ function propertyStringValue(
   if (ts.isStringLiteralLike(name)) return name.text;
   if (ts.isComputedPropertyName(name)) {
     const type = checker.getTypeAtLocation(name.expression);
-    return (type.flags & ts.TypeFlags.StringLiteral) !== 0
-      ? (type as ts.StringLiteralType).value
-      : undefined;
+    return type.isStringLiteral() ? type.value : undefined;
   }
   return undefined;
 }
@@ -5330,7 +5589,9 @@ function callTargetsDeclaredHelper(
   return Boolean(target && declared && target === canonicalSymbol(declared, checker));
 }
 
-function explicitPropertyName(property: ts.ObjectLiteralElementLike): string | undefined {
+function explicitPropertyName(
+  property: ts.ObjectLiteralElementLike & { readonly name?: ts.PropertyName },
+): string | undefined {
   const name = property.name;
   if (!name || ts.isComputedPropertyName(name)) return undefined;
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
@@ -5728,7 +5989,7 @@ function analyzeUnknownFreeModule(
   program: ts.Program,
   diagnostics: ArchitectureDiagnostic[],
 ): void {
-  const sourceFile = productionSourceIndex(program, workspaceRoot).modules.get(registration.module);
+  const sourceFile = productionModule(program, workspaceRoot, registration.module);
   if (!sourceFile) {
     throw new Error(
       `Unknown-free module ${workspace.name}/${registration.module} must resolve to exactly one source module; found 0.`,
@@ -5760,9 +6021,7 @@ function analyzeUnknownFreeModule(
 }
 
 function literalStringValues(type: ts.Type): readonly string[] | undefined {
-  if ((type.flags & ts.TypeFlags.StringLiteral) !== 0) {
-    return [(type as ts.StringLiteralType).value];
-  }
+  if (type.isStringLiteral()) return [type.value];
   if (!type.isUnion()) return undefined;
   const values = type.types.flatMap((member) => literalStringValues(member) ?? []);
   return values.length === type.types.length ? values : undefined;
@@ -5993,6 +6252,7 @@ function assertPersistenceInfrastructureCallsResolve(
   checker: ts.TypeChecker,
   packageRoots: readonly WorkspacePackageRoot[],
   active: ActivePersistenceInfrastructure,
+  sourceFiles: readonly ts.SourceFile[],
 ): void {
   const registeredConsumers = workspace.persistedStoreConsumers;
   const registeredTransactions = workspace.sqliteTransactionConsumers;
@@ -6019,11 +6279,16 @@ function assertPersistenceInfrastructureCallsResolve(
     ...workspace.persistedCodecs.map(({ identity }) => identity.module),
   ]);
   const transactionModules = new Set(registeredTransactions.map(({ identity }) => identity.module));
+  const targetFiles = new Set(
+    [...codecTargets, ...transactionTargets].flatMap(({ value, identityRoot }) =>
+      identityRoot ? [path.resolve(identityRoot, value.identity.module).toLowerCase()] : [],
+    ),
+  );
   const localCodecOwners = active.persistedCodecs.filter(
     ({ packageName }) => packageName === workspace.packageName,
   );
 
-  for (const sourceFile of productionSourceIndex(program, workspaceRoot).files) {
+  for (const sourceFile of sourceFiles) {
     const module = relativeModulePath(workspaceRoot, sourceFile);
     const scanCodecCalls =
       codecTargets.length > 0 &&
@@ -6050,10 +6315,10 @@ function assertPersistenceInfrastructureCallsResolve(
 
     if (scanCodecCalls || scanTransactionCalls) {
       for (const node of sourceAnalysisIndex(sourceFile).calls) {
-        const declaration = resolvedSignature(checker, node)?.declaration;
-        if (!declaration) {
-          continue;
-        }
+        const signature = resolvedSignature(checker, node);
+        if (!targetFiles.has(signature?.declarationSite?.path.toLowerCase() ?? "")) continue;
+        const declaration = signature?.declaration;
+        if (!declaration) continue;
         const declarationModules = new Map<string, string>();
         const declarationIdentities = new Map<string, NodeIdentity>();
         const matchesTarget = (
@@ -6181,7 +6446,7 @@ function externalCallMatches(
 ): boolean {
   const signature = resolvedSignature(checker, call);
   return (
-    packageForSignature(signature, packageRoots) === identity.package &&
+    signatureComesFrom(signature, identity.package, packageRoots) &&
     declarationName(signature?.declaration) === identity.exportName.split(".").at(-1)
   );
 }
@@ -6367,7 +6632,7 @@ function enclosingResultTryCapture(
     if (!ts.isCallExpression(current)) continue;
     const signature = resolvedSignature(checker, current);
     if (
-      packageForSignature(signature, packageRoots) === "better-result" &&
+      signatureComesFrom(signature, "better-result", packageRoots) &&
       (declarationName(signature?.declaration) === "try" ||
         expressionName(current.expression) === "try") &&
       isDirectImmutableResultCaptureCall(current, checker) &&
@@ -6413,7 +6678,7 @@ function intrinsicResultCaptureOwnsUnknown(
     if (ts.isCallExpression(value)) {
       const signature = resolvedSignature(checker, value);
       if (
-        packageForSignature(signature, packageRoots) === "better-result" &&
+        signatureComesFrom(signature, "better-result", packageRoots) &&
         RESULT_CAPTURE_MEMBERS.has(declarationName(signature?.declaration) ?? "") &&
         isDirectImmutableResultCaptureCall(value, checker) &&
         resultCaptureCatchMapper(value, checker)
@@ -6555,32 +6820,40 @@ function intrinsicResultBoundaryOwnsUnknown(
   return false;
 }
 
-function indexIntrinsicResultUnknownBoundaries(
+/**
+ * Calls anywhere in a workspace decide how a function's unknown input is judged, so partitions
+ * exchange what they find in their own files before any of them judges a file.
+ */
+export interface ResultBoundaryIndex {
+  readonly catchMappers: readonly ts.NodeReference[];
+  readonly matchHandlers: readonly ts.NodeReference[];
+  readonly classifierCalls: readonly ts.NodeReference[];
+}
+
+function scanIntrinsicResultBoundaries(
   sourceFiles: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
   packageRoots: readonly WorkspacePackageRoot[],
-): void {
+): ResultBoundaryIndex {
   const calls = sourceFiles.flatMap((sourceFile) => [...sourceAnalysisIndex(sourceFile).calls]);
   const catchMappers = new Set<ts.SignatureDeclaration>();
   for (const call of calls) {
+    if (!isDirectImmutableResultCaptureCall(call, checker)) continue;
     const signature = resolvedSignature(checker, call);
     if (
-      packageForSignature(signature, packageRoots) !== "better-result" ||
-      !RESULT_CAPTURE_MEMBERS.has(declarationName(signature?.declaration) ?? "") ||
-      !isDirectImmutableResultCaptureCall(call, checker)
+      !signatureComesFrom(signature, "better-result", packageRoots) ||
+      !RESULT_CAPTURE_MEMBERS.has(declarationName(signature?.declaration) ?? "")
     ) {
       continue;
     }
     const mapper = resultCaptureCatchMapper(call, checker);
     if (mapper) catchMappers.add(mapper);
   }
-  INTRINSIC_RESULT_CATCH_MAPPERS.set(checker, catchMappers);
-
   const matchHandlers = new Set<ts.SignatureDeclaration>();
   for (const call of calls) {
     const signature = resolvedSignature(checker, call);
+    if (!signatureComesFrom(signature, "better-result", packageRoots)) continue;
     const member = declarationName(signature?.declaration) ?? expressionName(call.expression);
-    if (packageForSignature(signature, packageRoots) !== "better-result") continue;
     if (member === "mapError") {
       const selected = selectedProperty(call.expression);
       const handlerExpression = call.arguments[0];
@@ -6615,17 +6888,47 @@ function indexIntrinsicResultUnknownBoundaries(
       if (handler) matchHandlers.add(handler);
     }
   }
-  INTRINSIC_RESULT_MATCH_HANDLERS.set(checker, matchHandlers);
+  const classifierCalls = calls.filter((call) => classifierParameter(call, checker));
+  return {
+    catchMappers: [...catchMappers].map(ts.nodeReference),
+    matchHandlers: [...matchHandlers].map(ts.nodeReference),
+    classifierCalls: classifierCalls.map(ts.nodeReference),
+  };
+}
 
-  const classifierCalls = new Map<ts.ParameterDeclaration, { safe: boolean; unsafe: boolean }>();
-  for (const call of calls) {
-    const argument = call.arguments[0];
-    if (!argument || ts.isSpreadElement(argument)) continue;
-    const called = callableExpressionDeclaration(call.expression, checker);
-    if (!called?.body || !ts.isFunctionDeclaration(called) || hasExportModifier(called)) continue;
-    const parameter = called.parameters[0];
-    if (!parameter || !isUnknown(checker.getTypeAtLocation(parameter))) continue;
-    const state = classifierCalls.get(parameter) ?? { safe: false, unsafe: false };
+function classifierParameter(
+  call: ts.CallExpression,
+  checker: ts.TypeChecker,
+): ts.ParameterDeclaration | undefined {
+  const argument = call.arguments[0];
+  if (!argument || ts.isSpreadElement(argument)) return undefined;
+  const called = callableExpressionDeclaration(call.expression, checker);
+  if (!called?.body || !ts.isFunctionDeclaration(called) || hasExportModifier(called)) {
+    return undefined;
+  }
+  const parameter = called.parameters[0];
+  return parameter && isUnknown(checker.getTypeAtLocation(parameter)) ? parameter : undefined;
+}
+
+function installIntrinsicResultBoundaries(
+  boundaries: ResultBoundaryIndex,
+  program: ts.Program,
+  checker: ts.TypeChecker,
+  packageRoots: readonly WorkspacePackageRoot[],
+): void {
+  const functions = (references: readonly ts.NodeReference[]) =>
+    new Set(references.map((reference) => program.getNode(reference)).filter(ts.isFunctionLike));
+  INTRINSIC_RESULT_CATCH_MAPPERS.set(checker, functions(boundaries.catchMappers));
+  INTRINSIC_RESULT_MATCH_HANDLERS.set(checker, functions(boundaries.matchHandlers));
+
+  const classified = new Map<ts.ParameterDeclaration, { safe: boolean; unsafe: boolean }>();
+  for (const reference of boundaries.classifierCalls) {
+    const call = program.getNode(reference);
+    if (!ts.isCallExpression(call)) continue;
+    const [argument] = call.arguments;
+    const parameter = classifierParameter(call, checker);
+    if (!argument || !parameter) continue;
+    const state = classified.get(parameter) ?? { safe: false, unsafe: false };
     if (
       intrinsicResultCaptureOwnsUnknown(argument, checker, packageRoots) ||
       intrinsicResultBoundaryOwnsUnknown(argument, checker, packageRoots)
@@ -6634,12 +6937,12 @@ function indexIntrinsicResultUnknownBoundaries(
     } else {
       state.unsafe = true;
     }
-    classifierCalls.set(parameter, state);
+    classified.set(parameter, state);
   }
   INTRINSIC_RESULT_CLASSIFIER_PARAMETERS.set(
     checker,
     new Set(
-      [...classifierCalls].flatMap(([parameter, state]) =>
+      [...classified].flatMap(([parameter, state]) =>
         state.safe && !state.unsafe ? [parameter] : [],
       ),
     ),
@@ -6829,7 +7132,7 @@ function analyzeSqliteTransactionAdapter(
     }
     const signature = resolvedSignature(checker, node);
     if (
-      packageForSignature(signature, packageRoots) === "bun:sqlite" &&
+      signatureComesFrom(signature, "bun:sqlite", packageRoots) &&
       declarationName(signature?.declaration) === "transaction"
     ) {
       transactionCall = node;
@@ -7349,7 +7652,7 @@ function analyzeRawEventMessageBoundary(
   }
   const container = declaration.parent;
   if (ts.isInterfaceDeclaration(container) || ts.isClassDeclaration(container)) {
-    const legacy = container.members.find((member) => {
+    const legacy = [...container.members].find((member): member is ts.MethodContract => {
       if (!ts.isMethodSignature(member) && !ts.isMethodDeclaration(member)) return false;
       const name = member.name;
       return (
@@ -7463,7 +7766,7 @@ function analyzeEventDeliveryHandler(
   const container = declaration.parent;
   if (ts.isInterfaceDeclaration(container) || ts.isClassDeclaration(container)) {
     const forbidden = new Set(["subscribeTopicResult", "fetchTopicResult", "subscribeType"]);
-    const legacy = container.members.find((member) => {
+    const legacy = [...container.members].find((member): member is ts.MethodContract => {
       if (!ts.isMethodSignature(member) && !ts.isMethodDeclaration(member)) return false;
       const name = member.name;
       return (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && forbidden.has(name.text);
@@ -7583,7 +7886,6 @@ function assertEventDeliveryConsumersResolve(
   program: ts.Program,
   checker: ts.TypeChecker,
   packageRoots: readonly WorkspacePackageRoot[],
-  activeEventDeliveryApiPackages: ReadonlySet<string>,
 ): void {
   for (const registration of workspace.eventDeliveryConsumers) {
     const owner = requireOneRegisteredNode(
@@ -7600,7 +7902,7 @@ function assertEventDeliveryConsumersResolve(
         const operation = expressionName(node.expression);
         if (operation === "subscribeTopic" || operation === "fetchTopic") {
           const signature = resolvedSignature(checker, node);
-          if (packageForSignature(signature, packageRoots) === registration.apiPackage) {
+          if (signatureComesFrom(signature, registration.apiPackage, packageRoots)) {
             actual.add(operation);
           }
         }
@@ -7618,8 +7920,18 @@ function assertEventDeliveryConsumersResolve(
       );
     }
   }
+}
+
+function assertEventDeliveryCallsRegistered(
+  workspace: WorkspaceArchitecture,
+  workspaceRoot: string,
+  checker: ts.TypeChecker,
+  packageRoots: readonly WorkspacePackageRoot[],
+  activeEventDeliveryApiPackages: ReadonlySet<string>,
+  sourceFiles: readonly ts.SourceFile[],
+): void {
   if (activeEventDeliveryApiPackages.size === 0) return;
-  for (const sourceFile of productionSourceIndex(program, workspaceRoot).files) {
+  for (const sourceFile of sourceFiles) {
     for (const node of sourceAnalysisIndex(sourceFile).calls) {
       const operation = expressionName(node.expression);
       if (operation === "subscribeTopic" || operation === "fetchTopic") {
@@ -8254,7 +8566,7 @@ function exceptionAdapterDeclarations(
     ),
   );
   const candidates = Array.from(
-    registeredDeclarationIndex(program, workspaceRoot).get(adapter.identity.module) ?? [],
+    registeredDeclarations(program, workspaceRoot, adapter.identity.module),
   )
     .filter(([identity]) => normalizedExceptionCallbackIdentity(identity) === normalizedIdentity)
     .flatMap(([, declarations]) => declarations)
@@ -8473,9 +8785,7 @@ export function assertCoreFinalExceptionAdaptersResolve(
     let declarations = resolved.get(key);
     if (!declarations) {
       if (registration.exportName === "<module>") {
-        const sourceFile = productionSourceIndex(program, workspaceRoot).modules.get(
-          registration.module,
-        );
+        const sourceFile = productionModule(program, workspaceRoot, registration.module);
         declarations = sourceFile ? [sourceFile] : [];
       } else {
         declarations = exceptionAdapterDeclarations(
@@ -8630,6 +8940,82 @@ function analyzeOpenProtocolSwitch(
   );
 }
 
+/** A run of a workspace's production files, given by positions in program order. */
+export interface FilePartition {
+  readonly start: number;
+  readonly end: number;
+}
+
+const WHOLE_WORKSPACE: FilePartition = { start: 0, end: Infinity };
+
+/** Splits the production files into runs of similar size, each of at least `minimumBytes`. */
+export function planPartitions(
+  program: ts.Program,
+  workspaceRoot: string,
+  maximumCount: number,
+  minimumBytes: number,
+): readonly FilePartition[] {
+  const sizes = productionSourceIndex(program, workspaceRoot).fileNames.map(
+    (fileName) => statSync(fileName).size,
+  );
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const count = Math.max(1, Math.min(maximumCount, Math.round(total / minimumBytes)));
+  const partitions: FilePartition[] = [];
+  let start = 0;
+  let consumed = 0;
+  sizes.forEach((size, index) => {
+    consumed += size;
+    if (consumed < (total / count) * (partitions.length + 1)) return;
+    partitions.push({ start, end: index + 1 });
+    start = index + 1;
+  });
+  return start < sizes.length || partitions.length === 0
+    ? [...partitions, { start, end: sizes.length }]
+    : partitions;
+}
+
+function partitionFiles(
+  program: ts.Program,
+  workspaceRoot: string,
+  { start, end }: FilePartition,
+): readonly ts.SourceFile[] {
+  return program.getSourceFiles(
+    productionSourceIndex(program, workspaceRoot).fileNames.slice(start, end),
+  );
+}
+
+/** Findings of every partition in order, reduced to one finding per fingerprint. */
+export function mergeFindings(
+  findings: readonly ArchitectureDiagnostic[],
+): readonly ArchitectureDiagnostic[] {
+  return [...new Map(findings.map((finding) => [finding.fingerprint, finding])).values()];
+}
+
+export function indexResultBoundaries(
+  workspace: WorkspaceArchitecture,
+  workspaceRoot: string,
+  program: ts.Program,
+  packageRoots: readonly WorkspacePackageRoot[],
+  partition: FilePartition = WHOLE_WORKSPACE,
+): ResultBoundaryIndex {
+  const modules = [...productionSourceIndex(program, workspaceRoot).modules.keys()];
+  const indexesResultUnknown = modules.some(
+    (module) =>
+      ruleApplies(workspace, "architecture/no-domain-unknown", module) ||
+      ruleApplies(workspace, "architecture/no-unknown-member-read", module),
+  );
+  if (!indexesResultUnknown) return { catchMappers: [], matchHandlers: [], classifierCalls: [] };
+  return scanIntrinsicResultBoundaries(
+    partitionFiles(program, workspaceRoot, partition),
+    program.getTypeChecker(),
+    packageRoots,
+  );
+}
+
+/**
+ * Rules judge each file separately, so partitions can run in different processes. Checks of the
+ * registrations themselves belong to the first partition.
+ */
 export function analyzeWorkspace(
   workspace: WorkspaceArchitecture,
   workspaceRoot: string,
@@ -8652,44 +9038,52 @@ export function analyzeWorkspace(
     scanAllProductionModules: false,
   },
   approvedExceptionAdapters: readonly ApprovedExceptionAdapter[] = APPROVED_EXCEPTION_ADAPTER_CATALOG,
+  partition: FilePartition = WHOLE_WORKSPACE,
+  resultBoundaries?: ResultBoundaryIndex,
 ): readonly ArchitectureDiagnostic[] {
-  assertOpenProtocolAdaptersResolve(workspace, workspaceRoot, program);
-  assertOperationalResultApisResolve(workspace, workspaceRoot, program);
-  const checker = program.getTypeChecker();
-  const productionFiles = productionSourceIndex(program, workspaceRoot).files;
-  const indexesResultUnknown = productionFiles.some((sourceFile) => {
-    const module = relativeModulePath(workspaceRoot, sourceFile);
-    return (
-      ruleApplies(workspace, "architecture/no-domain-unknown", module) ||
-      ruleApplies(workspace, "architecture/no-unknown-member-read", module)
-    );
-  });
-  if (indexesResultUnknown) {
-    indexIntrinsicResultUnknownBoundaries(productionFiles, checker, packageRoots);
-  } else {
-    INTRINSIC_RESULT_CATCH_MAPPERS.set(checker, new Set());
-    INTRINSIC_RESULT_MATCH_HANDLERS.set(checker, new Set());
-    INTRINSIC_RESULT_CLASSIFIER_PARAMETERS.set(checker, new Set());
+  const ownsRegistrations = partition.start === 0;
+  if (ownsRegistrations) {
+    assertOpenProtocolAdaptersResolve(workspace, workspaceRoot, program);
+    assertOperationalResultApisResolve(workspace, workspaceRoot, program);
   }
-  assertEveryExceptionAdapterResolves(
-    workspace,
-    workspaceRoot,
+  const checker = program.getTypeChecker();
+  const sourceFiles = partitionFiles(program, workspaceRoot, partition);
+  installIntrinsicResultBoundaries(
+    resultBoundaries ?? indexResultBoundaries(workspace, workspaceRoot, program, packageRoots),
     program,
     checker,
-    approvedExceptionAdapters,
-    packageRoots,
-  );
-  assertCoreFinalExceptionAdaptersResolve(
-    workspace,
-    workspaceRoot,
-    program,
-    checker,
-    undefined,
-    undefined,
-    undefined,
     packageRoots,
   );
   const diagnostics: ArchitectureDiagnostic[] = [];
+  if (ownsRegistrations) {
+    assertEveryExceptionAdapterResolves(
+      workspace,
+      workspaceRoot,
+      program,
+      checker,
+      approvedExceptionAdapters,
+      packageRoots,
+    );
+    assertCoreFinalExceptionAdaptersResolve(
+      workspace,
+      workspaceRoot,
+      program,
+      checker,
+      undefined,
+      undefined,
+      undefined,
+      packageRoots,
+    );
+    assertEventDeliveryConsumersResolve(workspace, workspaceRoot, program, checker, packageRoots);
+    analyzeRegisteredEventInfrastructure(
+      workspace,
+      workspaceRoot,
+      program,
+      checker,
+      packageRoots,
+      diagnostics,
+    );
+  }
   assertPersistenceInfrastructureCallsResolve(
     workspace,
     workspaceRoot,
@@ -8697,29 +9091,22 @@ export function analyzeWorkspace(
     checker,
     packageRoots,
     activePersistenceInfrastructure,
+    sourceFiles,
   );
-  assertEventDeliveryConsumersResolve(
+  assertEventDeliveryCallsRegistered(
     workspace,
     workspaceRoot,
-    program,
     checker,
     packageRoots,
     activeEventDeliveryApiPackages,
-  );
-  analyzeRegisteredEventInfrastructure(
-    workspace,
-    workspaceRoot,
-    program,
-    checker,
-    packageRoots,
-    diagnostics,
+    sourceFiles,
   );
   const reportedPredicates = new Set<string>();
   const reportedContracts = new Set<string>();
   const reportedCustomDecoders = new Set<string>();
   const reportedMaps = new Set<string>();
 
-  for (const sourceFile of productionFiles) {
+  for (const sourceFile of sourceFiles) {
     const module = relativeModulePath(workspaceRoot, sourceFile);
     const activeRules = new Set(
       ARCHITECTURE_RULES.filter((rule) => ruleApplies(workspace, rule, module)),
@@ -8945,7 +9332,5 @@ export function analyzeWorkspace(
     visit(sourceFile);
   }
 
-  return [
-    ...new Map(diagnostics.map((diagnostic) => [diagnostic.fingerprint, diagnostic])).values(),
-  ];
+  return mergeFindings(diagnostics);
 }

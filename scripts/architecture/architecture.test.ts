@@ -1,14 +1,19 @@
 import path from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { describe, expect, test } from "bun:test";
-import ts from "typescript-codegen";
 
+import * as ts from "./compiler.ts";
 import {
   analyzeWorkspace,
   assertCoreFinalExceptionAdaptersResolve,
   declarationPackageName,
+  type FilePartition,
+  indexResultBoundaries,
+  mergeFindings,
+  planPartitions,
+  type ResultBoundaryIndex,
 } from "./analyzer.ts";
 import { createFingerprint } from "./fingerprint.ts";
 import type {
@@ -43,14 +48,33 @@ import { isProductionFileName } from "./source-policy.ts";
 import {
   ARCHITECTURE_WORKSPACE_FIXTURE_ENV,
   ARCHITECTURE_WORKSPACE_FIXTURE_VALUE,
+  parsePartitionOption,
+  partitionOption,
+  type PartitionReport,
 } from "./workspace-runner-protocol.ts";
-import { WorkspaceAnalysisCache, workspaceAnalysisCacheKey } from "./workspace-analysis-cache.ts";
+import {
+  sourcesChangedSince,
+  WorkspaceAnalysisCache,
+  workspaceAnalysisCacheKey,
+} from "./workspace-analysis-cache.ts";
 import {
   assertWorkspaceInventoryMatches,
   compareWorkspaceInventory,
 } from "./workspace-inventory.ts";
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, "../..");
+const syntaxCompiler = new ts.Compiler(REPOSITORY_ROOT);
+
+/** Compiler classes keep private state, so their methods must run on the original object. */
+function overriding<Target extends object>(target: Target, overrides: Partial<Target>): Target {
+  return new Proxy(target, {
+    get(original, property) {
+      if (Object.hasOwn(overrides, property)) return Reflect.get(overrides, property);
+      const value: unknown = Reflect.get(original, property, original);
+      return typeof value === "function" ? value.bind(original) : value;
+    },
+  });
+}
 const FIXTURE_ROOT = path.join(import.meta.dir, "fixtures/stage0");
 const FIXTURE_TSCONFIG = "scripts/architecture/fixtures/stage0/tsconfig.json";
 const WORKSPACE_RUNNER = path.join(import.meta.dir, "workspace-runner.ts");
@@ -209,12 +233,7 @@ describe("deprecated API references", () => {
         expect(
           analyzeWorkspace(workspace, workspaceRoot, program, undefined, undefined, undefined, []),
         ).toEqual([]);
-        const unsupportedProgram = new Proxy(program, {
-          get(target, property, receiver) {
-            if (property === "getSuggestionDiagnostics") return undefined;
-            return Reflect.get(target, property, receiver);
-          },
-        });
+        const unsupportedProgram = overriding(program, { getSuggestionDiagnostics: undefined });
         expect(() =>
           analyzeWorkspace(
             enabled,
@@ -229,12 +248,85 @@ describe("deprecated API references", () => {
       },
     );
   });
+
+  test("ignores a supplied deprecated property but rejects a deprecated shorthand value", () => {
+    withProgramFixture(
+      {
+        "node_modules/old-api/package.json": JSON.stringify({ types: "index.d.ts" }),
+        "node_modules/old-api/index.d.ts": [
+          "/** @deprecated Use modern instead. */",
+          "export declare const legacy: string;",
+          "export interface Options {",
+          "  /** @deprecated Use current instead. */",
+          "  old?: string;",
+          "  legacy?: string;",
+          "}",
+        ].join("\n"),
+        "usage.ts": [
+          'import { legacy, type Options } from "old-api";',
+          'export const supplied: Options = { old: "value" };',
+          "export const shorthand: Options = { legacy };",
+        ].join("\n"),
+      },
+      ({ repositoryRoot, workspaceRoot, workspace }) => {
+        const enabled = {
+          ...workspace,
+          ruleZones: { "architecture/no-deprecated": [{ include: "**" }] },
+        } satisfies WorkspaceArchitecture;
+        const { program } = createWorkspaceProgram(repositoryRoot, enabled);
+        const lines = analyzeWorkspace(enabled, workspaceRoot, program).map(
+          (finding) => finding.location?.line,
+        );
+        expect(lines).not.toContain(2);
+        expect(lines).toContain(3);
+      },
+    );
+  });
 });
 
 interface WorkspaceRunnerResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+}
+
+/** Judges a workspace as one partition per given range, the way partition processes do. */
+function analyzeInPartitions(
+  workspace: WorkspaceArchitecture,
+  workspaceRoot: string,
+  program: ts.Program,
+  partitions: readonly FilePartition[],
+): readonly ArchitectureDiagnostic[] {
+  const packageRoots = [{ packageName: workspace.packageName, root: workspaceRoot }];
+  const indexes = partitions.map((partition) =>
+    indexResultBoundaries(workspace, workspaceRoot, program, packageRoots, partition),
+  );
+  const boundaries: ResultBoundaryIndex = {
+    catchMappers: indexes.flatMap((index) => index.catchMappers),
+    matchHandlers: indexes.flatMap((index) => index.matchHandlers),
+    classifierCalls: indexes.flatMap((index) => index.classifierCalls),
+  };
+  return mergeFindings(
+    partitions.flatMap((partition) =>
+      analyzeWorkspace(
+        workspace,
+        workspaceRoot,
+        program,
+        packageRoots,
+        undefined,
+        undefined,
+        undefined,
+        partition,
+        boundaries,
+      ),
+    ),
+  );
+}
+
+function byFingerprint(
+  findings: readonly ArchitectureDiagnostic[],
+): readonly ArchitectureDiagnostic[] {
+  return findings.toSorted((left, right) => left.fingerprint.localeCompare(right.fingerprint));
 }
 
 async function runFixtureWorkspaceProcess(workspaceRoot: string): Promise<WorkspaceRunnerResult> {
@@ -762,28 +854,18 @@ describe("boundary validation rules", () => {
     const checker = fixtureProgram.getTypeChecker();
     let resolvedCalls = 0;
     let resolvedPredicates = 0;
-    const instrumentedChecker = new Proxy(checker, {
-      get(target, property, receiver) {
-        if (property === "getResolvedSignature") {
-          return (...parameters: Parameters<ts.TypeChecker["getResolvedSignature"]>) => {
-            resolvedCalls += 1;
-            return target.getResolvedSignature(...parameters);
-          };
-        }
-        if (property === "getSignatureFromDeclaration") {
-          return (...parameters: Parameters<ts.TypeChecker["getSignatureFromDeclaration"]>) => {
-            resolvedPredicates += 1;
-            return target.getSignatureFromDeclaration(...parameters);
-          };
-        }
-        return Reflect.get(target, property, receiver);
+    const instrumentedChecker = overriding(checker, {
+      getResolvedSignature(node) {
+        resolvedCalls += 1;
+        return checker.getResolvedSignature(node);
+      },
+      getSignatureFromDeclaration(node) {
+        resolvedPredicates += 1;
+        return checker.getSignatureFromDeclaration(node);
       },
     });
-    const instrumentedProgram = new Proxy(fixtureProgram, {
-      get(target, property, receiver) {
-        if (property === "getTypeChecker") return () => instrumentedChecker;
-        return Reflect.get(target, property, receiver);
-      },
+    const instrumentedProgram = overriding(fixtureProgram, {
+      getTypeChecker: () => instrumentedChecker,
     });
     const workspace = {
       ...BASE_WORKSPACE,
@@ -2539,25 +2621,16 @@ describe("Stage 6 persistence and SQLite architecture", () => {
   test("resolves each call at most once while preflighting persistence targets", () => {
     const checker = fixtureProgram.getTypeChecker();
     const resolutionCounts = new Map<ts.CallExpression, number>();
-    const instrumentedChecker = new Proxy(checker, {
-      get(target, property, receiver) {
-        if (property === "getResolvedSignature") {
-          return (...parameters: Parameters<ts.TypeChecker["getResolvedSignature"]>) => {
-            const call = parameters[0];
-            if (ts.isCallExpression(call)) {
-              resolutionCounts.set(call, (resolutionCounts.get(call) ?? 0) + 1);
-            }
-            return target.getResolvedSignature(...parameters);
-          };
+    const instrumentedChecker = overriding(checker, {
+      getResolvedSignature(node) {
+        if (ts.isCallExpression(node)) {
+          resolutionCounts.set(node, (resolutionCounts.get(node) ?? 0) + 1);
         }
-        return Reflect.get(target, property, receiver);
+        return checker.getResolvedSignature(node);
       },
     });
-    const instrumentedProgram = new Proxy(fixtureProgram, {
-      get(target, property, receiver) {
-        if (property === "getTypeChecker") return () => instrumentedChecker;
-        return Reflect.get(target, property, receiver);
-      },
+    const instrumentedProgram = overriding(fixtureProgram, {
+      getTypeChecker: () => instrumentedChecker,
     });
 
     expect(
@@ -3129,7 +3202,7 @@ describe("real declaration integration", () => {
       path.join(workspaceProgram.root, "src/mcp/value-source.ts"),
     );
     if (!sourceFile) throw new Error("core integration source missing");
-    let declaration: ts.SignatureDeclaration | ts.JSDocSignature | undefined;
+    let declaration: ts.SignatureDeclaration | undefined;
     const checker = workspaceProgram.program.getTypeChecker();
     const visit = (node: ts.Node): void => {
       if (
@@ -3170,7 +3243,7 @@ describe("real declaration integration", () => {
       ],
     } satisfies WorkspaceArchitecture;
     expect(() => createWorkspaceProgram(REPOSITORY_ROOT, workspace)).toThrow(
-      "TS6 cannot safely analyze diagnostics",
+      "TypeScript cannot safely analyze diagnostics",
     );
   });
 
@@ -3300,15 +3373,25 @@ describe("architecture Program construction", () => {
       { "src/broken.ts": "export const broken = ;\n" },
       ({ repositoryRoot, workspace }) => {
         expect(() => createWorkspaceProgram(repositoryRoot, workspace)).toThrow(
-          "TS6 cannot safely analyze program-fixture",
+          "TypeScript cannot safely analyze program-fixture",
         );
+      },
+    );
+    withProgramFixture(
+      {
+        "src/first.ts": "export const first = 1;\n",
+        "src/second.ts": "export const broken = ;\n",
+        "src/third.ts": "export const third = 3;\n",
+      },
+      ({ repositoryRoot, workspace }) => {
+        expect(() => createWorkspaceProgram(repositoryRoot, workspace)).toThrow("second.ts");
       },
     );
     withProgramFixture(
       { "src/contracts.d.ts": "export declare const broken: ;\n" },
       ({ repositoryRoot, workspace }) => {
         expect(() => createWorkspaceProgram(repositoryRoot, workspace)).toThrow(
-          "TS6 cannot safely analyze program-fixture",
+          "TypeScript cannot safely analyze program-fixture",
         );
       },
     );
@@ -3345,17 +3428,13 @@ describe("gate infrastructure", () => {
   });
 
   test("fingerprints tolerate line movement and unrelated surrounding edits", () => {
-    const sourceA = ts.createSourceFile(
+    const sourceA = syntaxCompiler.createSourceFile(
       "a.ts",
       "const value = input as { id: string };",
-      ts.ScriptTarget.Latest,
-      true,
     );
-    const sourceB = ts.createSourceFile(
+    const sourceB = syntaxCompiler.createSourceFile(
       "a.ts",
       "const unrelated = 1;\n\n\nconst value = input as { id: string };",
-      ts.ScriptTarget.Latest,
-      true,
     );
     const assertion = (source: ts.SourceFile): ts.AsExpression => {
       let found: ts.AsExpression | undefined;
@@ -3379,11 +3458,9 @@ describe("gate infrastructure", () => {
   });
 
   test("fingerprints separate same-named symbols across modules and classes", () => {
-    const source = ts.createSourceFile(
+    const source = syntaxCompiler.createSourceFile(
       "same.ts",
       "class Left { decode() { return input as { id: string }; } } class Right { decode() { return input as { id: string }; } }",
-      ts.ScriptTarget.Latest,
-      true,
     );
     const assertions: ts.AsExpression[] = [];
     const visit = (node: ts.Node): void => {
@@ -3470,14 +3547,9 @@ describe("gate infrastructure", () => {
         programFactory,
         cache,
       );
-      const cachedProgram = new Proxy(fixtureProgram, {
-        get(target, property, receiver) {
-          if (property === "getTypeChecker") {
-            return () => {
-              throw new Error("cached analysis reentered the TypeChecker");
-            };
-          }
-          return Reflect.get(target, property, receiver);
+      const cachedProgram = overriding(fixtureProgram, {
+        getTypeChecker() {
+          throw new Error("cached analysis reentered the TypeChecker");
         },
       });
 
@@ -3512,6 +3584,139 @@ describe("gate infrastructure", () => {
         expect(secondKey).not.toBe(firstKey);
       },
     );
+  });
+
+  test("detects a source written after the analysis started", () => {
+    withProgramFixture({ "input.ts": "export {};" }, ({ repositoryRoot, workspace }) => {
+      const { program } = createWorkspaceProgram(repositoryRoot, workspace);
+      const { ctimeMs } = statSync(path.join(repositoryRoot, "workspace/input.ts"));
+
+      expect(sourcesChangedSince(program, ctimeMs + 1)).toBeFalse();
+      expect(sourcesChangedSince(program, ctimeMs)).toBeTrue();
+      rmSync(path.join(repositoryRoot, "workspace/input.ts"));
+      expect(sourcesChangedSince(program, ctimeMs + 1)).toBeTrue();
+    });
+  });
+
+  test("plans partitions that cover every production file once", () => {
+    const count = planPartitions(fixtureProgram, FIXTURE_ROOT, 1, 1)[0]?.end ?? 0;
+    expect(count).toBeGreaterThan(5);
+    for (const maximum of [1, 3, 1_000]) {
+      const partitions = planPartitions(fixtureProgram, FIXTURE_ROOT, maximum, 1);
+      expect(partitions.length).toBeLessThanOrEqual(maximum);
+      expect(partitions.at(0)?.start).toBe(0);
+      expect(partitions.at(-1)?.end).toBe(count);
+      for (const [index, partition] of partitions.entries()) {
+        expect(partition.end).toBeGreaterThan(partition.start);
+        if (index > 0) expect(partition.start).toBe(partitions[index - 1]?.end ?? -1);
+      }
+    }
+    expect(planPartitions(fixtureProgram, FIXTURE_ROOT, 8, Number.MAX_SAFE_INTEGER)).toEqual([
+      { start: 0, end: count },
+    ]);
+  });
+
+  test("reports the same findings from partitions as from a whole workspace", () => {
+    const workspace = {
+      ...BASE_WORKSPACE,
+      ruleZones: PERMANENT_RULE_ZONES,
+    } satisfies WorkspaceArchitecture;
+    const whole = analyzeWorkspace(workspace, FIXTURE_ROOT, fixtureProgram);
+    const perFile = planPartitions(fixtureProgram, FIXTURE_ROOT, 1_000, 1);
+
+    expect(whole.length).toBeGreaterThan(50);
+    expect(
+      byFingerprint(analyzeInPartitions(workspace, FIXTURE_ROOT, fixtureProgram, perFile)),
+    ).toEqual(byFingerprint(whole));
+  });
+
+  test("recognizes a catch mapper whose capture is in another partition", () => {
+    withProgramFixture(
+      {
+        "../node_modules/better-result/package.json": JSON.stringify({ types: "index.d.ts" }),
+        "../node_modules/better-result/index.d.ts": [
+          "export interface Captured<Value, Failure> { value?: Value; error?: Failure }",
+          "export declare const Result: {",
+          "  try<Value, Failure>(options: {",
+          "    try: () => Value;",
+          "    catch: (cause: unknown) => Failure;",
+          "  }): Captured<Value, Failure>;",
+          "};",
+        ].join("\n"),
+        "a-mapper.ts": [
+          "export function mapCause(cause: unknown): { readonly reason: string } {",
+          "  return { reason: String(cause) };",
+          "}",
+        ].join("\n"),
+        "b-capture.ts": [
+          'import { Result } from "better-result";',
+          'import { mapCause } from "./a-mapper";',
+          "export const captured = Result.try({ try: () => 1, catch: mapCause });",
+        ].join("\n"),
+      },
+      ({ repositoryRoot, workspaceRoot, workspace }) => {
+        const enabled = {
+          ...workspace,
+          ruleZones: { "architecture/no-domain-unknown": [{ include: "**" }] },
+        } satisfies WorkspaceArchitecture;
+        const { program } = createWorkspaceProgram(repositoryRoot, enabled);
+        const mapper = { start: 0, end: 1 };
+        const capture = { start: 1, end: 2 };
+
+        expect(analyzeInPartitions(enabled, workspaceRoot, program, [mapper])).toHaveLength(1);
+        expect(analyzeInPartitions(enabled, workspaceRoot, program, [mapper, capture])).toEqual([]);
+        expect(analyzeWorkspace(enabled, workspaceRoot, program)).toEqual([]);
+      },
+    );
+  });
+
+  test("round-trips the partition option and rejects malformed ones", () => {
+    expect(parsePartitionOption(partitionOption({ start: 3, end: 17 }))).toEqual({
+      start: 3,
+      end: 17,
+    });
+    expect(() => parsePartitionOption("--partition=3")).toThrow("Invalid architecture partition");
+    expect(() => parsePartitionOption("--partition=-1-2")).toThrow(
+      "Invalid architecture partition",
+    );
+  });
+
+  test("real partition subprocess reports boundaries, waits, and then reports findings", async () => {
+    const reports: PartitionReport[] = [];
+    const subprocess = Bun.spawn({
+      cmd: [
+        process.execPath,
+        WORKSPACE_RUNNER,
+        `${WORKSPACE_RUNNER_FIXTURE_ROOT}/findings`,
+        partitionOption({ start: 0, end: 1 }),
+      ],
+      cwd: REPOSITORY_ROOT,
+      env: {
+        ...process.env,
+        [ARCHITECTURE_WORKSPACE_FIXTURE_ENV]: ARCHITECTURE_WORKSPACE_FIXTURE_VALUE,
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      ipc(report: PartitionReport, child) {
+        reports.push(report);
+        if (report.kind === "boundaries") child.send({ boundaries: report.boundaries });
+      },
+    });
+    const [exitCode, stderr] = await Promise.all([
+      subprocess.exited,
+      new Response(subprocess.stderr).text(),
+    ]);
+
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(reports.map(({ kind }) => kind)).toEqual(["boundaries", "findings"]);
+    const findings = reports.flatMap((report) =>
+      report.kind === "findings" ? report.findings : [],
+    );
+    expect(findings.map(({ identity }) => identity)).toEqual([
+      "fixture.ts#firstProjection[AsExpression]@1",
+      "fixture.ts#secondProjection[AsExpression]@1",
+    ]);
   });
 
   test("real workspace subprocess exits cleanly without writing output", async () => {
@@ -3826,7 +4031,8 @@ describe("gate infrastructure", () => {
 
   test("parses the explicit architecture worker option", () => {
     expect(parseArchitectureWorkerCount([])).toBe(1);
-    expect(parseArchitectureWorkerCount(["--workers=2"])).toBe(2);
+    expect(parseArchitectureWorkerCount([], 6)).toBe(6);
+    expect(parseArchitectureWorkerCount(["--workers=2"], 6)).toBe(2);
     expect(() => parseArchitectureWorkerCount(["--workers=0"])).toThrow(
       "Architecture worker count must be a positive integer",
     );

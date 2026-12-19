@@ -4,29 +4,62 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import ts from "typescript-codegen";
+import * as ts from "./compiler.ts";
 
 import type { ActivePersistenceInfrastructure, WorkspacePackageRoot } from "./analyzer.ts";
 import type { ArchitectureManifest, WorkspaceArchitecture } from "./manifest.ts";
 import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 
-const CACHE_SCHEMA = 1;
+const CACHE_SCHEMA = 2;
 const IMPLEMENTATION_FILES = [
   "analyzer.ts",
+  "compiler.ts",
+  "compiler-semantics.ts",
+  "compiler-transport.ts",
   "fingerprint.ts",
   "manifest.ts",
   "model.ts",
   "precise-exception-identities.ts",
+  "program.ts",
   "runner.ts",
   "source-policy.ts",
   "workspace-analysis-cache.ts",
+  "workspace-runner.ts",
 ] as const;
+
+/** Digests of source files, shared by workspaces that load the same files. */
+export class SourceDigests {
+  readonly #digests = new Map<string, string>();
+
+  of(fileName: string): string {
+    let digest = this.#digests.get(fileName);
+    if (digest === undefined) {
+      digest = createHash("sha256").update(readFileSync(fileName)).digest("hex");
+      this.#digests.set(fileName, digest);
+    }
+    return digest;
+  }
+}
+
+/**
+ * The compiler and the cache key read the files separately. Findings may be stored only if nothing
+ * changed in between, since they would otherwise describe text that the key does not.
+ */
+export function sourcesChangedSince(program: ts.Program, startedAt: number): boolean {
+  return program
+    .getSourceFileNames()
+    .some(
+      (fileName) =>
+        (statSync(fileName, { throwIfNoEntry: false })?.ctimeMs ?? Infinity) >= startedAt,
+    );
+}
 
 export interface WorkspaceAnalysisCacheInputs {
   readonly packageRoots: readonly WorkspacePackageRoot[];
@@ -68,6 +101,7 @@ export function workspaceAnalysisCacheKey(
   workspace: WorkspaceArchitecture,
   program: ts.Program,
   inputs: WorkspaceAnalysisCacheInputs,
+  digests: SourceDigests = new SourceDigests(),
 ): string {
   const hash = createHash("sha256");
   updateHash(hash, "schema", String(CACHE_SCHEMA));
@@ -78,11 +112,8 @@ export function workspaceAnalysisCacheKey(
   updateHash(hash, "analysis-inputs", stableJson(inputs));
   implementationFingerprint(hash);
 
-  const sources = [...program.getSourceFiles()].sort((left, right) =>
-    left.fileName.localeCompare(right.fileName),
-  );
-  for (const source of sources) {
-    updateHash(hash, `source:${source.fileName}`, source.text);
+  for (const fileName of program.getSourceFileNames().toSorted()) {
+    updateHash(hash, `source:${fileName}`, digests.of(fileName));
   }
   return hash.digest("hex");
 }
