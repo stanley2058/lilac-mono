@@ -2067,16 +2067,14 @@ export async function startBusAgentRunner(params: {
               origin: deliveryData.origin,
               messages,
               storedMessages,
-              corePrimaryLineage:
-                acceptedRecord?.work.data.corePrimaryLineage ??
-                validateCorePrimaryLineageAtRunnerIntake({
-                  requestClient,
-                  sessionId,
-                  runProfile: intakeRunProfile,
-                  messages: storedMessages,
-                  corePrimaryLineage: deliveryData.corePrimaryLineage,
-                  transcriptStore: params.transcriptStore,
-                }),
+              corePrimaryLineage: validateCorePrimaryLineageAtRunnerIntake({
+                requestClient,
+                sessionId,
+                runProfile: intakeRunProfile,
+                messages: storedMessages,
+                corePrimaryLineage: deliveryData.corePrimaryLineage,
+                transcriptStore: params.transcriptStore,
+              }),
               modelOverride: deliveryData.modelOverride,
               raw,
               authenticatedOrigin: authenticatedRequest?.authenticatedOrigin,
@@ -8495,6 +8493,15 @@ export async function startBusAgentRunner(params: {
     const restoredCurrentTurnMessageRef = recoveryHead?.checkpoint?.currentTurnUserId
       ? undefined
       : restoredIdentity?.projection.authenticatedOrigin?.messageRef;
+    const raw = preserveAgentRunnerRaw({ data: work.data });
+    const acceptedCorePrimaryLineage = validateCorePrimaryLineageAtRunnerIntake({
+      requestClient: work.requestClient,
+      sessionId: work.sessionId,
+      runProfile: parseSubagentMetaFromRaw(raw).profile,
+      messages: work.data.messages,
+      corePrimaryLineage: work.data.corePrimaryLineage,
+      transcriptStore: params.transcriptStore,
+    });
     const entry: Enqueued = {
       queueEntryId: record.publication?.streamId ?? `accepted:${record.requestDeliveryId}`,
       requestDeliveryId: record.requestDeliveryId,
@@ -8507,10 +8514,10 @@ export async function startBusAgentRunner(params: {
       messages: [],
       storedMessages: [...work.data.messages],
       corePrimaryLineage:
-        recoveryHead?.checkpoint?.corePrimaryLineage ?? work.data.corePrimaryLineage,
-      acceptedCorePrimaryLineage: work.data.corePrimaryLineage,
+        recoveryHead?.checkpoint?.corePrimaryLineage ?? acceptedCorePrimaryLineage,
+      acceptedCorePrimaryLineage,
       modelOverride: work.data.modelOverride,
-      raw: preserveAgentRunnerRaw({ data: work.data }),
+      raw,
       ...(restoredIdentity
         ? {
             identityOwner: restoredIdentity.identityOwner,

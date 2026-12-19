@@ -25,7 +25,11 @@ import {
 } from "@stanley2058/lilac-claude-code-bridge";
 import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { type CoreToolPluginManager } from "../../../src/plugins";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
+import {
+  CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  SqliteTranscriptStore,
+} from "../../../src/transcript/transcript-store";
+import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
 import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import {
@@ -2044,6 +2048,110 @@ describe("durable accepted runner recovery", () => {
       await rm(dataDir, { recursive: true, force: true });
     }
   });
+
+  it.each(["delivery", "restart"] as const)(
+    "saves the transcript when a grouped message was deleted before accepted %s intake",
+    async (intake) => {
+      const store = new SqliteTranscriptStore(":memory:");
+      const bus = createLilacBus(createInMemoryRawBus());
+      const pluginManager = corePrimaryTestPluginManager();
+      const sessionId = "deleted-grouped-message";
+      const requestId = `discord:${sessionId}:current`;
+      const keptMessages = [{ role: "user" as const, content: "kept" }];
+      transcriptResultValue(
+        store.admitCoreSurfaceProjection({
+          requestClient: "discord",
+          surfaceId: `discord:${sessionId}`,
+          sessionId,
+          messageId: "kept",
+          projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+          canonicalMessages: keptMessages,
+          sourceFacts: {
+            segmentMessageIds: ["kept", "deleted"],
+            segmentDigest: transcriptResultValue(
+              hashCanonicalStoredMessagesV2([{ role: "user", content: "kept\n\ndeleted" }]),
+            ).hash,
+          },
+          ownedBlobs: [],
+        }),
+      );
+      const lineage = buildCoreLineageManifestV2([
+        {
+          atoms: [
+            {
+              kind: "surface",
+              requestClient: "discord",
+              surfaceId: `discord:${sessionId}`,
+              sessionId,
+              messageId: "kept",
+            },
+          ],
+          canonicalMessages: keptMessages,
+        },
+        admitPrimarySurface(store, sessionId, "current", [{ role: "user", content: "current" }]),
+      ]);
+      const messages = transcriptResultValue(
+        projectStoredMessagesV1(lineage.segments.flatMap((segment) => segment.canonicalMessages)),
+      );
+      const accepted = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue: "prompt",
+        messages,
+        corePrimaryLineage: lineage,
+      });
+      const runner = await startBusAgentRunner({
+        bus,
+        subscriptionId: `deleted-grouped-message-${intake}`,
+        config: parseCoreConfigV2ToUniversal({}),
+        pluginManager,
+        transcriptStore: store,
+        requestDelivery: {
+          handleDelivery: async () => Result.ok({ disposition: "accepted", record: accepted }),
+          terminalize: async () => Result.ok(undefined),
+        } as unknown as BusAgentRunnerRequestDelivery,
+        issueControlCapability: () => ({ capability: "test", principal: null }),
+        reportFatalPanic: (panic) => {
+          throw panic;
+        },
+        createAgent: (options) =>
+          new AiSdkPiAgent({
+            ...options,
+            model: new MockLanguageModelV4({
+              modelId: "deleted-grouped-message",
+              doStream: async () => level1TextStep("answer"),
+            }),
+          }),
+      });
+      const lifecycle = await observeRequestLifecycle(bus, requestId);
+      try {
+        if (intake === "restart") {
+          transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
+        } else {
+          await publishRunnerRequest({
+            bus,
+            requestId,
+            sessionId,
+            requestClient: "discord",
+            requestDeliveryId: accepted.requestDeliveryId,
+            text: "current",
+            messages,
+            corePrimaryLineage: lineage,
+          });
+        }
+        await expect(lifecycle.terminal).resolves.toBe("resolved");
+        expect(getRequestTranscript(store, { requestId })?.finalText).toBe("answer");
+      } finally {
+        await lifecycle.stop();
+        await runner.stop();
+        await pluginManager.destroy();
+        await bus.close();
+        store.close();
+      }
+    },
+  );
 
   it.each([false, true])(
     "keeps repair consumed on unavailable checkpoint (%s)",
