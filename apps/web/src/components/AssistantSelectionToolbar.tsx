@@ -15,6 +15,7 @@ export function AssistantSelectionToolbar({
   threadId: string;
 }) {
   const [selection, setSelection] = useState<ReturnType<typeof captureAssistantSelection>>();
+  const [docked, setDocked] = useState(false);
   const [point, setPoint] = useState<{ x: number; top: number; bottom: number }>();
   const button = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -22,6 +23,8 @@ export function AssistantSelectionToolbar({
     if (!viewport) return;
     let dragging = false;
     let touchInput = false;
+    let pressing = false;
+    let pressEnd: ReturnType<typeof setTimeout> | undefined;
     let dismissed = false;
     let frame: number | undefined;
     let multiClick: ReturnType<typeof setTimeout> | undefined;
@@ -34,6 +37,11 @@ export function AssistantSelectionToolbar({
       const captured = captureAssistantSelection(viewport, document.getSelection());
       if (!captured || captured.anchor.source.dataset.citationThread !== threadId) {
         clear();
+        return;
+      }
+      setDocked(touchInput);
+      if (touchInput) {
+        setSelection(captured);
         return;
       }
       const rect = selectionEndRect(captured.anchor);
@@ -50,7 +58,10 @@ export function AssistantSelectionToolbar({
       setSelection(captured);
     };
     const down = (event: PointerEvent) => {
-      if (toolbar.current?.contains(event.target instanceof Node ? event.target : null)) return;
+      clearTimeout(pressEnd);
+      const control = toolbar.current ?? button.current;
+      pressing = !!control?.contains(event.target instanceof Node ? event.target : null);
+      if (pressing) return;
       touchInput = event.pointerType === "touch";
       const target = event.target instanceof Element ? event.target : undefined;
       dragging =
@@ -76,7 +87,7 @@ export function AssistantSelectionToolbar({
       );
     };
     const changed = () => {
-      if (dismissed || dragging || multiClick !== undefined) return;
+      if (pressing || dismissed || dragging || multiClick !== undefined) return;
       if (button.current === document.activeElement) return;
       cancelAnimationFrame(frame ?? 0);
       frame = requestAnimationFrame(() => capture());
@@ -101,9 +112,20 @@ export function AssistantSelectionToolbar({
       }
     };
     const released = (event: PointerEvent) => {
+      if (pressing) {
+        // iOS can clear the selection before it delivers the tap's click.
+        pressEnd = setTimeout(() => {
+          pressing = false;
+          changed();
+        }, 400);
+        return;
+      }
       if (event.pointerType === "mouse" || !dragging) return;
       dragging = false;
       changed();
+    };
+    const moved = () => {
+      if (!touchInput) dismiss();
     };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("mouseup", up);
@@ -111,11 +133,12 @@ export function AssistantSelectionToolbar({
     document.addEventListener("pointercancel", released);
     document.addEventListener("selectionchange", selectionChanged);
     document.addEventListener("keydown", key);
-    viewport.addEventListener("scroll", dismiss, { passive: true });
-    window.addEventListener("resize", dismiss);
+    viewport.addEventListener("scroll", moved, { passive: true });
+    window.addEventListener("resize", moved);
     window.addEventListener("blur", dismiss);
     return () => {
       clearTimeout(multiClick);
+      clearTimeout(pressEnd);
       cancelAnimationFrame(frame ?? 0);
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("mouseup", up);
@@ -123,8 +146,8 @@ export function AssistantSelectionToolbar({
       document.removeEventListener("pointercancel", released);
       document.removeEventListener("selectionchange", selectionChanged);
       document.removeEventListener("keydown", key);
-      viewport.removeEventListener("scroll", dismiss);
-      window.removeEventListener("resize", dismiss);
+      viewport.removeEventListener("scroll", moved);
+      window.removeEventListener("resize", moved);
       window.removeEventListener("blur", dismiss);
     };
   }, [viewport, threadId]);
@@ -140,8 +163,40 @@ export function AssistantSelectionToolbar({
     element.style.top = `${Math.max(8, Math.min(top, innerHeight - rect.height - 8))}px`;
     element.dataset.side = fitsAbove ? "top" : "bottom";
   }, [point, selection]);
-  if (!selection || !point) return null;
+  if (!selection) return null;
   const tooLong = selection.selector.text.length > CITATION_TEXT_LIMIT;
+  const cite = () => {
+    const insert = citationStore.getState().composers.get(threadId);
+    const messageId = selection.anchor.source.dataset.citationSource;
+    if (
+      !messageId ||
+      !insert?.({ version: 1, threadId, messageId, ...selection.selector }, selection.anchor)
+    ) {
+      toast.add({
+        title: "The composer is unavailable or the quote is too long.",
+        type: "error",
+      });
+      return;
+    }
+    document.getSelection()?.removeAllRanges();
+    setSelection(undefined);
+  };
+  // Native handles and the system edit menu cover controls placed beside a touch selection.
+  if (docked)
+    return (
+      <Button
+        ref={button}
+        variant="secondary"
+        className="motion-safe:animate-in motion-safe:fade-in-0"
+        data-ui="cite-selection"
+        disabled={tooLong}
+        onClick={cite}
+      >
+        <Quote />
+        {tooLong ? "Selection too long to cite" : "Cite selection"}
+      </Button>
+    );
+  if (!point) return null;
   return createPortal(
     <div
       ref={toolbar}
@@ -155,22 +210,7 @@ export function AssistantSelectionToolbar({
         variant="ghost"
         data-ui="cite-selection"
         disabled={tooLong}
-        onClick={() => {
-          const cite = citationStore.getState().composers.get(threadId);
-          const messageId = selection.anchor.source.dataset.citationSource;
-          if (
-            !messageId ||
-            !cite?.({ version: 1, threadId, messageId, ...selection.selector }, selection.anchor)
-          ) {
-            toast.add({
-              title: "The composer is unavailable or the quote is too long.",
-              type: "error",
-            });
-            return;
-          }
-          document.getSelection()?.removeAllRanges();
-          setSelection(undefined);
-        }}
+        onClick={cite}
       >
         <Quote />
         {tooLong ? "Selection too long to cite" : "Cite"}

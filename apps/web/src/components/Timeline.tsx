@@ -419,7 +419,6 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 aria-label="Conversation"
                 tabIndex={0}
               >
-                <AssistantSelectionToolbar viewport={citationViewport} threadId={props.threadId} />
                 <div
                   ref={measureHeader}
                   data-index={0}
@@ -486,14 +485,22 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                     data-index={ids.length + 2}
                     className="chat-sticky-footer sticky bottom-0 z-3"
                   >
-                    {awayFromEnd && scroll.mode === "read" ? (
-                      <div className="scroll-to-end absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
-                        <Button variant="secondary" onClick={scroll.followEnd}>
+                    <div className="timeline-action absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
+                      <AssistantSelectionToolbar
+                        viewport={citationViewport}
+                        threadId={props.threadId}
+                      />
+                      {awayFromEnd && scroll.mode === "read" ? (
+                        <Button
+                          variant="secondary"
+                          className="[[data-ui=cite-selection]+&]:hidden"
+                          onClick={scroll.followEnd}
+                        >
                           <ChevronDown />
                           Scroll to end
                         </Button>
-                      </div>
-                    ) : null}
+                      ) : null}
+                    </div>
                     {props.footer}
                   </div>
                 ) : null}

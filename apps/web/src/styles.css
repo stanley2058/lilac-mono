@@ -629,7 +629,7 @@
   max-width: 100%;
 }
 
-.scroll-to-end > button {
+.timeline-action > button {
   pointer-events: auto;
   height: var(--ui-control-compact);
   border-radius: 999px;
