@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
+import type { ModelMessage } from "ai";
 import { Result, type Result as ResultType } from "better-result";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { z } from "zod";
@@ -21,6 +22,7 @@ import {
   encodeInlineFileData,
   filterUtilityModelAttachments,
   selectAutoInjectPlannerModel,
+  type ConversationThreadQueryAboutnessSummarizer,
 } from "../../src/conversation/thread-service";
 import { ConversationThreadSummarizationRemoteError } from "../../src/conversation/thread-worker";
 import type { ConversationThreadEmbeddingAdapter } from "../../src/conversation/thread-embedding";
@@ -50,6 +52,8 @@ function serverToolValue<T>(result: ServerToolResult<T>): T {
   })();
 }
 
+const HOUR = 60 * 60 * 1000;
+
 const tmpDirs: string[] = [];
 
 afterEach(async () => {
@@ -66,12 +70,35 @@ async function createDbPath(): Promise<string> {
   return migratedSearchDb(await createEmptyDbPath());
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+type ThreadStoreOptions = ConstructorParameters<typeof ConversationThreadStore>[1];
+
+async function openStores(options?: ThreadStoreOptions) {
+  const dbPath = await createDbPath();
+  const searchStore = new DiscordSearchStore(dbPath);
+  const threadStore = new ConversationThreadStore(dbPath, options);
+  return {
+    dbPath,
+    searchStore,
+    threadStore,
+    [Symbol.dispose]() {
+      searchStore.close();
+      threadStore.close();
+    },
+  };
+}
+
+async function openSurfaceStores(options?: ThreadStoreOptions) {
+  const surfaceDbPath = await createEmptyDbPath();
+  const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
+  const stores = await openStores({ surfaceDbPath, ...options });
+  return {
+    ...stores,
+    surfaceStore,
+    [Symbol.dispose]() {
+      stores[Symbol.dispose]();
+      surfaceStore.close();
+    },
+  };
 }
 
 function okValue<T, E>(result: ResultType<T, E>): T {
@@ -85,6 +112,14 @@ function readThreadResult(
   ...args: Parameters<ConversationThreadStore["readThread"]>
 ) {
   return okValue(store.readThread(...args));
+}
+
+function messageIds(...args: Parameters<typeof readThreadResult>) {
+  return readThreadResult(...args)!.messages.map((message) => message.messageId);
+}
+
+function summaryTitle(store: ConversationThreadStore, threadId: string) {
+  return readThreadResult(store, threadId)?.summary?.title;
 }
 
 function getSummaryResult(
@@ -115,13 +150,6 @@ async function serviceRead(
   return okValue(await service.read(...args));
 }
 
-async function serviceMetadata(
-  service: RuntimeConversationThreadService,
-  ...args: Parameters<RuntimeConversationThreadService["metadata"]>
-) {
-  return okValue(await service.metadata(...args));
-}
-
 function testConfig(): CoreConfig {
   const cfg = parseCoreConfigV1ToUniversal({
     surface: {
@@ -134,45 +162,26 @@ function testConfig(): CoreConfig {
   return { ...cfg, agent: { ...cfg.agent, systemPrompt: "(test)" } };
 }
 
-function testConfigWithThreadConcurrency(concurrency: number): CoreConfig {
+function testConfigWithSummarization(
+  overrides: Partial<CoreConfig["conversation"]["thread"]["summarization"]>,
+): CoreConfig {
   const cfg = testConfig();
+  const { thread } = cfg.conversation;
   return {
     ...cfg,
     conversation: {
       ...cfg.conversation,
-      thread: {
-        ...cfg.conversation.thread,
-        summarization: {
-          ...cfg.conversation.thread.summarization,
-          concurrency,
-        },
-      },
+      thread: { ...thread, summarization: { ...thread.summarization, ...overrides } },
     },
   };
 }
 
-function testConfigWithPromptContext(): CoreConfig {
-  const cfg = testConfig();
-  return {
-    ...cfg,
-    conversation: {
-      ...cfg.conversation,
-      thread: {
-        ...cfg.conversation.thread,
-        summarization: {
-          ...cfg.conversation.thread.summarization,
-          includePromptContext: true,
-        },
-      },
-    },
-  };
-}
-
-async function createDataDirWithPromptContext(input: {
+/** Writes prompt files and points `DATA_DIR` at them until disposed. */
+async function usePromptContext(input: {
   memory: string;
   user: string;
   entities?: string;
-}): Promise<string> {
+}): Promise<Disposable & { dir: string }> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-thread-data-test-"));
   tmpDirs.push(dir);
   const promptDir = path.join(dir, "prompts");
@@ -182,11 +191,19 @@ async function createDataDirWithPromptContext(input: {
   if (input.entities !== undefined) {
     await fs.writeFile(path.join(promptDir, "ENTITIES.md"), input.entities);
   }
-  return dir;
+  const previousDataDir = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  return {
+    dir,
+    [Symbol.dispose]() {
+      if (previousDataDir === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = previousDataDir;
+    },
+  };
 }
 
 function msg(input: {
-  channelId: string;
+  channelId?: string;
   guildId?: string;
   parentChannelId?: string;
   messageId: string;
@@ -197,11 +214,12 @@ function msg(input: {
   editedTs?: number;
   raw?: unknown;
 }): SurfaceMessage {
+  const channelId = input.channelId ?? "c1";
   return {
-    ref: { platform: "discord", channelId: input.channelId, messageId: input.messageId },
+    ref: { platform: "discord", channelId, messageId: input.messageId },
     session: {
       platform: "discord",
-      channelId: input.channelId,
+      channelId,
       guildId: input.guildId,
       parentChannelId: input.parentChannelId,
     },
@@ -264,11 +282,13 @@ function upsertRelations(
     authorName?: string;
     replyToMessageId?: string;
   }>,
+  session: { channelId?: string; guildId?: string } = {},
 ) {
   for (const message of messages) {
     store.upsertMessageRelation({
-      channelId: message.channelId ?? "c1",
+      channelId: message.channelId ?? session.channelId ?? "c1",
       messageId: message.messageId,
+      guildId: session.guildId,
       authorId: message.authorId,
       authorName: message.authorName,
       ts: message.ts,
@@ -291,6 +311,78 @@ const fakeEmbeddingAdapter: ConversationThreadEmbeddingAdapter = {
   },
 };
 
+const equalEmbeddingAdapter: ConversationThreadEmbeddingAdapter = {
+  modelId: "equal-2d",
+  dimensions: 2,
+  async embed() {
+    return new Float32Array([1, 0]);
+  },
+};
+
+const echoQueryAboutness: ConversationThreadQueryAboutnessSummarizer = async ({ queries }) => ({
+  domains: [],
+  situations: [],
+  targets: [],
+  entities: [],
+  userWouldAskForThisAs: [...queries],
+  intentSummary: queries.join("; "),
+});
+
+const dessertSummary = {
+  title: "Dessert planning",
+  brief: "Conversation about making a banana dessert recipe.",
+  topics: ["dessert recipe"],
+};
+
+const databaseSummary = {
+  title: "Database storage",
+  brief: "Conversation about sqlite storage and indexing tradeoffs.",
+  topics: ["database indexing"],
+};
+
+const diagramSummaryInput = {
+  previous: "(none)",
+  promptContextSection: null,
+  omittedMessages: 0,
+  messages: [
+    {
+      channelId: "c1",
+      messageId: "m1",
+      ordinal: 0,
+      userId: "u1",
+      text: "See this diagram",
+      ts: 1,
+      attachments: [
+        {
+          id: "a1",
+          url: "https://cdn.discordapp.com/attachments/1/2/diagram.png",
+          filename: "diagram.png",
+          mimeType: "image/png",
+          size: 3,
+        },
+      ],
+    },
+  ],
+};
+
+function multipartUserContent(messages: ModelMessage[]) {
+  const user = messages[0];
+  if (user?.role !== "user" || !Array.isArray(user.content)) {
+    throw new Error("Expected multipart user summary message");
+  }
+  return user.content;
+}
+
+function stubFetch(respond: () => Promise<Response>): Disposable {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(respond, { preconnect: originalFetch.preconnect });
+  return {
+    [Symbol.dispose]() {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 class ConversationThreadService extends RuntimeConversationThreadService {
   private readonly materializeForTest: () => Promise<void>;
 
@@ -308,6 +400,13 @@ class ConversationThreadService extends RuntimeConversationThreadService {
     await this.materializeForTest();
     return await super.runSummarization(input);
   }
+}
+
+function threadService(
+  store: ConversationThreadStore,
+  params: Partial<ConstructorParameters<typeof RuntimeConversationThreadService>[0]> = {},
+) {
+  return new ConversationThreadService({ store, getConfig: async () => testConfig(), ...params });
 }
 
 describe("conversation thread store", () => {
@@ -370,9 +469,8 @@ describe("conversation thread store", () => {
   });
 
   it("looks up cached thread positions and pages before an ordinal across deleted rows", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { dbPath, searchStore, threadStore } = stores;
     searchStore.upsertMessages([
       msg({ channelId: "c1", messageId: "a", userId: "user", text: "Input", ts: 1 }),
       msg({ channelId: "c1", messageId: "b", userId: "user", text: "Removed", ts: 2 }),
@@ -392,16 +490,14 @@ describe("conversation thread store", () => {
     ]);
     expect(threadStore.getMessagePosition("c1", "b")).toBeNull();
     expect(threadStore.getMessagePosition("c1", "missing")).toBeNull();
-    searchStore.close();
-    threadStore.close();
   });
 
   it("preserves legacy thread input hashes while attachment state is unknown", async () => {
     const dbPath = await createDbPath();
     const searchStore = new DiscordSearchStore(dbPath);
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "first", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "second", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "first", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "second", ts: 2 }),
     ]);
     const db = new Database(dbPath);
     db.run("UPDATE discord_search_messages SET attachments_hash = NULL");
@@ -440,19 +536,17 @@ describe("conversation thread store", () => {
   });
 
   it("groups indexed messages into inferred threads and reads stable membership", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "memory search idea", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "thread summary", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "memory search idea", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "thread summary", ts: 2 }),
       msg({
-        channelId: "c1",
         messageId: "m3",
         userId: "u1",
         text: "later unrelated",
-        ts: 2 + 2 * 60 * 60 * 1000,
+        ts: 2 + 2 * HOUR,
       }),
     ]);
 
@@ -464,15 +558,11 @@ describe("conversation thread store", () => {
 
     const second = readThreadResult(threadStore, "discord:channel:c1:m3", 0, 10);
     expect(second?.messages.map((item) => item.messageId)).toEqual(["m3"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("refreshes and cleans only the requested inferred channel", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
 
     searchStore.upsertMessages([
       msg({ channelId: "c1", messageId: "c1-1", userId: "u1", text: "channel one", ts: 1 }),
@@ -491,25 +581,17 @@ describe("conversation thread store", () => {
       messages: 0,
     });
     expect(threadStore.getThread("discord:channel:c1:c1-1")).toBeNull();
-    expect(
-      readThreadResult(threadStore, "discord:channel:c2:c2-1")?.messages.map(
-        (message) => message.messageId,
-      ),
-    ).toEqual(["c2-1"]);
-
-    searchStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c2:c2-1")).toEqual(["c2-1"]);
   });
 
   it("invalidates edited materialized messages without rewriting thread membership", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     const threadId = "discord:channel:c1:m1";
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "original", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "reply", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "original", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "reply", ts: 2 }),
     ]);
     threadStore.refreshInferredThreads();
     const before = threadStore.getThread(threadId);
@@ -528,19 +610,10 @@ describe("conversation thread store", () => {
       embeddings: [{ entryOrdinal: 0, facet: "title", embedding: new Float32Array([1, 0]) }],
     });
     const summarized = threadStore.getThread(threadId)!;
-    const membershipBefore = readThreadResult(threadStore, threadId)!.messages.map(
-      (message) => message.messageId,
-    );
+    const membershipBefore = messageIds(threadStore, threadId);
 
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "edited reply",
-        ts: 2,
-        editedTs: 3,
-      }),
+      msg({ messageId: "m2", userId: "u2", text: "edited reply", ts: 2, editedTs: 3 }),
     ]);
     expect(
       threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["m2"] }),
@@ -559,33 +632,27 @@ describe("conversation thread store", () => {
       embedding_input_hash: summarized.embedding_input_hash,
     });
     expect(after?.summary_input_hash).toStartWith("dirty:");
-    expect(
-      readThreadResult(threadStore, threadId)!.messages.map((message) => message.messageId),
-    ).toEqual(membershipBefore);
+    expect(messageIds(threadStore, threadId)).toEqual(membershipBefore);
     expect(getSummaryResult(threadStore, threadId)?.title).toBe("Current summary");
     expect(
       threadStore.listEligibleForSummarization({
-        now: after!.updated_at + 60 * 60 * 1000 - 1,
+        now: after!.updated_at + HOUR - 1,
       }),
     ).toEqual([]);
     expect(
       threadStore
-        .listEligibleForSummarization({ now: after!.updated_at + 60 * 60 * 1000 })
+        .listEligibleForSummarization({ now: after!.updated_at + HOUR })
         .map((item) => ({ threadId: item.thread.thread_id, reasons: item.reasons })),
     ).toEqual([{ threadId, reasons: ["content-changed"] }]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("keeps topology repairs quiet for an hour after content changes", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     const threadId = "discord:channel:c1:m1";
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "original", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "reply", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "original", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "reply", ts: 2 }),
     ]);
     threadStore.refreshInferredThreads();
     const before = threadStore.getThread(threadId)!;
@@ -597,14 +664,7 @@ describe("conversation thread store", () => {
     const summarized = threadStore.getThread(threadId)!;
 
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "edited reply",
-        ts: 2,
-        editedTs: 3,
-      }),
+      msg({ messageId: "m2", userId: "u2", text: "edited reply", ts: 2, editedTs: 3 }),
     ]);
     threadStore.refreshInferredChannel({ channelId: "c1" });
 
@@ -612,23 +672,19 @@ describe("conversation thread store", () => {
     expect(repaired.last_summarized_at).toBe(summarized.last_summarized_at);
     expect(
       threadStore.listEligibleForSummarization({
-        now: repaired.updated_at + 60 * 60 * 1000 - 1,
+        now: repaired.updated_at + HOUR - 1,
       }),
     ).toEqual([]);
     expect(
       threadStore
-        .listEligibleForSummarization({ now: repaired.updated_at + 60 * 60 * 1000 })
+        .listEligibleForSummarization({ now: repaired.updated_at + HOUR })
         .map((item) => item.reasons),
     ).toEqual([["content-changed"]]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("serves the last materialized membership without refreshing on reads", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     const threadId = "discord:channel:c1:m1";
     const service = new ConversationThreadService({
       store: threadStore,
@@ -636,319 +692,155 @@ describe("conversation thread store", () => {
     });
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "first", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "second", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "first", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "second", ts: 2 }),
     ]);
     threadStore.refreshInferredThreads();
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m3", userId: "u1", text: "not materialized", ts: 3 }),
+      msg({ messageId: "m3", userId: "u1", text: "not materialized", ts: 3 }),
     ]);
 
     const read = await serviceRead(service, { threadId });
     expect(read.messages.map((message) => message.messageId)).toEqual(["m1", "m2"]);
-    const metadata = await serviceMetadata(service, { threadIds: [threadId] });
+    const metadata = okValue(await service.metadata({ threadIds: [threadId] }));
     expect(metadata.threads[0]?.messageCount).toBe(2);
     expect(threadStore.getThread(threadId)?.message_count).toBe(2);
-
-    searchStore.close();
-    threadStore.close();
-  });
-
-  it("discards a summary completed after a content revision changed", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    const summaryStarted = deferred<void>();
-    const releaseSummary = deferred<void>();
-    const threadId = "discord:channel:c1:m1";
-
-    searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "first", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "second", ts: 2 }),
-    ]);
-    threadStore.refreshInferredThreads({ cfg: testConfig() });
-    const service = new RuntimeConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
-      summarizer: async () => {
-        summaryStarted.resolve();
-        await releaseSummary.promise;
-        return { title: "Stale summary", brief: "Stale summary", topics: [] };
-      },
-    });
-
-    const running = service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
-    await summaryStarted.promise;
-    searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "edited while summarizing",
-        ts: 2,
-        editedTs: 3,
-      }),
-    ]);
-    threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["m2"] });
-    releaseSummary.resolve();
-
-    const result = await running;
-    expect(result.summarized).toBe(0);
-    expect(result.failed).toBe(0);
-    expect(getSummaryResult(threadStore, threadId)).toBeNull();
-    expect(threadStore.getThread(threadId)?.summary_input_hash).toStartWith("dirty:");
-
-    searchStore.close();
-    threadStore.close();
-  });
-
-  it("uses active !cont as a forward thread merge across natural groups", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    const hour = 60 * 60 * 1000;
-
-    searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({
-        channelId: "c1",
-        messageId: "d",
-        userId: "u1",
-        text: "@lilac !cont=2 D",
-        ts: 2 * hour,
-      }),
-      msg({ channelId: "c1", messageId: "e", userId: "u2", text: "E", ts: 2 * hour + 1 }),
-    ]);
-
-    const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
-    expect(refreshed.threads).toBe(1);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b", "d", "e"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("lets active !cont merge every natural group touched by the requested lookback", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    const hour = 60 * 60 * 1000;
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({ channelId: "c1", messageId: "c", userId: "u1", text: "C", ts: 2 * hour }),
-      msg({ channelId: "c1", messageId: "d", userId: "u2", text: "D", ts: 2 * hour + 1 }),
-      msg({ channelId: "c1", messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * hour }),
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
+      msg({ messageId: "c", userId: "u1", text: "C", ts: 2 * HOUR }),
+      msg({ messageId: "d", userId: "u2", text: "D", ts: 2 * HOUR + 1 }),
+      msg({ messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * HOUR }),
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
     expect(refreshed.threads).toBe(1);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b", "c", "d", "e"]);
-
-    searchStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+    ]);
   });
 
   it("keeps active natural groups split across long gaps without !cont", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    const hour = 60 * 60 * 1000;
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({ channelId: "c1", messageId: "c", userId: "u1", text: "C", ts: 2 * hour }),
-      msg({ channelId: "c1", messageId: "d", userId: "u2", text: "D", ts: 2 * hour + 1 }),
-      msg({ channelId: "c1", messageId: "e", userId: "u1", text: "E", ts: 4 * hour }),
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
+      msg({ messageId: "c", userId: "u1", text: "C", ts: 2 * HOUR }),
+      msg({ messageId: "d", userId: "u2", text: "D", ts: 2 * HOUR + 1 }),
+      msg({ messageId: "e", userId: "u1", text: "E", ts: 4 * HOUR }),
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
     expect(refreshed.threads).toBe(3);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b"]);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:c", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["c", "d"]);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:e", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["e"]);
-
-    searchStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b"]);
+    expect(messageIds(threadStore, "discord:channel:c1:c", 0, 10)).toEqual(["c", "d"]);
+    expect(messageIds(threadStore, "discord:channel:c1:e", 0, 10)).toEqual(["e"]);
   });
 
   it("does not let active !cont cross a session divider", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
-    const hour = 60 * 60 * 1000;
+    using stores = await openSurfaceStores();
+    const { searchStore, surfaceStore, threadStore } = stores;
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "B", ts: 1 }),
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
       msg({
-        channelId: "c1",
         messageId: "divider",
         userId: "bot",
         userName: "lilac",
         text: "[LILAC_SESSION_DIVIDER] (by user)",
-        ts: hour,
+        ts: HOUR,
       }),
-      msg({ channelId: "c1", messageId: "d", userId: "u1", text: "!cont=3 D", ts: 2 * hour }),
-      msg({ channelId: "c1", messageId: "e", userId: "u2", text: "E", ts: 2 * hour + 1 }),
+      msg({ messageId: "d", userId: "u1", text: "!cont=3 D", ts: 2 * HOUR }),
+      msg({ messageId: "e", userId: "u2", text: "E", ts: 2 * HOUR + 1 }),
     ]);
     upsertRelations(surfaceStore, [
       { messageId: "a", authorId: "u1", ts: 0 },
       { messageId: "b", authorId: "u2", ts: 1 },
-      { messageId: "divider", authorId: "bot", authorName: "lilac", ts: hour },
-      { messageId: "d", authorId: "u1", ts: 2 * hour },
-      { messageId: "e", authorId: "u2", ts: 2 * hour + 1 },
+      { messageId: "divider", authorId: "bot", authorName: "lilac", ts: HOUR },
+      { messageId: "d", authorId: "u1", ts: 2 * HOUR },
+      { messageId: "e", authorId: "u2", ts: 2 * HOUR + 1 },
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
     expect(refreshed.threads).toBe(2);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b"]);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:d", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["d", "e"]);
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b"]);
+    expect(messageIds(threadStore, "discord:channel:c1:d", 0, 10)).toEqual(["d", "e"]);
   });
 
   it("ignores active !cont semantics on reply messages while preserving reply grouping", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
-    const hour = 60 * 60 * 1000;
+    using stores = await openSurfaceStores();
+    const { searchStore, surfaceStore, threadStore } = stores;
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({ channelId: "c1", messageId: "c", userId: "u1", text: "C", ts: 2 * hour }),
-      msg({ channelId: "c1", messageId: "d", userId: "u2", text: "D", ts: 2 * hour + 1 }),
-      msg({ channelId: "c1", messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * hour }),
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
+      msg({ messageId: "c", userId: "u1", text: "C", ts: 2 * HOUR }),
+      msg({ messageId: "d", userId: "u2", text: "D", ts: 2 * HOUR + 1 }),
+      msg({ messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * HOUR }),
     ]);
     upsertRelations(surfaceStore, [
       { messageId: "a", authorId: "u1", ts: 0 },
       { messageId: "b", authorId: "u2", ts: 1 },
-      { messageId: "c", authorId: "u1", ts: 2 * hour },
-      { messageId: "d", authorId: "u2", ts: 2 * hour + 1 },
-      { messageId: "e", authorId: "u1", ts: 4 * hour, replyToMessageId: "c" },
+      { messageId: "c", authorId: "u1", ts: 2 * HOUR },
+      { messageId: "d", authorId: "u2", ts: 2 * HOUR + 1 },
+      { messageId: "e", authorId: "u1", ts: 4 * HOUR, replyToMessageId: "c" },
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
     expect(refreshed.threads).toBe(2);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b"]);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:c", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["c", "d", "e"]);
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b"]);
+    expect(messageIds(threadStore, "discord:channel:c1:c", 0, 10)).toEqual(["c", "d", "e"]);
   });
 
   it("ignores active !cont semantics on main-agent messages", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, {
-      surfaceDbPath,
-      mainAgentUserNames: ["lilac"],
-    });
-    const hour = 60 * 60 * 1000;
+    using stores = await openSurfaceStores({ mainAgentUserNames: ["lilac"] });
+    const { searchStore, surfaceStore, threadStore } = stores;
 
     searchStore.upsertMessages([
+      msg({ messageId: "a", userId: "bot", userName: "lilac", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u1", text: "B", ts: 1 }),
       msg({
-        channelId: "c1",
-        messageId: "a",
-        userId: "bot",
-        userName: "lilac",
-        text: "A",
-        ts: 0,
-      }),
-      msg({ channelId: "c1", messageId: "b", userId: "u1", text: "B", ts: 1 }),
-      msg({
-        channelId: "c1",
         messageId: "c",
         userId: "bot",
         userName: "lilac",
         text: "!cont=2 literal example",
-        ts: 2 * hour,
+        ts: 2 * HOUR,
       }),
     ]);
     upsertRelations(surfaceStore, [
       { messageId: "a", authorId: "bot", authorName: "lilac", ts: 0 },
       { messageId: "b", authorId: "u1", ts: 1 },
-      { messageId: "c", authorId: "bot", authorName: "lilac", ts: 2 * hour },
+      { messageId: "c", authorId: "bot", authorName: "lilac", ts: 2 * HOUR },
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
     expect(refreshed.threads).toBe(2);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:a", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["a", "b"]);
-    expect(
-      readThreadResult(threadStore, "discord:channel:c1:c", 0, 10)?.messages.map(
-        (item) => item.messageId,
-      ),
-    ).toEqual(["c"]);
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b"]);
+    expect(messageIds(threadStore, "discord:channel:c1:c", 0, 10)).toEqual(["c"]);
   });
 
   it("strips !cont directives from conversation thread reads and summarization input", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     let summarizedTexts: string[] = [];
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ channelId: "c1", messageId: "b", userId: "u2", text: "@lilac !cont=1 resume", ts: 1 }),
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "@lilac !cont=1 resume", ts: 1 }),
       msg({
-        channelId: "c1",
         messageId: "c",
         userId: "bot",
         userName: "lilac",
@@ -957,9 +849,7 @@ describe("conversation thread store", () => {
       }),
     ]);
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ messages }) => {
         summarizedTexts = messages.map((message) => message.text);
         return {
@@ -970,7 +860,7 @@ describe("conversation thread store", () => {
       },
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     const read = await serviceRead(service, { threadId: "discord:channel:c1:a" });
 
     expect(summarizedTexts).toEqual(["A", "@lilac resume", "!cont=2 literal example"]);
@@ -979,86 +869,43 @@ describe("conversation thread store", () => {
       "@lilac resume",
       "!cont=2 literal example",
     ]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("treats LILAC_SESSION_DIVIDER as an inferred thread boundary", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, {
-      surfaceDbPath,
-      mainAgentUserNames: ["lilac"],
-    });
+    using stores = await openSurfaceStores({ mainAgentUserNames: ["lilac"] });
+    const { searchStore, surfaceStore, threadStore } = stores;
 
-    surfaceStore.upsertSession({
-      channelId: "c1",
-      type: "channel",
-      updatedTs: 1,
-    });
+    surfaceStore.upsertSession({ channelId: "c1", type: "channel", updatedTs: 1 });
 
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "before", ts: 1 }),
+      msg({ messageId: "m1", userId: "u1", text: "before", ts: 1 }),
+      msg({ messageId: "m2", userId: "bot", userName: "lilac", text: "before reply", ts: 2 }),
       msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "bot",
-        userName: "lilac",
-        text: "before reply",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
         messageId: "divider",
         userId: "bot",
         userName: "lilac",
         text: "[LILAC_SESSION_DIVIDER] (by user)",
         ts: 3,
       }),
-      msg({ channelId: "c1", messageId: "m3", userId: "u1", text: "after", ts: 4 }),
-      msg({
-        channelId: "c1",
-        messageId: "m4",
-        userId: "bot",
-        userName: "lilac",
-        text: "after reply",
-        ts: 5,
-      }),
+      msg({ messageId: "m3", userId: "u1", text: "after", ts: 4 }),
+      msg({ messageId: "m4", userId: "bot", userName: "lilac", text: "after reply", ts: 5 }),
     ]);
 
-    for (const message of [
+    upsertRelations(surfaceStore, [
       { messageId: "m1", authorId: "u1", ts: 1 },
       { messageId: "m2", authorId: "bot", ts: 2 },
       { messageId: "divider", authorId: "bot", ts: 3 },
       { messageId: "m3", authorId: "u1", ts: 4 },
       { messageId: "m4", authorId: "bot", ts: 5 },
-    ]) {
-      surfaceStore.upsertMessageRelation({
-        channelId: "c1",
-        messageId: message.messageId,
-        authorId: message.authorId,
-        ts: message.ts,
-        isChat: true,
-        updatedTs: 1,
-      });
-    }
+    ]);
 
     const refreshed = threadStore.refreshInferredThreads();
     expect(refreshed.threads).toBe(2);
 
-    const before = readThreadResult(threadStore, "discord:channel:c1:m1", 0, 10);
-    expect(before?.messages.map((item) => item.messageId)).toEqual(["m1", "m2"]);
+    expect(messageIds(threadStore, "discord:channel:c1:m1", 0, 10)).toEqual(["m1", "m2"]);
 
-    const after = readThreadResult(threadStore, "discord:channel:c1:m3", 0, 10);
-    expect(after?.messages.map((item) => item.messageId)).toEqual(["m3", "m4"]);
+    expect(messageIds(threadStore, "discord:channel:c1:m3", 0, 10)).toEqual(["m3", "m4"]);
     expect(readThreadResult(threadStore, "discord:channel:c1:divider", 0, 10)).toBeNull();
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
   });
 
   it("does not make earlier active-gap threads stale after identical heal upserts", async () => {
@@ -1066,34 +913,17 @@ describe("conversation thread store", () => {
     let now = 1_000;
     Date.now = () => now;
 
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    const oneHour = 60 * 60 * 1000;
-    const messages = [
-      msg({ channelId: "c1", messageId: "old-1", userId: "u1", text: "old topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "old-2", userId: "u2", text: "old reply", ts: 2 }),
-      msg({
-        channelId: "c1",
-        messageId: "new-1",
-        userId: "u1",
-        text: "new topic",
-        ts: 2 * oneHour,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "new-2",
-        userId: "u2",
-        text: "new reply",
-        ts: 2 * oneHour + 1,
-      }),
-    ];
-
     try {
+      using stores = await openStores();
+      const { searchStore, threadStore } = stores;
+      const messages = [
+        msg({ messageId: "old-1", userId: "u1", text: "old topic", ts: 1 }),
+        msg({ messageId: "old-2", userId: "u2", text: "old reply", ts: 2 }),
+        msg({ messageId: "new-1", userId: "u1", text: "new topic", ts: 2 * HOUR }),
+        msg({ messageId: "new-2", userId: "u2", text: "new reply", ts: 2 * HOUR + 1 }),
+      ];
       searchStore.upsertMessages(messages);
-      const service = new ConversationThreadService({
-        store: threadStore,
-        getConfig: async () => testConfig(),
+      const service = threadService(threadStore, {
         summarizer: async ({ threadId }) => ({
           title: threadId,
           brief: threadId,
@@ -1102,48 +932,33 @@ describe("conversation thread store", () => {
         }),
       });
 
-      const eligibleNow = 4 * oneHour;
+      const eligibleNow = 4 * HOUR;
       expect((await service.runSummarization({ now: eligibleNow })).summarized).toBe(2);
 
       now = 2_000;
       searchStore.upsertMessages([
         ...messages,
-        msg({
-          channelId: "c1",
-          messageId: "new-3",
-          userId: "u3",
-          text: "new follow-up",
-          ts: 2 * oneHour + 2,
-        }),
+        msg({ messageId: "new-3", userId: "u3", text: "new follow-up", ts: 2 * HOUR + 2 }),
       ]);
       threadStore.refreshInferredThreads({ cfg: testConfig() });
 
       const eligible = threadStore.listEligibleForSummarization({ now: eligibleNow });
       expect(eligible.map((item) => item.thread.thread_id)).toEqual(["discord:channel:c1:new-1"]);
-      expect(readThreadResult(threadStore, "discord:channel:c1:old-1")?.summary?.title).toBe(
+      expect(summaryTitle(threadStore, "discord:channel:c1:old-1")).toBe(
         "discord:channel:c1:old-1",
       );
     } finally {
-      searchStore.close();
-      threadStore.close();
       Date.now = originalDateNow;
     }
   });
 
   it("only forms threads that include the main agent when configured", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath, { mainAgentUserNames: ["agent"] });
+    using stores = await openStores({ mainAgentUserNames: ["agent"] });
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
       msg({ channelId: "c1", messageId: "h1", userId: "u1", text: "human only", ts: 1 }),
       msg({ channelId: "c1", messageId: "h2", userId: "u2", text: "human reply", ts: 2 }),
-      msg({
-        channelId: "c2",
-        messageId: "a1",
-        userId: "u1",
-        text: "human asks agent",
-        ts: 1,
-      }),
+      msg({ channelId: "c2", messageId: "a1", userId: "u1", text: "human asks agent", ts: 1 }),
       msg({
         channelId: "c2",
         messageId: "a2",
@@ -1158,171 +973,81 @@ describe("conversation thread store", () => {
     expect(refreshed.threads).toBe(1);
     expect(readThreadResult(threadStore, "discord:channel:c1:h1", 0, 10)).toBeNull();
     expect(readThreadResult(threadStore, "discord:channel:c2:a1", 0, 10)?.messages).toHaveLength(2);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("treats old never-summarized backfill threads as eligible immediately", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "old-1",
-        userId: "u1",
-        text: "old architecture discussion",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "old-2",
-        userId: "u2",
-        text: "old architecture follow-up",
-        ts: 2,
-      }),
+      msg({ messageId: "old-1", userId: "u1", text: "old architecture discussion", ts: 1 }),
+      msg({ messageId: "old-2", userId: "u2", text: "old architecture follow-up", ts: 2 }),
     ]);
 
     threadStore.refreshInferredThreads();
     const eligible = threadStore.listEligibleForSummarization({ now: Date.now() });
     expect(eligible.map((item) => item.thread.thread_id)).toEqual(["discord:channel:c1:old-1"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("does not consider one-message threads eligible for summarization", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "solo",
-        userId: "u1",
-        text: "single message thread",
-        ts: 1,
-      }),
+      msg({ messageId: "solo", userId: "u1", text: "single message thread", ts: 1 }),
     ]);
 
     threadStore.refreshInferredThreads();
     expect(threadStore.listEligibleForSummarization({ now: Date.now() })).toEqual([]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("infers conversation chunks inside native Discord threads and follows reply relations", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
+    using stores = await openSurfaceStores();
+    const { searchStore, surfaceStore, threadStore } = stores;
 
-    surfaceStore.upsertSession({
-      channelId: "c1",
-      guildId: "g1",
-      type: "channel",
-      updatedTs: 1,
-    });
-    surfaceStore.upsertSession({
-      channelId: "th1",
-      guildId: "g1",
-      parentChannelId: "c1",
-      type: "thread",
-      updatedTs: 1,
-    });
+    const nativeThread = { channelId: "th1", guildId: "g1", parentChannelId: "c1" };
+    surfaceStore.upsertSession({ channelId: "c1", guildId: "g1", type: "channel", updatedTs: 1 });
+    surfaceStore.upsertSession({ ...nativeThread, type: "thread", updatedTs: 1 });
 
     searchStore.upsertMessages([
+      msg({ guildId: "g1", messageId: "m1", userId: "u1", text: "old root", ts: 1 }),
+      msg({ guildId: "g1", messageId: "m2", userId: "u2", text: "late reply", ts: 3 * HOUR }),
       msg({
-        channelId: "c1",
-        guildId: "g1",
-        messageId: "m1",
-        userId: "u1",
-        text: "old root",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        guildId: "g1",
-        messageId: "m2",
-        userId: "u2",
-        text: "late reply",
-        ts: 3 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
         guildId: "g1",
         messageId: "m3",
         userId: "u3",
         text: "unrelated much later",
-        ts: 6 * 60 * 60 * 1000,
+        ts: 6 * HOUR,
       }),
+      msg({ ...nativeThread, messageId: "t1", userId: "u1", text: "thread opening", ts: 10 }),
+      msg({ ...nativeThread, messageId: "t2", userId: "u2", text: "thread reply", ts: 11 }),
       msg({
-        channelId: "th1",
-        guildId: "g1",
-        parentChannelId: "c1",
-        messageId: "t1",
-        userId: "u1",
-        text: "thread opening",
-        ts: 10,
-      }),
-      msg({
-        channelId: "th1",
-        guildId: "g1",
-        parentChannelId: "c1",
-        messageId: "t2",
-        userId: "u2",
-        text: "thread reply",
-        ts: 11,
-      }),
-      msg({
-        channelId: "th1",
-        guildId: "g1",
-        parentChannelId: "c1",
+        ...nativeThread,
         messageId: "t3",
         userId: "u1",
         text: "later thread topic",
-        ts: 2 * 60 * 60 * 1000,
+        ts: 2 * HOUR,
       }),
       msg({
-        channelId: "th1",
-        guildId: "g1",
-        parentChannelId: "c1",
+        ...nativeThread,
         messageId: "t4",
         userId: "u2",
         text: "later thread reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
+        ts: 2 * HOUR + 1,
       }),
     ]);
 
-    for (const message of [
-      { channelId: "c1", messageId: "m1", authorId: "u1", ts: 1 },
-      {
-        channelId: "c1",
-        messageId: "m2",
-        authorId: "u2",
-        ts: 3 * 60 * 60 * 1000,
-        replyToMessageId: "m1",
-      },
-      { channelId: "c1", messageId: "m3", authorId: "u3", ts: 6 * 60 * 60 * 1000 },
-      { channelId: "th1", messageId: "t1", authorId: "u1", ts: 10 },
-      { channelId: "th1", messageId: "t2", authorId: "u2", ts: 11 },
-      { channelId: "th1", messageId: "t3", authorId: "u1", ts: 2 * 60 * 60 * 1000 },
-      { channelId: "th1", messageId: "t4", authorId: "u2", ts: 2 * 60 * 60 * 1000 + 1 },
-    ]) {
-      surfaceStore.upsertMessageRelation({
-        channelId: message.channelId,
-        messageId: message.messageId,
-        guildId: "g1",
-        authorId: message.authorId,
-        ts: message.ts,
-        isChat: true,
-        replyToMessageId: message.replyToMessageId,
-        updatedTs: 1,
-      });
-    }
+    upsertRelations(
+      surfaceStore,
+      [
+        { messageId: "m1", authorId: "u1", ts: 1 },
+        { messageId: "m2", authorId: "u2", ts: 3 * HOUR, replyToMessageId: "m1" },
+        { messageId: "m3", authorId: "u3", ts: 6 * HOUR },
+        { channelId: "th1", messageId: "t1", authorId: "u1", ts: 10 },
+        { channelId: "th1", messageId: "t2", authorId: "u2", ts: 11 },
+        { channelId: "th1", messageId: "t3", authorId: "u1", ts: 2 * HOUR },
+        { channelId: "th1", messageId: "t4", authorId: "u2", ts: 2 * HOUR + 1 },
+      ],
+      { guildId: "g1" },
+    );
 
     const refreshed = threadStore.refreshInferredThreads();
     expect(refreshed.threads).toBe(4);
@@ -1337,36 +1062,25 @@ describe("conversation thread store", () => {
     expect(nativeSecond?.thread.parent_channel_id).toBe("c1");
     expect(nativeSecond?.messages.map((item) => item.messageId)).toEqual(["t3", "t4"]);
 
-    const replied = readThreadResult(threadStore, "discord:channel:c1:m1", 0, 10);
-    expect(replied?.messages.map((item) => item.messageId)).toEqual(["m1", "m2"]);
+    expect(messageIds(threadStore, "discord:channel:c1:m1", 0, 10)).toEqual(["m1", "m2"]);
 
-    const unrelated = readThreadResult(threadStore, "discord:channel:c1:m3", 0, 10);
-    expect(unrelated?.messages.map((item) => item.messageId)).toEqual(["m3"]);
+    expect(messageIds(threadStore, "discord:channel:c1:m3", 0, 10)).toEqual(["m3"]);
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => ({
         title: threadId === "discord:channel:th1:t1" ? "Native parent thread" : "Other thread",
         brief: threadId === "discord:channel:th1:t1" ? "native parent allowlist" : "other thread",
         topics: [],
       }),
     });
-    await service.runSummarization({ now: Date.now() + 7 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 7 * HOUR });
     const allowedByParent = await serviceRead(service, { threadId: "discord:channel:th1:t1" });
     expect(allowedByParent.thread.session.parentChannelId).toBe("c1");
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
   });
 
   it("uses mention-mode reply-chain grouping inside native Discord threads", async () => {
-    const searchDbPath = await createDbPath();
-    const surfaceDbPath = await createEmptyDbPath();
-    const searchStore = new DiscordSearchStore(searchDbPath);
-    const surfaceStore = new DiscordSurfaceStore(surfaceDbPath);
-    const threadStore = new ConversationThreadStore(searchDbPath, { surfaceDbPath });
+    using stores = await openSurfaceStores();
+    const { searchStore, surfaceStore, threadStore } = stores;
     const cfg = parseCoreConfigV1ToUniversal({
       surface: {
         discord: {
@@ -1382,43 +1096,36 @@ describe("conversation thread store", () => {
       },
     });
 
+    const nativeThread = {
+      channelId: "thread-channel",
+      guildId: "guild-1",
+      parentChannelId: "parent-channel",
+    };
     surfaceStore.upsertSession({
       channelId: "parent-channel",
       guildId: "guild-1",
       type: "channel",
       updatedTs: 1,
     });
-    surfaceStore.upsertSession({
-      channelId: "thread-channel",
-      guildId: "guild-1",
-      parentChannelId: "parent-channel",
-      type: "thread",
-      updatedTs: 1,
-    });
+    surfaceStore.upsertSession({ ...nativeThread, type: "thread", updatedTs: 1 });
 
     searchStore.upsertMessages([
       msg({
-        channelId: "thread-channel",
-        guildId: "guild-1",
-        parentChannelId: "parent-channel",
+        ...nativeThread,
         messageId: "a0",
         userId: "user-a",
         text: "first topic preface",
         ts: 500,
       }),
       msg({
-        channelId: "thread-channel",
-        guildId: "guild-1",
-        parentChannelId: "parent-channel",
+        ...nativeThread,
         messageId: "a1",
         userId: "user-a",
         text: "first topic question",
         ts: 1_000,
       }),
       msg({
-        channelId: "thread-channel",
-        guildId: "guild-1",
-        parentChannelId: "parent-channel",
+        ...nativeThread,
         messageId: "a2",
         userId: "bot",
         userName: "lilac",
@@ -1426,18 +1133,14 @@ describe("conversation thread store", () => {
         ts: 2_000,
       }),
       msg({
-        channelId: "thread-channel",
-        guildId: "guild-1",
-        parentChannelId: "parent-channel",
+        ...nativeThread,
         messageId: "b1",
         userId: "user-b",
         text: "second topic question",
         ts: 3_000,
       }),
       msg({
-        channelId: "thread-channel",
-        guildId: "guild-1",
-        parentChannelId: "parent-channel",
+        ...nativeThread,
         messageId: "b2",
         userId: "bot",
         userName: "lilac",
@@ -1446,24 +1149,17 @@ describe("conversation thread store", () => {
       }),
     ]);
 
-    for (const message of [
-      { messageId: "a0", authorId: "user-a", ts: 500 },
-      { messageId: "a1", authorId: "user-a", ts: 1_000 },
-      { messageId: "a2", authorId: "bot", ts: 2_000, replyToMessageId: "a1" },
-      { messageId: "b1", authorId: "user-b", ts: 3_000 },
-      { messageId: "b2", authorId: "bot", ts: 4_000, replyToMessageId: "b1" },
-    ]) {
-      surfaceStore.upsertMessageRelation({
-        channelId: "thread-channel",
-        messageId: message.messageId,
-        guildId: "guild-1",
-        authorId: message.authorId,
-        ts: message.ts,
-        isChat: true,
-        replyToMessageId: message.replyToMessageId,
-        updatedTs: 1,
-      });
-    }
+    upsertRelations(
+      surfaceStore,
+      [
+        { messageId: "a0", authorId: "user-a", ts: 500 },
+        { messageId: "a1", authorId: "user-a", ts: 1_000 },
+        { messageId: "a2", authorId: "bot", ts: 2_000, replyToMessageId: "a1" },
+        { messageId: "b1", authorId: "user-b", ts: 3_000 },
+        { messageId: "b2", authorId: "bot", ts: 4_000, replyToMessageId: "b1" },
+      ],
+      nativeThread,
+    );
 
     const refreshed = threadStore.refreshInferredThreads({ cfg });
     expect(refreshed.threads).toBe(2);
@@ -1475,36 +1171,17 @@ describe("conversation thread store", () => {
     const second = readThreadResult(threadStore, "discord:channel:thread-channel:b1", 0, 10);
     expect(second?.thread.parent_channel_id).toBe("parent-channel");
     expect(second?.messages.map((item) => item.messageId)).toEqual(["b1", "b2"]);
-
-    searchStore.close();
-    surfaceStore.close();
-    threadStore.close();
   });
 
   it("summarizes, searches, and reads through conversation.thread tools", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "m1",
-        userId: "u1",
-        text: "we discussed vector search for memory",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "sqlite vec can back thread embeddings",
-        ts: 2,
-      }),
+      msg({ messageId: "m1", userId: "u1", text: "we discussed vector search for memory", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "sqlite vec can back thread embeddings", ts: 2 }),
     ]);
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async () => ({
         title: "Memory search architecture",
         brief:
@@ -1524,7 +1201,7 @@ describe("conversation thread store", () => {
     });
     const tool = new ConversationThread({ service: createConversationThreadToolService(service) });
 
-    const eligibleNow = Date.now() + 2 * 60 * 60 * 1000;
+    const eligibleNow = Date.now() + 2 * HOUR;
     const dryRun = await service.runSummarization({ dryRun: true, now: eligibleNow });
     expect(dryRun.eligible).toBe(1);
     expect(dryRun.summarized).toBe(0);
@@ -1690,50 +1367,20 @@ describe("conversation thread store", () => {
         message: expect.stringContaining("conversation.thread.metadata has invalid input."),
       },
     });
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("continues after hard failures and backs failed threads off", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "a1",
-        userId: "u1",
-        text: "first eligible thread",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "a2",
-        userId: "u2",
-        text: "first eligible reply",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "b1",
-        userId: "u1",
-        text: "second eligible thread",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "b2",
-        userId: "u2",
-        text: "second eligible reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "a1", userId: "u1", text: "first eligible thread", ts: 1 }),
+      msg({ messageId: "a2", userId: "u2", text: "first eligible reply", ts: 2 }),
+      msg({ messageId: "b1", userId: "u1", text: "second eligible thread", ts: 2 * HOUR }),
+      msg({ messageId: "b2", userId: "u2", text: "second eligible reply", ts: 2 * HOUR + 1 }),
     ]);
 
     const attemptedThreadIds: string[] = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => {
         attemptedThreadIds.push(threadId);
         throw new ConversationThreadOperationFailed({
@@ -1743,7 +1390,7 @@ describe("conversation thread store", () => {
       },
     });
 
-    const now = Date.now() + 3 * 60 * 60 * 1000;
+    const now = Date.now() + 3 * HOUR;
     const failed = await service.runSummarization({ now });
     expect(failed.failed).toBe(2);
     expect(attemptedThreadIds).toEqual(["discord:channel:c1:a1", "discord:channel:c1:b1"]);
@@ -1755,28 +1402,22 @@ describe("conversation thread store", () => {
     threadStore.refreshInferredChannel({ channelId: "c2" });
     expect(
       threadStore
-        .listEligibleForSummarization({ now: now + 60 * 60 * 1000 })
+        .listEligibleForSummarization({ now: now + HOUR })
         .map((item) => item.thread.thread_id),
     ).toEqual(["discord:channel:c1:a1", "discord:channel:c1:b1", "discord:channel:c2:new-1"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("does not apply stale failure backoff after concurrent content invalidation", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "race-1", userId: "u1", text: "race topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "race-2", userId: "u2", text: "race reply", ts: 2 }),
+      msg({ messageId: "race-1", userId: "u1", text: "race topic", ts: 1 }),
+      msg({ messageId: "race-2", userId: "u2", text: "race reply", ts: 2 }),
     ]);
 
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async () => {
         started.resolve();
         await release.promise;
@@ -1786,7 +1427,7 @@ describe("conversation thread store", () => {
         });
       },
     });
-    const run = service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    const run = service.runSummarization({ now: Date.now() + 2 * HOUR });
     await started.promise;
     threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["race-2"] });
     release.resolve();
@@ -1795,51 +1436,73 @@ describe("conversation thread store", () => {
     const row = threadStore.getThread("discord:channel:c1:race-1");
     expect(row?.maintenance_attempted_at).toBeNull();
     expect(row?.maintenance_retry_after).toBeNull();
+  });
 
-    searchStore.close();
-    threadStore.close();
+  it("discards a summary completed after a content revision changed", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "m1", userId: "u1", text: "first", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "second", ts: 2 }),
+    ]);
+
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const service = threadService(threadStore, {
+      summarizer: async () => {
+        started.resolve();
+        await release.promise;
+        return { title: "Stale summary", brief: "Stale summary", topics: [] };
+      },
+    });
+    const run = service.runSummarization({ now: Date.now() + 2 * HOUR });
+    await started.promise;
+    searchStore.upsertMessages([
+      msg({ messageId: "m2", userId: "u2", text: "edited in flight", ts: 2, editedTs: 3 }),
+    ]);
+    threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["m2"] });
+    release.resolve();
+
+    expect(await run).toMatchObject({ summarized: 0, failed: 0 });
+    const threadId = "discord:channel:c1:m1";
+    expect(getSummaryResult(threadStore, threadId)).toBeNull();
+    expect(threadStore.getThread(threadId)?.summary_input_hash).toStartWith("dirty:");
+  });
+
+  it("uses active !cont as a forward thread merge across natural groups", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+
+    searchStore.upsertMessages([
+      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
+      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
+      msg({
+        messageId: "d",
+        userId: "u1",
+        text: "@lilac !cont=2 D",
+        ts: 2 * HOUR,
+      }),
+      msg({ messageId: "e", userId: "u2", text: "E", ts: 2 * HOUR + 1 }),
+    ]);
+
+    const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
+    expect(refreshed.threads).toBe(1);
+    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b", "d", "e"]);
   });
 
   it("does not classify SQLite-looking Error text as a driver failure", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "busy-a1",
-        userId: "u1",
-        text: "first eligible thread",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "busy-a2",
-        userId: "u2",
-        text: "first eligible reply",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "busy-b1",
-        userId: "u1",
-        text: "second eligible thread",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "busy-b2",
-        userId: "u2",
-        text: "second eligible reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "busy-a1", userId: "u1", text: "first eligible thread", ts: 1 }),
+      msg({ messageId: "busy-a2", userId: "u2", text: "first eligible reply", ts: 2 }),
+      msg({ messageId: "busy-b1", userId: "u1", text: "second eligible thread", ts: 2 * HOUR }),
+      msg({ messageId: "busy-b2", userId: "u2", text: "second eligible reply", ts: 2 * HOUR + 1 }),
     ]);
 
     const attemptedThreadIds: string[] = [];
     const busyDefect = new Error("SQLITE_BUSY: database is locked");
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => {
         attemptedThreadIds.push(threadId);
         if (threadId === "discord:channel:c1:busy-a1") {
@@ -1854,54 +1517,22 @@ describe("conversation thread store", () => {
       },
     });
 
-    await expect(service.runSummarization({ now: Date.now() + 3 * 60 * 60 * 1000 })).rejects.toBe(
-      busyDefect,
-    );
+    await expect(service.runSummarization({ now: Date.now() + 3 * HOUR })).rejects.toBe(busyDefect);
     expect(attemptedThreadIds).toEqual(["discord:channel:c1:busy-a1"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("retries parse failures without aborting the summarization run", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "a1",
-        userId: "u1",
-        text: "first parse failure thread",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "a2",
-        userId: "u2",
-        text: "first parse failure reply",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "b1",
-        userId: "u1",
-        text: "second successful thread",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "b2",
-        userId: "u2",
-        text: "second successful reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "a1", userId: "u1", text: "first parse failure thread", ts: 1 }),
+      msg({ messageId: "a2", userId: "u2", text: "first parse failure reply", ts: 2 }),
+      msg({ messageId: "b1", userId: "u1", text: "second successful thread", ts: 2 * HOUR }),
+      msg({ messageId: "b2", userId: "u2", text: "second successful reply", ts: 2 * HOUR + 1 }),
     ]);
 
     const attemptedThreadIds: string[] = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => {
         attemptedThreadIds.push(threadId);
         if (threadId === "discord:channel:c1:a1") {
@@ -1915,7 +1546,7 @@ describe("conversation thread store", () => {
       },
     });
 
-    const run = await service.runSummarization({ now: Date.now() + 3 * 60 * 60 * 1000 });
+    const run = await service.runSummarization({ now: Date.now() + 3 * HOUR });
     expect(run.failed).toBe(1);
     expect(run.summarized).toBe(1);
     expect(run.failures[0]?.threadId).toBe("discord:channel:c1:a1");
@@ -1925,30 +1556,24 @@ describe("conversation thread store", () => {
       "discord:channel:c1:a1",
       "discord:channel:c1:b1",
     ]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses configured summarization concurrency", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages(
       Array.from({ length: 4 }, (_, index) => [
         msg({
-          channelId: "c1",
           messageId: `c${index}-1`,
           userId: "u1",
           text: `concurrent thread ${index} start`,
-          ts: index * 2 * 60 * 60 * 1000 + 1,
+          ts: index * 2 * HOUR + 1,
         }),
         msg({
-          channelId: "c1",
           messageId: `c${index}-2`,
           userId: "u2",
           text: `concurrent thread ${index} reply`,
-          ts: index * 2 * 60 * 60 * 1000 + 2,
+          ts: index * 2 * HOUR + 2,
         }),
       ]).flat(),
     );
@@ -1956,9 +1581,8 @@ describe("conversation thread store", () => {
     let active = 0;
     let maxActive = 0;
     const pendingSummaries: Array<() => void> = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfigWithThreadConcurrency(2),
+    const service = threadService(threadStore, {
+      getConfig: async () => testConfigWithSummarization({ concurrency: 2 }),
       summarizer: async ({ threadId }) => {
         active += 1;
         maxActive = Math.max(maxActive, active);
@@ -1977,47 +1601,39 @@ describe("conversation thread store", () => {
       },
     });
 
-    const run = await service.runSummarization({ now: Date.now() + 10 * 60 * 60 * 1000 });
+    const run = await service.runSummarization({ now: Date.now() + 10 * HOUR });
     expect(run.summarized).toBe(4);
     expect(maxActive).toBe(2);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("bounds a run while reporting the full eligible backlog", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages(
       Array.from({ length: 3 }, (_, index) => [
         msg({
-          channelId: "c1",
           messageId: `batch-${index}-1`,
           userId: "u1",
           text: `batch thread ${index}`,
-          ts: index * 2 * 60 * 60 * 1000 + 1,
+          ts: index * 2 * HOUR + 1,
         }),
         msg({
-          channelId: "c1",
           messageId: `batch-${index}-2`,
           userId: "u2",
           text: `batch reply ${index}`,
-          ts: index * 2 * 60 * 60 * 1000 + 2,
+          ts: index * 2 * HOUR + 2,
         }),
       ]).flat(),
     );
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => ({
         title: threadId,
         brief: threadId,
         topics: [],
       }),
     });
-    const now = Date.now() + 8 * 60 * 60 * 1000;
+    const now = Date.now() + 8 * HOUR;
 
     const first = await service.runSummarization({ now, limit: 2, trigger: "periodic" });
     expect(first.eligible).toBe(2);
@@ -2031,39 +1647,32 @@ describe("conversation thread store", () => {
     expect(second.eligible).toBe(1);
     expect(second.eligibleTotal).toBe(1);
     expect(second.summarized).toBe(1);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("keeps concurrent scheduled-style summaries attached to their own thread ids", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     const threadCount = 16;
     searchStore.upsertMessages(
       Array.from({ length: threadCount }, (_, index) => [
         msg({
-          channelId: "c1",
           messageId: `scheduled-${index}-1`,
           userId: "u1",
           text: `scheduled thread ${index} start`,
-          ts: index * 2 * 60 * 60 * 1000 + 1,
+          ts: index * 2 * HOUR + 1,
         }),
         msg({
-          channelId: "c1",
           messageId: `scheduled-${index}-2`,
           userId: "u2",
           text: `scheduled thread ${index} reply`,
-          ts: index * 2 * 60 * 60 * 1000 + 2,
+          ts: index * 2 * HOUR + 2,
         }),
       ]).flat(),
     );
 
     const pendingSummaries: Array<{ index: number; resolve: () => void }> = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfigWithThreadConcurrency(16),
+    const service = threadService(threadStore, {
+      getConfig: async () => testConfigWithSummarization({ concurrency: 16 }),
       summarizer: async ({ threadId }) => {
         const index = Number(threadId.match(/scheduled-(\d+)-1$/u)?.[1] ?? "0");
         const gate = Promise.withResolvers<void>();
@@ -2081,38 +1690,30 @@ describe("conversation thread store", () => {
       },
     });
 
-    const run = await service.runSummarization({ now: Date.now() + 40 * 60 * 60 * 1000 });
+    const run = await service.runSummarization({ now: Date.now() + 40 * HOUR });
     expect(run.summarized).toBe(threadCount);
     for (let index = 0; index < threadCount; index++) {
       const threadId = `discord:channel:c1:scheduled-${index}-1`;
-      expect(readThreadResult(threadStore, threadId)?.summary?.title).toBe(
-        `Summary for ${threadId}`,
-      );
+      expect(summaryTitle(threadStore, threadId)).toBe(`Summary for ${threadId}`);
     }
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("resolves the embedding adapter once per summarization run", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages(
       Array.from({ length: 4 }, (_, index) => [
         msg({
-          channelId: "c1",
           messageId: `embed-once-${index}-1`,
           userId: "u1",
           text: `embedding resolver thread ${index} start`,
-          ts: index * 2 * 60 * 60 * 1000 + 1,
+          ts: index * 2 * HOUR + 1,
         }),
         msg({
-          channelId: "c1",
           messageId: `embed-once-${index}-2`,
           userId: "u2",
           text: `embedding resolver thread ${index} reply`,
-          ts: index * 2 * 60 * 60 * 1000 + 2,
+          ts: index * 2 * HOUR + 2,
         }),
       ]).flat(),
     );
@@ -2120,7 +1721,7 @@ describe("conversation thread store", () => {
     let adapterCalls = 0;
     const service = new ConversationThreadService({
       store: threadStore,
-      getConfig: async () => testConfigWithThreadConcurrency(2),
+      getConfig: async () => testConfigWithSummarization({ concurrency: 2 }),
       getEmbeddingAdapter: async () => {
         adapterCalls += 1;
         return fakeEmbeddingAdapter;
@@ -2132,21 +1733,17 @@ describe("conversation thread store", () => {
       }),
     });
 
-    const run = await service.runSummarization({ now: Date.now() + 10 * 60 * 60 * 1000 });
+    const run = await service.runSummarization({ now: Date.now() + 10 * HOUR });
     expect(run.summarized).toBe(4);
     expect(adapterCalls).toBe(1);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("force reruns fresh quiet summaries", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "f1", userId: "u1", text: "force start", ts: 1 }),
-      msg({ channelId: "c1", messageId: "f2", userId: "u2", text: "force reply", ts: 2 }),
+      msg({ messageId: "f1", userId: "u1", text: "force start", ts: 1 }),
+      msg({ messageId: "f2", userId: "u2", text: "force reply", ts: 2 }),
     ]);
 
     let calls = 0;
@@ -2163,31 +1760,25 @@ describe("conversation thread store", () => {
       },
     });
 
-    const now = Date.now() + 2 * 60 * 60 * 1000;
+    const now = Date.now() + 2 * HOUR;
     expect((await service.runSummarization({ now })).summarized).toBe(1);
     expect((await service.runSummarization({ now: now + 1 })).eligible).toBe(0);
-    const forced = await service.runSummarization({ now: now + 2 * 60 * 60 * 1000, force: true });
+    const forced = await service.runSummarization({ now: now + 2 * HOUR, force: true });
     expect(forced.summarized).toBe(1);
     expect(calls).toBe(2);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("normalizes entities before summarization", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "e1", userId: "u1", text: "hello <@123>", ts: 1 }),
-      msg({ channelId: "c1", messageId: "e2", userId: "u2", text: "see <#456>", ts: 2 }),
+      msg({ messageId: "e1", userId: "u1", text: "hello <@123>", ts: 1 }),
+      msg({ messageId: "e2", userId: "u2", text: "see <#456>", ts: 2 }),
     ]);
 
     let summarizedTexts: string[] = [];
     let summarizedUserNames: Array<string | undefined> = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       entityMapper: {
         normalizeIncomingText: (text) =>
           text
@@ -2207,33 +1798,17 @@ describe("conversation thread store", () => {
       },
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     expect(summarizedTexts).toEqual(["hello @Developer", "see #work"]);
     expect(summarizedUserNames).toEqual(["@Developer", "@Assistant"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses importance as a small ranking nudge", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "high",
-        userId: "u1",
-        text: "needle architecture",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "low",
-        userId: "u1",
-        text: "needle reaction",
-        ts: 2 * 60 * 60 * 1000,
-      }),
+      msg({ messageId: "high", userId: "u1", text: "needle architecture", ts: 1 }),
+      msg({ messageId: "low", userId: "u1", text: "needle reaction", ts: 2 * HOUR }),
     ]);
 
     threadStore.refreshInferredThreads();
@@ -2252,40 +1827,21 @@ describe("conversation thread store", () => {
       importanceReasons: ["Mostly a transient reaction."],
     });
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
-    });
+    const service = threadService(threadStore);
 
     const result = await serviceSearch(service, { query: "needle", limit: 2, mode: "lexical" });
     expect(result.results.map((item) => item.threadId)).toEqual([
       "discord:channel:c1:high",
       "discord:channel:c1:low",
     ]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("indexes retrieval hints for colloquial search phrases", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "r1",
-        userId: "u1",
-        text: "designer workflow constraints",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "r2",
-        userId: "u2",
-        text: "legacy frontend spec ambiguity",
-        ts: 2,
-      }),
+      msg({ messageId: "r1", userId: "u1", text: "designer workflow constraints", ts: 1 }),
+      msg({ messageId: "r2", userId: "u2", text: "legacy frontend spec ambiguity", ts: 2 }),
     ]);
 
     threadStore.refreshInferredThreads();
@@ -2303,10 +1859,7 @@ describe("conversation thread store", () => {
       },
     });
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
-    });
+    const service = threadService(threadStore);
 
     const result = await serviceSearch(service, { query: "job rant", mode: "lexical" });
     expect(result.results[0]?.threadId).toBe("discord:channel:c1:r1");
@@ -2319,32 +1872,16 @@ describe("conversation thread store", () => {
     expect(aboutnessResult.results[0]?.aboutness?.userWouldAskForThisAs).toEqual([
       "day job complaint about designer process",
     ]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("combines multiple query variants with verbose-only attribution", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "mq1", userId: "u1", text: "alpha beta topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "mq2", userId: "u2", text: "alpha beta reply", ts: 2 }),
-      msg({
-        channelId: "c1",
-        messageId: "mq3",
-        userId: "u1",
-        text: "alpha only topic",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "mq4",
-        userId: "u2",
-        text: "alpha only reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "mq1", userId: "u1", text: "alpha beta topic", ts: 1 }),
+      msg({ messageId: "mq2", userId: "u2", text: "alpha beta reply", ts: 2 }),
+      msg({ messageId: "mq3", userId: "u1", text: "alpha only topic", ts: 2 * HOUR }),
+      msg({ messageId: "mq4", userId: "u2", text: "alpha only reply", ts: 2 * HOUR + 1 }),
     ]);
 
     threadStore.refreshInferredThreads();
@@ -2361,10 +1898,7 @@ describe("conversation thread store", () => {
       retrievalHints: ["alpha"],
     });
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
-    });
+    const service = threadService(threadStore);
 
     const compact = await serviceSearch(service, {
       query: ["alpha", "beta"],
@@ -2424,46 +1958,26 @@ describe("conversation thread store", () => {
     });
     expect(thresholded.meta.minScore).toBe(0.75);
     expect(thresholded.results.map((item) => item.title)).toEqual(["Two query match"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses one request-time aboutness capture to rerank subject coverage", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "job-1", userId: "u1", text: "work PR complaint", ts: 1 }),
-      msg({ channelId: "c1", messageId: "job-2", userId: "u2", text: "coworker handoff", ts: 2 }),
+      msg({ messageId: "job-1", userId: "u1", text: "work PR complaint", ts: 1 }),
+      msg({ messageId: "job-2", userId: "u2", text: "coworker handoff", ts: 2 }),
+      msg({ messageId: "social-1", userId: "u1", text: "social misunderstanding", ts: 2 * HOUR }),
       msg({
-        channelId: "c1",
-        messageId: "social-1",
-        userId: "u1",
-        text: "social misunderstanding",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
         messageId: "social-2",
         userId: "u2",
         text: "friend worried about offense",
-        ts: 2 * 60 * 60 * 1000 + 1,
+        ts: 2 * HOUR + 1,
       }),
     ]);
 
-    const equalEmbeddingAdapter: ConversationThreadEmbeddingAdapter = {
-      modelId: "equal-2d",
-      dimensions: 2,
-      async embed() {
-        return new Float32Array([1, 0]);
-      },
-    };
     let queryCaptureCalls = 0;
     let capturedQueries: readonly string[] = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => equalEmbeddingAdapter,
       queryAboutnessSummarizer: async ({ queries }) => {
         queryCaptureCalls += 1;
@@ -2507,7 +2021,7 @@ describe("conversation thread store", () => {
             },
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     const result = await serviceSearch(service, {
       query: ["employee complaining about their day job", "employee venting about work stress"],
       mode: "hybrid",
@@ -2531,37 +2045,19 @@ describe("conversation thread store", () => {
     expect(result.results[1]?.aboutnessCoverage?.domainCoverage).toBe(0);
     expect(result.results[1]?.aboutnessCoverage?.highPrecisionCoverage).toBeLessThan(0.45);
     expect(result.results[1]?.aboutnessCoverage?.multiplier).toBe(0.35);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("filters thread search by any visible participant", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "p1", userId: "u1", text: "shared topic alpha", ts: 1 }),
-      msg({ channelId: "c1", messageId: "p2", userId: "u2", text: "shared topic reply", ts: 2 }),
-      msg({
-        channelId: "c1",
-        messageId: "p3",
-        userId: "u3",
-        text: "shared topic beta",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "p4",
-        userId: "u4",
-        text: "shared topic reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "p1", userId: "u1", text: "shared topic alpha", ts: 1 }),
+      msg({ messageId: "p2", userId: "u2", text: "shared topic reply", ts: 2 }),
+      msg({ messageId: "p3", userId: "u3", text: "shared topic beta", ts: 2 * HOUR }),
+      msg({ messageId: "p4", userId: "u4", text: "shared topic reply", ts: 2 * HOUR + 1 }),
     ]);
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ threadId }) => ({
         title: threadId.endsWith(":p1") ? "Thread with u1 and u2" : "Thread with u3 and u4",
         brief: "Shared topic summary",
@@ -2570,51 +2066,37 @@ describe("conversation thread store", () => {
       }),
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
-    const u1OrU2 = await serviceSearch(service, {
-      query: "shared topic",
-      mode: "lexical",
-      limit: 10,
-      participantIdsAny: ["u1", "u2"],
-    });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
+    const searchSharedTopic = (participantIdsAny: string[]) =>
+      serviceSearch(service, {
+        query: "shared topic",
+        mode: "lexical",
+        limit: 10,
+        participantIdsAny,
+      });
+    const u1OrU2 = await searchSharedTopic(["u1", "u2"]);
     expect(u1OrU2.results.map((item) => item.title)).toEqual(["Thread with u1 and u2"]);
 
-    const u2OrU3 = await serviceSearch(service, {
-      query: "shared topic",
-      mode: "lexical",
-      limit: 10,
-      participantIdsAny: ["u2", "u3"],
-    });
+    const u2OrU3 = await searchSharedTopic(["u2", "u3"]);
     expect(u2OrU3.results.map((item) => item.title).sort()).toEqual([
       "Thread with u1 and u2",
       "Thread with u3 and u4",
     ]);
 
-    const unrelated = await serviceSearch(service, {
-      query: "shared topic",
-      mode: "lexical",
-      limit: 10,
-      participantIdsAny: ["u5"],
-    });
+    const unrelated = await searchSharedTopic(["u5"]);
     expect(unrelated.results).toEqual([]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses precomputed query aboutness without a second capture", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "pre-1", userId: "u1", text: "precomputed topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "pre-2", userId: "u2", text: "precomputed reply", ts: 2 }),
+      msg({ messageId: "pre-1", userId: "u1", text: "precomputed topic", ts: 1 }),
+      msg({ messageId: "pre-2", userId: "u2", text: "precomputed reply", ts: 2 }),
     ]);
 
     let queryCaptureCalls = 0;
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       queryAboutnessSummarizer: async () => {
         queryCaptureCalls += 1;
         throw new Error("should not be called");
@@ -2642,7 +2124,7 @@ describe("conversation thread store", () => {
       }),
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     const plan = okValue(
       await service.planAutoInjectSearch({
         text: "Long message about precomputed topic",
@@ -2657,9 +2139,6 @@ describe("conversation thread store", () => {
     expect(queryCaptureCalls).toBe(0);
     expect(result.results[0]?.title).toBe("Precomputed topic thread");
     expect(result.meta.queryAboutness?.intentSummary).toBe("Find the precomputed topic thread.");
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("keeps auto-inject cardinality limits out of the structured-output schema", () => {
@@ -2746,9 +2225,7 @@ describe("conversation thread store", () => {
       userWouldAskForThisAs: [intentSummary],
       intentSummary,
     });
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       autoInjectQueryPlanner: async () => ({
         searches: [
           {
@@ -2778,38 +2255,16 @@ describe("conversation thread store", () => {
   });
 
   it("falls back safely when request-time aboutness capture fails", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "fb-1", userId: "u1", text: "fallback topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "fb-2", userId: "u2", text: "fallback reply", ts: 2 }),
-      msg({
-        channelId: "c1",
-        messageId: "fb-3",
-        userId: "u1",
-        text: "fallback later",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "fb-4",
-        userId: "u2",
-        text: "fallback later reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
-      }),
+      msg({ messageId: "fb-1", userId: "u1", text: "fallback topic", ts: 1 }),
+      msg({ messageId: "fb-2", userId: "u2", text: "fallback reply", ts: 2 }),
+      msg({ messageId: "fb-3", userId: "u1", text: "fallback later", ts: 2 * HOUR }),
+      msg({ messageId: "fb-4", userId: "u2", text: "fallback later reply", ts: 2 * HOUR + 1 }),
     ]);
 
-    const equalEmbeddingAdapter: ConversationThreadEmbeddingAdapter = {
-      modelId: "equal-2d",
-      dimensions: 2,
-      async embed() {
-        return new Float32Array([1, 0]);
-      },
-    };
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => equalEmbeddingAdapter,
       queryAboutnessSummarizer: async () => {
         throw new ConversationThreadOperationFailed({
@@ -2824,7 +2279,7 @@ describe("conversation thread store", () => {
       }),
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     const result = await serviceSearch(service, {
       query: ["fallback topic", "fallback later"],
       verbose: true,
@@ -2837,38 +2292,25 @@ describe("conversation thread store", () => {
         (item) => item.aboutnessCoverage?.matchReason === "no-specific-aboutness",
       ),
     ).toBe(true);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("clears matching summaries through the summarization runner", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "clear-1", userId: "u1", text: "clear topic", ts: 1 }),
-      msg({ channelId: "c1", messageId: "clear-2", userId: "u2", text: "clear reply", ts: 2 }),
+      msg({ messageId: "clear-1", userId: "u1", text: "clear topic", ts: 1 }),
+      msg({ messageId: "clear-2", userId: "u2", text: "clear reply", ts: 2 }),
+      msg({ messageId: "clear-other-1", userId: "u1", text: "other clear topic", ts: 2 * HOUR }),
       msg({
-        channelId: "c1",
-        messageId: "clear-other-1",
-        userId: "u1",
-        text: "other clear topic",
-        ts: 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
         messageId: "clear-other-2",
         userId: "u2",
         text: "other clear reply",
-        ts: 2 * 60 * 60 * 1000 + 1,
+        ts: 2 * HOUR + 1,
       }),
     ]);
 
     let calls = 0;
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async () => {
         calls += 1;
         return {
@@ -2880,11 +2322,9 @@ describe("conversation thread store", () => {
       },
     });
 
-    const now = Date.now() + 2 * 60 * 60 * 1000;
+    const now = Date.now() + 2 * HOUR;
     expect((await service.runSummarization({ now })).summarized).toBe(2);
-    expect(readThreadResult(threadStore, "discord:channel:c1:clear-1")?.summary?.title).toBe(
-      "Clear summary 1",
-    );
+    expect(summaryTitle(threadStore, "discord:channel:c1:clear-1")).toBe("Clear summary 1");
 
     const dryRun = await service.runSummarization({
       clear: true,
@@ -2894,9 +2334,7 @@ describe("conversation thread store", () => {
     });
     expect(dryRun.cleared).toBe(0);
     expect(dryRun.threadIds).toEqual(["discord:channel:c1:clear-1"]);
-    expect(readThreadResult(threadStore, "discord:channel:c1:clear-1")?.summary?.title).toBe(
-      "Clear summary 1",
-    );
+    expect(summaryTitle(threadStore, "discord:channel:c1:clear-1")).toBe("Clear summary 1");
 
     const rerun = await service.runSummarization({
       clear: true,
@@ -2905,119 +2343,90 @@ describe("conversation thread store", () => {
     });
     expect(rerun.cleared).toBe(1);
     expect(rerun.summarized).toBe(1);
-    expect(readThreadResult(threadStore, "discord:channel:c1:clear-1")?.summary?.title).toBe(
-      "Clear summary 3",
-    );
-    expect(readThreadResult(threadStore, "discord:channel:c1:clear-other-1")?.summary?.title).toBe(
-      "Clear summary 2",
-    );
-
-    searchStore.close();
-    threadStore.close();
+    expect(summaryTitle(threadStore, "discord:channel:c1:clear-1")).toBe("Clear summary 3");
+    expect(summaryTitle(threadStore, "discord:channel:c1:clear-other-1")).toBe("Clear summary 2");
   });
 
   it("passes gated prompt context to summarization in file order", async () => {
-    const previousDataDir = process.env.DATA_DIR;
-    const dataDir = await createDataDirWithPromptContext({
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    using _promptData = await usePromptContext({
       memory: "---\nprivate: true\n---\nMemory context",
       user: "User context",
       entities: "Entity context",
     });
-    process.env.DATA_DIR = dataDir;
 
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    try {
-      searchStore.upsertMessages([
-        msg({ channelId: "c1", messageId: "p1", userId: "u1", text: "prompt topic", ts: 1 }),
-        msg({ channelId: "c1", messageId: "p2", userId: "u2", text: "prompt reply", ts: 2 }),
-      ]);
+    searchStore.upsertMessages([
+      msg({ messageId: "p1", userId: "u1", text: "prompt topic", ts: 1 }),
+      msg({ messageId: "p2", userId: "u2", text: "prompt reply", ts: 2 }),
+    ]);
 
-      let promptContextText = "";
-      const service = new ConversationThreadService({
-        store: threadStore,
-        getConfig: async () => testConfigWithPromptContext(),
-        summarizer: async ({ promptContext }) => {
-          promptContextText = promptContext?.text ?? "";
-          return {
-            title: "Prompt context thread",
-            brief: "Prompt context summary",
-            topics: [],
-          };
-        },
-      });
+    let promptContextText = "";
+    const service = threadService(threadStore, {
+      getConfig: async () => testConfigWithSummarization({ includePromptContext: true }),
+      summarizer: async ({ promptContext }) => {
+        promptContextText = promptContext?.text ?? "";
+        return {
+          title: "Prompt context thread",
+          brief: "Prompt context summary",
+          topics: [],
+        };
+      },
+    });
 
-      await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
-      expect(promptContextText).toBe(
-        [
-          "### MEMORY.md\nMemory context",
-          "### USER.md\nUser context",
-          "### ENTITIES.md\nEntity context",
-        ].join("\n\n"),
-      );
-    } finally {
-      if (previousDataDir === undefined) delete process.env.DATA_DIR;
-      else process.env.DATA_DIR = previousDataDir;
-      searchStore.close();
-      threadStore.close();
-    }
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
+    expect(promptContextText).toBe(
+      [
+        "### MEMORY.md\nMemory context",
+        "### USER.md\nUser context",
+        "### ENTITIES.md\nEntity context",
+      ].join("\n\n"),
+    );
   });
 
   it("does not globally invalidate summaries when prompt context changes", async () => {
-    const previousDataDir = process.env.DATA_DIR;
-    const dataDir = await createDataDirWithPromptContext({
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    using promptData = await usePromptContext({
       memory: "Memory context v1",
       user: "User context",
     });
-    process.env.DATA_DIR = dataDir;
 
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
-    try {
-      searchStore.upsertMessages([
-        msg({ channelId: "c1", messageId: "pc1", userId: "u1", text: "context topic", ts: 1 }),
-        msg({ channelId: "c1", messageId: "pc2", userId: "u2", text: "context reply", ts: 2 }),
-      ]);
+    searchStore.upsertMessages([
+      msg({ messageId: "pc1", userId: "u1", text: "context topic", ts: 1 }),
+      msg({ messageId: "pc2", userId: "u2", text: "context reply", ts: 2 }),
+    ]);
 
-      let calls = 0;
-      const seenPromptContexts: string[] = [];
-      const service = new ConversationThreadService({
-        store: threadStore,
-        getConfig: async () => testConfigWithPromptContext(),
-        summarizer: async ({ promptContext }) => {
-          calls += 1;
-          seenPromptContexts.push(promptContext?.text ?? "");
-          return {
-            title: `Prompt stale ${calls}`,
-            brief: `Prompt stale ${calls}`,
-            topics: [],
-          };
-        },
-      });
+    let calls = 0;
+    const seenPromptContexts: string[] = [];
+    const service = threadService(threadStore, {
+      getConfig: async () => testConfigWithSummarization({ includePromptContext: true }),
+      summarizer: async ({ promptContext }) => {
+        calls += 1;
+        seenPromptContexts.push(promptContext?.text ?? "");
+        return {
+          title: `Prompt stale ${calls}`,
+          brief: `Prompt stale ${calls}`,
+          topics: [],
+        };
+      },
+    });
 
-      const now = Date.now() + 2 * 60 * 60 * 1000;
-      expect((await service.runSummarization({ now })).summarized).toBe(1);
-      expect((await service.runSummarization({ now: now + 1 })).eligible).toBe(0);
+    const now = Date.now() + 2 * HOUR;
+    expect((await service.runSummarization({ now })).summarized).toBe(1);
+    expect((await service.runSummarization({ now: now + 1 })).eligible).toBe(0);
 
-      await fs.writeFile(path.join(dataDir, "prompts", "MEMORY.md"), "Memory context v2");
-      const rerun = await service.runSummarization({ now: now + 2 });
-      expect(rerun.eligible).toBe(0);
-      expect(rerun.summarized).toBe(0);
-      expect(calls).toBe(1);
+    await fs.writeFile(path.join(promptData.dir, "prompts", "MEMORY.md"), "Memory context v2");
+    const rerun = await service.runSummarization({ now: now + 2 });
+    expect(rerun.eligible).toBe(0);
+    expect(rerun.summarized).toBe(0);
+    expect(calls).toBe(1);
 
-      threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["pc2"] });
-      const contentRerun = await service.runSummarization({ now: now + 3 });
-      expect(contentRerun.summarized).toBe(1);
-      expect(calls).toBe(2);
-      expect(seenPromptContexts[1]).toContain("Memory context v2");
-    } finally {
-      if (previousDataDir === undefined) delete process.env.DATA_DIR;
-      else process.env.DATA_DIR = previousDataDir;
-      searchStore.close();
-      threadStore.close();
-    }
+    threadStore.invalidateMaterializedMessages({ channelId: "c1", messageIds: ["pc2"] });
+    const contentRerun = await service.runSummarization({ now: now + 3 });
+    expect(contentRerun.summarized).toBe(1);
+    expect(calls).toBe(2);
+    expect(seenPromptContexts[1]).toContain("Memory context v2");
   });
 
   it("adds maintenance retry columns to existing thread tables", async () => {
@@ -3085,24 +2494,17 @@ describe("conversation thread store", () => {
   });
 
   it("applies allowlist before search result limits", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "allowed",
-        userId: "u1",
-        text: "needle allowed",
-        ts: 1,
-      }),
+      msg({ channelId: "c1", messageId: "allowed", userId: "u1", text: "needle allowed", ts: 1 }),
       ...Array.from({ length: 5 }, (_, index) =>
         msg({
           channelId: "c2",
           messageId: `disallowed-${index}`,
           userId: "u2",
           text: "needle disallowed",
-          ts: 2 * 60 * 60 * 1000 + index * 2 * 60 * 60 * 1000,
+          ts: 2 * HOUR + index * 2 * HOUR,
         }),
       ),
     ]);
@@ -3121,39 +2523,24 @@ describe("conversation thread store", () => {
       });
     }
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
-    });
+    const service = threadService(threadStore);
 
     const result = await serviceSearch(service, { query: "needle", limit: 1, mode: "lexical" });
     expect(result.results.map((item) => item.threadId)).toEqual(["discord:channel:c1:allowed"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("summarizes first 40 and last 160 text messages for long threads", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages(
       Array.from({ length: 250 }, (_, index) =>
-        msg({
-          channelId: "c1",
-          messageId: `m${index}`,
-          userId: "u1",
-          text: `text message ${index}`,
-          ts: index + 1,
-        }),
+        msg({ messageId: `m${index}`, userId: "u1", text: `text message ${index}`, ts: index + 1 }),
       ),
     );
 
     let summarizedMessageIds: string[] = [];
     let omittedMessages = 0;
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       summarizer: async ({ messages, omittedMessages: omitted }) => {
         summarizedMessageIds = messages.map((message) => message.messageId);
         omittedMessages = omitted ?? 0;
@@ -3165,7 +2552,7 @@ describe("conversation thread store", () => {
       },
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
 
     expect(summarizedMessageIds).toHaveLength(200);
     expect(omittedMessages).toBe(50);
@@ -3175,18 +2562,13 @@ describe("conversation thread store", () => {
     expect(summarizedMessageIds.slice(40)).toEqual(
       Array.from({ length: 160 }, (_, index) => `m${index + 90}`),
     );
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("includes newly indexed attachment-only messages and hydrates summary media", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
       msg({
-        channelId: "c1",
         messageId: "m1",
         userId: "u1",
         text: "",
@@ -3203,20 +2585,12 @@ describe("conversation thread store", () => {
           ],
         },
       }),
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "What do you think?",
-        ts: 2,
-      }),
+      msg({ messageId: "m2", userId: "u2", text: "What do you think?", ts: 2 }),
     ]);
     threadStore.refreshInferredThreads();
 
     let summarizedUrl = "";
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       attachmentHydrator: async ({ refs }) =>
         Result.ok(
           refs.map((ref) => ({
@@ -3238,109 +2612,43 @@ describe("conversation thread store", () => {
       },
     });
 
-    const result = await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    const result = await service.runSummarization({ now: Date.now() + 2 * HOUR });
 
     expect(result.summarized).toBe(1);
     expect(summarizedUrl).toContain("fresh.png");
     expect(threadStore.listMessages("discord:channel:c1:m1", 0, 10)[0]?.attachments).toEqual([
       { id: "a1", filename: "diagram.png", mimeType: "image/png", size: 123 },
     ]);
-    searchStore.close();
-    threadStore.close();
   });
 
   it("builds ordered multipart summary content with in-memory attachment bytes", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = Object.assign(
+    using _fetch = stubFetch(
       async () =>
         new Response(new Uint8Array([1, 2, 3]), {
           headers: { "content-type": "image/png" },
         }),
-      { preconnect: originalFetch.preconnect },
     );
-    try {
-      const messages = await buildThreadSummaryModelMessages({
-        previous: "(none)",
-        promptContextSection: null,
-        omittedMessages: 0,
-        messages: [
-          {
-            channelId: "c1",
-            messageId: "m1",
-            ordinal: 0,
-            userId: "u1",
-            text: "See this diagram",
-            ts: 1,
-            attachments: [
-              {
-                id: "a1",
-                url: "https://cdn.discordapp.com/attachments/1/2/diagram.png",
-                filename: "diagram.png",
-                mimeType: "image/png",
-                size: 3,
-              },
-            ],
-          },
-        ],
-      });
-      const user = messages[0];
-      if (user?.role !== "user" || !Array.isArray(user.content)) {
-        throw new Error("Expected multipart user summary message");
-      }
-      expect(user.content.map((part) => part.type)).toEqual(["text", "text", "file"]);
-      const file = user.content[2];
-      expect(file?.type).toBe("file");
-      if (file?.type === "file") expect(file.data).toEqual(new Uint8Array([1, 2, 3]));
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    const messages = await buildThreadSummaryModelMessages(diagramSummaryInput);
+    const content = multipartUserContent(messages);
+    expect(content.map((part) => part.type)).toEqual(["text", "text", "file"]);
+    const file = content[2];
+    expect(file?.type).toBe("file");
+    if (file?.type === "file") expect(file.data).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   it("omits unsupported utility media before downloading it", async () => {
-    const originalFetch = globalThis.fetch;
     let fetchCalls = 0;
-    globalThis.fetch = Object.assign(
-      async () => {
-        fetchCalls += 1;
-        return new Response(new Uint8Array([1, 2, 3]));
-      },
-      { preconnect: originalFetch.preconnect },
-    );
-    try {
-      const messages = await buildThreadSummaryModelMessages({
-        previous: "(none)",
-        promptContextSection: null,
-        omittedMessages: 0,
-        capability: null,
-        messages: [
-          {
-            channelId: "c1",
-            messageId: "m1",
-            ordinal: 0,
-            userId: "u1",
-            text: "See this diagram",
-            ts: 1,
-            attachments: [
-              {
-                id: "a1",
-                url: "https://cdn.discordapp.com/attachments/1/2/diagram.png",
-                filename: "diagram.png",
-                mimeType: "image/png",
-                size: 3,
-              },
-            ],
-          },
-        ],
-      });
-      const user = messages[0];
-      if (user?.role !== "user" || !Array.isArray(user.content)) {
-        throw new Error("Expected multipart user summary message");
-      }
-      expect(user.content.map((part) => part.type)).toEqual(["text", "text", "text"]);
-      expect(fetchCalls).toBe(0);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    using _fetch = stubFetch(async () => {
+      fetchCalls += 1;
+      return new Response(new Uint8Array([1, 2, 3]));
+    });
+    const messages = await buildThreadSummaryModelMessages({
+      ...diagramSummaryInput,
+      capability: null,
+    });
+    const content = multipartUserContent(messages);
+    expect(content.map((part) => part.type)).toEqual(["text", "text", "text"]);
+    expect(fetchCalls).toBe(0);
   });
 
   it("encodes inline file bytes as base64 and leaves other parts unchanged", () => {
@@ -3410,12 +2718,11 @@ describe("conversation thread store", () => {
   });
 
   it("treats summary and embedding version mismatches as stale", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { dbPath, searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "versioned thread", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "versioned reply", ts: 2 }),
+      msg({ messageId: "m1", userId: "u1", text: "versioned thread", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "versioned reply", ts: 2 }),
     ]);
     threadStore.refreshInferredThreads();
     threadStore.upsertSummary("discord:channel:c1:m1", "hash", {
@@ -3442,7 +2749,7 @@ describe("conversation thread store", () => {
 
     expect(
       threadStore
-        .listEligibleForSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 })
+        .listEligibleForSummarization({ now: Date.now() + 2 * HOUR })
         .map((item) => item.thread.thread_id),
     ).toEqual(["discord:channel:c1:m1"]);
 
@@ -3463,78 +2770,31 @@ describe("conversation thread store", () => {
     expect(
       threadStore
         .listEligibleForSummarization({
-          now: Date.now() + 2 * 60 * 60 * 1000,
+          now: Date.now() + 2 * HOUR,
           includeEmbeddingStale: true,
         })
         .map((item) => item.thread.thread_id),
     ).toEqual(["discord:channel:c1:m1"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses sqlite-vec semantic search when embeddings are available", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({
-        channelId: "c1",
-        messageId: "m1",
-        userId: "u1",
-        text: "we discussed sqlite storage internals",
-        ts: 1,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "m2",
-        userId: "u2",
-        text: "database indexing tradeoffs",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "m3",
-        userId: "u1",
-        text: "later cooking discussion",
-        ts: 2 + 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "m4",
-        userId: "u3",
-        text: "banana dessert follow-up",
-        ts: 3 + 2 * 60 * 60 * 1000,
-      }),
+      msg({ messageId: "m1", userId: "u1", text: "we discussed sqlite storage internals", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "database indexing tradeoffs", ts: 2 }),
+      msg({ messageId: "m3", userId: "u1", text: "later cooking discussion", ts: 2 + 2 * HOUR }),
+      msg({ messageId: "m4", userId: "u3", text: "banana dessert follow-up", ts: 3 + 2 * HOUR }),
     ]);
 
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => fakeEmbeddingAdapter,
-      queryAboutnessSummarizer: async ({ queries }) => ({
-        domains: [],
-        situations: [],
-        targets: [],
-        entities: [],
-        userWouldAskForThisAs: [...queries],
-        intentSummary: queries.join("; "),
-      }),
+      queryAboutnessSummarizer: echoQueryAboutness,
       summarizer: async ({ threadId }) =>
-        threadId.endsWith(":m3")
-          ? {
-              title: "Dessert planning",
-              brief: "Conversation about making a banana dessert recipe.",
-              topics: ["dessert recipe"],
-            }
-          : {
-              title: "Database storage",
-              brief: "Conversation about sqlite storage and indexing tradeoffs.",
-              topics: ["database indexing"],
-            },
+        threadId.endsWith(":m3") ? dessertSummary : databaseSummary,
     });
 
-    const run = await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    const run = await service.runSummarization({ now: Date.now() + 2 * HOUR });
     expect(run.summarized).toBe(2);
     expect(threadStore.isVectorSearchAvailable()).toBe(true);
 
@@ -3557,40 +2817,22 @@ describe("conversation thread store", () => {
     const timeFiltered = await serviceSearch(service, {
       query: "conversation",
       mode: "lexical",
-      afterTs: 60 * 60 * 1000,
+      afterTs: HOUR,
     });
     expect(timeFiltered.results.map((item) => item.title)).toEqual(["Dessert planning"]);
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("merges lexical and semantic auto-inject candidates even when a word matches", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "m1", userId: "u1", text: "sqlite storage", ts: 1 }),
-      msg({ channelId: "c1", messageId: "m2", userId: "u2", text: "database indexing", ts: 2 }),
-      msg({
-        channelId: "c1",
-        messageId: "m3",
-        userId: "u1",
-        text: "later cooking discussion",
-        ts: 2 + 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "m4",
-        userId: "u3",
-        text: "banana dessert follow-up",
-        ts: 3 + 2 * 60 * 60 * 1000,
-      }),
+      msg({ messageId: "m1", userId: "u1", text: "sqlite storage", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "database indexing", ts: 2 }),
+      msg({ messageId: "m3", userId: "u1", text: "later cooking discussion", ts: 2 + 2 * HOUR }),
+      msg({ messageId: "m4", userId: "u3", text: "banana dessert follow-up", ts: 3 + 2 * HOUR }),
     ]);
     const embeddedTexts: string[] = [];
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => ({
         ...fakeEmbeddingAdapter,
         embed: async (input) => {
@@ -3599,19 +2841,9 @@ describe("conversation thread store", () => {
         },
       }),
       summarizer: async ({ threadId }) =>
-        threadId.endsWith(":m3")
-          ? {
-              title: "Dessert planning",
-              brief: "Conversation about making a banana dessert recipe.",
-              topics: ["dessert recipe"],
-            }
-          : {
-              title: "Database storage",
-              brief: "Conversation about sqlite storage and indexing tradeoffs.",
-              topics: ["database indexing"],
-            },
+        threadId.endsWith(":m3") ? dessertSummary : databaseSummary,
     });
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     const shortlist = async (
       input: Partial<
         Parameters<RuntimeConversationThreadService["shortlistAutoInjectCandidates"]>[0]
@@ -3681,92 +2913,46 @@ describe("conversation thread store", () => {
 
     const stopwordsOnly = await shortlist({ text: "what was that about", semanticFallback: false });
     expect(stopwordsOnly).toEqual({ source: "none", results: [] });
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("uses the latest embedding adapter on subsequent runs", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "hot-a1", userId: "u1", text: "sqlite storage", ts: 1 }),
+      msg({ messageId: "hot-a1", userId: "u1", text: "sqlite storage", ts: 1 }),
+      msg({ messageId: "hot-a2", userId: "u2", text: "database indexing", ts: 2 }),
+      msg({ messageId: "hot-b1", userId: "u1", text: "cooking discussion", ts: 2 + 2 * HOUR }),
       msg({
-        channelId: "c1",
-        messageId: "hot-a2",
-        userId: "u2",
-        text: "database indexing",
-        ts: 2,
-      }),
-      msg({
-        channelId: "c1",
-        messageId: "hot-b1",
-        userId: "u1",
-        text: "cooking discussion",
-        ts: 2 + 2 * 60 * 60 * 1000,
-      }),
-      msg({
-        channelId: "c1",
         messageId: "hot-b2",
         userId: "u3",
         text: "banana dessert follow-up",
-        ts: 3 + 2 * 60 * 60 * 1000,
+        ts: 3 + 2 * HOUR,
       }),
     ]);
 
     let currentAdapter: ConversationThreadEmbeddingAdapter | null = null;
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => currentAdapter,
-      queryAboutnessSummarizer: async ({ queries }) => ({
-        domains: [],
-        situations: [],
-        targets: [],
-        entities: [],
-        userWouldAskForThisAs: [...queries],
-        intentSummary: queries.join("; "),
-      }),
+      queryAboutnessSummarizer: echoQueryAboutness,
       summarizer: async ({ threadId }) =>
-        threadId.endsWith(":hot-b1")
-          ? {
-              title: "Dessert planning",
-              brief: "Conversation about making a banana dessert recipe.",
-              topics: ["dessert recipe"],
-            }
-          : {
-              title: "Database storage",
-              brief: "Conversation about sqlite storage and indexing tradeoffs.",
-              topics: ["database indexing"],
-            },
+        threadId.endsWith(":hot-b1") ? dessertSummary : databaseSummary,
     });
 
-    const now = Date.now() + 2 * 60 * 60 * 1000;
+    const now = Date.now() + 2 * HOUR;
     expect((await service.runSummarization({ now })).summarized).toBe(2);
-    const disabled = await serviceSearch(service, {
-      query: "yellow fruit",
-      mode: "semantic",
-      verbose: true,
-    });
+    const searchYellowFruit = () =>
+      serviceSearch(service, { query: "yellow fruit", mode: "semantic", verbose: true });
+    const disabled = await searchYellowFruit();
     expect(disabled.meta.vectorAvailable).toBe(false);
 
     currentAdapter = fakeEmbeddingAdapter;
     expect((await service.runSummarization({ now: now + 1, force: true })).summarized).toBe(2);
-    const enabled = await serviceSearch(service, {
-      query: "yellow fruit",
-      mode: "semantic",
-      verbose: true,
-    });
+    const enabled = await searchYellowFruit();
     expect(enabled.meta.vectorAvailable).toBe(true);
     expect(enabled.results[0]?.title).toBe("Dessert planning");
 
     currentAdapter = { ...fakeEmbeddingAdapter, modelId: "fake-2d-v2" };
-    const beforeReembed = await serviceSearch(service, {
-      query: "yellow fruit",
-      mode: "semantic",
-      verbose: true,
-    });
+    const beforeReembed = await searchYellowFruit();
     expect(beforeReembed.meta.vectorAvailable).toBe(true);
     expect(beforeReembed.results).toEqual([]);
 
@@ -3777,24 +2963,16 @@ describe("conversation thread store", () => {
     expect(reembedded.eligibility.embeddingOnly).toBe(2);
     expect(reembedded.eligibility.reasons["embedding-model"]).toBe(2);
     expect(reembedded.summarized).toBe(0);
-    const afterReembed = await serviceSearch(service, {
-      query: "yellow fruit",
-      mode: "semantic",
-      verbose: true,
-    });
+    const afterReembed = await searchYellowFruit();
     expect(afterReembed.results[0]?.title).toBe("Dessert planning");
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("embeds summary facets and query text directly", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "e1", userId: "u1", text: "design handoff", ts: 1 }),
-      msg({ channelId: "c1", messageId: "e2", userId: "u2", text: "legacy frontend", ts: 2 }),
+      msg({ messageId: "e1", userId: "u1", text: "design handoff", ts: 1 }),
+      msg({ messageId: "e2", userId: "u2", text: "legacy frontend", ts: 2 }),
     ]);
 
     const embedded: Array<{ facet: string | undefined; text: string }> = [];
@@ -3806,18 +2984,9 @@ describe("conversation thread store", () => {
         return new Float32Array([1, 0]);
       },
     };
-    const service = new ConversationThreadService({
-      store: threadStore,
-      getConfig: async () => testConfig(),
+    const service = threadService(threadStore, {
       getEmbeddingAdapter: async () => recordingAdapter,
-      queryAboutnessSummarizer: async ({ queries }) => ({
-        domains: [],
-        situations: [],
-        targets: [],
-        entities: [],
-        userWouldAskForThisAs: [...queries],
-        intentSummary: queries.join("; "),
-      }),
+      queryAboutnessSummarizer: echoQueryAboutness,
       summarizer: async () => ({
         title: "Design handoff problem",
         brief: "A designer prototype does not match the production frontend.",
@@ -3833,7 +3002,7 @@ describe("conversation thread store", () => {
       }),
     });
 
-    await service.runSummarization({ now: Date.now() + 2 * 60 * 60 * 1000 });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
     expect(embedded).toEqual([
       {
         facet: "combined",
@@ -3868,24 +3037,14 @@ describe("conversation thread store", () => {
 
     await serviceSearch(service, { query: "design handoff complaint", mode: "semantic" });
     expect(embedded.at(-1)).toEqual({ facet: "query", text: "design handoff complaint" });
-
-    searchStore.close();
-    threadStore.close();
   });
 
   it("aggregates semantic facet scores with normalized runtime weights", async () => {
-    const dbPath = await createDbPath();
-    const searchStore = new DiscordSearchStore(dbPath);
-    const threadStore = new ConversationThreadStore(dbPath);
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
     searchStore.upsertMessages([
-      msg({ channelId: "c1", messageId: "a1", userId: "u1", text: "single strong facet", ts: 1 }),
-      msg({
-        channelId: "c1",
-        messageId: "b1",
-        userId: "u1",
-        text: "multiple medium facets",
-        ts: 2 * 60 * 60 * 1000,
-      }),
+      msg({ messageId: "a1", userId: "u1", text: "single strong facet", ts: 1 }),
+      msg({ messageId: "b1", userId: "u1", text: "multiple medium facets", ts: 2 * HOUR }),
     ]);
 
     threadStore.refreshInferredThreads();
@@ -3940,9 +3099,6 @@ describe("conversation thread store", () => {
     ]);
     expect(results[0]?.semanticScore).toBeGreaterThan(results[1]?.semanticScore ?? 0);
     expect(results[0]?.semanticScore).toBeLessThanOrEqual(1);
-
-    searchStore.close();
-    threadStore.close();
   });
 });
 
@@ -3950,17 +3106,13 @@ it("keeps unchanged membership rows while refreshing edited message content", as
   const dbPath = await createDbPath();
   const search = new DiscordSearchStore(dbPath);
   const threads = new ConversationThreadStore(dbPath);
-  search.upsertMessages([
-    msg({ channelId: "c1", messageId: "m1", userId: "u", text: "before", ts: 1 }),
-  ]);
+  search.upsertMessages([msg({ messageId: "m1", userId: "u", text: "before", ts: 1 })]);
   threads.refreshInferredThreads();
   const db = new Database(dbPath);
   db.run(
     "CREATE TABLE membership_writes(count INTEGER); INSERT INTO membership_writes VALUES(0); CREATE TRIGGER count_membership_insert AFTER INSERT ON conversation_thread_messages BEGIN UPDATE membership_writes SET count=count+1; END; CREATE TRIGGER count_membership_delete AFTER DELETE ON conversation_thread_messages BEGIN UPDATE membership_writes SET count=count+1; END;",
   );
-  search.upsertMessages([
-    msg({ channelId: "c1", messageId: "m1", userId: "u", text: "after", ts: 1 }),
-  ]);
+  search.upsertMessages([msg({ messageId: "m1", userId: "u", text: "after", ts: 1 })]);
   threads.refreshInferredThreads();
   expect(db.query<{ count: number }, []>("SELECT count FROM membership_writes").get()?.count).toBe(
     0,

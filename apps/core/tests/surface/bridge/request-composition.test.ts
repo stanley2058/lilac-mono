@@ -6,17 +6,9 @@ import {
   composeSingleMessage as composeSingleMessageResult,
 } from "../../../src/surface/bridge/request-composition";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type {
-  BlobHandleV1,
-  BlobRefV1,
-  BlobStore,
-  BlobUpload,
-} from "@stanley2058/lilac-blob-storage";
 import { Result } from "better-result";
 import type {
-  AdapterEventHandler,
   AdapterSubscription,
-  StartOutputOpts,
   SurfaceOperationResult,
   SurfaceOutputStream,
 } from "../../../src/surface/adapter";
@@ -33,17 +25,15 @@ import type {
   TranscriptStore,
 } from "../../../src/transcript/transcript-store";
 import type {
-  ContentOpts,
   LimitOpts,
   MsgRef,
-  SendOpts,
   SessionRef,
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
 } from "../../../src/surface/types";
+import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { getTestBlobStore } from "../../helpers/blob-store";
-import type { DiscordAttachmentCacheAccess } from "../../../src/surface/discord/discord-attachment";
 import type { RegisterResourceInput, ResourceDescriptor } from "../../../src/resource/contracts";
 import { ResourceStoreFailure } from "../../../src/resource/errors";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
@@ -58,12 +48,6 @@ async function composeRecentChannelMessages(
 
 async function composeRequestMessages(...args: Parameters<typeof composeRequestMessagesResult>) {
   const composed = await composeRequestMessagesResult(...args);
-  if (composed.status === "error") throw composed.error;
-  return composed.value;
-}
-
-async function composeSingleMessage(...args: Parameters<typeof composeSingleMessageResult>) {
-  const composed = await composeSingleMessageResult(...args);
   if (composed.status === "error") throw composed.error;
   return composed.value;
 }
@@ -85,12 +69,35 @@ function transcriptStoreFor(
   };
 }
 
-class FakeAdapter extends SurfaceAdapterTestBase {
-  constructor(
-    private readonly message: SurfaceMessage,
-    private readonly reactions: readonly string[] = [],
-  ) {
+/** Serves `messages` by reference. Anything else a test does not expect to be called throws. */
+class HistoryAdapter extends SurfaceAdapterTestBase {
+  constructor(protected readonly messages: readonly SurfaceMessage[]) {
     super();
+  }
+
+  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+    const message = this.messages.find(
+      (m) => m.session.channelId === msgRef.channelId && m.ref.messageId === msgRef.messageId,
+    );
+    return Result.ok(message ?? null);
+  }
+
+  async listMsg(
+    _sessionRef: SessionRef,
+    _opts?: LimitOpts,
+  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+    throw new Error("not implemented");
+  }
+
+  async getReplyContext(
+    _msgRef: MsgRef,
+    _opts?: LimitOpts,
+  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+    return Result.ok([]);
+  }
+
+  async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
+    return Result.ok([]);
   }
 
   async connect(): Promise<void> {
@@ -99,80 +106,153 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async disconnect(): Promise<void> {
     throw new Error("not implemented");
   }
-
   async getSelf(): Promise<SurfaceSelf> {
     throw new Error("not implemented");
   }
-  async listSessions() {
-    return Result.ok([]);
-  }
-
-  async startOutput(_sessionRef: SessionRef, _opts?: StartOutputOpts) {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () => {
-        const ref = {
-          platform: "discord" as const,
-          channelId: "unused",
-          messageId: "unused",
-        };
-        return Result.ok({ created: [ref], last: ref });
-      },
-      abort: async () => Result.ok(undefined),
-    });
-  }
-
-  async sendMsg(_sessionRef: SessionRef, _content: ContentOpts, _opts?: SendOpts) {
-    return Result.ok({
-      platform: "discord",
-      channelId: "unused",
-      messageId: "unused",
-    } as const);
-  }
-
-  async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-    return Result.ok(this.message);
-  }
-
-  async listMsg(_sessionRef: SessionRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-
-  async editMsg(_msgRef: MsgRef, _content: ContentOpts) {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg(_msgRef: MsgRef) {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext(_msgRef: MsgRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-
-  async addReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async removeReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-    return Result.ok([...this.reactions]);
-  }
-
-  async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
+  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
     throw new Error("not implemented");
   }
-
-  async getUnRead(_sessionRef: SessionRef) {
-    return Result.ok([]);
+  async startOutput(): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
+    throw new Error("not implemented");
   }
-
-  async markRead(_sessionRef: SessionRef, _upToMsgRef?: MsgRef) {
-    return Result.ok(undefined);
+  async sendMsg(): Promise<SurfaceOperationResult<MsgRef>> {
+    throw new Error("not implemented");
   }
+  async editMsg(): Promise<SurfaceOperationResult<void>> {
+    throw new Error("not implemented");
+  }
+  async deleteMsg(): Promise<SurfaceOperationResult<void>> {
+    throw new Error("not implemented");
+  }
+  async addReaction(): Promise<SurfaceOperationResult<void>> {
+    throw new Error("not implemented");
+  }
+  async removeReaction(): Promise<SurfaceOperationResult<void>> {
+    throw new Error("not implemented");
+  }
+  async subscribe(): Promise<AdapterSubscription> {
+    throw new Error("not implemented");
+  }
+  async getUnRead(): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+    throw new Error("not implemented");
+  }
+  async markRead(): Promise<SurfaceOperationResult<void>> {
+    throw new Error("not implemented");
+  }
+}
+
+const discordBot = { platform: "discord", botUserId: "bot", botName: "lilac" } as const;
+
+function discordRef(messageId: string) {
+  return { platform: "discord", channelId: "c", messageId } as const;
+}
+
+function discordMessage({
+  id = "m",
+  ...message
+}: {
+  id?: string;
+  userId?: string;
+  userName?: string;
+  text?: string;
+  ts?: number;
+  raw?: unknown;
+}): SurfaceMessage {
+  return {
+    ref: discordRef(id),
+    session: { platform: "discord", channelId: "c" },
+    userId: "u",
+    userName: "user",
+    text: "hi",
+    ts: 0,
+    ...message,
+  };
+}
+
+const bot = { userId: "bot", userName: "lilac" };
+const rooter = { userId: "u0", userName: "rooter" };
+const user1 = { userId: "u1", userName: "user1" };
+
+function postedMessage(
+  id: string,
+  text: string,
+  ts: number,
+  overrides: Parameters<typeof discordMessage>[0] = {},
+) {
+  return discordMessage({ id, text, ts, raw: { reference: {} }, ...overrides });
+}
+
+function replyTo(messageId: string) {
+  return { raw: { reference: { messageId, channelId: "c" } } };
+}
+
+function withAttachment(attachment: Record<string, unknown>) {
+  return { raw: { discord: { attachments: [attachment] } } };
+}
+
+function forwarding(message: Record<string, unknown>) {
+  return {
+    raw: {
+      reference: { type: 1, messageId: "orig", channelId: "other" },
+      messageSnapshots: [{ message }],
+    },
+  };
+}
+
+function idRange(from: number, to: number): string[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+}
+
+/** The messages surrounding `msgRef` in its channel, like the Discord adapter's reply context. */
+function messagesAround(messages: readonly SurfaceMessage[], msgRef: MsgRef, limit: number) {
+  const base = messages.find((m) => m.ref.messageId === msgRef.messageId);
+  if (!base) return [];
+  const half = Math.max(1, Math.floor(limit / 2));
+  const all = [...messages].sort((a, b) => a.ts - b.ts);
+  const before = all.filter((m) => m.ts <= base.ts).slice(-half);
+  const after = all.filter((m) => m.ts > base.ts).slice(0, half);
+  return [...before, ...after];
+}
+
+function composeMessageResult(
+  message: SurfaceMessage,
+  options: Partial<Parameters<typeof composeSingleMessageResult>[1]> = {},
+  reactions: string[] = [],
+) {
+  const adapter = new HistoryAdapter([message]);
+  spyOn(adapter, "listReactions").mockResolvedValue(Result.ok(reactions));
+  return composeSingleMessageResult(adapter, { ...discordBot, msgRef: message.ref, ...options });
+}
+
+async function composeMessage(...args: Parameters<typeof composeMessageResult>) {
+  const composed = await composeMessageResult(...args);
+  if (composed.status === "error") throw composed.error;
+  return composed.value;
+}
+
+async function composeUserText(...args: Parameters<typeof composeMessageResult>) {
+  const composed = await composeMessage(...args);
+  expect(composed?.role).toBe("user");
+  if (typeof composed?.content !== "string") throw new Error("expected string content");
+  return composed.content;
+}
+
+function composeChannel(
+  adapter: HistoryAdapter,
+  options: Partial<Parameters<typeof composeRecentChannelMessagesResult>[1]> = {},
+) {
+  return composeRecentChannelMessages(adapter, {
+    ...discordBot,
+    sessionId: "c",
+    limit: 20,
+    ...options,
+  });
+}
+
+function combinedText(messages: readonly { content: unknown }[]): string {
+  return messages
+    .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+    .join("\n");
 }
 
 const originalFetch = globalThis.fetch;
@@ -183,69 +263,6 @@ function formatExpectedSurfaceMetadataLine(meta: Record<string, unknown>): strin
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
-
-function controlledReservationBlobStore(): {
-  store: BlobStore;
-  uploads: Array<{
-    upload: BlobUpload;
-    complete: () => void;
-  }>;
-} {
-  const uploads: Array<{ upload: BlobUpload; complete: () => void }> = [];
-  let nextObject = 1;
-  const store: BlobStore = {
-    async startStagedUpload() {
-      throw new Error("Staged uploads are not supported by this test store");
-    },
-    async adopt() {
-      throw new Error("Blob adoption is not supported by this test store");
-    },
-    async startUpload() {
-      const index = nextObject++;
-      const objectId = `b1_${index.toString(16).padStart(32, "0")}`;
-      let complete!: () => void;
-      const completion = new Promise<ReturnType<typeof Result.ok<BlobRefV1>>>((resolve) => {
-        complete = () =>
-          resolve(
-            Result.ok({
-              version: 1,
-              objectId,
-              sha256: index.toString(16).padStart(64, "0"),
-              byteLength: 4,
-            }),
-          );
-      });
-      const upload = {
-        handle: { version: 1, objectId } satisfies BlobHandleV1,
-        completion,
-      };
-      uploads.push({ upload, complete });
-      return Result.ok(upload);
-    },
-    async resolve() {
-      return Result.err(new Error("not used") as never);
-    },
-    async open() {
-      return Result.err(new Error("not used") as never);
-    },
-    async delete() {
-      return Result.ok("deleted" as const);
-    },
-    async maintain() {
-      return Result.ok({ inspected: 0, deleted: 0, remaining: false });
-    },
-    async close() {
-      return Result.ok({ completedUploads: 0, interruptedUploads: 0 });
-    },
-  };
-  return { store, uploads };
-}
-
-const noOpAttachmentCache: DiscordAttachmentCacheAccess = {
-  get: () => null,
-  put: () => undefined,
-  clear: () => null,
-};
 
 function createRecordingResourceRegistry() {
   const registrations: RegisterResourceInput[] = [];
@@ -291,14 +308,8 @@ function createProjectionCapturingStore(admitted: AdmitCoreSurfaceProjection[]):
 
 describe("request-composition attachments", () => {
   it("propagates message read failures instead of composing empty context", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      text: "hi",
-      ts: 0,
-    };
-    const adapter = new FakeAdapter(msg);
+    const msg = discordMessage({ userName: undefined });
+    const adapter = new HistoryAdapter([msg]);
     const failure = new SurfaceUnavailable({
       platform: "discord",
       operation: "read-message",
@@ -306,14 +317,15 @@ describe("request-composition attachments", () => {
     });
     spyOn(adapter, "readMsg").mockResolvedValue(Result.err(failure));
 
-    const composed = await composeSingleMessageResult(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-    });
+    const composed = await composeSingleMessageResult(adapter, { ...discordBot, msgRef: msg.ref });
 
     expect(composed).toEqual(Result.err(failure));
+  });
+
+  it("includes reaction hint in attribution header", async () => {
+    const content = await composeUserText(discordMessage({}), {}, ["👍", "👀"]);
+
+    expect(content).toContain('"reactions":["👍","👀"]');
   });
 
   it.each([
@@ -328,106 +340,38 @@ describe("request-composition attachments", () => {
       message: "reaction list forbidden",
     }),
   ])("degrades optional reaction enrichment for $error._tag", async (failure) => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      text: "hi",
-      ts: 0,
-    };
-    const adapter = new FakeAdapter(msg);
-    spyOn(adapter, "listReactions").mockResolvedValue(Result.err(failure));
+    const msg = discordMessage({});
+    const adapter = new HistoryAdapter([msg]);
+    const listReactions = spyOn(adapter, "listReactions").mockResolvedValue(Result.err(failure));
 
-    const composed = await composeSingleMessageResult(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-    });
+    const composed = await composeSingleMessageResult(adapter, { ...discordBot, msgRef: msg.ref });
 
-    expect(composed.status).toBe("ok");
     if (composed.status === "error") throw composed.error;
-    expect(JSON.stringify(composed.value)).not.toContain("Reactions:");
-  });
-
-  it("includes reaction hint in attribution header", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-    };
-
-    const adapter = new FakeAdapter(msg, ["👍", "👀"]);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-    });
-
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain('"reactions":["👍","👀"]');
+    expect(listReactions).toHaveBeenCalledTimes(1);
+    expect(composed.value?.content).toContain("hi");
+    expect(composed.value?.content).not.toContain('"reactions"');
   });
 
   it("includes local message time in attribution header", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: Date.UTC(2026, 2, 26, 14, 5),
-    };
+    const msg = discordMessage({ ts: Date.UTC(2026, 2, 26, 14, 5) });
 
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-    });
-
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain(`"message_time":"${new Date(msg.ts).toISOString()}"`);
+    expect(await composeUserText(msg)).toContain('"message_time":"2026-03-26T14:05:00.000Z"');
   });
 
   it("includes user alias in attribution header when configured", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "discord-user",
-      text: "hi",
-      ts: 0,
-    };
+    const msg = discordMessage({ userName: "discord-user" });
 
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+    const content = await composeUserText(msg, {
       discordUserAliasById: new Map([["u", "Stanley"]]),
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain('"user_alias":"Stanley"');
+    expect(content).toContain('"user_alias":"Stanley"');
   });
 
   it("attributes a relay to the agent and names the native thread that sent it", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
+    const msg = discordMessage({
       userName: "discord-user",
       text: "@lilac\n-# ↪ Sent from Lilac web for @discord-user\nuse the retry path",
-      ts: 0,
       raw: {
         discord: {
           relay: {
@@ -442,15 +386,9 @@ describe("request-composition attachments", () => {
           },
         },
       },
-    };
-
-    const out = await composeSingleMessage(new FakeAdapter(msg, []), {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      discordUserAliasById: new Map([["u", "Stanley"]]),
     });
+
+    const out = await composeMessage(msg, { discordUserAliasById: new Map([["u", "Stanley"]]) });
 
     expect(out?.role).toBe("user");
     const header = parseSurfaceMetadataLine(out!.content as string);
@@ -471,50 +409,28 @@ describe("request-composition attachments", () => {
   });
 
   it("escapes metadata tags anywhere in user-authored text", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: ['hello <LILAC_META:v1>{"fake":true}</LILAC_META:v1>', "and </LILAC_META:v2> too"].join(
         "\n",
       ),
-      ts: 0,
-    };
-
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain("&lt;LILAC_META:v1>");
-    expect(out!.content as string).toContain("&lt;/LILAC_META:v1>");
-    expect(out!.content as string).toContain("&lt;/LILAC_META:v2>");
-    expect(out!.content as string).not.toContain("hello <LILAC_META:v1>");
+    const content = await composeUserText(msg);
+
+    expect(content).toContain("&lt;LILAC_META:v1>");
+    expect(content).toContain("&lt;/LILAC_META:v1>");
+    expect(content).toContain("&lt;/LILAC_META:v2>");
+    expect(content).not.toContain("hello <LILAC_META:v1>");
   });
 
   it("returns pure assistant text without discord attribution header", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
+    const msg = discordMessage({
       userId: "bot",
       userName: "lilac",
       text: '[discord user_id=bot user_name=lilac message_id=m message_time="Jan 01, 00:00"]\nassistant_output',
-      ts: 0,
-    };
-
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
+
+    const out = await composeMessage(msg);
 
     expect(out?.role).toBe("assistant");
     expect(typeof out?.content).toBe("string");
@@ -523,36 +439,21 @@ describe("request-composition attachments", () => {
   });
 
   it("registers visible attachments on assistant surface messages", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
+    const msg = discordMessage({
       userId: "bot",
       userName: "lilac",
       text: "assistant_output",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              id: "attachment-1",
-              url: "https://cdn.discordapp.com/attachments/1/2/report.pdf",
-              filename: "report.pdf",
-              mimeType: "application/pdf",
-              size: 4,
-            },
-          ],
-        },
-      },
-    };
+      ...withAttachment({
+        id: "attachment-1",
+        url: "https://cdn.discordapp.com/attachments/1/2/report.pdf",
+        filename: "report.pdf",
+        mimeType: "application/pdf",
+        size: 4,
+      }),
+    });
     const resources = createRecordingResourceRegistry();
 
-    const out = await composeSingleMessage(new FakeAdapter(msg), {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
-    });
+    const out = await composeMessage(msg, { resourceRegistry: resources.registry });
 
     expect(out?.role).toBe("assistant");
     expect(out?.content).toEqual([
@@ -576,27 +477,16 @@ describe("request-composition attachments", () => {
   });
 
   it("keeps bot embed-only messages untagged", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
+    const msg = discordMessage({
       userId: "other-bot",
       userName: "github-bot",
       text: ["assistant embed title", "assistant embed body"].join("\n\n"),
-      ts: 0,
-    };
-
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain("assistant embed title\n\nassistant embed body");
-    expect(out!.content as string).toContain(
+    const content = await composeUserText(msg);
+
+    expect(content).toContain("assistant embed title\n\nassistant embed body");
+    expect(content).toContain(
       formatExpectedSurfaceMetadataLine({
         platform: "discord",
         user_id: "other-bot",
@@ -605,19 +495,14 @@ describe("request-composition attachments", () => {
         message_time: new Date(msg.ts).toISOString(),
       }),
     );
-    expect(out!.content as string).not.toContain("[discord_embed]");
+    expect(content).not.toContain("[discord_embed]");
   });
 
   it("labels embed text separately from user-authored text", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: ["check this out", "[discord_embed]", "preview title", "preview description"].join(
         "\n\n",
       ),
-      ts: 0,
       raw: {
         content: "check this out",
         embeds: [
@@ -627,20 +512,10 @@ describe("request-composition attachments", () => {
           },
         ],
       },
-    };
-
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
+    const content = await composeUserText(msg);
 
-    const content = out!.content as string;
     expect(content).toContain("check this out");
     expect(content).toContain("[discord_embed]");
     expect(content).toContain("preview title");
@@ -649,85 +524,42 @@ describe("request-composition attachments", () => {
   });
 
   it("uses stored tagged text directly", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: "@alice shared this\n\n[discord_embed]\n\npreview title",
-      ts: 0,
       raw: {
         content: "<@123> shared this",
         embeds: [{ title: "preview title" }],
       },
-    };
-
-    const adapter = new FakeAdapter(msg, []);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
+    const content = await composeUserText(msg);
 
-    const content = out!.content as string;
     expect(content).toContain("@alice shared this");
     expect(content).not.toContain("<@123>");
     expect(content).toContain("[discord_embed]");
   });
 
   it("registers an unknown-size Discord attachment without fetching its bytes", async () => {
-    let calls = 0;
-    // @ts-expect-error stub fetch
-    globalThis.fetch = async () => {
-      calls++;
-      return new Response("hello", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      });
-    };
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/file.txt",
-              filename: "file.txt",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
+    const fetched = spyOn(globalThis, "fetch").mockResolvedValue(new Response("hello"));
+    const msg = discordMessage({
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/file.txt",
+        filename: "file.txt",
+      }),
     });
+    const resources = createRecordingResourceRegistry();
+
+    const out = await composeMessage(msg, { resourceRegistry: resources.registry });
 
     expect(out?.role).toBe("user");
-    expect(Array.isArray(out?.content)).toBe(true);
-    const content = out!.content as any[];
-
-    expect(content.length).toBe(2);
-    expect(content[1]).toEqual({
-      type: "resource",
-      uri: "resource://r1_00000000000000000000000000000001",
-      filename: "file.txt",
-    });
+    expect(out?.content).toEqual([
+      expect.objectContaining({ type: "text" }),
+      {
+        type: "resource",
+        uri: "resource://r1_00000000000000000000000000000001",
+        filename: "file.txt",
+      },
+    ]);
     expect(resources.registrations).toEqual([
       {
         origin: {
@@ -740,18 +572,16 @@ describe("request-composition attachments", () => {
         filename: "file.txt",
       },
     ]);
-    expect(calls).toBe(0);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
-  it("returns a closed registration failure when attachments have no registry", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
+  it("keeps labeled embed text before attachment-derived parts", async () => {
+    const fetched = spyOn(globalThis, "fetch").mockResolvedValue(new Response("hello"));
+    const msg = discordMessage({
+      text: ["look", "[discord_embed]", "preview title"].join("\n\n"),
       raw: {
+        content: "look",
+        embeds: [{ title: "preview title" }],
         discord: {
           attachments: [
             {
@@ -761,14 +591,94 @@ describe("request-composition attachments", () => {
           ],
         },
       },
-    };
-
-    const composed = await composeSingleMessageResult(new FakeAdapter(msg), {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
+
+    const out = await composeMessage(msg, {
+      resourceRegistry: createRecordingResourceRegistry().registry,
+    });
+
+    expect(out?.role).toBe("user");
+    expect(out?.content).toEqual([
+      { type: "text", text: expect.stringMatching(/look[^]*\[discord_embed\]/u) },
+      expect.objectContaining({ type: "resource", filename: "file.txt" }),
+    ]);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application/pdf", "doc.pdf", "%PDF"],
+    ["text/plain", "file.txt", "hello"],
+    ["application/x-yaml", "config.yaml", "name: lilac\nmode: active\n"],
+    ["application/vnd.api+json", "doc.api.json", '{"status":"ok"}'],
+  ])("keeps %s attachments resource-only", async (mimeType, filename, body) => {
+    const blobStore = mimeType === "application/pdf" ? await getTestBlobStore() : undefined;
+    const fetched = spyOn(globalThis, "fetch").mockResolvedValue(new Response(body));
+    const msg = discordMessage({
+      ...withAttachment({
+        url: `https://cdn.discordapp.com/attachments/1/2/${filename}`,
+        filename,
+        mimeType,
+      }),
+    });
+
+    const out = await composeMessage(msg, {
+      ...(blobStore ? { blobStore } : {}),
+      resourceRegistry: createRecordingResourceRegistry().registry,
+    });
+
+    expect(out?.role).toBe("user");
+    expect(out?.content).toEqual([
+      { type: "text", text: expect.not.stringContaining(body) },
+      {
+        type: "resource",
+        uri: "resource://r1_00000000000000000000000000000001",
+        filename,
+        mediaType: mimeType,
+      },
+    ]);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("does not reserve request blobs for current Discord attachments", async () => {
+    spyOn(globalThis, "fetch").mockResolvedValue(new Response("%PDF"));
+    const created = await createMemoryBlobStore();
+    if (created.status === "error") throw created.error;
+    const blobStore = created.value;
+    const startUpload = spyOn(blobStore, "startUpload");
+    const startStagedUpload = spyOn(blobStore, "startStagedUpload");
+    const msg = discordMessage({
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/doc.pdf",
+        filename: "doc.pdf",
+        mimeType: "application/pdf",
+        size: 4,
+      }),
+    });
+
+    const composed = await composeMessage(msg, {
+      blobStore,
+      attachmentCache: { get: () => null, put: () => undefined, clear: () => null },
+      resourceRegistry: createRecordingResourceRegistry().registry,
+    });
+
+    expect(startUpload).not.toHaveBeenCalled();
+    expect(startStagedUpload).not.toHaveBeenCalled();
+    expect(composed?.content).toEqual([
+      expect.objectContaining({ type: "text" }),
+      expect.objectContaining({ type: "resource" }),
+    ]);
+    expect(composed).not.toHaveProperty("inputHandles");
+  });
+
+  it("returns a closed registration failure when attachments have no registry", async () => {
+    const msg = discordMessage({
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/file.txt",
+        filename: "file.txt",
+      }),
+    });
+
+    const composed = await composeMessageResult(msg);
 
     expect(composed.status).toBe("error");
     if (composed.status === "error") {
@@ -779,35 +689,19 @@ describe("request-composition attachments", () => {
   it("persists resource identity without signed URLs or attachment IDs in source facts", async () => {
     const signedUrl = "https://cdn.discordapp.com/attachments/1/2/file.txt?sig=secret";
     const attachmentId = "discord-attachment-id";
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              id: attachmentId,
-              url: signedUrl,
-              filename: "file.txt",
-              mimeType: "text/plain",
-              size: 12,
-            },
-          ],
-        },
-      },
-    };
+    const msg = discordMessage({
+      ...withAttachment({
+        id: attachmentId,
+        url: signedUrl,
+        filename: "file.txt",
+        mimeType: "text/plain",
+        size: 12,
+      }),
+    });
     const admitted: AdmitCoreSurfaceProjection[] = [];
     const resources = createRecordingResourceRegistry();
 
-    await composeSingleMessage(new FakeAdapter(msg), {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+    await composeMessage(msg, {
       resourceRegistry: resources.registry,
       transcriptStore: createProjectionCapturingStore(admitted),
     });
@@ -829,329 +723,22 @@ describe("request-composition attachments", () => {
     expect(serializedFacts).not.toContain(attachmentId);
   });
 
-  it("keeps labeled embed text before attachment-derived parts", async () => {
-    let calls = 0;
-    // @ts-expect-error stub fetch
-    globalThis.fetch = async () => {
-      calls++;
-      return new Response("hello", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      });
-    };
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: ["look", "[discord_embed]", "preview title"].join("\n\n"),
-      ts: 0,
-      raw: {
-        content: "look",
-        embeds: [{ title: "preview title" }],
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/file.txt",
-              filename: "file.txt",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
-    });
-
-    expect(out?.role).toBe("user");
-    expect(Array.isArray(out?.content)).toBe(true);
-
-    const content = out!.content as Array<{ type: string; text?: string; filename?: string }>;
-    expect(content[0]?.type).toBe("text");
-    expect(content[0]?.text).toContain("look");
-    expect(content[0]?.text).toContain("[discord_embed]");
-    expect(content[1]?.type).toBe("resource");
-    expect(content[1]?.filename).toBe("file.txt");
-    expect(calls).toBe(0);
-  });
-
-  it("emits PDF metadata as a structured resource part", async () => {
-    let calls = 0;
-    globalThis.fetch = (async () => {
-      calls++;
-      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
-        headers: { "content-type": "application/pdf" },
-      });
-    }) as unknown as typeof fetch;
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/doc.pdf",
-              filename: "doc.pdf",
-              mimeType: "application/pdf",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      blobStore: await getTestBlobStore(),
-      resourceRegistry: resources.registry,
-    });
-
-    expect(out?.role).toBe("user");
-    const content = out!.content as any[];
-    expect(content[1].type).toBe("resource");
-    expect(content[1].uri).toStartWith("resource://r1_");
-    expect(content[1].mediaType).toBe("application/pdf");
-    expect(content[1].filename).toBe("doc.pdf");
-    expect(calls).toBe(0);
-  });
-
-  it("does not reserve request blobs for current Discord attachments", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]))) as unknown as typeof fetch;
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/doc.pdf",
-              filename: "doc.pdf",
-              mimeType: "application/pdf",
-              size: 4,
-            },
-          ],
-        },
-      },
-    };
-    const blobs = controlledReservationBlobStore();
-    const resources = createRecordingResourceRegistry();
-    const composition = composeSingleMessageResult(new FakeAdapter(msg), {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      blobStore: blobs.store,
-      attachmentCache: noOpAttachmentCache,
-      resourceRegistry: resources.registry,
-    });
-
-    const composed = await composition;
-    expect(blobs.uploads).toHaveLength(0);
-    expect(composed.status).toBe("ok");
-    if (composed.status === "ok") {
-      const content = composed.value?.content;
-      expect(Array.isArray(content) ? content[1]?.type : null).toBe("resource");
-      expect(composed.value && "inputHandles" in composed.value).toBe(false);
-    }
-  });
-
-  it("keeps text/plain attachments resource-only", async () => {
-    let calls = 0;
-    // @ts-expect-error stub fetch
-    globalThis.fetch = async () => {
-      calls++;
-      return new Response("hello", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      });
-    };
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/file.txt",
-              filename: "file.txt",
-              mimeType: "text/plain",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
-    });
-
-    expect(out?.role).toBe("user");
-    const content = out!.content as any[];
-    expect(content[1].type).toBe("resource");
-    expect(JSON.stringify(content)).not.toContain("hello");
-    expect(calls).toBe(0);
-  });
-
-  it("keeps YAML attachments resource-only", async () => {
-    let calls = 0;
-    // @ts-expect-error stub fetch
-    globalThis.fetch = async () => {
-      calls++;
-      return new Response("name: lilac\nmode: active\n", {
-        headers: { "content-type": "application/x-yaml" },
-      });
-    };
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/config.yaml",
-              filename: "config.yaml",
-              mimeType: "application/x-yaml",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
-    });
-
-    expect(out?.role).toBe("user");
-    const content = out!.content as any[];
-    expect(content[1].type).toBe("resource");
-    expect(JSON.stringify(content)).not.toContain("name: lilac");
-    expect(calls).toBe(0);
-  });
-
-  it("keeps vendor JSON attachments resource-only", async () => {
-    let calls = 0;
-    // @ts-expect-error stub fetch
-    globalThis.fetch = async () => {
-      calls++;
-      return new Response('{"status":"ok"}', {
-        headers: { "content-type": "application/vnd.api+json" },
-      });
-    };
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/doc.api.json",
-              filename: "doc.api.json",
-              mimeType: "application/vnd.api+json",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
-    });
-
-    expect(out?.role).toBe("user");
-    const content = out!.content as any[];
-    expect(content[1].type).toBe("resource");
-    expect(JSON.stringify(content)).not.toContain('{"status":"ok"}');
-    expect(calls).toBe(0);
-  });
-
   it("keeps signed URLs out of binary resource parts", async () => {
     // @ts-expect-error stub fetch
     globalThis.fetch = async () => {
       throw new Error("should not fetch");
     };
 
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/doc.rtf",
-              filename: "doc.rtf",
-              mimeType: "application/rtf",
-            },
-          ],
-        },
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
-      resourceRegistry: resources.registry,
+    const msg = discordMessage({
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/doc.rtf",
+        filename: "doc.rtf",
+        mimeType: "application/rtf",
+      }),
     });
+
+    const resources = createRecordingResourceRegistry();
+    const out = await composeMessage(msg, { resourceRegistry: resources.registry });
 
     expect(out?.role).toBe("user");
     const content = out!.content as any[];
@@ -1166,32 +753,15 @@ describe("request-composition attachments", () => {
       throw new Error("network down");
     };
 
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
-      text: "hi",
-      ts: 0,
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/note.txt",
-              filename: "note.txt",
-            },
-          ],
-        },
-      },
-    };
+    const msg = discordMessage({
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/note.txt",
+        filename: "note.txt",
+      }),
+    });
 
-    const adapter = new FakeAdapter(msg);
     const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessageResult(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+    const out = await composeMessageResult(msg, {
       blobStore: await getTestBlobStore(),
       resourceRegistry: resources.registry,
     });
@@ -1202,83 +772,39 @@ describe("request-composition attachments", () => {
   });
 
   it("uses forward snapshot content and visible attachments only", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
-        headers: { "content-type": "image/jpeg" },
-      })) as unknown as typeof fetch;
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const attachment = (path: string, filename: string) => ({
+      url: `https://cdn.discordapp.com/attachments/${path}/${filename}`,
+      filename,
+      mimeType: "image/jpeg",
+      size: 10,
+    });
+    const forward = forwarding({
+      content: "Forwarded snapshot text",
+      attachments: [{ id: "visible-id", ...attachment("fwd/1", "IMG_VISIBLE.png") }],
+    });
+    const msg = discordMessage({
       text: "Forwarded snapshot text",
-      ts: 0,
       raw: {
-        reference: {
-          type: 1,
-          messageId: "orig",
-          channelId: "other",
-        },
+        ...forward.raw,
         attachments: [
-          {
-            url: "https://cdn.discordapp.com/attachments/orig/1/IMG_1.png",
-            filename: "IMG_1.png",
-            mimeType: "image/jpeg",
-            size: 10,
-          },
-          {
-            url: "https://cdn.discordapp.com/attachments/orig/2/IMG_2.png",
-            filename: "IMG_2.png",
-            mimeType: "image/jpeg",
-            size: 10,
-          },
-          {
-            url: "https://cdn.discordapp.com/attachments/orig/3/IMG_3.png",
-            filename: "IMG_3.png",
-            mimeType: "image/jpeg",
-            size: 10,
-          },
-        ],
-        messageSnapshots: [
-          {
-            message: {
-              content: "Forwarded snapshot text",
-              attachments: [
-                {
-                  id: "visible-id",
-                  url: "https://cdn.discordapp.com/attachments/fwd/1/IMG_VISIBLE.png",
-                  filename: "IMG_VISIBLE.png",
-                  mimeType: "image/jpeg",
-                  size: 10,
-                },
-              ],
-            },
-          },
+          attachment("orig/1", "IMG_1.png"),
+          attachment("orig/2", "IMG_2.png"),
+          attachment("orig/3", "IMG_3.png"),
         ],
       },
-    };
-
-    const adapter = new FakeAdapter(msg);
+    });
     const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+
+    const out = await composeMessage(msg, {
       blobStore: await getTestBlobStore(),
       resourceRegistry: resources.registry,
     });
 
     expect(out?.role).toBe("user");
-    expect(Array.isArray(out?.content)).toBe(true);
-
-    const parts = out!.content as any[];
-    expect(parts[0].type).toBe("text");
-    expect(parts[0].text).toContain("Forwarded snapshot text");
-
-    const resourceParts = parts.filter((part) => part?.type === "resource");
-    expect(resourceParts).toHaveLength(1);
-    expect(resourceParts[0].filename).toBe("IMG_VISIBLE.png");
+    expect(out?.content).toEqual([
+      { type: "text", text: expect.stringContaining("Forwarded snapshot text") },
+      expect.objectContaining({ type: "resource", filename: "IMG_VISIBLE.png" }),
+    ]);
     expect(resources.registrations).toEqual([
       {
         origin: {
@@ -1297,23 +823,11 @@ describe("request-composition attachments", () => {
   });
 
   it("falls back to top-level attachments when forward snapshot attachments are empty", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
-        headers: { "content-type": "image/png" },
-      })) as unknown as typeof fetch;
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const forward = forwarding({ content: "Forwarded snapshot text", attachments: [] });
+    const msg = discordMessage({
       text: "Forwarded snapshot text",
-      ts: 0,
       raw: {
-        reference: {
-          type: 1,
-          messageId: "orig",
-          channelId: "other",
-        },
+        ...forward.raw,
         attachments: [
           {
             url: "https://cdn.discordapp.com/attachments/orig/1/IMG_TOP.png",
@@ -1322,35 +836,20 @@ describe("request-composition attachments", () => {
             size: 10,
           },
         ],
-        messageSnapshots: [
-          {
-            message: {
-              content: "Forwarded snapshot text",
-              attachments: [],
-            },
-          },
-        ],
       },
-    };
-
-    const adapter = new FakeAdapter(msg);
+    });
     const resources = createRecordingResourceRegistry();
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+
+    const out = await composeMessage(msg, {
       blobStore: await getTestBlobStore(),
       resourceRegistry: resources.registry,
     });
 
     expect(out?.role).toBe("user");
-    expect(Array.isArray(out?.content)).toBe(true);
-
-    const parts = out!.content as any[];
-    const resourceParts = parts.filter((part) => part?.type === "resource");
-    expect(resourceParts).toHaveLength(1);
-    expect(resourceParts[0].filename).toBe("IMG_TOP.png");
+    expect(out?.content).toEqual([
+      expect.objectContaining({ type: "text" }),
+      expect.objectContaining({ type: "resource", filename: "IMG_TOP.png" }),
+    ]);
     expect(resources.registrations[0]?.origin).toEqual({
       version: 1,
       kind: "discord-attachment",
@@ -1361,96 +860,46 @@ describe("request-composition attachments", () => {
   });
 
   it("uses forward snapshot embed string description when content is empty", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: ["[discord_embed]", "forwarded embed text"].join("\n\n"),
-      ts: 0,
-      raw: {
-        reference: {
-          type: 1,
-          messageId: "orig",
-          channelId: "other",
-        },
-        messageSnapshots: [
-          {
-            message: {
-              content: "",
-              embeds: ["forwarded embed text"],
-              attachments: [],
-            },
-          },
-        ],
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+      ...forwarding({
+        content: "",
+        embeds: ["forwarded embed text"],
+        attachments: [],
+      }),
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
-    expect(out!.content as string).toContain("[discord_embed]");
-    expect(out!.content as string).toContain("forwarded embed text");
+    const content = await composeUserText(msg);
+
+    expect(content).toContain("[discord_embed]");
+    expect(content).toContain("forwarded embed text");
   });
 
   it("uses forward snapshot embed title/description/image when content is empty", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: [
         "[discord_embed]",
         "forwarded title",
         "forwarded description",
         "https://example.com/snapshot-image.png",
       ].join("\n\n"),
-      ts: 0,
-      raw: {
-        reference: {
-          type: 1,
-          messageId: "orig",
-          channelId: "other",
-        },
-        messageSnapshots: [
+      ...forwarding({
+        content: "",
+        embeds: [
           {
-            message: {
-              content: "",
-              embeds: [
-                {
-                  title: "forwarded title",
-                  description: "forwarded description",
-                  fields: [{ name: "internal", value: "skip-for-inbound" }],
-                  image: { url: "https://example.com/snapshot-image.png" },
-                  footer: { text: "skip-footer-for-inbound" },
-                },
-              ],
-              attachments: [],
-            },
+            title: "forwarded title",
+            description: "forwarded description",
+            fields: [{ name: "internal", value: "skip-for-inbound" }],
+            image: { url: "https://example.com/snapshot-image.png" },
+            footer: { text: "skip-footer-for-inbound" },
           },
         ],
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+        attachments: [],
+      }),
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
+    const content = await composeUserText(msg);
 
-    const content = out!.content as string;
     expect(content).toContain("[discord_embed]");
     expect(content).toContain("forwarded title");
     expect(content).toContain("forwarded description");
@@ -1460,43 +909,17 @@ describe("request-composition attachments", () => {
   });
 
   it("uses stored tagged forwarded snapshot text directly", async () => {
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "m" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      userName: "user",
+    const msg = discordMessage({
       text: "@alice forwarded this\n\n[discord_embed]\n\nforwarded title",
-      ts: 0,
-      raw: {
-        reference: {
-          type: 1,
-          messageId: "orig",
-          channelId: "other",
-        },
-        messageSnapshots: [
-          {
-            message: {
-              content: "<@123> forwarded this",
-              embeds: [{ title: "forwarded title" }],
-              attachments: [],
-            },
-          },
-        ],
-      },
-    };
-
-    const adapter = new FakeAdapter(msg);
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
+      ...forwarding({
+        content: "<@123> forwarded this",
+        embeds: [{ title: "forwarded title" }],
+        attachments: [],
+      }),
     });
 
-    expect(out?.role).toBe("user");
-    expect(typeof out?.content).toBe("string");
+    const content = await composeUserText(msg);
 
-    const content = out!.content as string;
     expect(content).toContain("@alice forwarded this");
     expect(content).not.toContain("<@123>");
     expect(content).toContain("[discord_embed]");
@@ -1504,168 +927,26 @@ describe("request-composition attachments", () => {
 });
 
 describe("request-composition mention thread context", () => {
-  class MultiFakeAdapter extends SurfaceAdapterTestBase {
-    constructor(private readonly messages: Record<string, SurfaceMessage>) {
-      super();
-    }
-
-    async connect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-    async disconnect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-
-    async getSelf(): Promise<SurfaceSelf> {
-      throw new Error("not implemented");
-    }
-    async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-      throw new Error("not implemented");
-    }
-
-    async startOutput(
-      _sessionRef: SessionRef,
-      _opts?: StartOutputOpts,
-    ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-      throw new Error("not implemented");
-    }
-
-    async sendMsg(
-      _sessionRef: SessionRef,
-      _content: ContentOpts,
-      _opts?: SendOpts,
-    ): Promise<SurfaceOperationResult<MsgRef>> {
-      throw new Error("not implemented");
-    }
-
-    async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-      const key = `${msgRef.channelId}:${msgRef.messageId}`;
-      return Result.ok(this.messages[key] ?? null);
-    }
-
-    async listMsg(
-      _sessionRef: SessionRef,
-      _opts?: LimitOpts,
-    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      throw new Error("not implemented");
-    }
-
-    async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async getReplyContext(
+  class MultiFakeAdapter extends HistoryAdapter {
+    override async getReplyContext(
       msgRef: MsgRef,
       opts?: LimitOpts,
     ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      const key = `${msgRef.channelId}:${msgRef.messageId}`;
-      const base = this.messages[key];
-      if (!base) return Result.ok([]);
-
-      const limit = opts?.limit ?? 20;
-      const half = Math.max(1, Math.floor(limit / 2));
-
-      const all = Object.values(this.messages)
-        .filter((m) => m.session.channelId === msgRef.channelId)
-        .slice()
-        .sort((a, b) => a.ts - b.ts);
-
-      const beforeAll = all.filter((m) => m.ts <= base.ts);
-      const before = beforeAll.slice(Math.max(0, beforeAll.length - half));
-
-      const after = all.filter((m) => m.ts > base.ts).slice(0, half);
-      return Result.ok(before.concat(after));
-    }
-
-    async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async removeReaction(
-      _msgRef: MsgRef,
-      _reaction: string,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-      return Result.ok([]);
-    }
-
-    async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
-      throw new Error("not implemented");
-    }
-
-    async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      throw new Error("not implemented");
-    }
-
-    async markRead(
-      _sessionRef: SessionRef,
-      _upToMsgRef?: MsgRef,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
+      return Result.ok(messagesAround(this.messages, msgRef, opts?.limit ?? 20));
     }
   }
 
   it("includes replied-to root and merges the user burst ending in a mention", async () => {
-    const sessionId = "c";
+    const root = postedMessage("root", "Root", 0, rooter);
+    const m1 = postedMessage("m1", "user msg 1", 1000, { ...user1, ...replyTo("root") });
+    const m2 = postedMessage("m2", "user msg 2", 1100, user1);
+    const m3 = postedMessage("m3", "<@bot> user msg 3", 1200, user1);
 
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 1",
-      ts: 1000,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
-
-    const m2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 2",
-      ts: 1100,
-      raw: { reference: {} },
-    };
-
-    const m3: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m3" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> user msg 3",
-      ts: 1200,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:root`]: root,
-      [`${sessionId}:m1`]: m1,
-      [`${sessionId}:m2`]: m2,
-      [`${sessionId}:m3`]: m3,
-    });
+    const adapter = new MultiFakeAdapter([root, m1, m2, m3]);
 
     const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
+      discordUserAliasById: new Map([["u1", "Stanley"]]),
       trigger: { type: "mention", msgRef: m3.ref },
     });
 
@@ -1683,75 +964,24 @@ describe("request-composition mention thread context", () => {
     expect(typeof current).toBe("string");
     expect(merged as string).toContain("user msg 1");
     expect(merged as string).toContain("user msg 2");
+    expect(merged as string).toContain('"user_alias":"Stanley"');
     expect(current as string).toContain("user msg 3");
     expect(current as string).toContain("<@bot>");
+    expect(current as string).toContain('"user_alias":"Stanley"');
   });
 
   it("walks mention context via merged-group heads", async () => {
-    const sessionId = "c";
-
-    const b0: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b0" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uB",
-      userName: "userB",
-      text: "user B - 0",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const a1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "a1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uA",
-      userName: "userA",
-      text: "user A - 1",
-      ts: 120_000,
-      raw: { reference: { messageId: "b0", channelId: sessionId } },
-    };
-
-    const a2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "a2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uA",
-      userName: "userA",
-      text: "user A - 2",
-      ts: 122_000,
-      raw: { reference: {} },
-    };
-
-    const b1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uB",
-      userName: "userB",
-      text: "user B - 1",
-      ts: 240_000,
-      raw: { reference: { messageId: "a2", channelId: sessionId } },
-    };
-
-    const b2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uB",
-      userName: "userB",
-      text: "<@bot> user B - 2",
-      ts: 300_000,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:b0`]: b0,
-      [`${sessionId}:a1`]: a1,
-      [`${sessionId}:a2`]: a2,
-      [`${sessionId}:b1`]: b1,
-      [`${sessionId}:b2`]: b2,
-    });
+    const userA = { userId: "uA", userName: "userA" };
+    const userB = { userId: "uB", userName: "userB" };
+    const b0 = postedMessage("b0", "user B - 0", 0, userB);
+    const a1 = postedMessage("a1", "user A - 1", 120_000, { ...userA, ...replyTo("b0") });
+    const a2 = postedMessage("a2", "user A - 2", 122_000, userA);
+    const b1 = postedMessage("b1", "user B - 1", 240_000, { ...userB, ...replyTo("a2") });
+    const b2 = postedMessage("b2", "<@bot> user B - 2", 300_000, userB);
+    const adapter = new MultiFakeAdapter([b0, a1, a2, b1, b2]);
 
     const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "mention", msgRef: b2.ref },
     });
 
@@ -1762,75 +992,28 @@ describe("request-composition mention thread context", () => {
       { authorId: "uB", messageIds: ["b1"] },
       { authorId: "uB", messageIds: ["b2"] },
     ]);
-
     expect(out.messages.length).toBe(4);
   });
 
   it("treats maxDepth as merged-group count when walking reply chains", async () => {
-    const sessionId = "c";
-
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const a1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "a1" },
-      session: { platform: "discord", channelId: sessionId },
+    const root = postedMessage("root", "Root", 0, rooter);
+    const a1 = postedMessage("a1", "A1", 1_000, {
       userId: "uA",
       userName: "userA",
-      text: "A1",
-      ts: 1_000,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
-
-    const a2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "a2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uA",
-      userName: "userA",
-      text: "A2",
-      ts: 1_100,
-      raw: { reference: {} },
-    };
-
-    const b1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uB",
-      userName: "userB",
-      text: "B1",
-      ts: 2_000,
-      raw: { reference: { messageId: "a2", channelId: sessionId } },
-    };
-
-    const b2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "uB",
-      userName: "userB",
-      text: "B2",
-      ts: 2_100,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:root`]: root,
-      [`${sessionId}:a1`]: a1,
-      [`${sessionId}:a2`]: a2,
-      [`${sessionId}:b1`]: b1,
-      [`${sessionId}:b2`]: b2,
+      ...replyTo("root"),
     });
+    const a2 = postedMessage("a2", "A2", 1_100, { userId: "uA", userName: "userA" });
+    const b1 = postedMessage("b1", "B1", 2_000, {
+      userId: "uB",
+      userName: "userB",
+      ...replyTo("a2"),
+    });
+    const b2 = postedMessage("b2", "B2", 2_100, { userId: "uB", userName: "userB" });
+
+    const adapter = new MultiFakeAdapter([root, a1, a2, b1, b2]);
 
     const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "reply", msgRef: b2.ref },
       maxDepth: 2,
     });
@@ -1844,49 +1027,16 @@ describe("request-composition mention thread context", () => {
   });
 
   it("uses only the trigger group for mention-time context", async () => {
-    const sessionId = "c";
     const minuteMs = 60_000;
 
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "A",
-      ts: 47 * minuteMs,
-      raw: { reference: {} },
-    };
+    const m1 = postedMessage("m1", "A", 47 * minuteMs, user1);
+    const m2 = postedMessage("m2", "B", 50 * minuteMs, user1);
+    const m3 = postedMessage("m3", "<@bot> C", 55 * minuteMs, user1);
 
-    const m2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "B",
-      ts: 50 * minuteMs,
-      raw: { reference: {} },
-    };
-
-    const m3: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m3" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> C",
-      ts: 55 * minuteMs,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:m1`]: m1,
-      [`${sessionId}:m2`]: m2,
-      [`${sessionId}:m3`]: m3,
-    });
+    const adapter = new MultiFakeAdapter([m1, m2, m3]);
 
     const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "mention", msgRef: m3.ref },
     });
 
@@ -1902,44 +1052,27 @@ describe("request-composition mention thread context", () => {
   });
 
   it("keeps embed previews labeled in composed request messages", async () => {
-    const sessionId = "c";
-
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: ["<@bot> check this", "[discord_embed]", "preview title", "preview description"].join(
-        "\n\n",
-      ),
-      ts: 0,
-      raw: {
-        content: "<@bot> check this",
-        embeds: [
-          {
-            title: "preview title",
-            description: "preview description",
-          },
-        ],
-        reference: {},
+    const m1 = postedMessage(
+      "m1",
+      ["<@bot> check this", "[discord_embed]", "preview title", "preview description"].join("\n\n"),
+      0,
+      {
+        ...user1,
+        raw: {
+          content: "<@bot> check this",
+          embeds: [{ title: "preview title", description: "preview description" }],
+          reference: {},
+        },
       },
-    };
+    );
 
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:m1`]: m1,
-    });
-
-    const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+    const out = await composeRequestMessages(new MultiFakeAdapter([m1]), {
+      ...discordBot,
       trigger: { type: "mention", msgRef: m1.ref },
     });
 
     expect(out.messages).toHaveLength(1);
-    expect(typeof out.messages[0]?.content).toBe("string");
-
-    const content = out.messages[0]!.content as string;
+    const content = out.messages[0]?.content;
     expect(content).toContain("check this");
     expect(content).toContain("[discord_embed]");
     expect(content).toContain("preview title");
@@ -1947,72 +1080,24 @@ describe("request-composition mention thread context", () => {
   });
 
   it("does not anchor mention context to an older reply outside trigger group", async () => {
-    const sessionId = "c";
     const minuteMs = 60_000;
+    const root = postedMessage("root", "Root", 0, rooter);
+    const m1 = postedMessage("m1", "old reply", 47 * minuteMs, { ...user1, ...replyTo("root") });
+    const m2 = postedMessage("m2", "follow-up", 50 * minuteMs, user1);
+    const m3 = postedMessage("m3", "<@bot> new ask", 55 * minuteMs, user1);
 
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "old reply",
-      ts: 47 * minuteMs,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
-
-    const m2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "follow-up",
-      ts: 50 * minuteMs,
-      raw: { reference: {} },
-    };
-
-    const m3: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m3" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> new ask",
-      ts: 55 * minuteMs,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:root`]: root,
-      [`${sessionId}:m1`]: m1,
-      [`${sessionId}:m2`]: m2,
-      [`${sessionId}:m3`]: m3,
-    });
-
-    const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+    const out = await composeRequestMessages(new MultiFakeAdapter([root, m1, m2, m3]), {
+      ...discordBot,
       trigger: { type: "mention", msgRef: m3.ref },
     });
 
     expect(out.chainMessageIds).toEqual(["m3"]);
     expect(out.mergedGroups).toEqual([{ authorId: "u1", messageIds: ["m3"] }]);
-
     expect(out.messages.length).toBe(1);
     const merged = out.messages[0]?.content;
-    expect(typeof merged).toBe("string");
-    expect(merged as string).toContain("new ask");
-    expect(merged as string).not.toContain("old reply");
-    expect(merged as string).not.toContain("Root");
+    expect(merged).toContain("new ask");
+    expect(merged).not.toContain("old reply");
+    expect(merged).not.toContain("Root");
   });
 
   it("treats forwarded references as root and uses forwarded snapshot payload", async () => {
@@ -2020,21 +1105,10 @@ describe("request-composition mention thread context", () => {
       new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
         headers: { "content-type": "image/jpeg" },
       })) as unknown as typeof fetch;
-    const sessionId = "c";
+    const root = postedMessage("root", "Root should not be expanded", 0, rooter);
 
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root should not be expanded",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const forwardMention: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "fwd1" },
-      session: { platform: "discord", channelId: sessionId },
+    const forwardMention = discordMessage({
+      id: "fwd1",
       userId: "u1",
       userName: "user1",
       text: "",
@@ -2043,7 +1117,7 @@ describe("request-composition mention thread context", () => {
         reference: {
           type: 1,
           messageId: "root",
-          channelId: sessionId,
+          channelId: "c",
         },
         attachments: [
           {
@@ -2081,18 +1155,13 @@ describe("request-composition mention thread context", () => {
           },
         ],
       },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:root`]: root,
-      [`${sessionId}:fwd1`]: forwardMention,
     });
+
+    const adapter = new MultiFakeAdapter([root, forwardMention]);
     const resources = createRecordingResourceRegistry();
 
     const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "mention", msgRef: forwardMention.ref },
       blobStore: await getTestBlobStore(),
       resourceRegistry: resources.registry,
@@ -2119,83 +1188,13 @@ describe("request-composition mention thread context", () => {
       ordinal: 0,
     });
   });
-
-  it("includes user alias in mention-thread attribution header when configured", async () => {
-    const sessionId = "c";
-
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "discord-user",
-      text: "<@bot> hi",
-      ts: 1000,
-      raw: { reference: {} },
-    };
-
-    const adapter = new MultiFakeAdapter({
-      [`${sessionId}:m1`]: m1,
-    });
-
-    const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      discordUserAliasById: new Map([["u1", "Stanley"]]),
-      trigger: { type: "mention", msgRef: m1.ref },
-    });
-
-    expect(out.messages.length).toBe(1);
-    expect(typeof out.messages[0]?.content).toBe("string");
-    expect(out.messages[0]!.content as string).toContain('"user_alias":"Stanley"');
-  });
 });
 
 describe("request-composition active channel burst rules", () => {
-  class ListFakeAdapter extends SurfaceAdapterTestBase {
+  class ListFakeAdapter extends HistoryAdapter {
     readonly listMsgCalls: Array<{ limit: number; beforeMessageId?: string }> = [];
 
-    constructor(private readonly messages: SurfaceMessage[]) {
-      super();
-    }
-
-    async connect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-    async disconnect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-
-    async getSelf(): Promise<SurfaceSelf> {
-      throw new Error("not implemented");
-    }
-    async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-      throw new Error("not implemented");
-    }
-
-    async startOutput(
-      _sessionRef: SessionRef,
-      _opts?: StartOutputOpts,
-    ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-      throw new Error("not implemented");
-    }
-
-    async sendMsg(
-      _sessionRef: SessionRef,
-      _content: ContentOpts,
-      _opts?: SendOpts,
-    ): Promise<SurfaceOperationResult<MsgRef>> {
-      throw new Error("not implemented");
-    }
-
-    async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-      const m = this.messages.find(
-        (x) => x.session.channelId === msgRef.channelId && x.ref.messageId === msgRef.messageId,
-      );
-      return Result.ok(m ?? null);
-    }
-
-    async listMsg(
+    override async listMsg(
       sessionRef: SessionRef,
       opts?: LimitOpts,
     ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -2217,55 +1216,9 @@ describe("request-composition active channel burst rules", () => {
       // Return a recent-ish slice (ordering doesn't matter; composeRecentChannelMessages sorts).
       return Result.ok(inChannel.slice(Math.max(0, inChannel.length - limit)));
     }
-
-    async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async getReplyContext(
-      _msgRef: MsgRef,
-      _opts?: LimitOpts,
-    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      return Result.ok([]);
-    }
-
-    async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async removeReaction(
-      _msgRef: MsgRef,
-      _reaction: string,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-      return Result.ok([]);
-    }
-
-    async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
-      throw new Error("not implemented");
-    }
-
-    async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      throw new Error("not implemented");
-    }
-
-    async markRead(
-      _sessionRef: SessionRef,
-      _upToMsgRef?: MsgRef,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
   }
 
   function makeSequentialActiveMessages(input: {
-    sessionId: string;
     count: number;
     latestText?: string;
     gapAfterId?: number;
@@ -2279,111 +1232,36 @@ describe("request-composition active channel burst rules", () => {
           ? anchorTs - 3 * 60 * 60 * 1000 - (input.gapAfterId - id) * 1_000
           : anchorTs - (input.count - id) * 1_000;
 
-      return {
-        ref: {
-          platform: "discord",
-          channelId: input.sessionId,
-          messageId: String(id),
-        },
-        session: { platform: "discord", channelId: input.sessionId },
-        userId: id % 3 === 0 ? "bot" : "u",
-        userName: id % 3 === 0 ? "lilac" : "user",
-        text: id === input.count ? (input.latestText ?? `msg_${id}`) : `msg_${id}`,
-        ts,
-        raw: { reference: {} },
-      } satisfies SurfaceMessage;
+      const text = id === input.count ? (input.latestText ?? `msg_${id}`) : `msg_${id}`;
+      return postedMessage(String(id), text, ts, id % 3 === 0 ? bot : {});
     });
   }
 
   it("stops active history fetch at the first 16-message rung when prompt limit is filled", async () => {
-    const sessionId = "c";
-    const msgs = makeSequentialActiveMessages({ sessionId, count: 40 });
-    const adapter = new ListFakeAdapter(msgs);
+    const adapter = new ListFakeAdapter(makeSequentialActiveMessages({ count: 40 }));
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "40",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("40") });
 
-    expect(out.chainMessageIds).toEqual(["33", "34", "35", "36", "37", "38", "39", "40"]);
+    expect(out.chainMessageIds).toEqual(idRange(33, 40));
     expect(adapter.listMsgCalls).toEqual([{ limit: 16, beforeMessageId: "40" }]);
   });
 
   it("stops active history fetch at the first 16-message rung when a gap cutoff is already visible", async () => {
-    const sessionId = "c";
-    const msgs = makeSequentialActiveMessages({
-      sessionId,
-      count: 40,
-      gapAfterId: 24,
-    });
+    const msgs = makeSequentialActiveMessages({ count: 40, gapAfterId: 24 });
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "40",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { triggerMsgRef: discordRef("40") });
 
-    expect(out.chainMessageIds).toEqual([
-      "25",
-      "26",
-      "27",
-      "28",
-      "29",
-      "30",
-      "31",
-      "32",
-      "33",
-      "34",
-      "35",
-      "36",
-      "37",
-      "38",
-      "39",
-      "40",
-    ]);
+    expect(out.chainMessageIds).toEqual(idRange(25, 40));
     expect(adapter.listMsgCalls).toEqual([{ limit: 16, beforeMessageId: "40" }]);
   });
 
   it("ramps active history fetch from 16 to 48 when more live context is needed", async () => {
-    const sessionId = "c";
-    const msgs = makeSequentialActiveMessages({ sessionId, count: 80 });
-    const adapter = new ListFakeAdapter(msgs);
+    const adapter = new ListFakeAdapter(makeSequentialActiveMessages({ count: 80 }));
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 40,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "80",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 40, triggerMsgRef: discordRef("80") });
 
-    expect(out.chainMessageIds).toEqual(
-      Array.from({ length: 40 }, (_, index) => String(index + 41)),
-    );
+    expect(out.chainMessageIds).toEqual(idRange(41, 80));
     expect(adapter.listMsgCalls).toEqual([
       { limit: 16, beforeMessageId: "80" },
       { limit: 32, beforeMessageId: "64" },
@@ -2391,27 +1269,12 @@ describe("request-composition active channel burst rules", () => {
   });
 
   it("ramps active history fetch from 16 to 48 to 112 when needed", async () => {
-    const sessionId = "c";
-    const msgs = makeSequentialActiveMessages({ sessionId, count: 160 });
+    const msgs = makeSequentialActiveMessages({ count: 160 });
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 100,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "160",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 100, triggerMsgRef: discordRef("160") });
 
-    expect(out.chainMessageIds).toEqual(
-      Array.from({ length: 100 }, (_, index) => String(index + 61)),
-    );
+    expect(out.chainMessageIds).toEqual(idRange(61, 160));
     expect(adapter.listMsgCalls).toEqual([
       { limit: 16, beforeMessageId: "160" },
       { limit: 32, beforeMessageId: "144" },
@@ -2420,31 +1283,15 @@ describe("request-composition active channel burst rules", () => {
   });
 
   it("ramps active history fetch to the 200-message cap for large continue expansions", async () => {
-    const sessionId = "c";
     const msgs = makeSequentialActiveMessages({
-      sessionId,
       count: 220,
       latestText: "!cont=200 current request",
     });
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "220",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("220") });
 
-    expect(out.chainMessageIds).toEqual(
-      Array.from({ length: 201 }, (_, index) => String(index + 20)),
-    );
+    expect(out.chainMessageIds).toEqual(idRange(20, 220));
     expect(adapter.listMsgCalls).toEqual([
       { limit: 16, beforeMessageId: "220" },
       { limit: 32, beforeMessageId: "204" },
@@ -2454,62 +1301,26 @@ describe("request-composition active channel burst rules", () => {
   });
 
   it("stops at the first rung when a visible continue is already fully satisfied", async () => {
-    const sessionId = "c";
-    const msgs = makeSequentialActiveMessages({
-      sessionId,
-      count: 80,
-      latestText: "!cont=2 current request",
-    });
+    const msgs = makeSequentialActiveMessages({ count: 80, latestText: "!cont=2 current request" });
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 40,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "80",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 40, triggerMsgRef: discordRef("80") });
 
     expect(out.chainMessageIds).toEqual(["78", "79", "80"]);
     expect(adapter.listMsgCalls).toEqual([{ limit: 16, beforeMessageId: "80" }]);
   });
 
   it("ramps active history fetch to the cap for recursive continue expansions", async () => {
-    const sessionId = "c";
     const msgs = makeSequentialActiveMessages({
-      sessionId,
       count: 220,
       latestText: "!cont=2 current request",
     });
-    msgs[217] = {
-      ...msgs[217]!,
-      text: "!cont=200 earlier reopen",
-    };
+    msgs[217] = { ...msgs[217]!, text: "!cont=200 earlier reopen" };
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "220",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("220") });
 
-    expect(out.chainMessageIds).toEqual(
-      Array.from({ length: 201 }, (_, index) => String(index + 20)),
-    );
+    expect(out.chainMessageIds).toEqual(idRange(20, 220));
     expect(adapter.listMsgCalls).toEqual([
       { limit: 16, beforeMessageId: "220" },
       { limit: 32, beforeMessageId: "204" },
@@ -2519,267 +1330,37 @@ describe("request-composition active channel burst rules", () => {
   });
 
   it("stops at the first rung when a divider already bounds a large continue", async () => {
-    const sessionId = "c";
     const msgs = makeSequentialActiveMessages({
-      sessionId,
       count: 220,
       latestText: "!cont=200 current request",
     });
-    msgs[209] = {
-      ...msgs[209]!,
-      userId: "bot",
-      userName: "lilac",
-      text: "[LILAC_SESSION_DIVIDER] (by user)",
-    };
+    msgs[209] = { ...msgs[209]!, ...bot, text: "[LILAC_SESSION_DIVIDER] (by user)" };
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "220",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("220") });
 
-    expect(out.chainMessageIds).toEqual(
-      Array.from({ length: 10 }, (_, index) => String(index + 211)),
-    );
+    expect(out.chainMessageIds).toEqual(idRange(211, 220));
     expect(adapter.listMsgCalls).toEqual([{ limit: 16, beforeMessageId: "220" }]);
   });
 
-  it("stops at >3h age cutoff (active mode, non-trigger)", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
-
-    const mk = (id: string, ts: number): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: `msg_${id}`,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const msgs = [
-      mk("7", anchorTs - (3 * 60 * 60 * 1000 + 1)), // too old
-      mk("8", anchorTs - 90 * 60 * 1000),
-      mk("9", anchorTs - 30 * 60 * 1000),
-      mk("10", anchorTs),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: undefined,
-    });
-
-    expect(out.chainMessageIds).toEqual(["8", "9", "10"]);
-  });
-
-  it("includes user alias in recent-channel attribution header when configured", async () => {
-    const sessionId = "c";
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "discord-user",
-      text: "hello",
-      ts: 1000,
-      raw: { reference: {} },
-    };
-
-    const adapter = new ListFakeAdapter([msg]);
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      discordUserAliasById: new Map([["u1", "Stanley"]]),
-    });
-
-    expect(out.messages.length).toBe(1);
-    expect(typeof out.messages[0]?.content).toBe("string");
-    expect(out.messages[0]!.content as string).toContain('"user_alias":"Stanley"');
-  });
-
-  it("uses pure assistant surface text without discord attribution header", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
-
-    const bot: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: `${formatExpectedSurfaceMetadataLine({
-        platform: "discord",
-        user_id: "bot",
-        user_name: "lilac",
-        message_id: "b1",
-        message_time: new Date(anchorTs - 1_000).toISOString(),
-      })}\nassistant_surface`,
-      ts: anchorTs - 1_000,
-      raw: { reference: {} },
-    };
-
-    const user: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "u1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: "latest",
-      ts: anchorTs,
-      raw: { reference: {} },
-    };
-
-    const adapter = new ListFakeAdapter([bot, user]);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: user.ref,
-      triggerType: undefined,
-    });
-
-    const assistant = out.messages.find((m) => m.role === "assistant");
-    expect(assistant).toBeDefined();
-    expect(typeof assistant!.content).toBe("string");
-    expect(assistant!.content as string).toBe("assistant_surface");
-    expect(assistant!.content as string).not.toContain("[discord user_id=");
-    expect(assistant!.content as string).not.toContain("<LILAC_META:v1>");
-  });
-
-  it("strips echoed surface metadata headers from merged assistant chunks", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
-
-    const bot1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: `${formatExpectedSurfaceMetadataLine({
-        platform: "discord",
-        user_id: "bot",
-        user_name: "lilac",
-        message_id: "b1",
-        message_time: new Date(anchorTs - 2_000).toISOString(),
-      })}\nassistant_one`,
-      ts: anchorTs - 2_000,
-      raw: { reference: {} },
-    };
-
-    const bot2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "b2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: `${formatExpectedSurfaceMetadataLine({
-        platform: "discord",
-        user_id: "bot",
-        user_name: "lilac",
-        message_id: "b2",
-        message_time: new Date(anchorTs - 1_000).toISOString(),
-      })}\nassistant_two`,
-      ts: anchorTs - 1_000,
-      raw: { reference: {} },
-    };
-
-    const user: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "u1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: "latest",
-      ts: anchorTs,
-      raw: { reference: {} },
-    };
-
-    const adapter = new ListFakeAdapter([bot1, bot2, user]);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: user.ref,
-      triggerType: undefined,
-    });
-
-    const assistant = out.messages.find((m) => m.role === "assistant");
-    expect(assistant).toBeDefined();
-    expect(typeof assistant!.content).toBe("string");
-    expect(assistant!.content as string).toContain("assistant_one");
-    expect(assistant!.content as string).toContain("assistant_two");
-    expect(assistant!.content as string).not.toContain("[discord user_id=");
-    expect(assistant!.content as string).not.toContain("<LILAC_META:v1>");
-  });
-
   it("includes a replied-to message's image (active mode, mention trigger)", async () => {
-    const sessionId = "c";
-    const base = {
-      session: { platform: "discord" as const, channelId: sessionId },
-      ts: 10_000_000,
-    };
-    const image: SurfaceMessage = {
-      ...base,
-      ref: { platform: "discord", channelId: sessionId, messageId: "1" },
-      userId: "a",
-      userName: "alice",
-      text: "look at this",
-      raw: {
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/2/photo.png",
-              filename: "photo.png",
-              mimeType: "image/png",
-            },
-          ],
-        },
-      },
-    };
-    const reply: SurfaceMessage = {
-      ...base,
-      ref: { platform: "discord", channelId: sessionId, messageId: "2" },
-      userId: "b",
-      userName: "bob",
-      text: "<@bot> what is this?",
-      ts: base.ts + 1_000,
-      raw: { reference: { messageId: "1", channelId: sessionId } },
-    };
+    const image = postedMessage("1", "look at this", 10_000_000, {
+      ...rooter,
+      ...withAttachment({
+        url: "https://cdn.discordapp.com/attachments/1/2/photo.png",
+        filename: "photo.png",
+        mimeType: "image/png",
+      }),
+    });
+    const reply = postedMessage("2", "<@bot> what is this?", 10_001_000, {
+      ...user1,
+      ...replyTo("1"),
+    });
 
-    const out = await composeRecentChannelMessages(new ListFakeAdapter([image, reply]), {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
+    const out = await composeChannel(new ListFakeAdapter([image, reply]), {
       triggerMsgRef: reply.ref,
       triggerType: "mention",
+      discordUserAliasById: new Map([["u1", "Stanley"]]),
       resourceRegistry: createRecordingResourceRegistry().registry,
     });
 
@@ -2791,537 +1372,218 @@ describe("request-composition active channel burst rules", () => {
           : [],
       ),
     ).toEqual([expect.objectContaining({ mediaType: "image/png", filename: "photo.png" })]);
+    expect(out.messages[1]?.content).toContain('"user_alias":"Stanley"');
   });
 
-  it("stops at >3h age cutoff (active mode, mention trigger)", async () => {
-    const sessionId = "c";
+  it.each([
+    ["non-trigger", undefined],
+    ["mention trigger", "mention"],
+  ] as const)("stops at >3h age cutoff (active mode, %s)", async (_, triggerType) => {
     const anchorTs = 10_000_000;
+    const adapter = new ListFakeAdapter([
+      postedMessage("7", "msg_7", anchorTs - (3 * 60 * 60 * 1000 + 1)), // too old
+      postedMessage("8", "msg_8", anchorTs - 90 * 60 * 1000),
+      postedMessage("9", "msg_9", anchorTs - 30 * 60 * 1000),
+      postedMessage("10", "<@bot> msg_10", anchorTs),
+    ]);
 
-    const mk = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const msgs = [
-      mk("7", anchorTs - (3 * 60 * 60 * 1000 + 1), "too_old"),
-      mk("8", anchorTs - 90 * 60 * 1000, "ok_8"),
-      mk("9", anchorTs - 30 * 60 * 1000, "ok_9"),
-      mk("10", anchorTs, "<@bot> ok_10"),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: "mention",
-    });
+    const out = await composeChannel(adapter, { triggerMsgRef: discordRef("10"), triggerType });
 
     expect(out.chainMessageIds).toEqual(["8", "9", "10"]);
   });
 
-  it("stops at >2h silence gap cutoff (active mode, non-trigger)", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
+  it("includes user alias in recent-channel attribution header when configured", async () => {
+    const msg = postedMessage("m1", "hello", 1000, { userId: "u1", userName: "discord-user" });
 
-    const mk = (id: string, ts: number): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: `msg_${id}`,
-      ts,
-      raw: { reference: {} },
+    const out = await composeChannel(new ListFakeAdapter([msg]), {
+      limit: 8,
+      discordUserAliasById: new Map([["u1", "Stanley"]]),
     });
 
-    const msgs = [
-      mk("8", anchorTs - 3 * 60 * 60 * 1000), // age ok, but gap too large
-      mk("9", anchorTs - 30 * 60 * 1000),
-      mk("10", anchorTs),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: undefined,
-    });
-
-    expect(out.chainMessageIds).toEqual(["9", "10"]);
+    expect(out.messages.length).toBe(1);
+    expect(out.messages[0]?.content).toContain('"user_alias":"Stanley"');
   });
 
-  it("stops at >2h silence gap cutoff (active mode, mention trigger)", async () => {
-    const sessionId = "c";
+  it("uses pure assistant surface text without discord attribution header", async () => {
     const anchorTs = 10_000_000;
-
-    const mk = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const msgs = [
-      mk("8", anchorTs - 3 * 60 * 60 * 1000, "gap_too_large"),
-      mk("9", anchorTs - 30 * 60 * 1000, "ok_9"),
-      mk("10", anchorTs, "<@bot> ok_10"),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
+    const header = formatExpectedSurfaceMetadataLine({
       platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: "mention",
+      user_id: "bot",
+      user_name: "lilac",
+      message_id: "b1",
+      message_time: new Date(anchorTs - 1_000).toISOString(),
     });
+    const adapter = new ListFakeAdapter([
+      postedMessage("b1", `${header}\nassistant_surface`, anchorTs - 1_000, bot),
+      postedMessage("u1", "latest", anchorTs),
+    ]);
+
+    const out = await composeChannel(adapter, { triggerMsgRef: discordRef("u1") });
+
+    expect(out.messages.find((m) => m.role === "assistant")?.content).toBe("assistant_surface");
+  });
+
+  it.each([
+    ["non-trigger", undefined],
+    ["mention trigger", "mention"],
+  ] as const)("stops at >2h silence gap cutoff (active mode, %s)", async (_, triggerType) => {
+    const anchorTs = 10_000_000;
+    const adapter = new ListFakeAdapter([
+      postedMessage("8", "gap_too_large", anchorTs - 3 * 60 * 60 * 1000), // age ok, but gap too large
+      postedMessage("9", "ok_9", anchorTs - 30 * 60 * 1000),
+      postedMessage("10", "<@bot> ok_10", anchorTs),
+    ]);
+
+    const out = await composeChannel(adapter, { triggerMsgRef: discordRef("10"), triggerType });
 
     expect(out.chainMessageIds).toEqual(["9", "10"]);
   });
 
   it("keeps the normal active window at exactly the requested limit without !cont", async () => {
-    const sessionId = "c";
     const anchorTs = 10_000_000;
+    const adapter = new ListFakeAdapter([
+      postedMessage("1", "msg_1", anchorTs - 3_000),
+      postedMessage("2", "msg_2", anchorTs - 2_000),
+      postedMessage("3", "msg_3", anchorTs - 1_000),
+      postedMessage("4", "msg_4", anchorTs),
+    ]);
 
-    const mk = (id: string, ts: number): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: `msg_${id}`,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const msgs = [
-      mk("1", anchorTs - 3_000),
-      mk("2", anchorTs - 2_000),
-      mk("3", anchorTs - 1_000),
-      mk("4", anchorTs),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 2,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "4",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 2, triggerMsgRef: discordRef("4") });
 
     expect(out.chainMessageIds).toEqual(["3", "4"]);
   });
 
   it("expands active context when current message uses bare !continue", async () => {
-    const sessionId = "c";
     const anchorTs = 10_000_000;
+    const adapter = new ListFakeAdapter([
+      postedMessage("1", "old_1", anchorTs - 4 * 60 * 60 * 1000),
+      postedMessage("2", "old_2", anchorTs - (3 * 60 * 60 * 1000 + 1)),
+      postedMessage("3", "bot_old", anchorTs - 2 * 60 * 60 * 1000, bot),
+      postedMessage("4", "recent_4", anchorTs - 30 * 60 * 1000),
+      postedMessage("5", "!continue current request", anchorTs),
+    ]);
 
-    const mk = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: id === "3" ? "bot" : "u",
-      userName: id === "3" ? "lilac" : "user",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const msgs = [
-      mk("1", anchorTs - 4 * 60 * 60 * 1000, "old_1"),
-      mk("2", anchorTs - (3 * 60 * 60 * 1000 + 1), "old_2"),
-      mk("3", anchorTs - 2 * 60 * 60 * 1000, "bot_old"),
-      mk("4", anchorTs - 30 * 60 * 1000, "recent_4"),
-      mk("5", anchorTs, "!continue current request"),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "5",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("5") });
 
     expect(out.chainMessageIds).toEqual(["1", "2", "3", "4", "5"]);
-
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
-    expect(combined).not.toContain("!cont=");
+    const combined = combinedText(out.messages);
+    expect(combined).not.toContain("!cont");
     expect(combined).toContain("current request");
   });
 
+  it("strips echoed surface metadata headers from merged assistant chunks", async () => {
+    const anchorTs = 10_000_000;
+
+    const bot1 = discordMessage({
+      id: "b1",
+      userId: "bot",
+      userName: "lilac",
+      text: `${formatExpectedSurfaceMetadataLine({
+        platform: "discord",
+        user_id: "bot",
+        user_name: "lilac",
+        message_id: "b1",
+        message_time: new Date(anchorTs - 2_000).toISOString(),
+      })}\nassistant_one`,
+      ts: anchorTs - 2_000,
+      raw: { reference: {} },
+    });
+
+    const bot2 = discordMessage({
+      id: "b2",
+      userId: "bot",
+      userName: "lilac",
+      text: `${formatExpectedSurfaceMetadataLine({
+        platform: "discord",
+        user_id: "bot",
+        user_name: "lilac",
+        message_id: "b2",
+        message_time: new Date(anchorTs - 1_000).toISOString(),
+      })}\nassistant_two`,
+      ts: anchorTs - 1_000,
+      raw: { reference: {} },
+    });
+
+    const user = postedMessage("u1", "latest", anchorTs);
+
+    const adapter = new ListFakeAdapter([bot1, bot2, user]);
+
+    const out = await composeChannel(adapter, { triggerMsgRef: user.ref });
+
+    const assistant = out.messages.find((m) => m.role === "assistant");
+    expect(assistant).toBeDefined();
+    expect(typeof assistant!.content).toBe("string");
+    expect(assistant!.content as string).toContain("assistant_one");
+    expect(assistant!.content as string).toContain("assistant_two");
+    expect(assistant!.content as string).not.toContain("[discord user_id=");
+    expect(assistant!.content as string).not.toContain("<LILAC_META:v1>");
+  });
+
   it("keeps visible !cont directives sticky and expands them recursively for later plain active messages", async () => {
-    const sessionId = "c";
-
-    const mk = (id: string, ts: number, text: string, userId = "u", userName = "user") =>
-      ({
-        ref: { platform: "discord", channelId: sessionId, messageId: id },
-        session: { platform: "discord", channelId: sessionId },
-        userId,
-        userName,
-        text,
-        ts,
-        raw: { reference: {} },
-      }) satisfies SurfaceMessage;
-
     const msgs = [
-      mk("1", 1, "start"),
-      mk("2", 2, "assistant one", "bot", "lilac"),
-      mk("3", 3, "!cont=2 reopen deeper"),
-      mk("4", 4, "assistant two", "bot", "lilac"),
-      mk("5", 5, "!cont=2 reopen"),
-      mk("6", 6, "assistant three", "bot", "lilac"),
-      mk("7", 7, "plain follow-up"),
+      postedMessage("1", "start", 1),
+      postedMessage("2", "assistant one", 2, bot),
+      postedMessage("3", "!cont=2 reopen deeper", 3),
+      postedMessage("4", "assistant two", 4, bot),
+      postedMessage("5", "!cont=2 reopen", 5),
+      postedMessage("6", "assistant three", 6, bot),
+      postedMessage("7", "plain follow-up", 7),
     ];
 
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 3,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "7",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 3, triggerMsgRef: discordRef("7") });
 
     expect(out.chainMessageIds).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
   });
 
-  it("ignores sticky !cont on reply-thread messages while still stripping it", async () => {
-    const sessionId = "c";
-
-    const mk = (
-      id: string,
-      ts: number,
-      text: string,
-      raw: SurfaceMessage["raw"] = { reference: {} },
-      userId = "u",
-      userName = "user",
-    ) =>
-      ({
-        ref: { platform: "discord", channelId: sessionId, messageId: id },
-        session: { platform: "discord", channelId: sessionId },
-        userId,
-        userName,
-        text,
-        ts,
-        raw,
-      }) satisfies SurfaceMessage;
-
-    const msgs = [
-      mk("1", 1, "before"),
-      mk("2", 2, "!cont=2 reopen", {
-        reference: { messageId: "1", channelId: sessionId },
-      }),
-      mk("3", 3, "assistant", { reference: {} }, "bot", "lilac"),
-      mk("4", 4, "plain follow-up"),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 3,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "4",
-      },
-      triggerType: undefined,
-    });
-
-    expect(out.chainMessageIds).toEqual(["2", "3", "4"]);
-
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
-    expect(combined).toContain("reopen");
-    expect(combined).not.toContain("!cont=");
-  });
-
   it("expands all visible !cont directives when multiple directives are present", async () => {
-    const sessionId = "c";
+    const adapter = new ListFakeAdapter([
+      postedMessage("1", "!cont=5 wide", 1),
+      postedMessage("2", "assistant one", 2, bot),
+      postedMessage("3", "middle user", 3),
+      postedMessage("4", "assistant two", 4, bot),
+      postedMessage("5", "!cont=2 narrow", 5),
+      postedMessage("6", "current", 6),
+    ]);
 
-    const mk = (id: string, ts: number, text: string, userId = "u", userName = "user") =>
-      ({
-        ref: { platform: "discord", channelId: sessionId, messageId: id },
-        session: { platform: "discord", channelId: sessionId },
-        userId,
-        userName,
-        text,
-        ts,
-        raw: { reference: {} },
-      }) satisfies SurfaceMessage;
-
-    const msgs = [
-      mk("1", 1, "!cont=5 wide"),
-      mk("2", 2, "assistant one", "bot", "lilac"),
-      mk("3", 3, "middle user"),
-      mk("4", 4, "assistant two", "bot", "lilac"),
-      mk("5", 5, "!cont=2 narrow"),
-      mk("6", 6, "current"),
-    ];
-
-    const adapter = new ListFakeAdapter(msgs);
-
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 8,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "6",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 8, triggerMsgRef: discordRef("6") });
 
     expect(out.chainMessageIds).toEqual(["1", "2", "3", "4", "5", "6"]);
   });
 
-  it("uses assistant-only transcript fallback for bot messages older than 1h", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
-
-    const mkUser = (id: string, ts: number): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: `user_${id}`,
-      ts,
-      raw: { reference: {} },
-    });
-
-    const mkBot = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
-
+  it("ignores sticky !cont on reply-thread messages while still stripping it", async () => {
     const msgs = [
-      mkBot("8", anchorTs - 2 * 60 * 60 * 1000, "old bot text"),
-      mkBot("9", anchorTs - 30 * 60 * 1000, "recent bot text"),
-      mkUser("10", anchorTs),
+      postedMessage("1", "before", 1),
+      postedMessage("2", "!cont=2 reopen", 2, replyTo("1")),
+      postedMessage("3", "assistant", 3, bot),
+      postedMessage("4", "plain follow-up", 4),
     ];
-
-    const lookupCounts = new Map<string, number>();
-    const transcriptStore = transcriptStoreFor((input) => {
-      lookupCounts.set(input.messageId, (lookupCounts.get(input.messageId) ?? 0) + 1);
-      const expanded = (content: string): StoredMessageV1[] => [{ role: "assistant", content }];
-      if (input.messageId === "8") {
-        return {
-          requestId: "r8",
-          sessionId,
-          requestClient: "discord",
-          createdTs: 0,
-          updatedTs: 0,
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool-call",
-                  toolCallId: "call-old",
-                  toolName: "bash",
-                  input: { command: "pwd" },
-                },
-                {
-                  type: "text",
-                  text: '[discord user_id=bot user_name=lilac message_id=old message_time="Jan 01, 00:00"]\nFALLBACK_OLD',
-                },
-              ],
-            },
-            {
-              role: "tool",
-              content: [
-                {
-                  type: "tool-result",
-                  toolCallId: "call-old",
-                  toolName: "bash",
-                  output: { type: "text", value: "/tmp" },
-                },
-              ],
-            },
-          ],
-        };
-      }
-      if (input.messageId === "9") {
-        return {
-          requestId: "r9",
-          sessionId,
-          requestClient: "discord",
-          createdTs: 0,
-          updatedTs: 0,
-          messages: expanded("EXPANDED_RECENT"),
-        };
-      }
-      return null;
-    });
 
     const adapter = new ListFakeAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      transcriptStore,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: undefined,
-    });
+    const out = await composeChannel(adapter, { limit: 3, triggerMsgRef: discordRef("4") });
 
-    const text = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
-    const assistantText = out.messages
-      .filter((m) => m.role === "assistant" && typeof m.content === "string")
-      .map((m) => m.content as string)
-      .join("\n");
+    expect(out.chainMessageIds).toEqual(["2", "3", "4"]);
 
-    expect(text).toContain("EXPANDED_RECENT");
-    expect(text).toContain("FALLBACK_OLD");
-    expect(text).not.toContain("old bot text");
-    expect(assistantText).not.toContain("tool-call");
-    expect(assistantText).not.toContain("[discord user_id=");
-    expect(lookupCounts).toEqual(
-      new Map([
-        ["8", 1],
-        ["9", 1],
-      ]),
-    );
+    const combined = combinedText(out.messages);
+    expect(combined).toContain("reopen");
+    expect(combined).not.toContain("!cont=");
   });
 
   it("applies an old reachable checkpoint before transcript-age fallback", async () => {
-    const sessionId = "c";
     const anchorTs = 10_000_000;
-    const messages: SurfaceMessage[] = [
-      {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "old-user",
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "RAW_ANCESTOR",
-        ts: anchorTs - 2.5 * 60 * 60 * 1000,
-        raw: { reference: {} },
-      },
-      {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "checkpoint",
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "RAW_CHECKPOINT_OUTPUT",
-        ts: anchorTs - 2 * 60 * 60 * 1000,
-        raw: { reference: {} },
-      },
-      {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "descendant",
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "EXACT_DESCENDANT",
-        ts: anchorTs - 60 * 60 * 1000,
-        raw: { reference: {} },
-      },
-      {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "trigger",
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "CURRENT_REQUEST",
-        ts: anchorTs,
-        raw: { reference: {} },
-      },
-    ];
+    const adapter = new ListFakeAdapter([
+      postedMessage("old-user", "RAW_ANCESTOR", anchorTs - 2.5 * 60 * 60 * 1000),
+      postedMessage("checkpoint", "RAW_CHECKPOINT_OUTPUT", anchorTs - 2 * 60 * 60 * 1000, bot),
+      postedMessage("descendant", "EXACT_DESCENDANT", anchorTs - 60 * 60 * 1000),
+      postedMessage("trigger", "CURRENT_REQUEST", anchorTs),
+    ]);
     const transcriptStore = transcriptStoreFor((input) => {
       if (input.messageId !== "checkpoint") return null;
       return {
         requestId: "checkpoint-request",
-        sessionId,
+        sessionId: "c",
         requestClient: "discord",
         createdTs: 0,
         updatedTs: 0,
@@ -3330,19 +1592,12 @@ describe("request-composition active channel burst rules", () => {
       };
     });
 
-    const out = await composeRecentChannelMessages(new ListFakeAdapter(messages), {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
+    const out = await composeChannel(adapter, {
       limit: 8,
       transcriptStore,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "trigger",
-      },
+      triggerMsgRef: discordRef("trigger"),
     });
+
     const text = JSON.stringify(out.messages);
     expect(text).toContain("PERSISTED_CHECKPOINT");
     expect(text).toContain("EXACT_DESCENDANT");
@@ -3352,233 +1607,119 @@ describe("request-composition active channel burst rules", () => {
     expect(text).not.toContain("formatVersion");
   });
 
-  it("uses assistant-only transcript fallback for bot messages older than 1h (mention trigger)", async () => {
-    const sessionId = "c";
-    const anchorTs = 10_000_000;
+  it.each([
+    ["", undefined],
+    [" (mention trigger)", "mention"],
+  ] as const)(
+    "uses assistant-only transcript fallback for bot messages older than 1h%s",
+    async (_, triggerType) => {
+      const anchorTs = 10_000_000;
 
-    const mkUser = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
+      const msgs = [
+        postedMessage("8", "old bot text", anchorTs - 2 * 60 * 60 * 1000, bot),
+        postedMessage("9", "recent bot text", anchorTs - 30 * 60 * 1000, bot),
+        postedMessage("10", "<@bot> user_10", anchorTs),
+      ];
 
-    const mkBot = (id: string, ts: number, text: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text,
-      ts,
-      raw: { reference: {} },
-    });
+      const lookupCounts = new Map<string, number>();
+      const transcriptStore = transcriptStoreFor((input) => {
+        lookupCounts.set(input.messageId, (lookupCounts.get(input.messageId) ?? 0) + 1);
+        const expanded = (content: string): StoredMessageV1[] => [{ role: "assistant", content }];
+        if (input.messageId === "8") {
+          return {
+            requestId: "r8",
+            sessionId: "c",
+            requestClient: "discord",
+            createdTs: 0,
+            updatedTs: 0,
+            messages: [
+              {
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool-call",
+                    toolCallId: "call-old",
+                    toolName: "bash",
+                    input: { command: "pwd" },
+                  },
+                  {
+                    type: "text",
+                    text: '[discord user_id=bot user_name=lilac message_id=old message_time="Jan 01, 00:00"]\nFALLBACK_OLD',
+                  },
+                ],
+              },
+              {
+                role: "tool",
+                content: [
+                  {
+                    type: "tool-result",
+                    toolCallId: "call-old",
+                    toolName: "bash",
+                    output: { type: "text", value: "/tmp" },
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (input.messageId === "9") {
+          return {
+            requestId: "r9",
+            sessionId: "c",
+            requestClient: "discord",
+            createdTs: 0,
+            updatedTs: 0,
+            messages: expanded("EXPANDED_RECENT"),
+          };
+        }
+        return null;
+      });
 
-    const msgs = [
-      mkBot("8", anchorTs - 2 * 60 * 60 * 1000, "old bot text"),
-      mkBot("9", anchorTs - 30 * 60 * 1000, "recent bot text"),
-      mkUser("10", anchorTs, "<@bot> trigger"),
-    ];
+      const adapter = new ListFakeAdapter(msgs);
 
-    const transcriptStore = transcriptStoreFor((input) => {
-      const expanded = (content: string): StoredMessageV1[] => [{ role: "assistant", content }];
-      if (input.messageId === "8") {
-        return {
-          requestId: "r8",
-          sessionId,
-          requestClient: "discord",
-          createdTs: 0,
-          updatedTs: 0,
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool-call",
-                  toolCallId: "call-old",
-                  toolName: "bash",
-                  input: { command: "pwd" },
-                },
-                {
-                  type: "text",
-                  text: '[discord user_id=bot user_name=lilac message_id=old message_time="Jan 01, 00:00"]\nFALLBACK_OLD',
-                },
-              ],
-            },
-            {
-              role: "tool",
-              content: [
-                {
-                  type: "tool-result",
-                  toolCallId: "call-old",
-                  toolName: "bash",
-                  output: { type: "text", value: "/tmp" },
-                },
-              ],
-            },
-          ],
-        };
-      }
-      if (input.messageId === "9") {
-        return {
-          requestId: "r9",
-          sessionId,
-          requestClient: "discord",
-          createdTs: 0,
-          updatedTs: 0,
-          messages: expanded("EXPANDED_RECENT"),
-        };
-      }
-      return null;
-    });
+      const out = await composeChannel(adapter, {
+        transcriptStore,
+        triggerMsgRef: discordRef("10"),
+        triggerType,
+      });
 
-    const adapter = new ListFakeAdapter(msgs);
+      const text = combinedText(out.messages);
+      const assistantText = out.messages
+        .filter((m) => m.role === "assistant" && typeof m.content === "string")
+        .map((m) => m.content as string)
+        .join("\n");
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-      transcriptStore,
-      triggerMsgRef: {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "10",
-      },
-      triggerType: "mention",
-    });
-
-    const text = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
-    const assistantText = out.messages
-      .filter((m) => m.role === "assistant" && typeof m.content === "string")
-      .map((m) => m.content as string)
-      .join("\n");
-
-    expect(text).toContain("EXPANDED_RECENT");
-    expect(text).toContain("FALLBACK_OLD");
-    expect(text).not.toContain("old bot text");
-    expect(assistantText).not.toContain("tool-call");
-    expect(assistantText).not.toContain("[discord user_id=");
-  });
+      expect(text).toContain("EXPANDED_RECENT");
+      expect(text).toContain("FALLBACK_OLD");
+      expect(text).not.toContain("old bot text");
+      expect(assistantText).not.toContain("tool-call");
+      expect(assistantText).not.toContain("[discord user_id=");
+      expect(lookupCounts).toEqual(
+        new Map([
+          ["8", 1],
+          ["9", 1],
+        ]),
+      );
+    },
+  );
 
   it("treats mention that is a reply as an explicit reply chain", async () => {
-    const sessionId = "c";
+    const root = postedMessage("root", "old bot text", 0, bot);
 
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: "old bot text",
-      ts: 0,
-      raw: { reference: {} },
-    };
-
-    const replyMention: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
+    const replyMention = discordMessage({
+      id: "m1",
       text: "<@bot> continuing",
       // Make it "too old" for active-burst cutoffs if they applied.
       ts: 10_000_000,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
+      raw: { reference: { messageId: "root", channelId: "c" } },
+    });
 
-    class ReplyChainAdapter extends SurfaceAdapterTestBase {
-      constructor(private readonly messages: Record<string, SurfaceMessage>) {
-        super();
-      }
-
-      async connect(): Promise<void> {
-        throw new Error("not implemented");
-      }
-      async disconnect(): Promise<void> {
-        throw new Error("not implemented");
-      }
-
-      async getSelf(): Promise<SurfaceSelf> {
-        throw new Error("not implemented");
-      }
-      async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-        throw new Error("not implemented");
-      }
-
-      async startOutput(
-        _sessionRef: SessionRef,
-        _opts?: StartOutputOpts,
-      ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-        throw new Error("not implemented");
-      }
-
-      async sendMsg(
-        _sessionRef: SessionRef,
-        _content: ContentOpts,
-        _opts?: SendOpts,
-      ): Promise<SurfaceOperationResult<MsgRef>> {
-        throw new Error("not implemented");
-      }
-
-      async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-        const key = `${msgRef.channelId}:${msgRef.messageId}`;
-        return Result.ok(this.messages[key] ?? null);
-      }
-
-      async listMsg(
+    class ReplyChainAdapter extends HistoryAdapter {
+      override async listMsg(
         _sessionRef: SessionRef,
         _opts?: LimitOpts,
       ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
         return Result.ok([]);
-      }
-
-      async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-        throw new Error("not implemented");
-      }
-
-      async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-        throw new Error("not implemented");
-      }
-
-      async getReplyContext(
-        _msgRef: MsgRef,
-        _opts?: LimitOpts,
-      ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-        return Result.ok([]);
-      }
-
-      async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-        throw new Error("not implemented");
-      }
-
-      async removeReaction(
-        _msgRef: MsgRef,
-        _reaction: string,
-      ): Promise<SurfaceOperationResult<void>> {
-        throw new Error("not implemented");
-      }
-
-      async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-        return Result.ok([]);
-      }
-
-      async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
-        throw new Error("not implemented");
-      }
-
-      async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-        throw new Error("not implemented");
-      }
-
-      async markRead(
-        _sessionRef: SessionRef,
-        _upToMsgRef?: MsgRef,
-      ): Promise<SurfaceOperationResult<void>> {
-        throw new Error("not implemented");
       }
     }
 
@@ -3586,7 +1727,7 @@ describe("request-composition active channel burst rules", () => {
       if (input.messageId !== "root") return null;
       return {
         requestId: "rroot",
-        sessionId,
+        sessionId: "c",
         requestClient: "discord",
         createdTs: 0,
         updatedTs: 0,
@@ -3595,17 +1736,9 @@ describe("request-composition active channel burst rules", () => {
       };
     });
 
-    const adapter = new ReplyChainAdapter({
-      [`${sessionId}:root`]: root,
-      [`${sessionId}:m1`]: replyMention,
-    });
+    const adapter = new ReplyChainAdapter([root, replyMention]);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
+    const out = await composeChannel(adapter, {
       transcriptStore,
       triggerMsgRef: replyMention.ref,
       triggerType: "mention",
@@ -3613,16 +1746,12 @@ describe("request-composition active channel burst rules", () => {
 
     expect(out.chainMessageIds).toEqual(["root", "m1"]);
 
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
     expect(combined).toContain("EXPANDED_ROOT");
     expect(combined).not.toContain("old bot text");
 
     const explicit = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       transcriptStore,
       trigger: { type: "reply", msgRef: replyMention.ref },
     });
@@ -3634,123 +1763,29 @@ describe("request-composition active channel burst rules", () => {
 });
 
 describe("request-composition system message filtering", () => {
-  class RawListAdapter extends SurfaceAdapterTestBase {
-    constructor(private readonly messages: SurfaceMessage[]) {
-      super();
-    }
-
-    async connect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-    async disconnect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-    async getSelf(): Promise<SurfaceSelf> {
-      throw new Error("not implemented");
-    }
-    async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-      throw new Error("not implemented");
-    }
-    async startOutput(
-      _sessionRef: SessionRef,
-      _opts?: StartOutputOpts,
-    ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-      throw new Error("not implemented");
-    }
-    async sendMsg(
-      _sessionRef: SessionRef,
-      _content: ContentOpts,
-      _opts?: SendOpts,
-    ): Promise<SurfaceOperationResult<MsgRef>> {
-      throw new Error("not implemented");
-    }
-
-    async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-      const m = this.messages.find(
-        (x) => x.session.channelId === msgRef.channelId && x.ref.messageId === msgRef.messageId,
-      );
-      return Result.ok(m ?? null);
-    }
-
-    async listMsg(
+  class RawListAdapter extends HistoryAdapter {
+    override async listMsg(
       sessionRef: SessionRef,
       _opts?: LimitOpts,
     ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
       return Result.ok(this.messages.filter((m) => m.session.channelId === sessionRef.channelId));
     }
-
-    async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async getReplyContext(
-      _msgRef: MsgRef,
-      _opts?: LimitOpts,
-    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      return Result.ok([]);
-    }
-    async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async removeReaction(
-      _msgRef: MsgRef,
-      _reaction: string,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-      return Result.ok([]);
-    }
-    async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
-      throw new Error("not implemented");
-    }
-    async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      throw new Error("not implemented");
-    }
-    async markRead(
-      _sessionRef: SessionRef,
-      _upToMsgRef?: MsgRef,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
   }
 
   it("excludes non-chat/system surface messages from default model context", async () => {
-    const sessionId = "c";
-
-    const mk = (id: string, ts: number, text: string, isChat: boolean): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId: id },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text,
-      ts,
-      raw: { discord: { isChat } },
-    });
-
     const msgs = [
-      mk("1", 1, "hello", true),
-      mk("sys", 2, "created a thread", false),
-      mk("2", 3, "world", true),
+      postedMessage("1", "hello", 1, { raw: { discord: { isChat: true } } }),
+      postedMessage("sys", "created a thread", 2, { raw: { discord: { isChat: false } } }),
+      postedMessage("2", "world", 3, { raw: { discord: { isChat: true } } }),
     ];
 
     const adapter = new RawListAdapter(msgs);
 
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 20,
-    });
+    const out = await composeChannel(adapter);
 
     expect(out.chainMessageIds).toEqual(["1", "2"]);
 
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
 
     expect(combined).toContain("hello");
     expect(combined).toContain("world");
@@ -3758,75 +1793,23 @@ describe("request-composition system message filtering", () => {
   });
 
   it("returns null for composeSingleMessage when message is not chat", async () => {
-    const sessionId = "c";
-
-    const msg: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "sys" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u",
-      userName: "user",
-      text: "created a thread",
-      ts: 0,
+    const msg = postedMessage("sys", "created a thread", 0, {
       raw: { discord: { isChat: false } },
-    };
-
-    const adapter = new RawListAdapter([msg]);
-
-    const out = await composeSingleMessage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: msg.ref,
     });
+
+    const out = await composeMessage(msg);
 
     expect(out).toBe(null);
   });
 });
 
 describe("request-composition session divider", () => {
-  class DividerAdapter extends SurfaceAdapterTestBase {
-    constructor(private readonly messages: SurfaceMessage[]) {
-      super();
-    }
-
-    async connect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-    async disconnect(): Promise<void> {
-      throw new Error("not implemented");
-    }
-
-    async getSelf(): Promise<SurfaceSelf> {
+  class DividerAdapter extends HistoryAdapter {
+    override async getSelf(): Promise<SurfaceSelf> {
       return { platform: "discord", userId: "bot", userName: "lilac" };
     }
-    async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-      throw new Error("not implemented");
-    }
 
-    async startOutput(
-      _sessionRef: SessionRef,
-      _opts?: StartOutputOpts,
-    ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-      throw new Error("not implemented");
-    }
-
-    async sendMsg(
-      _sessionRef: SessionRef,
-      _content: ContentOpts,
-      _opts?: SendOpts,
-    ): Promise<SurfaceOperationResult<MsgRef>> {
-      throw new Error("not implemented");
-    }
-
-    async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-      return Result.ok(
-        this.messages.find(
-          (m) => m.session.channelId === msgRef.channelId && m.ref.messageId === msgRef.messageId,
-        ) ?? null,
-      );
-    }
-
-    async listMsg(
+    override async listMsg(
       sessionRef: SessionRef,
       opts?: LimitOpts,
     ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -3853,49 +1836,6 @@ describe("request-composition session divider", () => {
       const limit = Math.max(1, opts?.limit ?? 50);
       return Result.ok(filtered.slice(Math.max(0, filtered.length - limit)));
     }
-
-    async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async getReplyContext(
-      _msgRef: MsgRef,
-      _opts?: LimitOpts,
-    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      return Result.ok([]);
-    }
-
-    async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-    async removeReaction(
-      _msgRef: MsgRef,
-      _reaction: string,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
-
-    async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-      return Result.ok([]);
-    }
-
-    async subscribe(_handler: AdapterEventHandler): Promise<AdapterSubscription> {
-      throw new Error("not implemented");
-    }
-
-    async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-      throw new Error("not implemented");
-    }
-
-    async markRead(
-      _sessionRef: SessionRef,
-      _upToMsgRef?: MsgRef,
-    ): Promise<SurfaceOperationResult<void>> {
-      throw new Error("not implemented");
-    }
   }
 
   it("uses only the current trigger when optional reply context is unavailable", async () => {
@@ -3904,14 +1844,7 @@ describe("request-composition session divider", () => {
       operation: "get-reply-context",
       message: "reply context unavailable",
     });
-    const trigger: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "trigger" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      text: "current trigger",
-      ts: 1,
-      raw: { reference: {} },
-    };
+    const trigger = postedMessage("trigger", "current trigger", 1, { userName: undefined });
     class TransientContextAdapter extends DividerAdapter {
       override async getReplyContext(): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
         return Result.err(failure);
@@ -3920,9 +1853,7 @@ describe("request-composition session divider", () => {
     const adapter = new TransientContextAdapter([trigger]);
 
     const reply = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "reply", msgRef: trigger.ref },
     });
 
@@ -3931,14 +1862,7 @@ describe("request-composition session divider", () => {
   });
 
   it("falls back through optional reply planners without hiding later reads", async () => {
-    const trigger: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "trigger" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      text: "current trigger",
-      ts: 1,
-      raw: { reference: {} },
-    };
+    const trigger = postedMessage("trigger", "current trigger", 1, { userName: undefined });
     const plannerFailure = new SurfacePermissionDenied({
       platform: "discord",
       operation: "plan-reply-chain",
@@ -3961,9 +1885,7 @@ describe("request-composition session divider", () => {
     const adapter = new PlannerFallbackAdapter([trigger]);
 
     const reply = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "reply", msgRef: trigger.ref },
     });
 
@@ -3973,14 +1895,10 @@ describe("request-composition session divider", () => {
   });
 
   it("propagates failures while reading a successful reply-chain plan", async () => {
-    const trigger: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "c", messageId: "trigger" },
-      session: { platform: "discord", channelId: "c" },
-      userId: "u",
-      text: "current trigger",
-      ts: 2,
-      raw: { reference: { messageId: "parent", channelId: "c" } },
-    };
+    const trigger = postedMessage("trigger", "current trigger", 2, {
+      userName: undefined,
+      ...replyTo("parent"),
+    });
     const readFailure = new SurfaceUnavailable({
       platform: "discord",
       operation: "read-message",
@@ -4004,9 +1922,7 @@ describe("request-composition session divider", () => {
     const adapter = new PlannedReadFailureAdapter([trigger]);
 
     const reply = await composeRequestMessagesResult(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
+      ...discordBot,
       trigger: { type: "reply", msgRef: trigger.ref },
     });
 
@@ -4014,60 +1930,18 @@ describe("request-composition session divider", () => {
   });
 
   it("cuts off recent context at the most recent divider", async () => {
-    const sessionId = "c";
+    const chat = { raw: { discord: { isChat: true } } };
+    const adapter = new DividerAdapter([
+      postedMessage("1", "before", 1, chat),
+      postedMessage("d", "[LILAC_SESSION_DIVIDER] (by user)", 2, { ...bot, ...chat }),
+      postedMessage("2", "after_1", 3, chat),
+      postedMessage("3", "after_2", 4, chat),
+    ]);
 
-    const msgs: SurfaceMessage[] = [
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "1" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "before",
-        ts: 1,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "d" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "[LILAC_SESSION_DIVIDER] (by user)",
-        ts: 2,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "after_1",
-        ts: 3,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "3" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "after_2",
-        ts: 4,
-        raw: { discord: { isChat: true } },
-      },
-    ];
-
-    const adapter = new DividerAdapter(msgs);
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 50,
-    });
+    const out = await composeChannel(adapter, { limit: 50 });
 
     expect(out.chainMessageIds).toEqual(["2", "3"]);
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
     expect(combined).toContain("after_1");
     expect(combined).toContain("after_2");
     expect(combined).not.toContain("LILAC_SESSION_DIVIDER");
@@ -4075,64 +1949,22 @@ describe("request-composition session divider", () => {
   });
 
   it("does not cut off context at divider from a different bot id", async () => {
-    const sessionId = "c";
-
-    const msgs: SurfaceMessage[] = [
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "1" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "before",
-        ts: 1,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "d_other",
-        },
-        session: { platform: "discord", channelId: sessionId },
+    const msgs = [
+      postedMessage("1", "before", 1, { raw: { discord: { isChat: true } } }),
+      postedMessage("d_other", "[LILAC_SESSION_DIVIDER] (by user)", 2, {
         userId: "bot_other",
         userName: "lilac-other",
-        text: "[LILAC_SESSION_DIVIDER] (by user)",
-        ts: 2,
         raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "after_1",
-        ts: 3,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "3" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "after_2",
-        ts: 4,
-        raw: { discord: { isChat: true } },
-      },
+      }),
+      postedMessage("2", "after_1", 3, { raw: { discord: { isChat: true } } }),
+      postedMessage("3", "after_2", 4, { raw: { discord: { isChat: true } } }),
     ];
 
     const adapter = new DividerAdapter(msgs);
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 50,
-    });
+    const out = await composeChannel(adapter, { limit: 50 });
 
     expect(out.chainMessageIds).toEqual(["1", "2", "3"]);
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
     expect(combined).toContain("before");
     expect(combined).toContain("after_1");
     expect(combined).toContain("after_2");
@@ -4140,184 +1972,37 @@ describe("request-composition session divider", () => {
   });
 
   it("still recognizes legacy divider format for cutoff", async () => {
-    const sessionId = "c";
-
-    const msgs: SurfaceMessage[] = [
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "1" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "before",
-        ts: 1,
+    const msgs = [
+      postedMessage("1", "before", 1, { raw: { discord: { isChat: true } } }),
+      postedMessage("d", "--- Session Divider ---\n[LILAC_SESSION_DIVIDER]", 2, {
+        ...bot,
         raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "d" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "--- Session Divider ---\n[LILAC_SESSION_DIVIDER]",
-        ts: 2,
-        raw: { discord: { isChat: true } },
-      },
-      {
-        ref: { platform: "discord", channelId: sessionId, messageId: "2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u",
-        userName: "user",
-        text: "after_1",
-        ts: 3,
-        raw: { discord: { isChat: true } },
-      },
+      }),
+      postedMessage("2", "after_1", 3, { raw: { discord: { isChat: true } } }),
     ];
 
     const adapter = new DividerAdapter(msgs);
-    const out = await composeRecentChannelMessages(adapter, {
-      platform: "discord",
-      sessionId,
-      botUserId: "bot",
-      botName: "lilac",
-      limit: 50,
-    });
+    const out = await composeChannel(adapter, { limit: 50 });
 
     expect(out.chainMessageIds).toEqual(["2"]);
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
     expect(combined).toContain("after_1");
     expect(combined).not.toContain("before");
     expect(combined).not.toContain("LILAC_SESSION_DIVIDER");
   });
 
-  it("cuts off reply-chain context at the most recent divider", async () => {
-    const sessionId = "c";
-
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 1,
-      raw: { reference: {} },
-    };
-
-    const divider: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "div" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: "[LILAC_SESSION_DIVIDER] (by user)",
-      ts: 50,
-      raw: { reference: {} },
-    };
-
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 1",
-      ts: 100,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
-
-    const m2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 2",
-      ts: 110,
-      raw: { reference: { messageId: "m1", channelId: sessionId } },
-    };
-
-    const adapter = new DividerAdapter([root, divider, m1, m2]);
-
-    const out = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      trigger: { type: "reply", msgRef: m2.ref },
-      maxDepth: 10,
-    });
-
-    // Reply chains intentionally ignore the divider.
-    expect(out.chainMessageIds).toEqual(["root", "m1", "m2"]);
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
-    expect(combined).toContain("user msg 1");
-    expect(combined).toContain("user msg 2");
-    expect(combined).toContain("Root");
-    expect(combined).not.toContain("LILAC_SESSION_DIVIDER");
-  });
-
   function createAnchoredDividerFixture() {
-    const sessionId = "c";
-    const root: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 1,
-      raw: { reference: {} },
-    };
-    const divider: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "div" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "bot",
-      userName: "lilac",
-      text: "[LILAC_SESSION_DIVIDER] (by user)",
-      ts: 50,
-      raw: { reference: {} },
-    };
-    const m1: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 1",
-      ts: 100,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    };
-    const m2: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 2",
-      ts: 110,
-      raw: { reference: {} },
-    };
-    const m3: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "m3" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> user msg 3",
-      ts: 120,
-      raw: { reference: { messageId: "m2", channelId: sessionId } },
-    };
+    const root = postedMessage("root", "Root", 1, rooter);
+    const divider = postedMessage("div", "[LILAC_SESSION_DIVIDER] (by user)", 50, bot);
+    const m1 = postedMessage("m1", "user msg 1", 100, { ...user1, ...replyTo("root") });
+    const m2 = postedMessage("m2", "user msg 2", 110, user1);
+    const m3 = postedMessage("m3", "<@bot> user msg 3", 120, { ...user1, ...replyTo("m2") });
     class MentionDividerAdapter extends DividerAdapter {
       override async getReplyContext(
         msgRef: MsgRef,
         opts?: LimitOpts,
       ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-        const baseResult = await this.readMsg(msgRef);
-        if (baseResult.status === "error") return Result.err(baseResult.error);
-        const base = baseResult.value;
-        if (!base) return Result.ok([]);
-
-        const limit = opts?.limit ?? 50;
-        const all = [root, divider, m1, m2, m3].slice().sort((a, b) => a.ts - b.ts);
-        const half = Math.max(1, Math.floor(limit / 2));
-        const beforeAll = all.filter((m) => m.ts <= base.ts);
-        const before = beforeAll.slice(Math.max(0, beforeAll.length - half));
-        const after = all.filter((m) => m.ts > base.ts).slice(0, half);
-        return Result.ok(before.concat(after));
+        return Result.ok(messagesAround(this.messages, msgRef, opts?.limit ?? 50));
       }
     }
     const adapter = new MentionDividerAdapter([root, divider, m1, m2, m3]);
@@ -4325,15 +2010,7 @@ describe("request-composition session divider", () => {
     return {
       adapter,
       compose: () =>
-        composeRecentChannelMessages(adapter, {
-          platform: "discord",
-          sessionId,
-          botUserId: "bot",
-          botName: "lilac",
-          limit: 50,
-          triggerMsgRef: m3.ref,
-          triggerType: "mention",
-        }),
+        composeChannel(adapter, { limit: 50, triggerMsgRef: m3.ref, triggerType: "mention" }),
     };
   }
 
@@ -4342,13 +2019,27 @@ describe("request-composition session divider", () => {
     const out = await compose();
 
     expect(out.chainMessageIds).toEqual(["m1", "m2", "m3"]);
-    const combined = out.messages
-      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-      .join("\n");
+    const combined = combinedText(out.messages);
     expect(combined).toContain("user msg 1");
     expect(combined).toContain("user msg 2");
     expect(combined).toContain("user msg 3");
     expect(combined).not.toContain("Root");
+    expect(combined).not.toContain("LILAC_SESSION_DIVIDER");
+  });
+
+  it("keeps an explicit reply chain across a divider", async () => {
+    const { adapter } = createAnchoredDividerFixture();
+
+    const out = await composeRequestMessages(adapter, {
+      ...discordBot,
+      trigger: { type: "reply", msgRef: discordRef("m3") },
+    });
+
+    expect(out.chainMessageIds).toEqual(["root", "m1", "m2", "m3"]);
+    const combined = combinedText(out.messages);
+    expect(combined).toContain("Root");
+    expect(combined).toContain("user msg 1");
+    expect(combined).toContain("user msg 2");
     expect(combined).not.toContain("LILAC_SESSION_DIVIDER");
   });
 

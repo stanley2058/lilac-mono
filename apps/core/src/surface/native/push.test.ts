@@ -620,7 +620,7 @@ test("an old timer cannot notify a newer completed turn or resend its primary pu
 });
 
 test("steering from another device does not replace the turn's originating device", async () => {
-  using clock = escalationClock();
+  using _clock = escalationClock();
   const f = stagedFixture();
   f.store
     .setActiveRun(f.thread.id, 0, f.store.getInput(f.receipt.inputId).unwrap().requestId)

@@ -284,13 +284,21 @@ async function closeFixture(service: CoreResourceService, blobStore: BlobStore):
 
 describe("CoreResourceService", () => {
   test("re-registering a cached origin does not refill or replace the cache", async () => {
+    const fetchGate = Promise.withResolvers<void>();
     const resources = await fixture({
       bytes: new TextEncoder().encode("cached resource"),
       filename: "cached.txt",
       declaredMediaType: "text/plain",
       reportedByteLength: 15,
+      waitForFetch: fetchGate.promise,
     });
-    await resources.store.cacheAttached;
+    // An open that joined the eager fill settles only after the fill can no longer be joined.
+    const firstOpen = resources.service.open(resources.descriptor.uri, {
+      maxBytes: 100,
+      expected: "text",
+    });
+    fetchGate.resolve();
+    success(await consumeVerifiedResourceRead(success(await firstOpen)));
     const cacheBefore = resources.store.records.get(resources.resourceId)?.cache;
     expect(cacheBefore).toBeDefined();
 
@@ -969,13 +977,19 @@ describe("CoreResourceService", () => {
   });
 
   test("cancels one fill participant without cancelling its coalesced peer", async () => {
+    const fetchStarted = Promise.withResolvers<void>();
     const fetchGate = Promise.withResolvers<void>();
     const bytes = new TextEncoder().encode("shared");
     const resources = await fixture({
       bytes,
       filename: "shared.txt",
       declaredMediaType: "text/plain",
-      waitForFetch: fetchGate.promise,
+      fetch: async (_url, init) => {
+        fetchStarted.resolve();
+        await fetchGate.promise;
+        init.signal?.throwIfAborted();
+        return new Response(bytes);
+      },
     });
     const cancelled = new AbortController();
 
@@ -988,6 +1002,7 @@ describe("CoreResourceService", () => {
       maxBytes: 20,
       expected: "text",
     });
+    await fetchStarted.promise;
     cancelled.abort();
     fetchGate.resolve();
 

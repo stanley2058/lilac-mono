@@ -73,16 +73,6 @@ test("redaction runs before the preview is truncated", () => {
   expect(output.length).toBeLessThanOrEqual(4000);
 });
 
-test("bash commands keep their original whitespace for the expanded view", () => {
-  const command = "cat <<'EOF'\n  indented\nEOF";
-  expect(nativeToolActivityDetail({ toolName: "bash", event: { args: { command } } })).toEqual({
-    detail: `bash ${command}`,
-  });
-  expect(nativeToolActivityDetail({ toolName: "read", event: { args: { path: "a" } } })).toEqual(
-    {},
-  );
-});
-
 test("command details are redacted", () => {
   expect(
     nativeToolActivityDetail({
@@ -90,6 +80,13 @@ test("command details are redacted", () => {
       event: { args: { command: "API_TOKEN=abc deploy" } },
     }),
   ).toEqual({ detail: "bash API_TOKEN=<redacted> deploy" });
+  const command = "cat <<'EOF'\n  indented\nEOF";
+  expect(nativeToolActivityDetail({ toolName: "bash", event: { args: { command } } })).toEqual({
+    detail: `bash ${command}`,
+  });
+  expect(nativeToolActivityDetail({ toolName: "read", event: { args: { path: "a" } } })).toEqual(
+    {},
+  );
 });
 
 test("edit details list every changed path", () => {

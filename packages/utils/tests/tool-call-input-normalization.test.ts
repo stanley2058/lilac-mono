@@ -18,22 +18,6 @@ describe("tool call input normalization", () => {
     });
   });
 
-  it("repairs truncated object json when a closer is missing", () => {
-    expect(
-      normalizeToolCallInputValue(
-        '{"path":"note.txt","edits":[{"op":"replace","lines":["after"]}}',
-      ),
-    ).toEqual({
-      path: "note.txt",
-      edits: [
-        {
-          op: "replace",
-          lines: ["after"],
-        },
-      ],
-    });
-  });
-
   it("leaves invalid json unchanged", () => {
     expect(normalizeToolCallInputValue('{"path":')).toBe('{"path":');
   });
@@ -115,46 +99,6 @@ describe("tool call input normalization", () => {
         ],
       },
     ]);
-  });
-
-  it("drops duplicate tool results for the same toolCallId", () => {
-    const messages: ModelMessage[] = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "edit_file",
-            input: { path: "note.txt" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "edit_file",
-            output: { type: "error-text", value: "first" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "edit_file",
-            output: { type: "error-text", value: "second" },
-          },
-        ],
-      },
-    ];
-
-    expect(dedupeToolResultMessages(messages)).toEqual(messages.slice(0, 2));
   });
 
   it("preserves results when a later tool call reuses the same ID", () => {

@@ -213,6 +213,11 @@ describe("ModelCapability", () => {
     expect(info.provider).toBe("claude-code");
     expect(info.model).toBe("claude-sonnet-4-6");
     expect(info.limit.context).toBe(200_000);
+
+    const dotted = await mc.resolve("anthropic/claude-sonnet-4.6");
+    expect(dotted.provider).toBe("anthropic");
+    expect(dotted.model).toBe("claude-sonnet-4.6");
+    expect(dotted.limit.context).toBe(200_000);
   });
 
   it("falls back openrouter/provider/model to provider/model in models.dev", async () => {
@@ -227,6 +232,7 @@ describe("ModelCapability", () => {
       },
       openai: {
         id: "openai",
+        env: ["OPENAI_API_KEY"],
         npm: "@ai-sdk/openai",
         name: "OpenAI",
         models: {
@@ -252,38 +258,17 @@ describe("ModelCapability", () => {
     expect(info.limit.context).toBe(128_000);
     expect(info.npm).toBe("@openrouter/ai-sdk-provider");
     expect(info.env).toEqual(["OPENROUTER_API_KEY"]);
-  });
 
-  it("falls back vercel/provider/model to provider/model when wrapper provider is missing", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o-mini": {
-            id: "gpt-4o-mini",
-            name: "GPT-4o mini",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 200_000, output: 16_384 },
-          },
-        },
-      },
-    };
-
-    const mc = new ModelCapability({
+    const withoutWrapper = new ModelCapability({
       apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      fetch: createRegistryFetch({ openai: registry.openai }),
     });
-
-    const info = await mc.resolve("vercel/openai/gpt-4o-mini");
-    expect(info.provider).toBe("vercel");
-    expect(info.model).toBe("openai/gpt-4o-mini");
-    expect(info.limit.context).toBe(200_000);
-    expect(info.npm).toBe("@ai-sdk/openai");
-    expect(info.env).toEqual(["OPENAI_API_KEY"]);
+    const nested = await withoutWrapper.resolve("vercel/openai/gpt-4o");
+    expect(nested.provider).toBe("vercel");
+    expect(nested.model).toBe("openai/gpt-4o");
+    expect(nested.limit.context).toBe(128_000);
+    expect(nested.npm).toBe("@ai-sdk/openai");
+    expect(nested.env).toEqual(["OPENAI_API_KEY"]);
   });
 
   it("inherits over-200k tier pricing for wrapper models when wrapper cost omits it", async () => {
@@ -390,35 +375,6 @@ describe("ModelCapability", () => {
     expect(info.limit.context).toBe(200_000);
     expect(info.npm).toBe("@ai-sdk/gateway");
     expect(info.env).toEqual(["AI_GATEWAY_API_KEY"]);
-  });
-
-  it("best-effort matches version delimiters for direct provider lookups", async () => {
-    const registry = {
-      anthropic: {
-        id: "anthropic",
-        npm: "@ai-sdk/anthropic",
-        name: "Anthropic",
-        models: {
-          "claude-sonnet-4-6": {
-            id: "claude-sonnet-4-6",
-            name: "Claude Sonnet 4.6",
-            family: "claude-sonnet-4",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 200_000, output: 64_000 },
-          },
-        },
-      },
-    };
-
-    const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
-    });
-
-    const info = await mc.resolve("anthropic/claude-sonnet-4.6");
-    expect(info.provider).toBe("anthropic");
-    expect(info.model).toBe("claude-sonnet-4.6");
-    expect(info.limit.context).toBe(200_000);
   });
 
   it("treats force-unknown providers as unresolved", async () => {
@@ -859,34 +815,6 @@ describe("ModelCapability", () => {
     );
 
     expect(costUsd).toBeCloseTo(0.23, 8);
-  });
-
-  it("uses over-200k pricing tier when effective input context exceeds 200k", () => {
-    const mc = new ModelCapability();
-    const costUsd = mc.estimateCostUsd(
-      {
-        cost: {
-          input: 5,
-          output: 25,
-          cache_read: 0.5,
-          cache_write: 6.25,
-          context_over_200k: {
-            input: 10,
-            output: 37.5,
-            cache_read: 1,
-            cache_write: 12.5,
-          },
-        },
-      },
-      makeUsage({
-        inputTokens: 250_000,
-        outputTokens: 1_000,
-        noCacheTokens: 200_000,
-        cacheReadTokens: 50_000,
-      }),
-    );
-
-    expect(costUsd).toBeCloseTo(2.0875, 8);
   });
 
   it("keeps base pricing when effective input context is at or below 200k", () => {

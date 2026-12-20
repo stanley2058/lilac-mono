@@ -1,13 +1,10 @@
-import { migratedTranscriptDb, TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
 import {
   createFreshOnlyLineage,
   type RunCorePrimaryLineage,
 } from "../../../src/shared/core-primary-lineage";
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { describe, expect, it, jest } from "bun:test";
-import path from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import {
   createLilacBus,
   EventPublishTransportFailed,
@@ -19,7 +16,6 @@ import { createLogger, parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-u
 import { type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result, TaggedError } from "better-result";
-import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   AiSdkPiAgent,
   buildSyntheticToolCallId,
@@ -76,7 +72,6 @@ import {
   CustomCommandResultInvalidError,
   type CustomCommandExecutionError,
 } from "../../../src/custom-commands/manager";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
 import { createAgentOutputActivityPublisher } from "../../../src/shared/agent-output-activity";
 import {
@@ -84,7 +79,6 @@ import {
   parseWorkflowRequestHintFromRaw,
 } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
-  transcriptResultValue,
   buildCoreLineageManifestV2,
   level1TestToolset,
   level1TextStep,
@@ -92,6 +86,8 @@ import {
   level1OfferedToolNames,
   createInMemoryRawBus,
   deferred,
+  TEST_BLOB_STORE,
+  temporaryTranscriptStore,
   readGeneratedPayload,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
@@ -944,27 +940,6 @@ describe("subagent model selection", () => {
     ).toThrow("not available for agent selection");
   });
 
-  it("runs subagents on models.main and its fallbacks when no alias is delegated", () => {
-    const cfg = parseCoreConfigV2ToUniversal({});
-    cfg.models.def = {
-      slot: { model: "openai/slot", fallback: ["openai/alias-backup"] },
-    };
-    cfg.models.main = { model: "slot", fallback: ["openai/main-backup"] };
-    cfg.models.fast = { model: "openai/fast" };
-
-    const plan = resolveAgentRunModel({
-      cfg,
-      runProfile: "restricted",
-      reasoningOverride: "medium",
-    });
-
-    expect([plan.head, ...plan.fallbacks].map((candidate) => candidate.spec)).toEqual([
-      "openai/slot",
-      "openai/main-backup",
-    ]);
-    expect(plan.head.reasoning).toBe("medium");
-  });
-
   it("rehydrates a durable workflow model request without current preset resolution", () => {
     const cfg = parseCoreConfigV2ToUniversal({});
     cfg.models.def = {
@@ -1045,6 +1020,27 @@ describe("subagent model selection", () => {
       "xhigh",
       "xhigh",
     ]);
+  });
+
+  it("runs subagents on models.main and its fallbacks when no alias is delegated", () => {
+    const cfg = parseCoreConfigV2ToUniversal({});
+    cfg.models.def = {
+      slot: { model: "openai/slot", fallback: ["openai/alias-backup"] },
+    };
+    cfg.models.main = { model: "slot", fallback: ["openai/main-backup"] };
+    cfg.models.fast = { model: "openai/fast" };
+
+    const plan = resolveAgentRunModel({
+      cfg,
+      runProfile: "restricted",
+      reasoningOverride: "medium",
+    });
+
+    expect([plan.head, ...plan.fallbacks].map((candidate) => candidate.spec)).toEqual([
+      "openai/slot",
+      "openai/main-backup",
+    ]);
+    expect(plan.head.reasoning).toBe("medium");
   });
 
   it("resolves current override fallbacks without resolving or validating the alias head", () => {
@@ -1617,11 +1613,8 @@ describe("bus agent runner delivery policy", () => {
   });
 
   it("uploads and reserves provider file bytes before transcript persistence", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "lilac-runner-provider-file-"));
-    const transcriptStore = new SqliteTranscriptStore(
-      migratedTranscriptDb(path.join(directory, "transcripts.db")),
-    );
-    const blobStore = transcriptResultValue(await createMemoryBlobStore());
+    await using temporary = await temporaryTranscriptStore();
+    const transcriptStore = temporary.store;
     const base64 = Buffer.from("local read output").toString("base64");
     const providerMessages = [
       {
@@ -1650,7 +1643,7 @@ describe("bus agent runner delivery policy", () => {
     const stored = await projectTranscriptMessagesForPersistence({
       identityProjection: createStoredMessageIdentityProjectionV1(),
       providerMessages: structuredClone(providerMessages) as ModelMessage[],
-      blobStore,
+      blobStore: TEST_BLOB_STORE,
       transcriptStore,
     });
     expect(stored[0]?.content[0]).toMatchObject({
@@ -1669,10 +1662,6 @@ describe("bus agent runner delivery policy", () => {
           : undefined;
     if (blobPart?.type !== "blob") throw new Error("expected stored provider file blob");
     expect(transcriptStore.getCoreOwnedBlob({ ownerId: blobPart.blob.objectId }).status).toBe("ok");
-
-    transcriptStore.close();
-    transcriptResultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-    await rm(directory, { recursive: true, force: true });
   });
 });
 

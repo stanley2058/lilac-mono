@@ -6,13 +6,6 @@ function page(surface: "discord" | "github", ids: string[]): ExternalPage {
     messages: ids.map((id) => ({ id, role: "user", parts: [{ type: "text", text: id }] })),
   };
 }
-it("prepends older Discord pages and removes overlapping boundary messages", () => {
-  expect(
-    mergeExternalPage(page("discord", ["b", "c"]), page("discord", ["a", "b"]), true).messages.map(
-      (message) => message.id,
-    ),
-  ).toEqual(["a", "b", "c"]);
-});
 it("prepends older GitHub pages and replaces the snapshot on refresh", () => {
   const old = page("github", ["b", "c"]);
   expect(

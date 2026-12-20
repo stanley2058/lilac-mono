@@ -207,54 +207,60 @@ class FakeAdapter extends SurfaceAdapterTestBase {
 }
 
 describe("bridgeAdapterToBus cancel mapping", () => {
-  it("rejects a descriptor-mismatched adapter event before bus publication", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
-    const published: Array<Message<unknown>> = [];
-    const evtSubResult = await bus.subscribeTopic(
-      "evt.adapter",
-      {
-        mode: "fanout",
-        subscriptionId: "test:invalid-event",
-        consumerId: "invalid-event-consumer",
-      },
-      async (message) => {
-        published.push(message);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (evtSubResult.status === "error") throw evtSubResult.error;
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-      subscriptionId: "test",
-    });
+  it.each([
+    ["inconsistent references", "discord"],
+    ["another platform's event", "github"],
+  ] as const)(
+    "rejects a descriptor-mismatched adapter event before bus publication: %s",
+    async (_, platform) => {
+      const bus = createLilacBus(createInMemoryRawBus());
+      const adapter = new FakeAdapter();
+      const published: Array<Message<unknown>> = [];
+      const evtSubResult = await bus.subscribeTopic(
+        "evt.adapter",
+        {
+          mode: "fanout",
+          subscriptionId: "test:invalid-event",
+          consumerId: "invalid-event-consumer",
+        },
+        async (message) => {
+          published.push(message);
+          return Result.ok(undefined);
+        },
+        () => "dead-letter",
+      );
+      if (evtSubResult.status === "error") throw evtSubResult.error;
+      await bridgeAdapterToBus({
+        eventSource: adapter,
+        platform: "discord",
+        bus,
+        subscriptionId: "test",
+      });
 
-    const emitted = adapter.emitAndWait({
-      type: "adapter.message.created",
-      platform: "discord",
-      ts: Date.now(),
-      message: {
-        ref: { platform: "github", channelId: "chan", messageId: "invalid" },
-        session: { platform: "discord", channelId: "chan" },
-        userId: "user",
-        text: "invalid",
+      const emitted = adapter.emitAndWait({
+        type: "adapter.message.created",
+        platform,
         ts: Date.now(),
-      },
-    });
+        message: {
+          ref: { platform: "github", channelId: "chan", messageId: "invalid" },
+          session: { platform, channelId: "chan" },
+          userId: "user",
+          text: "invalid",
+          ts: Date.now(),
+        },
+      });
 
-    const [settled] = await Promise.allSettled([emitted]);
-    expect(settled?.status).toBe("rejected");
-    if (settled?.status !== "rejected") return;
-    expect(Panic.is(settled.reason)).toBe(true);
-    expect(published).toEqual([]);
-    const stopped = await evtSubResult.value.stop();
-    if (stopped.status === "error") throw stopped.error;
-  });
+      const [settled] = await Promise.allSettled([emitted]);
+      expect(settled?.status).toBe("rejected");
+      if (settled?.status !== "rejected") return;
+      expect(Panic.is(settled.reason)).toBe(true);
+      expect(published).toEqual([]);
+      const stopped = await evtSubResult.value.stop();
+      if (stopped.status === "error") throw stopped.error;
+    },
+  );
 
-  it("unlinks transcript mappings when adapter deletion events arrive", async () => {
+  it("publishes deletion events when transcript unlinking fails", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const adapter = new FakeAdapter();
     const unlinked: Array<{ platform: string; channelId: string; messageId: string }> = [];
@@ -268,40 +274,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       },
       unlinkSurfaceMessage(input) {
         unlinked.push(input);
-        return Result.ok({ requestId: "request", checkpointDeleted: true });
-      },
-      close() {},
-    };
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-      subscriptionId: "test",
-      transcriptStore,
-    });
-
-    await adapter.emitAndWait({
-      type: "adapter.message.deleted",
-      platform: "discord",
-      ts: Date.now(),
-      messageRef: { platform: "discord", channelId: "chan", messageId: "m1" },
-      session: { platform: "discord", channelId: "chan" },
-    });
-    expect(unlinked).toEqual([{ platform: "discord", channelId: "chan", messageId: "m1" }]);
-  });
-
-  it("publishes deletion events when transcript unlinking fails", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
-    const transcriptStore: TranscriptStore = {
-      saveRequestTranscript() {
-        return Result.ok(undefined);
-      },
-      linkSurfaceMessagesToRequest() {},
-      getTranscriptBySurfaceMessage() {
-        return Result.ok(null);
-      },
-      unlinkSurfaceMessage() {
         throw new Error("unlink failed");
       },
       close() {},
@@ -337,6 +309,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       messageRef: { platform: "discord", channelId: "chan", messageId: "m1" },
       session: { platform: "discord", channelId: "chan" },
     });
+    expect(unlinked).toEqual([{ platform: "discord", channelId: "chan", messageId: "m1" }]);
     expect(publishedTypes).toContain(lilacEventTypes.EvtAdapterMessageDeleted);
     const stopped = await evtSub.stop();
     if (stopped.status === "error") throw stopped.error;
@@ -453,14 +426,21 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       text: "hello",
     });
 
-    const reactionAdded = published[3]!;
-    expect(reactionAdded.data).toMatchObject({
+    expect(published[1]!.data).toMatchObject({ messageId: "m1", text: "hello updated" });
+    expect(published[2]!.data).toMatchObject({
       platform: "discord",
       channelId: "chan",
       messageId: "m1",
-      reaction: "👍",
-      userId: "u2",
     });
+    for (const reactionEvent of published.slice(3)) {
+      expect(reactionEvent.data).toMatchObject({
+        platform: "discord",
+        channelId: "chan",
+        messageId: "m1",
+        reaction: "👍",
+        userId: "u2",
+      });
+    }
 
     const stopped = await evtSub.stop();
     if (stopped.status === "error") throw stopped.error;

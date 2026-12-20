@@ -31,19 +31,6 @@ function completed(
 }
 
 describe("Responses continuation parity", () => {
-  test("uses the response id only for a strict extension and consumes the cached entry", () => {
-    const cache = new OpenAIResponsesContinuation();
-    completed(cache);
-    const next = request([user, assistant, followUp]);
-    expect(cache.prepare(next)).toEqual({
-      payload: { ...next, previous_response_id: "response-1", input: [followUp] },
-      optimizationEnabled: true,
-      optimizationReason: "incremental_replay",
-      turnState: null,
-    });
-    expect(cache.prepare(next).optimizationReason).toBe("no_continuation_state");
-  });
-
   test.each([
     ["same input", [user, assistant]],
     ["shorter input", [user]],
@@ -60,6 +47,19 @@ describe("Responses continuation parity", () => {
     });
   });
 
+  test("uses the response id only for a strict extension and consumes the cached entry", () => {
+    const cache = new OpenAIResponsesContinuation();
+    completed(cache);
+    const next = request([user, assistant, followUp]);
+    expect(cache.prepare(next)).toEqual({
+      payload: { ...next, previous_response_id: "response-1", input: [followUp] },
+      optimizationEnabled: true,
+      optimizationReason: "incremental_replay",
+      turnState: null,
+    });
+    expect(cache.prepare(next).optimizationReason).toBe("no_continuation_state");
+  });
+
   test("settings comparison ignores key order and omitted undefined wire fields", () => {
     const cache = new OpenAIResponsesContinuation();
     completed(cache, {
@@ -71,18 +71,7 @@ describe("Responses continuation parity", () => {
       temperature: undefined,
     } satisfies OpenAIResponseRequest;
     expect(cache.prepare(next).optimizationEnabled).toBe(true);
-  });
-
-  test("a changed provider feature prevents response-id reuse but preserves a pending turn", () => {
-    const cache = new OpenAIResponsesContinuation();
-    completed(cache, { needsClientFollowUp: true, turnState: "turn-1" });
-    const next = { ...request([user, assistant, followUp]), parallel_tool_calls: false };
-    expect(cache.prepare(next)).toEqual({
-      payload: next,
-      optimizationEnabled: false,
-      optimizationReason: "request_shape_changed",
-      turnState: "turn-1",
-    });
+    expect(cache.prepare(next).optimizationReason).toBe("no_continuation_state");
   });
 
   test.each([{ previous_response_id: "explicit-response" }, { conversation: "conversation-1" }])(
@@ -122,6 +111,15 @@ describe("Responses continuation parity", () => {
     expect(result.payload).toEqual(next);
     expect(result.optimizationEnabled).toBe(false);
     expect(result.turnState).toBe("turn-1");
+
+    completed(cache, { needsClientFollowUp: true, turnState: "turn-1" });
+    const reshaped = { ...next, parallel_tool_calls: false };
+    expect(cache.prepare(reshaped)).toEqual({
+      payload: reshaped,
+      optimizationEnabled: false,
+      optimizationReason: "request_shape_changed",
+      turnState: "turn-1",
+    });
   });
 
   test("socket replacement invalidates response ids while retaining tool turn state", () => {

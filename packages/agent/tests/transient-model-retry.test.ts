@@ -28,17 +28,10 @@ describe("transient model fallback", () => {
       '{"code":"resource_exhausted"}',
       "Please retry your request",
       "Try your request again",
+      new Error("Response stream ended before a terminal response event"),
     ]) {
       expect(isRetryableTransientModelError(error)).toBe(true);
     }
-  });
-
-  it("classifies a Responses stream EOF before its terminal event as transient", () => {
-    expect(
-      isRetryableTransientModelError(
-        new Error("Response stream ended before a terminal response event"),
-      ),
-    ).toBe(true);
   });
 
   it("gives every advanced candidate a fresh same-model retry budget", async () => {

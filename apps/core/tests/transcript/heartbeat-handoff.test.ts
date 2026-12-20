@@ -115,9 +115,7 @@ describe("heartbeat handoff transcripts", () => {
     ] satisfies ModelMessage[];
 
     const handoffs = extractHeartbeatSurfaceSendHandoffs(messages);
-    expect(handoffs).toHaveLength(2);
-    expect(handoffs[0]?.finalText).toBe("one");
-    expect(handoffs[1]?.finalText).toBe("two");
+    expect(handoffs.map((handoff) => handoff.finalText)).toEqual(["one", "two"]);
   });
 
   it("extracts proactive send text from structured batch payloads", () => {

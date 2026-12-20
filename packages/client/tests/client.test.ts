@@ -315,6 +315,7 @@ describe("NativeClient", () => {
     expect(retryDelays).toHaveLength(1);
     expect(test.socketCount()).toBe(1);
     expect(test.client.thread("thread").get("slot")).toBeDefined();
+    expect(test.events.filter((event) => event.kind === "error")).toEqual([]);
   });
 
   test("reconnect delay is jittered and bounded without fixed test waits", () => {
@@ -1295,15 +1296,30 @@ test("an incremental patch after cache eviction persists the store's full checkp
 test("a thread its own replace evicts is not rewritten on every update", async () => {
   const state = harness();
   const store = state.client.thread("thread");
-  store.replay(bootstrap.selectedThread!);
+  store.replay({
+    kind: "window",
+    checkpoint,
+    slots: [
+      {
+        kind: "ready",
+        slotId: "slot",
+        turnId: "turn",
+        position: 0,
+        messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "hello" }] }],
+      },
+      { kind: "ready", slotId: "untouched", turnId: "untouched", position: 1, messages: [] },
+    ],
+  });
   await state.client.loadCached("thread");
   const commit = state.cache.commit.bind(state.cache);
   let replaces = 0;
+  let replacedSlotIds: string[] = [];
   // A thread larger than the cache budget is evicted as soon as its full replace lands.
   spyOn(state.cache, "commit").mockImplementation(async (cacheScope, threadId, patch) => {
     const outcome = await commit(cacheScope, threadId, patch);
     if (!patch.replace) return outcome;
     replaces++;
+    replacedSlotIds = patch.put.map(({ slot }) => slot.slotId);
     await state.cache.remove(cacheScope, threadId);
     return outcome;
   });
@@ -1325,4 +1341,5 @@ test("a thread its own replace evicts is not rewritten on every update", async (
     await state.client.loadCached("thread");
   }
   expect(replaces).toBe(1);
+  expect(replacedSlotIds).toEqual(["slot", "untouched"]);
 });

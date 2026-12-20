@@ -335,6 +335,21 @@ describe("Discord thread control", () => {
     expect(retry.unwrap()).toEqual(first.unwrap());
     expect(first.unwrap()).toMatchObject({ disposition: "steered", runId: "discord:111:5" });
     expect(sent).toHaveLength(1);
+
+    const otherCommand = await port.send(NATIVE_CALLER, CHANNEL_ID, {
+      ...send,
+      commandId: "cmd-10",
+    });
+    const otherThread = await port.send(
+      { ...NATIVE_CALLER, sourceThreadId: "native:other" },
+      CHANNEL_ID,
+      send,
+    );
+    expect(otherCommand.unwrap()).toMatchObject({ disposition: "started" });
+    expect(otherThread.unwrap()).toMatchObject({ disposition: "started" });
+    const nonces = sent.map((input) => input.origin.nonce);
+    expect(new Set(nonces).size).toBe(3);
+    expect(Math.max(...nonces.map((nonce) => nonce.length))).toBeLessThanOrEqual(25);
   });
 
   it("returns the first stored result to overlapping keyed sends", async () => {
@@ -460,7 +475,11 @@ describe("Discord thread control", () => {
 
     const result = await port.send(NATIVE_CALLER, CHANNEL_ID, { text: "carry on", mode: "auto" });
 
-    expect(result.unwrap()).toMatchObject({ disposition: "started" });
+    expect(result.unwrap()).toEqual({
+      disposition: "started",
+      messageId: "900",
+      runId: `discord:${CHANNEL_ID}:900`,
+    });
   });
 
   it("rejects a message target that does not exist or is outside the allowlist", async () => {

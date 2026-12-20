@@ -5,12 +5,14 @@ import {
   tool,
   type LanguageModel,
   type ModelMessage,
+  type ToolExecuteFunction,
   type ToolModelMessage,
 } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 
 import {
   AiSdkPiAgent,
+  type AiSdkPiAgentOptions,
   extractToolCallsFromMessages,
   type IdleRecoveryResult,
 } from "../ai-sdk-pi-agent";
@@ -43,20 +45,93 @@ function deferred() {
   return { promise, resolve };
 }
 
-function textStream(id: string, text: string) {
+type StreamPart =
+  Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"] extends ReadableStream<infer PART>
+    ? PART
+    : never;
+
+function finish(reason: "stop" | "tool-calls"): StreamPart {
   return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id },
-        { type: "text-delta" as const, id, delta: text },
-        { type: "text-end" as const, id },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: zeroUsage(),
-        },
-      ],
-    }),
+    type: "finish",
+    finishReason: { unified: reason, raw: reason },
+    usage: zeroUsage(),
+  };
+}
+
+function textParts(id: string, text: string): StreamPart[] {
+  return [
+    { type: "text-start", id },
+    { type: "text-delta", id, delta: text },
+    { type: "text-end", id },
+  ];
+}
+
+function toolCallPart(toolCallId: string, toolName: string): StreamPart {
+  return { type: "tool-call", toolCallId, toolName, input: "{}" };
+}
+
+function providerToolCallPart(toolCallId: string, toolName: string, input: string): StreamPart {
+  return { type: "tool-call", toolCallId, toolName, input, providerExecuted: true };
+}
+
+function providerToolResultPart(
+  toolCallId: string,
+  toolName: string,
+  input: unknown,
+  result: string,
+): StreamPart {
+  // StreamPart has no `input` here, so a literal in the return position would not typecheck.
+  const part = {
+    type: "tool-result" as const,
+    toolCallId,
+    toolName,
+    input,
+    result,
+    providerExecuted: true,
+  };
+  return part;
+}
+
+function streamOf(...chunks: StreamPart[]) {
+  return { stream: simulateReadableStream({ chunks }) };
+}
+
+function textStream(id: string, text: string) {
+  return streamOf(...textParts(id, text), finish("stop"));
+}
+
+function toolCallStream(toolCallId: string, toolName: string) {
+  return streamOf(toolCallPart(toolCallId, toolName), finish("tool-calls"));
+}
+
+type MockModelOptions = NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>;
+
+function mockModel(doStream: MockModelOptions["doStream"]) {
+  return new MockLanguageModelV4({ doStream });
+}
+
+function createAgent(options: Omit<AiSdkPiAgentOptions, "system">) {
+  return new AiSdkPiAgent({ system: "test", ...options });
+}
+
+function noInputTool(execute: ToolExecuteFunction<unknown, unknown, unknown>) {
+  return tool({
+    inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
+    execute,
+  });
+}
+
+/** `hold()` reports arrival through `entered` and waits until `release()` is called. */
+function gate() {
+  const entered = deferred();
+  const released = deferred();
+  return {
+    entered: entered.promise,
+    release: released.resolve,
+    hold: () => {
+      entered.resolve();
+      return released.promise;
+    },
   };
 }
 
@@ -98,10 +173,109 @@ function syntheticResultMessages(toolCallId: string): ModelMessage[] {
   ];
 }
 
+function createPersistentAttemptAgent({
+  toolCallId,
+  laterFailure,
+  attemptIdentity,
+  ...handlers
+}: {
+  toolCallId: string;
+  laterFailure: Error;
+  attemptIdentity: () => string;
+} & Pick<AiSdkPiAgentOptions, "turnBoundaryHandler" | "turnErrorHandler">) {
+  let calls = 0;
+  const model = mockModel(async () => {
+    calls += 1;
+    if (calls > 1) return streamOf({ type: "error", error: laterFailure });
+    await agent.executeExternalToolCall({ toolCallId, toolName: "external_tool", input: {} });
+    return textStream("first", "first response");
+  });
+  const agent: AiSdkPiAgent = createAgent({
+    model,
+    tools: { external_tool: noInputTool(() => "completed") },
+    prepareModelCall: ({ payload }) => ({
+      runtime: {
+        model,
+        executionMode: "provider-tools",
+        persistentAttemptIdentity: attemptIdentity(),
+        streamTextMaxRetries: 0,
+      },
+      payload,
+    }),
+    ...handlers,
+  });
+  return { agent, model };
+}
+
+async function searchWithoutReplay(...chunks: StreamPart[]) {
+  const streamError = new Error("WebSocket closed before a terminal response event");
+  const model = mockModel(streamOf(...chunks, { type: "error", error: streamError }));
+  const retryReasons: string[] = [];
+  const agent = createAgent({
+    model,
+    turnErrorHandler: async (_error, context) => {
+      if (!context.retrySafety.canRetry) retryReasons.push(context.retrySafety.reason);
+      return "retry" as const;
+    },
+  });
+
+  await expect(agent.prompt("search")).rejects.toBe(streamError);
+
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(retryReasons).toEqual(["provider-executed-tool"]);
+  return agent;
+}
+
+async function successfulToolOutput(agent: AiSdkPiAgent, prompt: string) {
+  const toolErrors: boolean[] = [];
+  agent.subscribe((event) => {
+    if (event.type === "tool_execution_end") toolErrors.push(event.isError);
+  });
+
+  await agent.prompt(prompt);
+
+  expect(toolErrors).toHaveLength(1);
+  expect(toolErrors[0]).toBe(false);
+  const toolMessage = agent.state.messages.find((message) => message.role === "tool");
+  const part = toolMessage?.content[0];
+  return part?.type === "tool-result" ? part.output : undefined;
+}
+
+function rejectOnAbort(
+  abortSignal: AbortSignal | undefined,
+  reason: string,
+  onAbort?: () => void,
+): Promise<string> {
+  return new Promise((_resolve, reject) => {
+    const abort = () => {
+      onAbort?.();
+      reject(new DOMException(reason, "AbortError"));
+    };
+    if (abortSignal?.aborted) abort();
+    else abortSignal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function recordRunEnd(agent: AiSdkPiAgent): string[] {
+  const events: string[] = [];
+  agent.subscribe((event) => {
+    if (event.type === "turn_abort") events.push(`${event.type}:${event.reason}`);
+    if (event.type === "messages_reset") events.push(`${event.type}:${event.reason}`);
+    if (event.type === "agent_end") events.push(event.type);
+  });
+  return events;
+}
+
+function hasToolResult(message: ModelMessage, toolCallId: string): message is ToolModelMessage {
+  return (
+    message.role === "tool" &&
+    message.content.some((part) => part.type === "tool-result" && part.toolCallId === toolCallId)
+  );
+}
+
 describe("AiSdkPiAgent model spec tracking", () => {
   it("stores initial modelSpecifier and updates on setModel", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       modelSpecifier: "anthropic/claude-sonnet-4-5",
       reasoning: "high",
@@ -119,94 +293,6 @@ describe("AiSdkPiAgent model spec tracking", () => {
     expect(agent.state.reasoning).toBeUndefined();
 
     agent.setExperimentalDownload(undefined);
-  });
-
-  it("normalizes stringified assistant tool-call inputs from constructor messages", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: fakeModel(),
-      messages: [
-        { role: "user", content: "hello" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool-call",
-              toolCallId: "call-1",
-              toolName: "edit_file",
-              input: '{"path":"note.txt","edits":[{"op":"replace","lines":["after"]}}',
-            },
-          ],
-        },
-      ],
-    });
-
-    const assistant = agent.state.messages[1];
-    expect(assistant?.role).toBe("assistant");
-    if (!assistant || assistant.role !== "assistant" || !Array.isArray(assistant.content)) {
-      throw new Error("expected assistant message");
-    }
-
-    const part = assistant.content[0];
-    expect(part?.type).toBe("tool-call");
-    if (!part || part.type !== "tool-call") {
-      throw new Error("expected tool-call part");
-    }
-
-    expect(part.input).toEqual({
-      path: "note.txt",
-      edits: [
-        {
-          op: "replace",
-          lines: ["after"],
-        },
-      ],
-    });
-  });
-
-  it("dedupes duplicate tool results from constructor messages", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: fakeModel(),
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool-call",
-              toolCallId: "call-1",
-              toolName: "edit_file",
-              input: { path: "note.txt" },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          content: [
-            {
-              type: "tool-result",
-              toolCallId: "call-1",
-              toolName: "edit_file",
-              output: { type: "error-text", value: "first" },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          content: [
-            {
-              type: "tool-result",
-              toolCallId: "call-1",
-              toolName: "edit_file",
-              output: { type: "error-text", value: "second" },
-            },
-          ],
-        },
-      ],
-    });
-
-    expect(agent.state.messages).toHaveLength(2);
-    expect(agent.state.messages[1]?.role).toBe("tool");
   });
 
   it("does not schedule local execution when a tool result already exists", () => {
@@ -238,9 +324,62 @@ describe("AiSdkPiAgent model spec tracking", () => {
     ).toEqual([]);
   });
 
+  it("normalizes stringified assistant tool-call inputs from constructor messages", () => {
+    const callMessage = (toolCallId: string, input: string): ModelMessage => ({
+      role: "assistant",
+      content: [
+        {
+          type: "tool-call",
+          toolCallId,
+          toolName: "edit_file",
+          input,
+        },
+      ],
+    });
+    const resultMessage = (value: string): ModelMessage => ({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "call-1",
+          toolName: "edit_file",
+          output: { type: "error-text", value },
+        },
+      ],
+    });
+    const parsedCall = (toolCallId: string, input: unknown): ModelMessage => ({
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId, toolName: "edit_file", input }],
+    });
+    const agent = createAgent({
+      model: fakeModel(),
+      messages: [
+        callMessage("call-1", '{"path":"note.txt","edits":[{"op":"replace","lines":["after"]}}'),
+        resultMessage("first"),
+        resultMessage("second"),
+      ],
+    });
+
+    expect(agent.state.messages).toHaveLength(2);
+    expect(agent.state.messages[0]).toEqual(
+      parsedCall("call-1", { path: "note.txt", edits: [{ op: "replace", lines: ["after"] }] }),
+    );
+    expect(agent.state.messages[1]?.role).toBe("tool");
+
+    agent.appendMessages([
+      callMessage("call-2", '{"path":"note.txt","oldText":"before","newText":"after"}'),
+    ]);
+    expect(agent.state.messages[2]).toEqual(
+      parsedCall("call-2", { path: "note.txt", oldText: "before", newText: "after" }),
+    );
+
+    agent.replaceMessages([callMessage("call-3", '{"path":"note.txt"}')]);
+    expect(agent.state.messages).toHaveLength(1);
+    expect(agent.state.messages[0]).toEqual(parsedCall("call-3", { path: "note.txt" }));
+  });
+
   it("appends messages while idle", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       messages: [{ role: "user", content: "hello" }],
     });
@@ -275,82 +414,6 @@ describe("AiSdkPiAgent model spec tracking", () => {
     expect(agent.state.messages[2]?.role).toBe("tool");
   });
 
-  it("normalizes stringified assistant tool-call inputs when appending", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: fakeModel(),
-      messages: [{ role: "user", content: "hello" }],
-    });
-
-    agent.appendMessages([
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "edit_file",
-            input: '{"path":"note.txt","oldText":"before","newText":"after"}',
-          },
-        ],
-      },
-    ]);
-
-    const assistant = agent.state.messages[1];
-    expect(assistant?.role).toBe("assistant");
-    if (!assistant || assistant.role !== "assistant" || !Array.isArray(assistant.content)) {
-      throw new Error("expected assistant message");
-    }
-
-    const part = assistant.content[0];
-    expect(part?.type).toBe("tool-call");
-    if (!part || part.type !== "tool-call") {
-      throw new Error("expected tool-call part");
-    }
-
-    expect(part.input).toEqual({
-      path: "note.txt",
-      oldText: "before",
-      newText: "after",
-    });
-  });
-
-  it("normalizes stringified assistant tool-call inputs when replacing", () => {
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: fakeModel(),
-      messages: [{ role: "user", content: "hello" }],
-    });
-
-    agent.replaceMessages([
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "edit_file",
-            input: '{"path":"note.txt"}',
-          },
-        ],
-      },
-    ]);
-
-    const assistant = agent.state.messages[0];
-    expect(assistant?.role).toBe("assistant");
-    if (!assistant || assistant.role !== "assistant" || !Array.isArray(assistant.content)) {
-      throw new Error("expected assistant message");
-    }
-
-    const part = assistant.content[0];
-    expect(part?.type).toBe("tool-call");
-    if (!part || part.type !== "tool-call") {
-      throw new Error("expected tool-call part");
-    }
-
-    expect(part.input).toEqual({ path: "note.txt" });
-  });
-
   it("does not normalize constructor history or replacement input", () => {
     const constructorToolMessage: ToolModelMessage = {
       role: "tool",
@@ -375,8 +438,7 @@ describe("AiSdkPiAgent model spec tracking", () => {
       ],
     };
     let normalizations = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       messages: [constructorToolMessage],
       normalizeToolResultOutput: () => {
@@ -395,44 +457,20 @@ describe("AiSdkPiAgent model spec tracking", () => {
   });
 
   it("continues after the SDK produces a tool result for invalid input", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
+    const model = mockModel([
+      streamOf(
         {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "read-invalid",
-                toolName: "read_file",
-                input: '{"start":{"line":1390}}',
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
+          type: "tool-call",
+          toolCallId: "read-invalid",
+          toolName: "read_file",
+          input: '{"start":{"line":1390}}',
         },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-1" },
-              { type: "text-delta", id: "text-1", delta: "recovered" },
-              { type: "text-end", id: "text-1" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+        finish("tool-calls"),
+      ),
+      textStream("text-1", "recovered"),
+    ]);
     let executions = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         read_file: tool({
@@ -483,45 +521,9 @@ describe("AiSdkPiAgent model spec tracking", () => {
   });
 
   it("bounds JSON normalization failures without marking successful execution failed", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "call-1",
-                toolName: "cycle_tool",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-1" },
-              { type: "text-delta", id: "text-1", delta: "done" },
-              { type: "text-end", id: "text-1" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([toolCallStream("call-1", "cycle_tool"), textStream("text-1", "done")]);
 
-    const toolEnds: Array<{ isError: boolean; result: unknown }> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         cycle_tool: tool({
@@ -542,66 +544,15 @@ describe("AiSdkPiAgent model spec tracking", () => {
       },
     });
 
-    agent.subscribe((event) => {
-      if (event.type === "tool_execution_end") {
-        toolEnds.push({ isError: event.isError, result: event.result });
-      }
-    });
-
-    await agent.prompt("call the cyclic tool");
-
-    expect(toolEnds).toHaveLength(1);
-    expect(toolEnds[0]?.isError).toBe(false);
-
-    const toolMessage = agent.state.messages.find(
-      (message): message is ToolModelMessage => message.role === "tool",
-    );
-    const output =
-      toolMessage?.content[0]?.type === "tool-result" ? toolMessage.content[0].output : undefined;
+    const output = await successfulToolOutput(agent, "call the cyclic tool");
 
     expect(output).toEqual({ type: "error-text", value: "[tool result is not JSON-serializable]" });
   });
 
   it("serializes non-finite successful tool outputs through JSON fallback", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "call-1",
-                toolName: "nan_tool",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-1" },
-              { type: "text-delta", id: "text-1", delta: "done" },
-              { type: "text-end", id: "text-1" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([toolCallStream("call-1", "nan_tool"), textStream("text-1", "done")]);
 
-    const toolEnds: Array<{ isError: boolean; result: unknown }> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         nan_tool: tool({
@@ -615,22 +566,7 @@ describe("AiSdkPiAgent model spec tracking", () => {
       },
     });
 
-    agent.subscribe((event) => {
-      if (event.type === "tool_execution_end") {
-        toolEnds.push({ isError: event.isError, result: event.result });
-      }
-    });
-
-    await agent.prompt("call the NaN tool");
-
-    expect(toolEnds).toHaveLength(1);
-    expect(toolEnds[0]?.isError).toBe(false);
-
-    const toolMessage = agent.state.messages.find(
-      (message): message is ToolModelMessage => message.role === "tool",
-    );
-    const output =
-      toolMessage?.content[0]?.type === "tool-result" ? toolMessage.content[0].output : undefined;
+    const output = await successfulToolOutput(agent, "call the NaN tool");
 
     expect(output).toEqual({ type: "json", value: null });
   });
@@ -641,31 +577,14 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     const checkpointEntered = deferred();
     const releaseCheckpoint = deferred();
     let resultCheckpoint: readonly ModelMessage[] | undefined;
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "tool-call", toolCallId: "lookup-1", toolName: "lookup", input: "{}" },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("answer", "used lookup result"),
-      ],
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel([
+      toolCallStream("lookup-1", "lookup"),
+      textStream("answer", "used lookup result"),
+    ]);
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "local lookup result",
-        }),
+        lookup: noInputTool(() => "local lookup result"),
       },
       recoveryCheckpointHandler: async (messages) => {
         if (!JSON.stringify(messages).includes("local lookup result")) return;
@@ -694,11 +613,11 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     let deliveredCheckpoint: readonly ModelMessage[] | undefined;
     let deliveredInputIds: readonly string[] | undefined;
     const prematureInputIds: string[] = [];
-    const model = new MockLanguageModelV4({
-      doStream: [textStream("first", "initial answer"), textStream("second", "redirected")],
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "redirected"),
+    ]);
+    const agent = createAgent({
       model,
       recoveryCheckpointHandler: async (messages, canonicalInputIds) => {
         const includesDeliveredMessage = messages.some(
@@ -735,11 +654,11 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
 
   it("hands canonical input IDs off once the checkpoint handler accepts them", async () => {
     const checkpointAttempts: string[][] = [];
-    const model = new MockLanguageModelV4({
-      doStream: [textStream("first", "initial answer"), textStream("second", "redirected")],
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "redirected"),
+    ]);
+    const agent = createAgent({
       model,
       recoveryCheckpointHandler: (_messages, canonicalInputIds) => {
         if (canonicalInputIds.length === 0) return;
@@ -755,51 +674,27 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
   });
 
   it("checkpoints only the replay-safe tool prefix after idle recovery normalization", async () => {
-    const checkpointEntered = deferred();
-    const releaseCheckpoint = deferred();
+    const checkpointGate = gate();
     let normalizedCheckpoint: readonly ModelMessage[] | undefined;
     let recovery: Promise<IdleRecoveryResult> | undefined;
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "tool-call", toolCallId: "completed", toolName: "fast", input: "{}" },
-              { type: "tool-call", toolCallId: "incomplete", toolName: "slow", input: "{}" },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("recovered", "continued safely"),
-      ],
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel([
+      streamOf(
+        toolCallPart("completed", "fast"),
+        toolCallPart("incomplete", "slow"),
+        finish("tool-calls"),
+      ),
+      textStream("recovered", "continued safely"),
+    ]);
+    const agent = createAgent({
       model,
       tools: {
-        fast: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "fast result",
-        }),
-        slow: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: (_input, { abortSignal }) =>
-            new Promise<string>((_resolve, reject) => {
-              const abort = () => reject(new DOMException("recovery", "AbortError"));
-              if (abortSignal?.aborted) abort();
-              else abortSignal?.addEventListener("abort", abort, { once: true });
-            }),
-        }),
+        fast: noInputTool(() => "fast result"),
+        slow: noInputTool((_input, { abortSignal }) => rejectOnAbort(abortSignal, "recovery")),
       },
       recoveryCheckpointHandler: async (messages) => {
         if (!JSON.stringify(messages).includes("fast result")) return;
         normalizedCheckpoint = messages;
-        checkpointEntered.resolve();
-        await releaseCheckpoint.promise;
+        await checkpointGate.hold();
       },
     });
     agent.subscribe((event) => {
@@ -808,14 +703,14 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     });
 
     const run = agent.prompt("run tools");
-    await checkpointEntered.promise;
+    await checkpointGate.entered;
 
     expect(model.doStreamCalls).toHaveLength(1);
     expect(JSON.stringify(normalizedCheckpoint)).toContain("completed");
     expect(JSON.stringify(normalizedCheckpoint)).toContain("fast result");
     expect(JSON.stringify(normalizedCheckpoint)).not.toContain("incomplete");
 
-    releaseCheckpoint.resolve();
+    checkpointGate.release();
     await run;
     await expect(recovery).resolves.toEqual({ status: "retried" });
 
@@ -825,25 +720,16 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
   it("does not write checkpoints for streaming deltas alone", async () => {
     let checkpointCalls = 0;
     const checkpointCountsAtDeltas: number[] = [];
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "answer" },
-            { type: "text-delta", id: "answer", delta: "first" },
-            { type: "text-delta", id: "answer", delta: " second" },
-            { type: "text-end", id: "answer" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel(
+      streamOf(
+        { type: "text-start", id: "answer" },
+        { type: "text-delta", id: "answer", delta: "first" },
+        { type: "text-delta", id: "answer", delta: " second" },
+        { type: "text-end", id: "answer" },
+        finish("stop"),
+      ),
+    );
+    const agent = createAgent({
       model,
       recoveryCheckpointHandler: () => {
         checkpointCalls += 1;
@@ -865,14 +751,12 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
 describe("AiSdkPiAgent streamText retries", () => {
   it("preserves AI SDK retries when no stream retry limit is supplied", async () => {
     let calls = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls === 1) throw retryableApiCallError();
-        return textStream("answer", "recovered");
-      },
+    const model = mockModel(async () => {
+      calls += 1;
+      if (calls === 1) throw retryableApiCallError();
+      return textStream("answer", "recovered");
     });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const agent = createAgent({ model });
 
     await agent.prompt("retry internally");
 
@@ -880,18 +764,13 @@ describe("AiSdkPiAgent streamText retries", () => {
   });
 
   it("lets a replacement runtime disable AI SDK retries for only that call", async () => {
-    const originalModel = new MockLanguageModelV4({
-      doStream: async () => {
-        throw new Error("original runtime must not be invoked");
-      },
+    const originalModel = mockModel(async () => {
+      throw new Error("original runtime must not be invoked");
     });
-    const replacementModel = new MockLanguageModelV4({
-      doStream: async () => {
-        throw retryableApiCallError();
-      },
+    const replacementModel = mockModel(async () => {
+      throw retryableApiCallError();
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: originalModel,
       streamTextMaxRetries: 1,
       prepareModelCall: ({ payload }) => ({
@@ -912,20 +791,15 @@ describe("AiSdkPiAgent streamText retries", () => {
 
   it("lets an omitted replacement runtime retry limit inherit the constructor default", async () => {
     let calls = 0;
-    const originalModel = new MockLanguageModelV4({
-      doStream: async () => {
-        throw new Error("original runtime must not be invoked");
-      },
+    const originalModel = mockModel(async () => {
+      throw new Error("original runtime must not be invoked");
     });
-    const replacementModel = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls === 1) throw retryableApiCallError();
-        return textStream("answer", "recovered");
-      },
+    const replacementModel = mockModel(async () => {
+      calls += 1;
+      if (calls === 1) throw retryableApiCallError();
+      return textStream("answer", "recovered");
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: originalModel,
       streamTextMaxRetries: 1,
       prepareModelCall: ({ payload }) => ({
@@ -946,15 +820,12 @@ describe("AiSdkPiAgent streamText retries", () => {
   it("lets the agent handler control the exact call count when SDK retries are disabled", async () => {
     let calls = 0;
     let retries = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls <= 2) throw retryableApiCallError();
-        return textStream("answer", "recovered");
-      },
+    const model = mockModel(async () => {
+      calls += 1;
+      if (calls <= 2) throw retryableApiCallError();
+      return textStream("answer", "recovered");
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       streamTextMaxRetries: 0,
       turnErrorHandler: () => {
@@ -972,43 +843,14 @@ describe("AiSdkPiAgent streamText retries", () => {
   it("keeps provider-tool retry unsafe across outer calls of one persistent attempt", async () => {
     const laterFailure = new Error("later same-attempt failure");
     const retrySafety: boolean[] = [];
-    let calls = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls === 1) {
-          await agent.executeExternalToolCall({
-            toolCallId: "persistent-tool",
-            toolName: "external_tool",
-            input: {},
-          });
-          return textStream("first", "first response");
-        }
-        return {
-          stream: simulateReadableStream({ chunks: [{ type: "error", error: laterFailure }] }),
-        };
+    const { agent, model } = createPersistentAttemptAgent({
+      toolCallId: "persistent-tool",
+      laterFailure,
+      attemptIdentity: () => "candidate-a",
+      turnBoundaryHandler: () => {
+        if (model.doStreamCalls.length !== 1) return {};
+        return { append: [{ role: "user", content: "continue" }] };
       },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      tools: {
-        external_tool: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "completed",
-        }),
-      },
-      prepareModelCall: ({ payload }) => ({
-        runtime: {
-          model,
-          executionMode: "provider-tools",
-          persistentAttemptIdentity: "candidate-a",
-          streamTextMaxRetries: 0,
-        },
-        payload,
-      }),
-      turnBoundaryHandler: () =>
-        calls === 1 ? { append: [{ role: "user", content: "continue" }] } : {},
       turnErrorHandler: (_error, context) => {
         retrySafety.push(context.retrySafety.canRetry);
         return "retry";
@@ -1024,43 +866,10 @@ describe("AiSdkPiAgent streamText retries", () => {
     const nextAttemptFailure = new Error("new-attempt failure");
     const retrySafety: boolean[] = [];
     let attemptIdentity = "candidate-a";
-    let calls = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls === 1) {
-          await agent.executeExternalToolCall({
-            toolCallId: "first-attempt-tool",
-            toolName: "external_tool",
-            input: {},
-          });
-          return textStream("first", "first response");
-        }
-        return {
-          stream: simulateReadableStream({
-            chunks: [{ type: "error", error: nextAttemptFailure }],
-          }),
-        };
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      tools: {
-        external_tool: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "completed",
-        }),
-      },
-      prepareModelCall: ({ payload }) => ({
-        runtime: {
-          model,
-          executionMode: "provider-tools",
-          persistentAttemptIdentity: attemptIdentity,
-          streamTextMaxRetries: 0,
-        },
-        payload,
-      }),
+    const { agent } = createPersistentAttemptAgent({
+      toolCallId: "first-attempt-tool",
+      laterFailure: nextAttemptFailure,
+      attemptIdentity: () => attemptIdentity,
       turnErrorHandler: (_error, context) => {
         retrySafety.push(context.retrySafety.canRetry);
         return "fail";
@@ -1077,50 +886,42 @@ describe("AiSdkPiAgent streamText retries", () => {
 describe("AiSdkPiAgent provider stream parts", () => {
   it("emits custom, source, file, and reasoning-file updates without text or tools", async () => {
     const providerMetadata = { test: { itemId: "provider-item" } };
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "custom", kind: "test.redacted", providerMetadata },
-            {
-              type: "source",
-              sourceType: "url",
-              id: "url-source",
-              url: "https://example.test/source",
-              title: "URL source",
-              providerMetadata,
-            },
-            {
-              type: "source",
-              sourceType: "document",
-              id: "document-source",
-              mediaType: "application/pdf",
-              title: "Document source",
-              filename: "source.pdf",
-              providerMetadata,
-            },
-            {
-              type: "file",
-              mediaType: "text/plain",
-              data: { type: "data", data: "ZmlsZQ==" },
-              providerMetadata,
-            },
-            {
-              type: "reasoning-file",
-              mediaType: "application/json",
-              data: { type: "data", data: "e30=" },
-              providerMetadata,
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const model = mockModel(
+      streamOf(
+        { type: "custom", kind: "test.redacted", providerMetadata },
+        {
+          type: "source",
+          sourceType: "url",
+          id: "url-source",
+          url: "https://example.test/source",
+          title: "URL source",
+          providerMetadata,
+        },
+        {
+          type: "source",
+          sourceType: "document",
+          id: "document-source",
+          mediaType: "application/pdf",
+          title: "Document source",
+          filename: "source.pdf",
+          providerMetadata,
+        },
+        {
+          type: "file",
+          mediaType: "text/plain",
+          data: { type: "data", data: "ZmlsZQ==" },
+          providerMetadata,
+        },
+        {
+          type: "reasoning-file",
+          mediaType: "application/json",
+          data: { type: "data", data: "e30=" },
+          providerMetadata,
+        },
+        finish("stop"),
+      ),
+    );
+    const agent = createAgent({ model });
     const updates: Array<{ type: string; rawType: string; providerMetadata: unknown }> = [];
     let messageStarts = 0;
     let messageEnds = 0;
@@ -1151,44 +952,14 @@ describe("AiSdkPiAgent provider stream parts", () => {
   });
 
   it("normalizes response tool messages before events and the next model call", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "provider-1",
-                toolName: "provider_one",
-                input: "{}",
-              },
-              {
-                type: "tool-call",
-                toolCallId: "provider-2",
-                toolName: "provider_two",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        toolCallPart("provider-1", "provider_one"),
+        toolCallPart("provider-2", "provider_two"),
+        finish("tool-calls"),
+      ),
+      streamOf(finish("stop")),
+    ]);
     const normalizationContexts: Array<{
       toolCallId: string;
       toolName: string;
@@ -1196,8 +967,7 @@ describe("AiSdkPiAgent provider stream parts", () => {
     }> = [];
     const toolEvents: ToolModelMessage[] = [];
     let executions = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         provider_one: tool({
@@ -1269,31 +1039,12 @@ describe("AiSdkPiAgent provider stream parts", () => {
     const localError = Object.assign(new Error("socket connection closed unexpectedly"), {
       code: "ECONNRESET",
     });
-    const model = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "provider-call",
-              toolName: "provider_tool",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      }),
-    });
+    const model = mockModel(async () => toolCallStream("provider-call", "provider_tool"));
     const phases: Array<string | undefined> = [];
     const retryReasons: string[] = [];
     let normalizations = 0;
     let switchAttempts = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         provider_tool: tool({
@@ -1333,28 +1084,23 @@ describe("AiSdkPiAgent provider stream parts", () => {
 
 describe("AiSdkPiAgent queued steering and cancellation", () => {
   it("awaits ordinary steering preparation before queue removal or the next provider call", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        textStream("first", "initial answer"),
-        textStream("second", "first steer"),
-        textStream("third", "second steer"),
-      ],
-    });
-    const hookEntered = deferred();
-    const releaseHook = deferred();
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "first steer"),
+      textStream("third", "second steer"),
+    ]);
+    const hookGate = gate();
     const preparedIds: string[][] = [];
     const steeringMessageStarts: ModelMessage[] = [];
     let hookCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: async ({ deliveryKind, batch }) => {
         expect(deliveryKind).toBe("queued");
         preparedIds.push(batch.map(({ id }) => id));
         hookCalls += 1;
         if (hookCalls === 1) {
-          hookEntered.resolve();
-          await releaseHook.promise;
+          await hookGate.hold();
         }
       },
     });
@@ -1371,13 +1117,13 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const secondId = agent.steer("second steering");
 
     const run = agent.prompt("start");
-    await hookEntered.promise;
+    await hookGate.entered;
 
     expect(agent.getQueuedSteeringIds()).toEqual([firstId, secondId]);
     expect(model.doStreamCalls).toHaveLength(1);
     expect(steeringMessageStarts).toEqual([]);
 
-    releaseHook.resolve();
+    hookGate.release();
     await run;
 
     expect(preparedIds).toEqual([[firstId], [secondId]]);
@@ -1386,9 +1132,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("retains steering and emits no steering user message when preparation rejects", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: textStream("first", "initial answer"),
-    });
+    const model = mockModel(textStream("first", "initial answer"));
     const preparationError = new Error("history capture failed");
     const userMessageStarts: ModelMessage[] = [];
     const failures: Array<{
@@ -1396,8 +1140,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       steeringIds: string[];
       error: string;
     }> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: () => {
         throw preparationError;
@@ -1438,21 +1181,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("exposes all-mode steering batches in FIFO order and preserves follow-up ordering", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        textStream("first", "initial answer"),
-        textStream("second", "steered answer"),
-        textStream("third", "late steered answer"),
-      ],
-    });
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "steered answer"),
+      textStream("third", "late steered answer"),
+    ]);
     const firstHookEntered = deferred();
     const releaseFirstHook = deferred();
     const deliveries: Array<{
       batch: readonly { readonly id: string; readonly message: ModelMessage }[];
       canonicalMessages: readonly ModelMessage[];
     }> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: async ({ batch, canonicalMessages }) => {
         expect(Object.isFrozen(batch)).toBe(true);
@@ -1528,44 +1268,22 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("prepares steering only after local tool execution settles", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "lookup-1",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("second", "steered answer"),
-      ],
-    });
+    const model = mockModel([
+      toolCallStream("lookup-1", "lookup"),
+      textStream("second", "steered answer"),
+    ]);
     const toolEntered = deferred();
     const releaseTool = deferred();
     const hookEntered = deferred();
     const order: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async () => {
-            toolEntered.resolve();
-            await releaseTool.promise;
-            order.push("tool-returned");
-            return "result";
-          },
+        lookup: noInputTool(async () => {
+          toolEntered.resolve();
+          await releaseTool.promise;
+          order.push("tool-returned");
+          return "result";
         }),
       },
       beforeSteeringDelivery: () => {
@@ -1594,20 +1312,13 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("does not prepare a successful steering batch again when the loop retries", async () => {
     const retryError = new Error("retry second provider call");
-    const model = new MockLanguageModelV4({
-      doStream: [
-        textStream("first", "initial answer"),
-        {
-          stream: simulateReadableStream({
-            chunks: [{ type: "error", error: retryError }],
-          }),
-        },
-        textStream("retry", "steered answer"),
-      ],
-    });
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      streamOf({ type: "error", error: retryError }),
+      textStream("retry", "steered answer"),
+    ]);
     const preparedIds: string[][] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: ({ batch }) => {
         preparedIds.push(batch.map(({ id }) => id));
@@ -1624,38 +1335,16 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("retries failed queued preparation only after a naturally required tool continuation", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "lookup-retry",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("continued", "tool continuation"),
-        textStream("steered", "steered response"),
-      ],
-    });
+    const model = mockModel([
+      toolCallStream("lookup-retry", "lookup"),
+      textStream("continued", "tool continuation"),
+      textStream("steered", "steered response"),
+    ]);
     let hookCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "result",
-        }),
+        lookup: noInputTool(() => "result"),
       },
       beforeSteeringDelivery: () => {
         hookCalls += 1;
@@ -1673,30 +1362,28 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("rejects native acknowledgement while a durable delivery is being prepared", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [textStream("first", "initial answer"), textStream("second", "steered")],
-    });
-    const hookEntered = deferred();
-    const releaseHook = deferred();
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "steered"),
+    ]);
+    const hookGate = gate();
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: async () => {
-        hookEntered.resolve();
-        await releaseHook.promise;
+        await hookGate.hold();
       },
     });
     const steeringId = agent.steer("exactly once");
 
     const run = agent.prompt("start");
-    await hookEntered.promise;
+    await hookGate.entered;
 
     expect(() => agent.acknowledgeSteeringDelivery(steeringId)).toThrow(
       "while its delivery is being prepared",
     );
     expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
 
-    releaseHook.resolve();
+    hookGate.release();
     await run;
 
     expect(
@@ -1707,13 +1394,10 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("cooperatively aborts a blocked hook when cancellation happens before commit", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: textStream("first", "initial answer"),
-    });
+    const model = mockModel(textStream("first", "initial answer"));
     const hookEntered = deferred();
     const failures: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: async ({ abortSignal }) => {
         hookEntered.resolve();
@@ -1748,28 +1432,23 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("retains canonical steering when cancellation happens before a successful hook resolves", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: textStream("first", "initial answer"),
-    });
-    const hookEntered = deferred();
-    const releaseHook = deferred();
+    const model = mockModel(textStream("first", "initial answer"));
+    const hookGate = gate();
     let hookSignal: AbortSignal | undefined;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: async ({ abortSignal }) => {
         hookSignal = abortSignal;
-        hookEntered.resolve();
-        await releaseHook.promise;
+        await hookGate.hold();
       },
     });
     agent.steer("committed before cancellation");
 
     const run = agent.prompt("start");
-    await hookEntered.promise;
+    await hookGate.entered;
     agent.cancel();
     expect(hookSignal?.aborted).toBe(true);
-    releaseHook.resolve();
+    hookGate.release();
     await run;
 
     expect(agent.getQueuedSteeringIds()).toEqual([]);
@@ -1782,9 +1461,10 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("deeply isolates queued messages from caller and hook mutations", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [textStream("first", "initial answer"), textStream("second", "steered")],
-    });
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "steered"),
+    ]);
     const steeringMessage = {
       role: "user" as const,
       content: [
@@ -1795,8 +1475,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         },
       ],
     };
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: ({ batch, canonicalMessages }) => {
         const batchMessage = batch[0]?.message;
@@ -1835,9 +1514,10 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("clones AI SDK URL file data without retaining caller or hook aliases", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [textStream("first", "initial answer"), textStream("second", "steered")],
-    });
+    const model = mockModel([
+      textStream("first", "initial answer"),
+      textStream("second", "steered"),
+    ]);
     const originalUrl = new URL("data:text/plain;base64,b3JpZ2luYWw=");
     const steeringMessage: ModelMessage = {
       role: "user",
@@ -1850,8 +1530,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         },
       ],
     };
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       beforeSteeringDelivery: ({ batch, canonicalMessages }) => {
         for (const message of [batch[0]?.message, canonicalMessages[0]]) {
@@ -1881,25 +1560,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         Array.isArray(message.content) &&
         message.content.some((part) => part.type === "file"),
     );
-    if (delivered?.role !== "user" || !Array.isArray(delivered.content)) {
-      throw new Error("expected delivered file message");
-    }
-    const deliveredPart = delivered.content[0];
-    if (
-      deliveredPart?.type !== "file" ||
-      typeof deliveredPart.data !== "object" ||
-      deliveredPart.data === null ||
-      !("type" in deliveredPart.data) ||
-      deliveredPart.data.type !== "url"
-    ) {
-      throw new Error("expected delivered URL file part");
-    }
-    expect(deliveredPart.data.url).toBeInstanceOf(URL);
-    expect(deliveredPart.data.url.href).toBe("data:text/plain;base64,b3JpZ2luYWw=");
+    expect(delivered?.content).toStrictEqual([
+      {
+        type: "file",
+        mediaType: "text/plain",
+        filename: "direction.txt",
+        data: { type: "url", url: new URL("data:text/plain;base64,b3JpZ2luYWw=") },
+      },
+    ]);
   });
 
   it("fails clearly when a steering message is not safely cloneable", () => {
-    const agent = new AiSdkPiAgent({ system: "test", model: fakeModel() });
+    const agent = createAgent({ model: fakeModel() });
     const unsupportedMessage = {
       role: "user" as const,
       content: "unsupported",
@@ -1913,48 +1585,24 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("prepares an awaited interrupt after local-tool settlement and delivers exactly once", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "interrupt-tool",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("interrupted", "after interrupt"),
-      ],
-    });
-    const toolEntered = deferred();
-    const releaseTool = deferred();
+    const model = mockModel([
+      toolCallStream("interrupt-tool", "lookup"),
+      textStream("interrupted", "after interrupt"),
+    ]);
+    const toolGate = gate();
     const hookEntered = deferred();
     const order: string[] = [];
     const interruptContexts: Array<{
       ids: string[];
       canonicalMessages: readonly ModelMessage[];
     }> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async () => {
-            toolEntered.resolve();
-            await releaseTool.promise;
-            order.push("tool-returned");
-            return "result";
-          },
+        lookup: noInputTool(async () => {
+          await toolGate.hold();
+          order.push("tool-returned");
+          return "result";
         }),
       },
       beforeSteeringDelivery: ({ deliveryKind, batch, canonicalMessages, abortSignal }) => {
@@ -1973,7 +1621,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
 
     const run = agent.prompt("start");
-    await toolEntered.promise;
+    await toolGate.entered;
     agent.followUp("interrupt follow-up");
     const firstId = agent.steer("first interrupt steering");
     const secondId = agent.steer("second interrupt steering");
@@ -1982,7 +1630,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(order).toEqual([]);
     expect(agent.getQueuedSteeringIds()).toEqual([firstId, secondId]);
 
-    releaseTool.resolve();
+    toolGate.release();
     await hookEntered.promise;
     await expect(interrupt).resolves.toEqual({
       status: "interrupted",
@@ -1991,35 +1639,29 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     await run;
 
     expect(order).toEqual(["tool-returned", "tool-execution-end", "hook"]);
+    const interruptMessages: ModelMessage[] = [
+      { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
+      { role: "user", content: "second interrupt steering" },
+    ];
     expect(interruptContexts).toEqual([
       {
         ids: [firstId, secondId],
-        canonicalMessages: [
-          {
-            role: "user",
-            content: "interrupt follow-up\n\nfirst interrupt steering",
-          },
-          { role: "user", content: "second interrupt steering" },
-        ],
+        canonicalMessages: interruptMessages,
       },
     ]);
     expect(interruptContexts[0]?.canonicalMessages.slice(0, 1)).toEqual([
       { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
     ]);
-    expect(interruptContexts[0]?.canonicalMessages.slice(0, 2)).toEqual([
-      { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
-      { role: "user", content: "second interrupt steering" },
-    ]);
+    expect(interruptContexts[0]?.canonicalMessages.slice(0, 2)).toEqual(interruptMessages);
     expect(agent.getQueuedSteeringIds()).toEqual([]);
     const interruptPrefixStart = agent.state.messages.findIndex(
       (message) =>
         message.role === "user" &&
         message.content === "interrupt follow-up\n\nfirst interrupt steering",
     );
-    expect(agent.state.messages.slice(interruptPrefixStart, interruptPrefixStart + 2)).toEqual([
-      { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
-      { role: "user", content: "second interrupt steering" },
-    ]);
+    expect(agent.state.messages.slice(interruptPrefixStart, interruptPrefixStart + 2)).toEqual(
+      interruptMessages,
+    );
     const providerPrefix = model.doStreamCalls[1]?.prompt.slice(-2);
     expect(providerPrefix?.map((message) => message.role)).toEqual(["user", "user"]);
     expect(providerPrefix?.[0]?.content).toEqual([
@@ -2031,52 +1673,26 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("resumes without steering after stable-boundary interrupt preparation rejects", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "rejected-interrupt-tool",
-              toolName: "lookup",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const toolEntered = deferred();
-    const releaseTool = deferred();
-    const resumedTransformEntered = deferred();
-    const releaseResumedTransform = deferred();
+    const model = mockModel(toolCallStream("rejected-interrupt-tool", "lookup"));
+    const toolGate = gate();
+    const resumedTransformGate = gate();
     const resumedInputs: ModelMessage[][] = [];
     const failures: string[] = [];
     let transformCalls = 0;
     let interruptHookCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async () => {
-            toolEntered.resolve();
-            await releaseTool.promise;
-            return "result";
-          },
+        lookup: noInputTool(async () => {
+          await toolGate.hold();
+          return "result";
         }),
       },
       canonicalModelCallPreflight: async (messages) => {
         transformCalls += 1;
         if (transformCalls === 2) {
           resumedInputs.push([...messages]);
-          resumedTransformEntered.resolve();
-          await releaseResumedTransform.promise;
+          await resumedTransformGate.hold();
         }
       },
       beforeSteeringDelivery: ({ deliveryKind }) => {
@@ -2090,19 +1706,19 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
 
     const run = agent.prompt("start");
-    await toolEntered.promise;
+    await toolGate.entered;
     agent.followUp("retained follow-up");
     const steeringId = agent.steer("retained steering");
     const interrupt = agent.interruptQueuedSteeringAsync();
     expect(interruptHookCalls).toBe(0);
 
-    releaseTool.resolve();
+    toolGate.release();
     await expect(interrupt).resolves.toEqual({
       status: "failed",
       steeringIds: [steeringId],
       error: "interrupt preparation failed",
     });
-    await resumedTransformEntered.promise;
+    await resumedTransformGate.entered;
 
     expect(interruptHookCalls).toBe(1);
     expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
@@ -2111,45 +1727,21 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(JSON.stringify(resumedInputs[0])).not.toContain("retained follow-up");
 
     agent.abort();
-    releaseResumedTransform.resolve();
+    resumedTransformGate.release();
     await run;
     expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
   });
 
   it("settles an awaited interrupt when cancellation wins during local-tool settlement", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "cancelled-interrupt-tool",
-              toolName: "lookup",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const toolEntered = deferred();
-    const releaseTool = deferred();
+    const model = mockModel(toolCallStream("cancelled-interrupt-tool", "lookup"));
+    const toolGate = gate();
     let hookCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async () => {
-            toolEntered.resolve();
-            await releaseTool.promise;
-            return "result";
-          },
+        lookup: noInputTool(async () => {
+          await toolGate.hold();
+          return "result";
         }),
       },
       beforeSteeringDelivery: () => {
@@ -2158,11 +1750,11 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
 
     const run = agent.prompt("start");
-    await toolEntered.promise;
+    await toolGate.entered;
     agent.steer("cancelled interrupt");
     const interrupt = agent.interruptQueuedSteeringAsync();
     agent.cancel();
-    releaseTool.resolve();
+    toolGate.release();
 
     await expect(interrupt).resolves.toEqual({ status: "inactive" });
     await run;
@@ -2171,15 +1763,12 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("settles an awaited interrupt when manual abort wins before the stable boundary", async () => {
-    const transformEntered = deferred();
-    const releaseTransform = deferred();
+    const transformGate = gate();
     let hookCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       prepareFullModelView: async (messages) => {
-        transformEntered.resolve();
-        await releaseTransform.promise;
+        await transformGate.hold();
         return [...messages];
       },
       beforeSteeringDelivery: () => {
@@ -2188,13 +1777,13 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
 
     const run = agent.prompt("start");
-    await transformEntered.promise;
+    await transformGate.entered;
     const steeringId = agent.steer("retained after manual abort");
     const interrupt = agent.interruptQueuedSteeringAsync();
     agent.abort();
 
     await expect(interrupt).resolves.toEqual({ status: "inactive" });
-    releaseTransform.resolve();
+    transformGate.release();
     await run;
 
     expect(hookCalls).toBe(0);
@@ -2202,25 +1791,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("records provider-delivered steering once without replaying it at a boundary", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "text-1" },
-            { type: "text-delta", id: "text-1", delta: "done" },
-            { type: "text-end", id: "text-1" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
+    const model = mockModel(textStream("text-1", "done"));
     let steeringId = "";
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       canonicalModelCallPreflight: () => {
         expect(agent.acknowledgeSteeringDelivery(steeringId)).toBe(true);
@@ -2240,30 +1813,12 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("keeps delivered steering but drops queued steering when a run is cancelled", async () => {
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+    const responseReady = deferred();
+    const model = mockModel(async () => {
+      await responseReady.promise;
+      return textStream("text-1", "done");
     });
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        await gate;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start" as const, id: "text-1" },
-              { type: "text-delta" as const, id: "text-1", delta: "done" },
-              { type: "text-end" as const, id: "text-1" },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "stop" as const, raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
-      },
-    });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const agent = createAgent({ model });
     agent.setSteeringMode("all");
     const running = agent.prompt("start");
     while (!agent.state.isStreaming) await Promise.resolve();
@@ -2274,7 +1829,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     // transcript once the run is cancelled.
     expect(agent.acknowledgeSteeringDelivery(delivered)).toBe(true);
     agent.cancel();
-    release?.();
+    responseReady.resolve();
     await running;
 
     expect(agent.state.messages).toEqual([
@@ -2285,41 +1840,23 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("returns stable steering IDs and interrupts with every queued message exactly once", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "text-1" },
-            { type: "text-delta", id: "text-1", delta: "done" },
-            { type: "text-end", id: "text-1" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const firstTransformEntered = deferred();
-    const releaseFirstTransform = deferred();
+    const model = mockModel(textStream("text-1", "done"));
+    const firstTransformGate = gate();
     const modelInputs: Array<readonly ModelMessage[]> = [];
     let transformCount = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       canonicalModelCallPreflight: async (messages) => {
         modelInputs.push(messages);
         transformCount += 1;
         if (transformCount === 1) {
-          firstTransformEntered.resolve();
-          await releaseFirstTransform.promise;
+          await firstTransformGate.hold();
         }
       },
     });
 
     const run = agent.prompt("start");
-    await firstTransformEntered.promise;
+    await firstTransformGate.entered;
 
     expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
     agent.followUp("queued follow-up");
@@ -2334,7 +1871,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
     expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
 
-    releaseFirstTransform.resolve();
+    firstTransformGate.release();
     await run;
 
     expect(modelInputs).toHaveLength(2);
@@ -2356,36 +1893,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("merges a second queued interrupt batch into the pending interrupt in admission order", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "text-1" },
-            { type: "text-delta", id: "text-1", delta: "done" },
-            { type: "text-end", id: "text-1" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const firstTransformEntered = deferred();
-    const releaseFirstTransform = deferred();
+    const model = mockModel(textStream("text-1", "done"));
+    const firstTransformGate = gate();
     const modelInputs: Array<readonly ModelMessage[]> = [];
     const interruptAbortEvents: string[] = [];
     let transformCount = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       canonicalModelCallPreflight: async (messages) => {
         modelInputs.push(messages);
         transformCount += 1;
         if (transformCount === 1) {
-          firstTransformEntered.resolve();
-          await releaseFirstTransform.promise;
+          await firstTransformGate.hold();
         }
       },
     });
@@ -2396,7 +1915,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
 
     const run = agent.prompt("start");
-    await firstTransformEntered.promise;
+    await firstTransformGate.entered;
 
     agent.followUp("first follow-up");
     const firstId = agent.steer("first steering");
@@ -2414,7 +1933,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(agent.getQueuedSteeringIds()).toEqual([]);
     expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
 
-    releaseFirstTransform.resolve();
+    firstTransformGate.release();
     await run;
 
     const interruptedMessage = {
@@ -2434,55 +1953,20 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("cancels without a message, rewinds, clears queues, and does not leak into a later prompt", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "cancelled-call",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-later" },
-              { type: "text-delta", id: "text-later", delta: "later response" },
-              { type: "text-end", id: "text-later" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      toolCallStream("cancelled-call", "lookup"),
+      textStream("text-later", "later response"),
+    ]);
     const modelInputs: Array<readonly ModelMessage[]> = [];
     const cancelResets: Array<{ messages: ModelMessage[]; droppedMessageCount: number }> = [];
     let cancelled = false;
     let toolExecutions = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            toolExecutions += 1;
-            return "unexpected";
-          },
+        lookup: noInputTool(() => {
+          toolExecutions += 1;
+          return "unexpected";
         }),
       },
       canonicalModelCallPreflight: (messages) => {
@@ -2536,10 +2020,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("prepares full budget context before selecting and independently preparing a replacement-runtime suffix", async () => {
     const order: string[] = [];
-    const originalModel = new MockLanguageModelV4({
-      doStream: async () => {
-        throw new Error("original runtime must not be invoked");
-      },
+    const originalModel = mockModel(async () => {
+      throw new Error("original runtime must not be invoked");
     });
     const replacementModel = new MockLanguageModelV4({
       provider: "test.mock",
@@ -2555,8 +2037,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       { role: "user", content: "old request" },
       { role: "assistant", content: "old response" },
     ];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: originalModel,
       modelSpecifier: "test/original",
       messages: canonicalBefore,
@@ -2642,14 +2123,12 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("re-enters model-call preparation from unchanged canonical history on a safe Agent retry", async () => {
     const firstError = retryableApiCallError();
-    const firstModel = new MockLanguageModelV4({
-      doStream: async () => {
-        throw firstError;
-      },
+    const firstModel = mockModel(async () => {
+      throw firstError;
     });
-    const replacementModel = new MockLanguageModelV4({
-      doStream: async () => textStream("replacement", "replacement response"),
-    });
+    const replacementModel = mockModel(async () =>
+      textStream("replacement", "replacement response"),
+    );
     const canonicalBefore: ModelMessage[] = [
       { role: "user", content: "old request" },
       { role: "assistant", content: "old response" },
@@ -2657,8 +2136,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const preparedCanonicalHistory: ModelMessage[][] = [];
     const fullBudgetViews: ModelMessage[][] = [];
     let preparations = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: firstModel,
       modelSpecifier: "test/first",
       streamTextMaxRetries: 0,
@@ -2725,8 +2203,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       return "fail" as const;
     };
     const beforeStepError = new Error("before step failed");
-    const beforeStepAgent = new AiSdkPiAgent({
-      system: "test",
+    const beforeStepAgent = createAgent({
       model: fakeModel(),
       beforeStep: () => {
         throw beforeStepError;
@@ -2736,8 +2213,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     await expect(beforeStepAgent.prompt("before step")).rejects.toBe(beforeStepError);
 
     const transformError = new Error("transform failed");
-    const transformAgent = new AiSdkPiAgent({
-      system: "test",
+    const transformAgent = createAgent({
       model: fakeModel(),
       prepareFullModelView: () => {
         throw transformError;
@@ -2747,13 +2223,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     await expect(transformAgent.prompt("transform")).rejects.toBe(transformError);
 
     const modelError = new Error("model failed");
-    const modelAgent = new AiSdkPiAgent({
-      system: "test",
-      model: new MockLanguageModelV4({
-        doStream: {
-          stream: simulateReadableStream({ chunks: [{ type: "error", error: modelError }] }),
-        },
-      }),
+    const modelAgent = createAgent({
+      model: mockModel(streamOf({ type: "error", error: modelError })),
       turnErrorHandler: handler,
     });
     await expect(modelAgent.prompt("model")).rejects.toBe(modelError);
@@ -2768,8 +2239,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       const originalError = new Error(`original ${decision} error`);
       const cancelAbortEvents: string[] = [];
       const cancelResetEvents: string[] = [];
-      const agent = new AiSdkPiAgent({
-        system: "test",
+      const agent = createAgent({
         model: fakeModel(),
         prepareFullModelView: () => {
           throw originalError;
@@ -2809,8 +2279,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const handlerEntered = deferred();
     const handlerAborted = deferred();
     const terminalEvents: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       prepareFullModelView: () => {
         throw new Error("transient model error");
@@ -2845,35 +2314,23 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("lets cancellation win when the awaited turn error handler rejects", async () => {
-    const handlerEntered = deferred();
-    const releaseHandler = deferred();
-    const terminalEvents: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const handlerGate = gate();
+    const agent = createAgent({
       model: fakeModel(),
       prepareFullModelView: () => {
         throw new Error("original turn error");
       },
       turnErrorHandler: async () => {
-        handlerEntered.resolve();
-        await releaseHandler.promise;
+        await handlerGate.hold();
         throw new Error("handler rejection");
       },
     });
-    agent.subscribe((event) => {
-      if (event.type === "turn_abort") {
-        terminalEvents.push(`${event.type}:${event.reason}`);
-      } else if (event.type === "messages_reset") {
-        terminalEvents.push(`${event.type}:${event.reason}`);
-      } else if (event.type === "agent_end") {
-        terminalEvents.push(event.type);
-      }
-    });
+    const terminalEvents = recordRunEnd(agent);
 
     const run = agent.prompt("cancel rejected handler");
-    await handlerEntered.promise;
+    await handlerGate.entered;
     agent.cancel();
-    releaseHandler.resolve();
+    handlerGate.release();
     await run;
 
     expect(terminalEvents).toEqual(["turn_abort:cancel", "messages_reset:cancel", "agent_end"]);
@@ -2883,8 +2340,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("preserves turn error handler rejection when cancellation was not requested", async () => {
     const handlerError = new Error("handler rejection");
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       prepareFullModelView: () => {
         throw new Error("original turn error");
@@ -2900,36 +2356,16 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("replays a failed model turn after partial output without committing the failed draft", async () => {
     const streamError = new Error("WebSocket closed before a terminal response event");
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "partial" },
-              { type: "text-delta", id: "partial", delta: "partial answer" },
-              { type: "error", error: streamError },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "recovered" },
-              { type: "text-delta", id: "recovered", delta: "recovered answer" },
-              { type: "text-end", id: "recovered" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        { type: "text-start", id: "partial" },
+        { type: "text-delta", id: "partial", delta: "partial answer" },
+        { type: "error", error: streamError },
+      ),
+      textStream("recovered", "recovered answer"),
+    ]);
     const retries: boolean[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       turnErrorHandler: (_error, context) => (context.retrySafety.canRetry ? "retry" : "fail"),
     });
@@ -2949,37 +2385,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("does not replay after provider-executed tool activity", async () => {
-    const streamError = new Error("WebSocket closed before a terminal response event");
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "provider-call",
-              toolName: "provider_search",
-              input: "{}",
-              providerExecuted: true,
-            },
-            { type: "error", error: streamError },
-          ],
-        }),
-      },
-    });
-    const retryReasons: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      turnErrorHandler: async (_error, context) => {
-        if (!context.retrySafety.canRetry) retryReasons.push(context.retrySafety.reason);
-        return "retry" as const;
-      },
-    });
-
-    await expect(agent.prompt("search")).rejects.toBe(streamError);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(retryReasons).toEqual(["provider-executed-tool"]);
+    const agent = await searchWithoutReplay(
+      providerToolCallPart("provider-call", "provider_search", "{}"),
+    );
     expect(agent.state.messages).toEqual([{ role: "user", content: "search" }]);
   });
 
@@ -2987,28 +2395,20 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const streamError = new Error("Provider failed before reporting external tool activity");
     let executions = 0;
     const retryReasons: string[] = [];
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        await agent.executeExternalToolCall({
-          toolCallId: "external-call",
-          toolName: "external_tool",
-          input: {},
-        });
-        return {
-          stream: simulateReadableStream({ chunks: [{ type: "error", error: streamError }] }),
-        };
-      },
+    const model = mockModel(async () => {
+      await agent.executeExternalToolCall({
+        toolCallId: "external-call",
+        toolName: "external_tool",
+        input: {},
+      });
+      return streamOf({ type: "error", error: streamError });
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        external_tool: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "result";
-          },
+        external_tool: noInputTool(() => {
+          executions += 1;
+          return "result";
         }),
       },
       turnErrorHandler: async (_error, context) => {
@@ -3029,35 +2429,27 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     let calls = 0;
     let executions = 0;
     const retrySafety: boolean[] = [];
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        calls += 1;
-        if (calls === 1) {
-          await agent.executeExternalToolCall({
-            toolCallId: "external-call",
-            toolName: "external_tool",
-            input: {},
-          });
-          return textStream("first-answer", "first");
-        }
-        if (calls === 2) {
-          return {
-            stream: simulateReadableStream({ chunks: [{ type: "error", error: streamError }] }),
-          };
-        }
-        return textStream("second-answer", "second");
-      },
+    const model = mockModel(async () => {
+      calls += 1;
+      if (calls === 1) {
+        await agent.executeExternalToolCall({
+          toolCallId: "external-call",
+          toolName: "external_tool",
+          input: {},
+        });
+        return textStream("first-answer", "first");
+      }
+      if (calls === 2) {
+        return streamOf({ type: "error", error: streamError });
+      }
+      return textStream("second-answer", "second");
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        external_tool: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "result";
-          },
+        external_tool: noInputTool(() => {
+          executions += 1;
+          return "result";
         }),
       },
       turnErrorHandler: (_error, context) => {
@@ -3079,29 +2471,23 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     let executions = 0;
     let failPreparation = false;
     const retrySafety: boolean[] = [];
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        if (model.doStreamCalls.length === 1) {
-          await agent.executeExternalToolCall({
-            toolCallId: "external-call",
-            toolName: "external_tool",
-            input: {},
-          });
-          return textStream("first-answer", "first");
-        }
-        return textStream("second-answer", "second");
-      },
+    const model = mockModel(async () => {
+      if (model.doStreamCalls.length === 1) {
+        await agent.executeExternalToolCall({
+          toolCallId: "external-call",
+          toolName: "external_tool",
+          input: {},
+        });
+        return textStream("first-answer", "first");
+      }
+      return textStream("second-answer", "second");
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        external_tool: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "result";
-          },
+        external_tool: noInputTool(() => {
+          executions += 1;
+          return "result";
         }),
       },
       prepareFullModelView: (messages) => {
@@ -3127,45 +2513,10 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("does not replay after a provider-executed tool result", async () => {
-    const streamError = new Error("WebSocket closed before a terminal response event");
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "provider-call",
-              toolName: "provider_search",
-              input: "{}",
-              providerExecuted: true,
-            },
-            {
-              type: "tool-result",
-              toolCallId: "provider-call",
-              toolName: "provider_search",
-              input: {},
-              result: "result",
-              providerExecuted: true as const,
-            },
-            { type: "error", error: streamError },
-          ],
-        }),
-      },
-    });
-    const retryReasons: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      turnErrorHandler: async (_error, context) => {
-        if (!context.retrySafety.canRetry) retryReasons.push(context.retrySafety.reason);
-        return "retry" as const;
-      },
-    });
-
-    await expect(agent.prompt("search")).rejects.toBe(streamError);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(retryReasons).toEqual(["provider-executed-tool"]);
+    const agent = await searchWithoutReplay(
+      providerToolCallPart("provider-call", "provider_search", "{}"),
+      providerToolResultPart("provider-call", "provider_search", {}, "result"),
+    );
     expect(agent.getRecoverableMessages()).toEqual([
       { role: "user", content: "search" },
       {
@@ -3190,41 +2541,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("rewinds cancellation to the last completed streamed content block", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "completed-call",
-              toolName: "provider_search",
-              input: "{}",
-              providerExecuted: true,
-            },
-            {
-              type: "tool-result",
-              toolCallId: "completed-call",
-              toolName: "provider_search",
-              input: {},
-              result: "result",
-              providerExecuted: true,
-            },
-            { type: "text-start", id: "completed-text" },
-            { type: "text-delta", id: "completed-text", delta: "kept text" },
-            { type: "text-end", id: "completed-text" },
-            { type: "reasoning-start", id: "discarded-reasoning" },
-            { type: "reasoning-delta", id: "discarded-reasoning", delta: "discard me" },
-            { type: "reasoning-end", id: "discarded-reasoning" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const model = mockModel(
+      streamOf(
+        providerToolCallPart("completed-call", "provider_search", "{}"),
+        providerToolResultPart("completed-call", "provider_search", {}, "result"),
+        ...textParts("completed-text", "kept text"),
+        { type: "reasoning-start", id: "discarded-reasoning" },
+        { type: "reasoning-delta", id: "discarded-reasoning", delta: "discard me" },
+        { type: "reasoning-end", id: "discarded-reasoning" },
+        finish("stop"),
+      ),
+    );
+    const agent = createAgent({ model });
     let cancelled = false;
     agent.subscribe((event) => {
       if (
@@ -3266,26 +2594,16 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("drops open text while retaining completed reasoning", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "reasoning-start", id: "completed-reasoning" },
-            { type: "reasoning-delta", id: "completed-reasoning", delta: "kept reasoning" },
-            { type: "reasoning-end", id: "completed-reasoning" },
-            { type: "text-start", id: "discarded-text" },
-            { type: "text-delta", id: "discarded-text", delta: "discard me" },
-            { type: "text-end", id: "discarded-text" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const model = mockModel(
+      streamOf(
+        { type: "reasoning-start", id: "completed-reasoning" },
+        { type: "reasoning-delta", id: "completed-reasoning", delta: "kept reasoning" },
+        { type: "reasoning-end", id: "completed-reasoning" },
+        ...textParts("discarded-text", "discard me"),
+        finish("stop"),
+      ),
+    );
+    const agent = createAgent({ model });
     agent.subscribe((event) => {
       if (
         event.type === "message_update" &&
@@ -3305,30 +2623,14 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("drops an unresolved provider tool while retaining the preceding text", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "completed-text" },
-            { type: "text-delta", id: "completed-text", delta: "kept text" },
-            { type: "text-end", id: "completed-text" },
-            {
-              type: "tool-call",
-              toolCallId: "discarded-call",
-              toolName: "provider_search",
-              input: "{}",
-              providerExecuted: true,
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const model = mockModel(
+      streamOf(
+        ...textParts("completed-text", "kept text"),
+        providerToolCallPart("discarded-call", "provider_search", "{}"),
+        finish("stop"),
+      ),
+    );
+    const agent = createAgent({ model });
     agent.subscribe((event) => {
       if (
         event.type === "message_end" &&
@@ -3351,36 +2653,17 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("drops a cancelled local tool while retaining preceding assistant content", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "completed-text" },
-            { type: "text-delta", id: "completed-text", delta: "kept text" },
-            { type: "text-end", id: "completed-text" },
-            {
-              type: "tool-call",
-              toolCallId: "discarded-local-call",
-              toolName: "lookup",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel(
+      streamOf(
+        ...textParts("completed-text", "kept text"),
+        toolCallPart("discarded-local-call", "lookup"),
+        finish("tool-calls"),
+      ),
+    );
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "unexpected",
-        }),
+        lookup: noInputTool(() => "unexpected"),
       },
     });
     agent.subscribe((event) => {
@@ -3398,48 +2681,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("keeps an inline tool pair when a later local tool is cancelled", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "completed-inline",
-              toolName: "provider_search",
-              input: "{}",
-              providerExecuted: true,
-            },
-            {
-              type: "tool-result",
-              toolCallId: "completed-inline",
-              toolName: "provider_search",
-              input: {},
-              result: "inline result",
-              providerExecuted: true,
-            },
-            {
-              type: "tool-call",
-              toolCallId: "discarded-local",
-              toolName: "lookup",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel(
+      streamOf(
+        providerToolCallPart("completed-inline", "provider_search", "{}"),
+        providerToolResultPart("completed-inline", "provider_search", {}, "inline result"),
+        toolCallPart("discarded-local", "lookup"),
+        finish("tool-calls"),
+      ),
+    );
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "unexpected",
-        }),
+        lookup: noInputTool(() => "unexpected"),
       },
     });
     agent.subscribe((event) => {
@@ -3456,53 +2709,21 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("normalizes an inline provider tool result and continues the completed exchange", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "provider-call",
-                toolName: "mcp__lilac__read",
-                input: '{"path":"README.md"}',
-                providerExecuted: true,
-              },
-              {
-                type: "tool-result",
-                toolCallId: "provider-call",
-                toolName: "mcp__lilac__read",
-                input: { path: "README.md" },
-                result: "raw result",
-                providerExecuted: true,
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "answer" },
-              { type: "text-delta", id: "answer", delta: "done" },
-              { type: "text-end", id: "answer" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        providerToolCallPart("provider-call", "mcp__lilac__read", '{"path":"README.md"}'),
+        providerToolResultPart(
+          "provider-call",
+          "mcp__lilac__read",
+          { path: "README.md" },
+          "raw result",
+        ),
+        finish("tool-calls"),
+      ),
+      textStream("answer", "done"),
+    ]);
     const normalized: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       sendToolsToModel: false,
       normalizeToolResultOutput: (_output, context) => {
@@ -3516,7 +2737,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(model.doStreamCalls).toHaveLength(2);
     expect(normalized).toEqual(["mcp__lilac__read"]);
     expect(agent.state.messages).toHaveLength(3);
-    expect(model.doStreamCalls[1]?.prompt.at(-1)).toMatchObject({
+    const normalizedExchange = {
       role: "assistant",
       content: [
         { type: "tool-call", toolCallId: "provider-call", providerExecuted: true },
@@ -3526,18 +2747,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
           output: { type: "text", value: "normalized result" },
         },
       ],
-    });
-    expect(agent.state.messages[1]).toMatchObject({
-      role: "assistant",
-      content: [
-        { type: "tool-call", toolCallId: "provider-call", providerExecuted: true },
-        {
-          type: "tool-result",
-          toolCallId: "provider-call",
-          output: { type: "text", value: "normalized result" },
-        },
-      ],
-    });
+    };
+    expect(model.doStreamCalls[1]?.prompt.at(-1)).toMatchObject(normalizedExchange);
+    expect(agent.state.messages[1]).toMatchObject(normalizedExchange);
     expect(agent.state.messages.at(-1)).toEqual({
       role: "assistant",
       content: [{ type: "text", text: "done" }],
@@ -3546,66 +2758,20 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("replays a local tool draft and executes only the completed retry", async () => {
     const streamError = new Error("WebSocket closed before a terminal response event");
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "draft-call",
-                toolName: "lookup",
-                input: "{}",
-              },
-              { type: "error", error: streamError },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "completed-call",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "answer" },
-              { type: "text-delta", id: "answer", delta: "done" },
-              { type: "text-end", id: "answer" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(toolCallPart("draft-call", "lookup"), { type: "error", error: streamError }),
+      toolCallStream("completed-call", "lookup"),
+      textStream("answer", "done"),
+    ]);
     let executions = 0;
     const abandonedToolCalls: string[][] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const retriesWithPartialOutput: boolean[] = [];
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "result";
-          },
+        lookup: noInputTool(() => {
+          executions += 1;
+          return "result";
         }),
       },
       turnErrorHandler: (_error, context) => (context.retrySafety.canRetry ? "retry" : "fail"),
@@ -3613,6 +2779,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     agent.subscribe((event) => {
       if (event.type === "turn_retry") {
         abandonedToolCalls.push(event.abandonedToolCallIds);
+        retriesWithPartialOutput.push(event.hadPartialOutput);
       }
     });
 
@@ -3621,32 +2788,17 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(model.doStreamCalls).toHaveLength(3);
     expect(executions).toBe(1);
     expect(abandonedToolCalls).toEqual([["draft-call"]]);
+    expect(retriesWithPartialOutput).toEqual([true]);
     expect(JSON.stringify(agent.state.messages)).not.toContain("draft-call");
     expect(JSON.stringify(agent.state.messages)).toContain("completed-call");
   });
 
   it("does not replay errors after the model turn commits", async () => {
     const boundaryError = new Error("boundary network timeout");
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "answer" },
-            { type: "text-delta", id: "answer", delta: "committed" },
-            { type: "text-end", id: "answer" },
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
+    const model = mockModel(textStream("answer", "committed"));
     const retryReasons: string[] = [];
     const errorPhases: Array<string | undefined> = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       turnBoundaryHandler: () => {
         throw boundaryError;
@@ -3670,33 +2822,15 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("stops before execution when cancellation is requested by a tool start subscriber", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "tool-call", toolCallId: "cancel-at-start", toolName: "lookup", input: "{}" },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const terminalEvents: string[] = [];
+    const model = mockModel(toolCallStream("cancel-at-start", "lookup"));
     let executions = 0;
     let normalizations = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        lookup: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "unexpected";
-          },
+        lookup: noInputTool(() => {
+          executions += 1;
+          return "unexpected";
         }),
       },
       normalizeToolResultOutput: (output) => {
@@ -3704,17 +2838,11 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         return output;
       },
     });
+    const terminalEvents = recordRunEnd(agent);
     agent.subscribe((event) => {
-      if (event.type === "tool_execution_start") {
-        terminalEvents.push(event.type);
-        agent.cancel();
-      } else if (event.type === "turn_abort") {
-        terminalEvents.push(`${event.type}:${event.reason}`);
-      } else if (event.type === "messages_reset") {
-        terminalEvents.push(`${event.type}:${event.reason}`);
-      } else if (event.type === "agent_end") {
-        terminalEvents.push(event.type);
-      }
+      if (event.type !== "tool_execution_start") return;
+      terminalEvents.push(event.type);
+      agent.cancel();
     });
 
     await agent.prompt("cancel tool at start");
@@ -3731,40 +2859,18 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("closes a streaming tool iterator when cancellation interrupts its output", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "tool-call",
-              toolCallId: "cancel-streaming-tool",
-              toolName: "streaming",
-              input: "{}",
-            },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
+    const model = mockModel(toolCallStream("cancel-streaming-tool", "streaming"));
     let cleanedUp = false;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        streaming: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async function* () {
-            try {
-              yield "first";
-              yield "unexpected";
-            } finally {
-              cleanedUp = true;
-            }
-          },
+        streaming: noInputTool(async function* () {
+          try {
+            yield "first";
+            yield "unexpected";
+          } finally {
+            cleanedUp = true;
+          }
         }),
       },
     });
@@ -3779,41 +2885,19 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("keeps completed siblings when a parallel tool batch is cancelled", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start", id: "prefix" },
-            { type: "text-delta", id: "prefix", delta: "kept prefix" },
-            { type: "text-end", id: "prefix" },
-            { type: "tool-call", toolCallId: "completed", toolName: "fast", input: "{}" },
-            { type: "tool-call", toolCallId: "discarded", toolName: "slow", input: "{}" },
-            {
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel(
+      streamOf(
+        ...textParts("prefix", "kept prefix"),
+        toolCallPart("completed", "fast"),
+        toolCallPart("discarded", "slow"),
+        finish("tool-calls"),
+      ),
+    );
+    const agent = createAgent({
       model,
       tools: {
-        fast: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "fast result",
-        }),
-        slow: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: (_input, { abortSignal }) =>
-            new Promise<string>((_resolve, reject) => {
-              const abort = () => reject(new DOMException("cancelled", "AbortError"));
-              if (abortSignal?.aborted) abort();
-              else abortSignal?.addEventListener("abort", abort, { once: true });
-            }),
-        }),
+        fast: noInputTool(() => "fast result"),
+        slow: noInputTool((_input, { abortSignal }) => rejectOnAbort(abortSignal, "cancelled")),
       },
     });
     agent.subscribe((event) => {
@@ -3830,27 +2914,12 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
 describe("AiSdkPiAgent idle recovery", () => {
   it("rolls back an active model draft before retrying", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "partial" },
-              { type: "text-delta", id: "partial", delta: "discarded partial" },
-              { type: "text-end", id: "partial" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("recovered", "recovered answer"),
-      ],
-    });
+    const model = mockModel([
+      textStream("partial", "discarded partial"),
+      textStream("recovered", "recovered answer"),
+    ]);
     let recovery: Promise<IdleRecoveryResult> | null = null;
-    const agent = new AiSdkPiAgent({ system: "test", model });
+    const agent = createAgent({ model });
     agent.subscribe((event) => {
       if (
         recovery === null &&
@@ -3873,48 +2942,25 @@ describe("AiSdkPiAgent idle recovery", () => {
   });
 
   it("settles tools, rewinds completed parallel work, and retries in event order", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "tool-call", toolCallId: "completed", toolName: "fast", input: "{}" },
-              { type: "tool-call", toolCallId: "incomplete", toolName: "slow", input: "{}" },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        textStream("recovered", "recovered answer"),
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        toolCallPart("completed", "fast"),
+        toolCallPart("incomplete", "slow"),
+        finish("tool-calls"),
+      ),
+      textStream("recovered", "recovered answer"),
+    ]);
     const idleError = new Error("agent idle timeout");
     const order: string[] = [];
     let recoveryPromise: Promise<IdleRecoveryResult> | null = null;
     let overlappingPromise: Promise<IdleRecoveryResult> | null = null;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        fast: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => "fast result",
-        }),
-        slow: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: (_input, { abortSignal }) =>
-            new Promise<string>((_resolve, reject) => {
-              const abort = () => {
-                order.push("slow-settled");
-                reject(new DOMException("recovery", "AbortError"));
-              };
-              if (abortSignal?.aborted) abort();
-              else abortSignal?.addEventListener("abort", abort, { once: true });
-            }),
-        }),
+        fast: noInputTool(() => "fast result"),
+        slow: noInputTool((_input, { abortSignal }) =>
+          rejectOnAbort(abortSignal, "recovery", () => order.push("slow-settled")),
+        ),
       },
     });
     let turnStarts = 0;
@@ -3965,33 +3011,25 @@ describe("AiSdkPiAgent idle recovery", () => {
   });
 
   it("rewinds before refusal and fails the run with the original error", async () => {
-    const preparationEntered = deferred();
-    const releasePreparation = deferred();
+    const preparationGate = gate();
     const idleError = new Error("idle watchdog exhausted");
-    const events: string[] = [];
     let preparationCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       canonicalModelCallPreflight: async () => {
         preparationCalls += 1;
         if (preparationCalls === 1) {
-          preparationEntered.resolve();
-          await releasePreparation.promise;
+          await preparationGate.hold();
         }
       },
     });
-    agent.subscribe((event) => {
-      if (event.type === "turn_abort") events.push(`${event.type}:${event.reason}`);
-      if (event.type === "messages_reset") events.push(`${event.type}:${event.reason}`);
-      if (event.type === "agent_end") events.push(event.type);
-    });
+    const events = recordRunEnd(agent);
 
     const run = agent.prompt("refuse recovery");
     void run.catch(() => undefined);
-    await preparationEntered.promise;
+    await preparationGate.entered;
     const recovery = agent.requestIdleRecovery(idleError, () => "fail");
-    releasePreparation.resolve();
+    preparationGate.release();
 
     await expect(recovery).resolves.toEqual({ status: "failed" });
     await expect(run).rejects.toBe(idleError);
@@ -4001,32 +3039,24 @@ describe("AiSdkPiAgent idle recovery", () => {
   });
 
   it("lets cancellation supersede recovery before the retry decision", async () => {
-    const preparationEntered = deferred();
-    const releasePreparation = deferred();
+    const preparationGate = gate();
     let decisionCalls = 0;
-    const events: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       canonicalModelCallPreflight: async () => {
-        preparationEntered.resolve();
-        await releasePreparation.promise;
+        await preparationGate.hold();
       },
     });
-    agent.subscribe((event) => {
-      if (event.type === "turn_abort") events.push(`${event.type}:${event.reason}`);
-      if (event.type === "messages_reset") events.push(`${event.type}:${event.reason}`);
-      if (event.type === "agent_end") events.push(event.type);
-    });
+    const events = recordRunEnd(agent);
 
     const run = agent.prompt("cancel recovery");
-    await preparationEntered.promise;
+    await preparationGate.entered;
     const recovery = agent.requestIdleRecovery(new Error("idle"), () => {
       decisionCalls += 1;
       return "retry";
     });
     agent.cancel();
-    releasePreparation.resolve();
+    preparationGate.release();
 
     await run;
     await expect(recovery).resolves.toEqual({ status: "superseded", reason: "cancel" });
@@ -4038,46 +3068,11 @@ describe("AiSdkPiAgent idle recovery", () => {
 
 describe("AiSdkPiAgent turn boundaries", () => {
   it("injects boundary messages after tool results and before the next model turn", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "lookup-1",
-                toolName: "lookup",
-                input: "{}",
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-1" },
-              { type: "text-delta", id: "text-1", delta: "done" },
-              { type: "text-end", id: "text-1" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([toolCallStream("lookup-1", "lookup"), textStream("text-1", "done")]);
     const sequence: string[] = [];
     const modelInputs: Array<readonly ModelMessage[]> = [];
     let boundaryCount = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         lookup: tool({
@@ -4110,44 +3105,13 @@ describe("AiSdkPiAgent turn boundaries", () => {
     );
     expect(sequence.at(-1)).toBe("agent_end");
     expect(modelInputs).toHaveLength(2);
-    expect(
-      modelInputs[1]?.some(
-        (message) =>
-          message.role === "tool" &&
-          message.content.some(
-            (part) => part.type === "tool-result" && part.toolCallId === "subagent-result-1",
-          ),
-      ),
-    ).toBe(true);
+    expect(modelInputs[1]?.some((message) => hasToolResult(message, "subagent-result-1"))).toBe(
+      true,
+    );
   });
 
   it("normalizes boundary tool messages before insertion, events, and the next model call", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([streamOf(finish("stop")), streamOf(finish("stop"))]);
     const historyToolMessage: ToolModelMessage = {
       role: "tool",
       content: [
@@ -4189,8 +3153,7 @@ describe("AiSdkPiAgent turn boundaries", () => {
     }> = [];
     const toolEvents: ToolModelMessage[] = [];
     let boundaries = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       messages: [
         {
@@ -4248,13 +3211,7 @@ describe("AiSdkPiAgent turn boundaries", () => {
       new Set(["history_tool", "boundary_one", "boundary_two"]),
     );
     agent.subscribe((event) => {
-      if (
-        event.type === "message_end" &&
-        event.message.role === "tool" &&
-        event.message.content.some(
-          (part) => part.type === "tool-result" && part.toolCallId === "boundary-1",
-        )
-      ) {
+      if (event.type === "message_end" && hasToolResult(event.message, "boundary-1")) {
         toolEvents.push(event.message);
       }
     });
@@ -4287,54 +3244,19 @@ describe("AiSdkPiAgent turn boundaries", () => {
       },
     ]);
     expect(agent.state.messages[1]).toEqual(historyToolMessage);
-    expect(
-      agent.state.messages.find(
-        (message) =>
-          message.role === "tool" &&
-          message.content.some(
-            (part) => part.type === "tool-result" && part.toolCallId === "boundary-1",
-          ),
-      ),
-    ).toEqual(toolEvents[0]);
+    expect(agent.state.messages.find((message) => hasToolResult(message, "boundary-1"))).toEqual(
+      toolEvents[0],
+    );
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("normalized:boundary-1");
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("normalized:boundary-2");
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).not.toContain("raw boundary one");
   });
 
   it("forces another model turn when a stop boundary injects a result", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start", id: "text-2" },
-              { type: "text-delta", id: "text-2", delta: "used child result" },
-              { type: "text-end", id: "text-2" },
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([streamOf(finish("stop")), textStream("text-2", "used child result")]);
     let boundaries = 0;
     let agentEnds = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       turnBoundaryHandler: () => {
         boundaries += 1;
@@ -4353,39 +3275,18 @@ describe("AiSdkPiAgent turn boundaries", () => {
   });
 
   it("waits for every parallel tool result before invoking the boundary", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "tool-call", toolCallId: "read-1", toolName: "read_file", input: "{}" },
-              { type: "tool-call", toolCallId: "glob-1", toolName: "glob", input: "{}" },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        toolCallPart("read-1", "read_file"),
+        toolCallPart("glob-1", "glob"),
+        finish("tool-calls"),
+      ),
+      streamOf(finish("stop")),
+    ]);
     let appendedToolResults = 0;
     const executedToolNames: string[] = [];
     const firstBoundary: { executed: number; appended: number }[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
         read: tool({
@@ -4428,16 +3329,12 @@ describe("AiSdkPiAgent turn boundaries", () => {
 
   it("executes provider-originated legacy tool names through canonical tools", async () => {
     let executions = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       tools: {
-        patch: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            executions += 1;
-            return "patched";
-          },
+        patch: noInputTool(() => {
+          executions += 1;
+          return "patched";
         }),
       },
     });
@@ -4455,18 +3352,11 @@ describe("AiSdkPiAgent turn boundaries", () => {
 
   it("does not alias an exact legacy-named tool", async () => {
     const executions: string[] = [];
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model: fakeModel(),
       tools: {
-        read: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => executions.push("read"),
-        }),
-        read_file: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => executions.push("read_file"),
-        }),
+        read: noInputTool(() => executions.push("read")),
+        read_file: noInputTool(() => executions.push("read_file")),
       },
     });
 
@@ -4480,53 +3370,26 @@ describe("AiSdkPiAgent turn boundaries", () => {
   });
 
   it("rejects other calls in a turn containing an exclusive tool", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "tool-call", toolCallId: "skill-1", toolName: "skill", input: "{}" },
-              { type: "tool-call", toolCallId: "bash-1", toolName: "bash", input: "{}" },
-              {
-                type: "finish",
-                finishReason: { unified: "tool-calls", raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        toolCallPart("skill-1", "skill"),
+        toolCallPart("bash-1", "bash"),
+        finish("tool-calls"),
+      ),
+      streamOf(finish("stop")),
+    ]);
     let skillCalls = 0;
     let bashCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const agent = createAgent({
       model,
       tools: {
-        skill: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            skillCalls += 1;
-            return { instructions: "read first" };
-          },
+        skill: noInputTool(() => {
+          skillCalls += 1;
+          return { instructions: "read first" };
         }),
-        bash: tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: () => {
-            bashCalls += 1;
-            return "should not run";
-          },
+        bash: noInputTool(() => {
+          bashCalls += 1;
+          return "should not run";
         }),
       },
       exclusiveToolNames: new Set(["skill"]),
@@ -4542,51 +3405,24 @@ describe("AiSdkPiAgent turn boundaries", () => {
   });
 
   it("does not append a boundary decision after the run is aborted", async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      },
-    });
-    let enterBoundary = () => {};
-    const boundaryEntered = new Promise<void>((resolve) => {
-      enterBoundary = resolve;
-    });
-    let releaseBoundary = () => {};
-    const boundaryReleased = new Promise<void>((resolve) => {
-      releaseBoundary = resolve;
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
+    const model = mockModel(streamOf(finish("stop")));
+    const boundaryGate = gate();
+    const agent = createAgent({
       model,
       turnBoundaryHandler: async () => {
-        enterBoundary();
-        await boundaryReleased;
+        await boundaryGate.hold();
         return { append: syntheticResultMessages("subagent-result-aborted") };
       },
     });
 
     const run = agent.prompt("start");
-    await boundaryEntered;
+    await boundaryGate.entered;
     agent.abort();
-    releaseBoundary();
+    boundaryGate.release();
     await run;
 
     expect(
-      agent.state.messages.some(
-        (message) =>
-          message.role === "tool" &&
-          message.content.some(
-            (part) => part.type === "tool-result" && part.toolCallId === "subagent-result-aborted",
-          ),
-      ),
+      agent.state.messages.some((message) => hasToolResult(message, "subagent-result-aborted")),
     ).toBe(false);
   });
 });
@@ -4594,38 +3430,13 @@ describe("AiSdkPiAgent turn boundaries", () => {
 describe("AiSdkPiAgent tool-call expansion", () => {
   it("runs all provider-emitted calls through the shared eight-worker scheduler", async () => {
     const toolNames = Array.from({ length: 8 }, (_, index) => `worker_${index + 1}`);
-    const model = new MockLanguageModelV4({
-      doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              ...toolNames.map((toolName, index) => ({
-                type: "tool-call" as const,
-                toolCallId: `worker-call-${index + 1}`,
-                toolName,
-                input: "{}",
-              })),
-              {
-                type: "finish" as const,
-                finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "finish",
-                finishReason: { unified: "stop", raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
-      ],
-    });
+    const model = mockModel([
+      streamOf(
+        ...toolNames.map((toolName, index) => toolCallPart(`worker-call-${index + 1}`, toolName)),
+        finish("tool-calls"),
+      ),
+      streamOf(finish("stop")),
+    ]);
     let active = 0;
     let peak = 0;
     let release: (() => void) | undefined;
@@ -4635,20 +3446,17 @@ describe("AiSdkPiAgent tool-call expansion", () => {
     const tools = Object.fromEntries(
       toolNames.map((toolName) => [
         toolName,
-        tool({
-          inputSchema: jsonSchema({ type: "object", additionalProperties: false }),
-          execute: async () => {
-            active += 1;
-            peak = Math.max(peak, active);
-            if (active === 8) release?.();
-            await gate;
-            active -= 1;
-            return { ok: true };
-          },
+        noInputTool(async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          if (active === 8) release?.();
+          await gate;
+          active -= 1;
+          return { ok: true };
         }),
       ]),
     );
-    const agent = new AiSdkPiAgent({ system: "test", model, tools });
+    const agent = createAgent({ model, tools });
 
     await agent.prompt("run all workers");
 

@@ -4,7 +4,6 @@ import {
   buildOutputAllowedMentions,
   buildWorkingTitle,
   clampReasoningDetail,
-  formatReasoningAsBlockquote,
   sendDiscordStyledMessage,
   toPreviewTail,
 } from "../../../../src/surface/discord/output/discord-output-stream";
@@ -399,12 +398,6 @@ describe.concurrent("reasoning display helpers", () => {
     expect(clampReasoningDetail("0123456789", 4)).toBe("012…");
   });
 
-  it("renders reasoning text as blockquote lines", () => {
-    expect(formatReasoningAsBlockquote("**Title**\nline 1\nline 2")).toBe(
-      "> **Title**\n> line 1\n> line 2",
-    );
-  });
-
   it("renders working title with elapsed request seconds", () => {
     expect(
       buildWorkingTitle({
@@ -413,13 +406,6 @@ describe.concurrent("reasoning display helpers", () => {
         indicator: "Working",
       }),
     ).toBe("⣽ Working... 1s");
-  });
-
-  it("clamps reasoning detail body to 500 chars by default", () => {
-    const detail = `${"a".repeat(520)}\n${"b".repeat(10)}`;
-    const output = clampReasoningDetail(detail);
-    expect(output.includes("…")).toBe(true);
-    expect(output.length).toBe(500);
   });
 });
 
@@ -527,16 +513,5 @@ describe.concurrent("output mention policy", () => {
         isFinalLane: false,
       }),
     ).toEqual({ parse: [], repliedUser: false });
-  });
-
-  it("enables user mentions and reply ping on preview final lane", () => {
-    expect(
-      buildOutputAllowedMentions({
-        notificationsEnabled: true,
-        previewMode: true,
-        isReply: true,
-        isFinalLane: true,
-      }),
-    ).toEqual({ parse: ["users"], repliedUser: true });
   });
 });

@@ -85,6 +85,7 @@ describe("native owner configuration", () => {
     expect(second.match({ ok: () => "", err: (error) => error.code })).toBe("conflict");
     expect((await fs.readdir(dataDir)).sort()).toEqual(["core-config.yaml", "mcp-config.yaml"]);
   });
+
   it("saves MCP without reload and only reloads on owner request", async () => {
     const { service, reloads } = await fixture();
     const current = (await service.read("owner", "mcp")).unwrap();

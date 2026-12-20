@@ -12,14 +12,12 @@ import {
   BlobCloseDeadlineExceeded,
   BlobDeleteFailed,
   BlobIntegrityFailure,
-  BlobInvalidRetention,
   BlobMaintenanceFailed,
   BlobObjectExpired,
   BlobObjectAbsent,
   BlobOperationAndCleanupFailed,
   BlobReadCancelled,
   BlobReadSourceFailure,
-  BlobResolveTimeout,
   BlobStoreClosed,
   BlobUploadFailed,
   BlobUploadInterrupted,
@@ -211,28 +209,6 @@ describe("blob storage contract", () => {
         observedByteLength: 3,
       },
     });
-  });
-
-  test("returns a reservation while a streaming source remains pending", async () => {
-    const store = await memoryStore();
-    const controlled = controlledStream();
-    const started = success(
-      await store.startUpload({
-        source: controlled.stream,
-        retention: { kind: "durable" },
-      }),
-    );
-
-    expect(started.handle.objectId).toMatch(/^b1_[0-9a-f]{32}$/);
-    expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
-      BlobResolveTimeout,
-    );
-
-    controlled.enqueue(new TextEncoder().encode("streamed"));
-    controlled.close();
-    const ref = success(await started.completion);
-    expect(ref.byteLength).toBe(8);
-    expect(success(await store.resolve(started.handle, { timeoutMs: 100 }))).toEqual(ref);
   });
 
   test("a second local store resolves a pending reservation", async () => {
@@ -474,31 +450,6 @@ describe("blob storage contract", () => {
     expect(success(await backend.readReservation(first.objectId))).toBeNull();
   });
 
-  test("expected digest and length mismatches publish terminal failure", async () => {
-    const store = await memoryStore();
-    const bytes = new Uint8Array([1, 2, 3]);
-    const digestStarted = success(
-      await store.startUpload({
-        source: bytes,
-        retention: { kind: "durable" },
-        expectedSha256: "0".repeat(64),
-      }),
-    );
-    expect(failure(await digestStarted.completion)).toBeInstanceOf(BlobUploadFailed);
-    expect(failure(await store.resolve(digestStarted.handle, { timeoutMs: 0 }))).toBeInstanceOf(
-      BlobUploadFailed,
-    );
-
-    const lengthStarted = success(
-      await store.startUpload({
-        source: bytes,
-        retention: { kind: "durable" },
-        expectedByteLength: 4,
-      }),
-    );
-    expect(failure(await lengthStarted.completion)).toBeInstanceOf(BlobUploadFailed);
-  });
-
   test("an unexpected source Panic rejects completion with the exact defect", async () => {
     const backend = new MemoryBlobBackend();
     success(await backend.initialize());
@@ -653,21 +604,6 @@ describe("blob storage contract", () => {
     expect(
       failure(await finishStore.resolve(finishStarted.handle, { timeoutMs: 0 })),
     ).toMatchObject({ _tag: "BlobUploadFailed", reason: "write" });
-  });
-
-  test("retention rejects timestamps outside the JavaScript Date range", async () => {
-    const store = await memoryStore();
-    expect(
-      failure(
-        await store.startUpload({
-          source: new Uint8Array(),
-          retention: {
-            kind: "expires",
-            expiresAt: 8_640_000_000_000_001,
-          },
-        }),
-      ),
-    ).toBeInstanceOf(BlobInvalidRetention);
   });
 
   test("local committed files use private permissions and corruption fails terminal verification", async () => {

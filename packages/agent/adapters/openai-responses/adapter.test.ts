@@ -952,34 +952,6 @@ describe("OpenAI Responses native execution", () => {
       else expect(outcome).toBe(error);
     });
 
-  test("does not retry a transmitted response through fallback after disconnect", async () => {
-    let fallbackStarts = 0;
-    const fallback: AgentAdapter<AgentExecutionHost> = {
-      createExecution() {
-        fallbackStarts++;
-        throw new Error("Unexpected fallback after send");
-      },
-    };
-    const { socket, agent } = fixture({}, { transport: "auto", fallback });
-    const run = agent.prompt("question").then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    await socket.nextSend();
-    socket.events.push(
-      Result.err(
-        new AgentAdapterFailure({
-          reason: "unavailable",
-          message: "lost after send",
-          replaySafety: "reconcile",
-        }),
-      ),
-    );
-    expect(await run).toBeInstanceOf(AgentAdapterFailure);
-    expect(fallbackStarts).toBe(0);
-    expect(socket.sent).toHaveLength(1);
-  });
-
   test("changed tool authority sends steering at a fresh explicit boundary", async () => {
     const { socket, agent, observed, retained } = fixture({
       tools: {
@@ -1007,6 +979,34 @@ describe("OpenAI Responses native execution", () => {
     socket.finished("r2", "done");
     await run;
     expect(retained).toEqual([id]);
+  });
+
+  test("does not retry a transmitted response through fallback after disconnect", async () => {
+    let fallbackStarts = 0;
+    const fallback: AgentAdapter<AgentExecutionHost> = {
+      createExecution() {
+        fallbackStarts++;
+        throw new Error("Unexpected fallback after send");
+      },
+    };
+    const { socket, agent } = fixture({}, { transport: "auto", fallback });
+    const run = agent.prompt("question").then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await socket.nextSend();
+    socket.events.push(
+      Result.err(
+        new AgentAdapterFailure({
+          reason: "unavailable",
+          message: "lost after send",
+          replaySafety: "reconcile",
+        }),
+      ),
+    );
+    expect(await run).toBeInstanceOf(AgentAdapterFailure);
+    expect(fallbackStarts).toBe(0);
+    expect(socket.sent).toHaveLength(1);
   });
 
   test("accounts response usage once when a completed event is repeated while steering is pending", async () => {
@@ -1299,9 +1299,14 @@ describe("OpenAI Responses native execution", () => {
   });
 
   test("steering during an explicit continuation waits for that response creation", async () => {
-    const { socket, agent } = fixture({
-      tools: { lookup: tool({ inputSchema: z.object({}), execute: () => "answer" }) },
+    const inputQueued = Promise.withResolvers<void>();
+    const { diagnostics } = diagnosticFixture(undefined, (event) => {
+      if (event === "execution.input_queued") inputQueued.resolve();
     });
+    const { socket, agent } = fixture(
+      { tools: { lookup: tool({ inputSchema: z.object({}), execute: () => "answer" }) } },
+      { diagnostics },
+    );
     const run = agent.prompt("question");
     await socket.nextSend();
     socket.created("r1");
@@ -1310,6 +1315,7 @@ describe("OpenAI Responses native execution", () => {
     ]);
     await socket.nextSend();
     agent.steer("new correction");
+    await inputQueued.promise;
     socket.created("r2", "r1");
     expect(await socket.nextSend()).toMatchObject({
       type: "response.steer",
@@ -1359,6 +1365,7 @@ describe("OpenAI Responses native execution", () => {
     await run;
     expect(socket.sent.filter((request) => request.type === "response.create")).toHaveLength(3);
   });
+
   test("a control admitted during socket cleanup runs once on a fresh attempt", async () => {
     const first = new SocketFixture();
     const second = new SocketFixture();
@@ -1393,6 +1400,7 @@ describe("OpenAI Responses native execution", () => {
       ),
     ).toHaveLength(1);
   });
+
   test("invalid tool arguments produce a host error while valid sibling calls still execute", async () => {
     const executed: string[] = [];
     const { socket, agent } = fixture({

@@ -37,19 +37,16 @@ describe("subagent permission profile prompts", () => {
     }
     expect(
       selectWorkspaceSystemPrompt({
-        profile: "primary",
-        primarySystemPrompt: "primary",
-        workerSystemPrompt: "worker",
-      }),
-    ).toBe("primary");
-  });
-
-  it("falls back to the primary prompt when a worker prompt has not been loaded", () => {
-    expect(
-      selectWorkspaceSystemPrompt({
         profile: "full",
         primarySystemPrompt: "primary",
         workerSystemPrompt: "",
+      }),
+    ).toBe("primary");
+    expect(
+      selectWorkspaceSystemPrompt({
+        profile: "primary",
+        primarySystemPrompt: "primary",
+        workerSystemPrompt: "worker",
       }),
     ).toBe("primary");
   });

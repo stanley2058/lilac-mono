@@ -100,12 +100,12 @@ describe("discord search indexer", () => {
     expect(dirties).toEqual([{ channelId: "c1", kind: "topology" }]);
   });
 
-  it("keeps ordinary edits on the content-only path", async () => {
+  it("classifies ordinary, structural and duplicate edits", async () => {
     const adapter = new FakeAdapter();
     const dirties: DirtyInput[] = [];
     const before = indexedMessage("partial reply");
     const after = { ...before, text: "final reply", editedTs: 2, updatedTs: 2 };
-    const mutation: DiscordSearchMessageMutation = { before, after, changed: true };
+    let mutation: DiscordSearchMessageMutation = { before, after, changed: true };
 
     await startDiscordSearchIndexer({
       eventSource: adapter,
@@ -132,44 +132,19 @@ describe("discord search indexer", () => {
     });
 
     expect(dirties).toEqual([{ channelId: "c1", messageId: "m1", kind: "content" }]);
-  });
 
-  it("marks structural edits topology-dirty and ignores duplicate updates", async () => {
-    const adapter = new FakeAdapter();
-    const dirties: DirtyInput[] = [];
-    const before = indexedMessage("hello");
-    let mutation: DiscordSearchMessageMutation = {
-      before,
-      after: { ...before, text: "[LILAC_SESSION_DIVIDER]", updatedTs: 2 },
-      changed: true,
-    };
-
-    await startDiscordSearchIndexer({
-      eventSource: adapter,
-      search: {
-        async onMessageCreated() {},
-        onMessageUpdated() {
-          return mutation;
-        },
-        onMessageDeleted() {},
-      },
-      getConfig: async () => testConfig(),
-      materializer: {
-        markDirty(input) {
-          dirties.push(input);
-        },
-      },
-    });
-
-    const evt: AdapterEvent = {
+    dirties.length = 0;
+    const divider = "[LILAC_SESSION_DIVIDER]";
+    const structuralEdit: AdapterEvent = {
       type: "adapter.message.updated",
       platform: "discord",
       ts: 2,
-      message: { ...discordMessage(), text: "[LILAC_SESSION_DIVIDER]" },
+      message: { ...discordMessage(), text: divider },
     };
-    await adapter.handler?.(evt);
+    mutation = { before, after: { ...before, text: divider, updatedTs: 2 }, changed: true };
+    await adapter.handler?.(structuralEdit);
     mutation = { before, after: before, changed: false };
-    await adapter.handler?.(evt);
+    await adapter.handler?.(structuralEdit);
 
     expect(dirties).toEqual([{ channelId: "c1", kind: "topology" }]);
   });

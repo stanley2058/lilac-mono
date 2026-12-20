@@ -127,7 +127,8 @@ describe("tool server health state", () => {
       externalHealthProvider: () => {
         providerCalls += 1;
         if (providerCalls === 1) return provider.promise;
-        return { checks: [{ name: "dependency", ok: false, impact: "live" as const }] };
+        const ok = providerCalls === 2;
+        return { checks: [{ name: "dependency", ok, impact: "live" as const }] };
       },
       onUnhealthy: (snapshot) => {
         unhealthySnapshots.push(snapshot);
@@ -138,10 +139,12 @@ describe("tool server health state", () => {
     health.stopMonitoring();
     await health.runWatchdog();
     expect(providerCalls).toBe(2);
-    expect(unhealthySnapshots).toHaveLength(1);
 
     provider.resolve({ checks: [{ name: "dependency", ok: false, impact: "live" }] });
     await evaluation;
+    expect(unhealthySnapshots).toEqual([]);
+
+    await health.runWatchdog();
     expect(unhealthySnapshots).toHaveLength(1);
   });
 

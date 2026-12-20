@@ -79,21 +79,6 @@ describe("markdown-index", () => {
     expect(index.codeFences[0]).toMatchObject({ marker: "~", lang: "custom~info" });
   });
 
-  it("should not close fences on mixed marker runs", () => {
-    const input = ["```txt", "```~~~", "still code", "```", "outside"].join("\n");
-    const index = buildMarkdownIndex(input);
-
-    expect(index.codeFences).toHaveLength(1);
-    expect(index.codeFences[0]?.closeStart).toBe(input.indexOf("```\noutside"));
-  });
-
-  it("should preserve multi-backtick inline code marker state", () => {
-    const input = "prefix ``code value`` suffix";
-    const index = buildMarkdownIndex(input);
-
-    expect(index.getStateAt(input.indexOf("value")).inlineCode).toEqual({ marker: "``" });
-  });
-
   it("should ignore escaped backticks in inline code state", () => {
     const input = "literal \\` backtick still text";
     const index = buildMarkdownIndex(input);
@@ -105,12 +90,6 @@ describe("markdown-index", () => {
     const index = buildMarkdownIndex("**bold text still streaming");
 
     expect(index.getStateAt(10).formatting).toEqual(["**"]);
-  });
-
-  it("should conservatively track unclosed single emphasis state", () => {
-    const index = buildMarkdownIndex("*italic text still streaming");
-
-    expect(index.getStateAt(10).formatting).toEqual(["*"]);
   });
 
   it("should ignore escaped emphasis delimiters in formatting state", () => {

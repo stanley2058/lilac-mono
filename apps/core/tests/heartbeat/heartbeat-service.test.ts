@@ -500,6 +500,9 @@ describe("heartbeat service", () => {
           __heartbeat__: {
             model: "sonnet",
           },
+          heartbeat: {
+            model: "haiku",
+          },
         },
       }),
       now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
@@ -553,53 +556,6 @@ describe("heartbeat service", () => {
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.data.modelOverride).toBe("haiku");
-
-    await service.stop();
-    await stopResultForTest(sub.stop());
-  });
-
-  it("prefers the canonical heartbeat key over the alias", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
-
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: createHeartbeatConfig({
-        sessionModes: {
-          __heartbeat__: {
-            model: "sonnet",
-          },
-          heartbeat: {
-            model: "haiku",
-          },
-        },
-      }),
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
-    });
-
-    await service.tick("interval");
-
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.data.modelOverride).toBe("sonnet");
 
     await service.stop();
     await stopResultForTest(sub.stop());

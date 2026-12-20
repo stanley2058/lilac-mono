@@ -92,16 +92,6 @@ describe("reasoning snapshot cap", () => {
 });
 
 describe("withBlankLineBetweenTextParts", () => {
-  it("adds a blank line when text part id changes", () => {
-    const out = withBlankLineBetweenTextParts({
-      accumulatedText: "Part one.",
-      delta: "Part two.",
-      partChanged: true,
-    });
-
-    expect(out).toBe("\n\nPart two.");
-  });
-
   it("extends an existing trailing newline to a blank line", () => {
     const out = withBlankLineBetweenTextParts({
       accumulatedText: "Part one.\n",
@@ -258,6 +248,7 @@ describe("silent assistant turn removal", () => {
       {
         role: "assistant",
         content: [
+          { type: "reasoning", text: "private" },
           {
             type: "text",
             text: "Commentary update.",
@@ -288,6 +279,7 @@ describe("silent assistant turn removal", () => {
       {
         role: "assistant",
         content: [
+          { type: "reasoning", text: "private" },
           {
             type: "tool-call",
             toolCallId: "call-1",

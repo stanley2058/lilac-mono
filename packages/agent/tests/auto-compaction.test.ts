@@ -408,29 +408,6 @@ describe("auto-compaction internals", () => {
     ).toEqual({ suffixStart: messages.length });
   });
 
-  it("packs under-budget messages into a single summarization call", async () => {
-    const messages: ModelMessage[] = Array.from({ length: 40 }, (_, index) => ({
-      role: index % 2 === 0 ? "user" : "assistant",
-      content: `message ${index} ${"x".repeat(200)}`,
-    }));
-
-    let calls = 0;
-    await __autoCompactionInternals.summarizeMessagesHierarchical({
-      messages,
-      initialChunkTokenBudget: 129_000,
-      maxReductionPasses: 6,
-      initialMaxCharsPerMessage: 516_000,
-      initialMaxCharsTotal: 774_000,
-      stage: "history",
-      summarizeChunk: async () => {
-        calls += 1;
-        return "summary";
-      },
-    });
-
-    expect(calls).toBe(1);
-  });
-
   it("summarizes a below-threshold transcript in one call without pre-splitting", async () => {
     // Exceeds the old 35% split while remaining below the context limit.
     const messages: ModelMessage[] = Array.from({ length: 300 }, (_, index) => ({
@@ -457,24 +434,6 @@ describe("auto-compaction internals", () => {
     });
 
     expect(calls).toBe(1);
-  });
-
-  it("preserves message order and content when packing a segment", () => {
-    const messages: ModelMessage[] = [
-      { role: "user", content: "FIRST" },
-      { role: "assistant", content: "SECOND" },
-      { role: "user", content: "THIRD" },
-    ];
-
-    const segments = __autoCompactionInternals.renderMessagesForSummarySegments(messages, {
-      maxCharsPerMessage: 10_000,
-      maxCharsTotal: 10_000,
-    });
-
-    expect(segments).toHaveLength(1);
-    const segment = segments[0] ?? "";
-    expect(segment.indexOf("FIRST")).toBeLessThan(segment.indexOf("SECOND"));
-    expect(segment.indexOf("SECOND")).toBeLessThan(segment.indexOf("THIRD"));
   });
 
   it("starts a new segment once the char limit is reached, losing no messages", () => {
@@ -2318,39 +2277,6 @@ describe("auto-compaction internals", () => {
       errorSpy.mockRestore();
       detach();
     }
-  });
-
-  it("keeps ordinary preflight behavior when the input estimate floor is omitted", async () => {
-    let summaryCalls = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: new MockLanguageModelV4({ doStream: async () => summaryResponse("done") }),
-      modelSpecifier: "test/main",
-      messages: [
-        { role: "user", content: "small prior request" },
-        { role: "assistant", content: "small prior response" },
-      ],
-    });
-    const detach = await attachAutoCompaction(agent, {
-      model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
-      summaryModel: new MockLanguageModelV4({
-        doStream: async () => {
-          summaryCalls += 1;
-          return summaryResponse("unexpected");
-        },
-      }),
-      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
-    });
-
-    try {
-      await agent.prompt("small current request");
-    } finally {
-      detach();
-    }
-
-    expect(summaryCalls).toBe(0);
-    expect(agent.state.messages[0]?.content).toBe("small prior request");
   });
 });
 

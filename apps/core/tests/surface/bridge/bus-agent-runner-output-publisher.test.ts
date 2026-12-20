@@ -178,38 +178,6 @@ describe("request-local agent output publisher", () => {
     ]);
   });
 
-  it("flushes at 4KiB and keeps a following tool barrier ordered behind text", async () => {
-    const textPublishStarted = deferred<void>();
-    const releaseTextPublish = deferred<void>();
-    const raw = createRecordingRawBus({
-      beforePublish: async (type) => {
-        if (type !== lilacEventTypes.EvtAgentOutputDeltaText) return;
-        textPublishStarted.resolve();
-        await releaseTextPublish.promise;
-      },
-    });
-    const publisher = createPublisher(raw);
-    const text = "x".repeat(AGENT_OUTPUT_FLUSH_BYTES);
-
-    publisher.publishText(text);
-    const toolPublished = publisher.publishToolCall({
-      toolCallId: "tool:1",
-      status: "start",
-      display: "read",
-    });
-    await textPublishStarted.promise;
-    expect(raw.messages).toEqual([]);
-
-    releaseTextPublish.resolve();
-    await toolPublished;
-
-    expect(raw.messages.map((message) => message.type)).toEqual([
-      lilacEventTypes.EvtAgentOutputDeltaText,
-      lilacEventTypes.EvtAgentOutputToolCall,
-    ]);
-    expect(raw.messages[0]?.data).toEqual({ delta: text });
-  });
-
   it("uses the latest adjacent reasoning snapshot and preserves lane boundaries", async () => {
     const raw = createRecordingRawBus();
     const publisher = createPublisher(raw);
@@ -274,6 +242,40 @@ describe("request-local agent output publisher", () => {
     expect(publishedBytes).toBe(
       Buffer.byteLength(firstPublishedSnapshot) + Buffer.byteLength(snapshot),
     );
+  });
+
+  it("flushes at 4KiB and keeps a following tool barrier ordered behind text", async () => {
+    const textPublishStarted = deferred<void>();
+    const releaseTextPublish = deferred<void>();
+    const scheduler = createManualScheduler();
+    const raw = createRecordingRawBus({
+      beforePublish: async (type) => {
+        if (type !== lilacEventTypes.EvtAgentOutputDeltaText) return;
+        textPublishStarted.resolve();
+        await releaseTextPublish.promise;
+      },
+    });
+    const publisher = createPublisher(raw, scheduler.schedule);
+    const text = "x".repeat(AGENT_OUTPUT_FLUSH_BYTES);
+
+    publisher.publishText(text);
+    expect(scheduler.scheduled.map(({ cancelled }) => cancelled)).toEqual([true]);
+    const toolPublished = publisher.publishToolCall({
+      toolCallId: "tool:1",
+      status: "start",
+      display: "read",
+    });
+    await textPublishStarted.promise;
+    expect(raw.messages).toEqual([]);
+
+    releaseTextPublish.resolve();
+    await toolPublished;
+
+    expect(raw.messages.map((message) => message.type)).toEqual([
+      lilacEventTypes.EvtAgentOutputDeltaText,
+      lilacEventTypes.EvtAgentOutputToolCall,
+    ]);
+    expect(raw.messages[0]?.data).toEqual({ delta: text });
   });
 
   it("continues ordered publication after a best-effort failure", async () => {

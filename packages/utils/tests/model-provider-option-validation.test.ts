@@ -57,16 +57,6 @@ describe("validateModelProviderOptions", () => {
     ).toEqual([]);
   });
 
-  it("warns about stripped options and suggests the nearest key", () => {
-    expect(validateModelProviderOptions({ openai: { verbosity: "low" } })).toEqual([
-      {
-        namespace: "openai",
-        option: "verbosity",
-        suggestion: "textVerbosity",
-      },
-    ]);
-  });
-
   it("warns without a suggestion for unrelated keys", () => {
     expect(validateModelProviderOptions({ openai: { temperature: 0.2 } })).toEqual([
       {

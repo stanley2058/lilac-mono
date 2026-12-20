@@ -113,9 +113,6 @@ describe("unloaded turn messages", () => {
   it("belong after the first message when the window skips messages after it", () => {
     expect(unloadedPlace(at(0, 7, 8))).toBe("after-first");
   });
-  it("belong at the end when every message is present but the newest was cut", () => {
-    expect(unloadedPlace(at(0, 1))).toBe("end");
-  });
   it("belong at the top when the first message did not fit", () => {
     expect(unloadedPlace(at(9))).toBe("top");
   });

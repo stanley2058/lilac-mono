@@ -102,39 +102,6 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
 }
 
 describe("runner contracts through Redis", () => {
-  it("consumes a durable prompt, delivers streamed and final output, and deduplicates redelivery", async () => {
-    let calls = 0;
-    const f = await fixture(
-      new MockLanguageModelV4({
-        doStream: async () => {
-          calls += 1;
-          return level1TextStep("Redis response");
-        },
-      }),
-    );
-    try {
-      const observed = await f.observe("request-success");
-      const published = await f.publish("request-success");
-      expect(await withBusDeadline(observed.lifecycle.terminal, "resolved lifecycle")).toBe(
-        "resolved",
-      );
-      expect(await withBusDeadline(observed.output, "final output")).toBe("Redis response");
-      await withBusDeadline(f.runner.waitForIdle(), "runner idle");
-      expect(observed.deltas.join("")).toBe("Redis response");
-      expect(observed.lifecycle.states).toEqual(["running", "resolved"]);
-      expect(requireBusOk(f.store.load(published.deliveryId))).toMatchObject({
-        state: "terminal",
-        outcome: { kind: "completed" },
-      });
-      const duplicate = await f.publish("request-success", { deliveryId: published.deliveryId });
-      expect(duplicate.receipt.duplicate).toBe(true);
-      expect(await f.redis.xlen(`${f.keyPrefix}:v2:cmd.request`)).toBe(1);
-      expect(calls).toBe(1);
-    } finally {
-      await f.close();
-    }
-  }, 15_000);
-
   it("queues another prompt while a session is running and executes it after the first settles", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -166,6 +133,39 @@ describe("runner contracts through Redis", () => {
       expect(second.lifecycle.states).toEqual(["queued", "running", "resolved"]);
     } finally {
       release.resolve();
+      await f.close();
+    }
+  }, 15_000);
+
+  it("consumes a durable prompt, delivers streamed and final output, and deduplicates redelivery", async () => {
+    let calls = 0;
+    const f = await fixture(
+      new MockLanguageModelV4({
+        doStream: async () => {
+          calls += 1;
+          return level1TextStep("Redis response");
+        },
+      }),
+    );
+    try {
+      const observed = await f.observe("request-success");
+      const published = await f.publish("request-success");
+      expect(await withBusDeadline(observed.lifecycle.terminal, "resolved lifecycle")).toBe(
+        "resolved",
+      );
+      expect(await withBusDeadline(observed.output, "final output")).toBe("Redis response");
+      await withBusDeadline(f.runner.waitForIdle(), "runner idle");
+      expect(observed.deltas.join("")).toBe("Redis response");
+      expect(observed.lifecycle.states).toEqual(["running", "resolved"]);
+      expect(requireBusOk(f.store.load(published.deliveryId))).toMatchObject({
+        state: "terminal",
+        outcome: { kind: "completed" },
+      });
+      const duplicate = await f.publish("request-success", { deliveryId: published.deliveryId });
+      expect(duplicate.receipt.duplicate).toBe(true);
+      expect(await f.redis.xlen(`${f.keyPrefix}:v2:cmd.request`)).toBe(1);
+      expect(calls).toBe(1);
+    } finally {
       await f.close();
     }
   }, 15_000);

@@ -105,11 +105,6 @@ class IdleRawBus implements RawBus {
   }
   async close() {}
 }
-class HistoricalReplyRawBus extends IdleRawBus {
-  constructor(historical: Message<unknown>) {
-    super([historical]);
-  }
-}
 class FailingFirstWakeupRawBus extends IdleRawBus {
   wakeupFailures = 0;
   override async publish<TData>(
@@ -457,6 +452,7 @@ describe("WorkflowWaitResolver", () => {
       rmSync(dbPath, { force: true });
     }
   });
+
   for (const termination of ["completion", "failure"] as const) {
     it(`releases its lease and resubscribes after unexpected subscription ${termination}`, async () => {
       const dbPath = join(tmpdir(), `workflow-wait-subscription-${crypto.randomUUID()}.sqlite`);
@@ -804,73 +800,6 @@ describe("WorkflowWaitResolver", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("resolves an offline on-time reply before expiring its deadline on restart", async () => {
-    const dbPath = join(tmpdir(), `workflow-reply-catchup-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const event = {
-      platform: "discord" as const,
-      channelId: "channel-1",
-      messageId: "reply-before-deadline",
-      userId: "user-1",
-      text: "on time",
-      ts: 90,
-      raw: { discord: { replyToMessageId: "anchor-1" } },
-    };
-    const raw = new HistoricalReplyRawBus({
-      topic: "evt.adapter",
-      id: "9-0",
-      ts: 90,
-      type: lilacEventTypes.EvtAdapterMessageCreated,
-      key: "reply-before-deadline",
-      data: event,
-    });
-    const bus = createLilacBus(raw);
-    try {
-      createRunAndWait(store, {
-        runId: "reply-catchup",
-        operationId: "wait-catchup",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      const resolver = new WorkflowWaitResolver({
-        bus,
-        store,
-        subscriptionId: "historical-before-expiry",
-        now: () => 200,
-        pollMs: 10,
-      });
-      await resolver.start();
-      expect(workflowStoreValue(store.getWait("reply-catchup", "wait-catchup"))).toMatchObject({
-        state: "resolved",
-        resolverCursor: "9-0",
-        result: { text: "on time", messageId: "reply-before-deadline" },
-      });
-      await resolver.stop();
-    } finally {
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
   it("resumes after its durable checkpoint and processes replies published during downtime", async () => {
     const dbPath = join(tmpdir(), `workflow-reply-checkpoint-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -896,13 +825,13 @@ describe("WorkflowWaitResolver", () => {
       bus,
       store,
       subscriptionId: "checkpoint-first",
-      now: () => 20,
+      now: () => 15,
     });
     const restarted = new WorkflowWaitResolver({
       bus,
       store,
       subscriptionId: "checkpoint-restarted",
-      now: () => 20,
+      now: () => 200,
     });
     try {
       createRunAndWait(store, {
@@ -919,7 +848,7 @@ describe("WorkflowWaitResolver", () => {
           },
           matchKey: "discord:channel-1",
           dueAt: null,
-          deadlineAt: 1000,
+          deadlineAt: 20,
           resolverCursor: null,
           result: null,
           resolvedBy: null,
@@ -1083,6 +1012,7 @@ describe("WorkflowWaitResolver", () => {
       rmSync(dbPath, { force: true });
     }
   });
+
   it("expires an exact-deadline reply deterministically regardless of resolver order", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-deadline-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));

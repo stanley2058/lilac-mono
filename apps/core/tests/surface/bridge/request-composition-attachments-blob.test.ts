@@ -3,15 +3,15 @@ import { Buffer } from "node:buffer";
 import { afterEach, describe, expect, it } from "bun:test";
 
 import { Result } from "better-result";
-import type {
-  BlobDeleteError,
-  BlobHandleV1,
-  BlobRefV1,
-  BlobRetention,
-  BlobStore,
-  BlobUpload,
+import {
+  BlobInvalidReference,
+  type BlobDeleteError,
+  type BlobHandleV1,
+  type BlobRefV1,
+  type BlobRetention,
+  type BlobStore,
+  type BlobUpload,
 } from "@stanley2058/lilac-blob-storage";
-import { BlobInvalidReference } from "@stanley2058/lilac-blob-storage";
 import { DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS } from "@stanley2058/lilac-utils";
 
 import {
@@ -160,6 +160,33 @@ function createBlobStore(input: {
     },
   };
   return { store, uploads, deleted };
+}
+
+function respondWith(bytes: Uint8Array<ArrayBuffer>, contentType: string) {
+  return (async () =>
+    new Response(bytes, {
+      headers: { "content-type": contentType },
+    })) as unknown as typeof fetch;
+}
+
+function appendImage(
+  state: Parameters<typeof appendDiscordAttachmentsToBusContent>[2],
+  attachment: Partial<Parameters<typeof appendDiscordAttachmentsToBusContent>[1][number]> = {},
+  parts: DiscordBusUserContentPart[] = [],
+) {
+  return appendDiscordAttachmentsToBusContent(
+    parts,
+    [
+      {
+        id: "a1",
+        url: "https://cdn.discordapp.com/attachments/1/2/image.png",
+        mimeType: "image/png",
+        ...attachment,
+      },
+    ],
+    state,
+    { channelId: "c1", messageId: "m1" },
+  );
 }
 
 describe("Discord request attachment blob composition", () => {
@@ -334,10 +361,7 @@ describe("Discord request attachment blob composition", () => {
   });
 
   it("publishes a durable handle after reservations and fills the default cache asynchronously", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array([1, 2, 3, 4, 5]), {
-        headers: { "content-type": "image/png" },
-      })) as unknown as typeof fetch;
+    globalThis.fetch = respondWith(new Uint8Array([1, 2, 3, 4, 5]), "image/png");
     const cache = createCache();
     const blobs = createBlobStore({});
     const state = createDiscordAttachmentState({
@@ -347,20 +371,7 @@ describe("Discord request attachment blob composition", () => {
     });
     const parts: DiscordBusUserContentPart[] = [];
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      parts,
-      [
-        {
-          id: "a1",
-          url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-          filename: "image.png",
-          mimeType: "image/png",
-          size: 5,
-        },
-      ],
-      state,
-      { channelId: "c1", messageId: "m1" },
-    );
+    const appended = await appendImage(state, { filename: "image.png", size: 5 }, parts);
 
     expect(appended.status).toBe("ok");
     expect(parts).toEqual([
@@ -391,10 +402,7 @@ describe("Discord request attachment blob composition", () => {
   });
 
   it("stores new cache entries durably when retention is unlimited", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array([1, 2, 3, 4, 5]), {
-        headers: { "content-type": "image/png" },
-      })) as unknown as typeof fetch;
+    globalThis.fetch = respondWith(new Uint8Array([1, 2, 3, 4, 5]), "image/png");
     const cache = createCache();
     const blobs = createBlobStore({});
     const state = createDiscordAttachmentState({
@@ -404,18 +412,7 @@ describe("Discord request attachment blob composition", () => {
       now: () => 1_000,
     });
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      [],
-      [
-        {
-          id: "a1",
-          url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-          mimeType: "image/png",
-        },
-      ],
-      state,
-      { channelId: "c1", messageId: "m1" },
-    );
+    const appended = await appendImage(state);
 
     expect(appended.status).toBe("ok");
     expect(blobs.uploads.map((upload) => upload.retention)).toEqual([
@@ -425,10 +422,7 @@ describe("Discord request attachment blob composition", () => {
   });
 
   it("trusts downloaded bytes over conflicting Discord type and size metadata", async () => {
-    globalThis.fetch = (async () =>
-      new Response(PNG_BYTES, {
-        headers: { "content-type": "image/webp" },
-      })) as unknown as typeof fetch;
+    globalThis.fetch = respondWith(PNG_BYTES, "image/webp");
     const cache = createCache();
     const blobs = createBlobStore({});
     const state = createDiscordAttachmentState({
@@ -437,19 +431,10 @@ describe("Discord request attachment blob composition", () => {
     });
     const parts: DiscordBusUserContentPart[] = [];
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      parts,
-      [
-        {
-          id: "a1",
-          url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-          filename: "image.png",
-          mimeType: "image/webp",
-          size: PNG_BYTES.byteLength + 920,
-        },
-      ],
+    const appended = await appendImage(
       state,
-      { channelId: "c1", messageId: "m1" },
+      { filename: "image.png", mimeType: "image/webp", size: PNG_BYTES.byteLength + 920 },
+      parts,
     );
 
     expect(appended.status).toBe("ok");
@@ -524,24 +509,15 @@ describe("Discord request attachment blob composition", () => {
   });
 
   it("bounds text materialization from observed bytes when size metadata is missing", async () => {
-    globalThis.fetch = (async () =>
-      new Response(new Uint8Array(25 * 1024 * 1024 + 1), {
-        headers: { "content-type": "text/plain" },
-      })) as unknown as typeof fetch;
+    globalThis.fetch = respondWith(new Uint8Array(25 * 1024 * 1024 + 1), "text/plain");
     const blobs = createBlobStore({});
     const state = createDiscordAttachmentState({ blobStore: blobs.store });
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      [],
-      [
-        {
-          url: "https://cdn.discordapp.com/attachments/1/2/note.txt",
-          mimeType: "text/plain",
-        },
-      ],
-      state,
-      { channelId: "c1", messageId: "m1" },
-    );
+    const appended = await appendImage(state, {
+      id: undefined,
+      url: "https://cdn.discordapp.com/attachments/1/2/note.txt",
+      mimeType: "text/plain",
+    });
 
     expect(appended.status).toBe("error");
     if (appended.status === "error") {
@@ -568,18 +544,7 @@ describe("Discord request attachment blob composition", () => {
     });
     const parts: DiscordBusUserContentPart[] = [];
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      parts,
-      [
-        {
-          id: "a1",
-          url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-          mimeType: "image/png",
-        },
-      ],
-      state,
-      { channelId: "c1", messageId: "m1" },
-    );
+    const appended = await appendImage(state, {}, parts);
 
     expect(appended.status).toBe("ok");
     expect(blobs.uploads).toHaveLength(1);
@@ -597,7 +562,11 @@ describe("Discord request attachment blob composition", () => {
     const cachedRef = blobRef(1, { expiresAt: 999, byteLength: 5 });
     const cache = createCache();
     cache.entries.set("c1:m1:0:a1", { blob: cachedRef, cachedAt: 1 });
-    const blobs = createBlobStore({});
+    const blobs = createBlobStore({
+      opened: new Map([
+        [cachedRef.objectId, { bytes: new Uint8Array([1, 2, 3, 4, 5]), completionOk: true }],
+      ]),
+    });
     const state = createDiscordAttachmentState({
       blobStore: blobs.store,
       attachmentCache: cache.access,
@@ -634,7 +603,11 @@ describe("Discord request attachment blob composition", () => {
     const cachedRef = blobRef(1, { byteLength: 5 });
     const cache = createCache();
     cache.entries.set("c1:m1:0:a1", { blob: cachedRef, cachedAt: 1_000 });
-    const blobs = createBlobStore({});
+    const blobs = createBlobStore({
+      opened: new Map([
+        [cachedRef.objectId, { bytes: new Uint8Array([1, 2, 3, 4, 5]), completionOk: true }],
+      ]),
+    });
     const state = createDiscordAttachmentState({
       blobStore: blobs.store,
       attachmentCache: cache.access,
@@ -642,18 +615,7 @@ describe("Discord request attachment blob composition", () => {
       now: () => 2_000,
     });
 
-    const appended = await appendDiscordAttachmentsToBusContent(
-      [],
-      [
-        {
-          id: "a1",
-          url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-          mimeType: "image/png",
-        },
-      ],
-      state,
-      { channelId: "c1", messageId: "m1" },
-    );
+    const appended = await appendImage(state);
 
     expect(appended.status).toBe("ok");
     expect(fetchCalls).toBe(1);
@@ -662,10 +624,7 @@ describe("Discord request attachment blob composition", () => {
   });
 
   it("waits for a separate durable reference before returning projection content", async () => {
-    globalThis.fetch = (async () =>
-      new Response(PNG_BYTES, {
-        headers: { "content-type": "image/webp" },
-      })) as unknown as typeof fetch;
+    globalThis.fetch = respondWith(PNG_BYTES, "image/webp");
     const cache = createCache();
     const blobs = createBlobStore({});
     const state = createDiscordAttachmentState({

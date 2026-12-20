@@ -348,8 +348,10 @@ describe("context tool", () => {
       },
     } as typeof CONFIG;
     const threadCalls: unknown[] = [];
+    const sessionLimits: (number | undefined)[] = [];
+    let links = ["d-owner"];
     const native = {
-      linkedDiscordIds: async (userId: string) => (userId === "owner" ? ["d-owner"] : []),
+      linkedDiscordIds: async (userId: string) => (userId === "owner" ? links : []),
       threads: (userId: string, input: unknown) => {
         threadCalls.push({ userId, input });
         return Result.ok({
@@ -359,8 +361,9 @@ describe("context tool", () => {
       },
     };
     const discordAdapter = {
-      listSessions: async () =>
-        Result.ok([
+      listSessions: async (options?: { limit?: number }) => {
+        sessionLimits.push(options?.limit);
+        return Result.ok([
           {
             ref: { platform: "discord", channelId: "111" },
             title: "#dev",
@@ -379,7 +382,8 @@ describe("context tool", () => {
             kind: "channel",
             updatedAt: 2_000,
           },
-        ]),
+        ]);
+      },
     };
     const built = build({
       config,
@@ -408,6 +412,7 @@ describe("context tool", () => {
       limit: 1,
     });
     expect(discord.items.map((item: { ref: string }) => item.ref)).toEqual(["discord:111"]);
+    expect(sessionLimits).toEqual([Number.MAX_SAFE_INTEGER]);
     const rest = await call(built, {
       action: "list",
       scope: "user",
@@ -426,6 +431,11 @@ describe("context tool", () => {
     await expect(
       call(unlinked, { action: "list", scope: "user", client: "discord" }),
     ).rejects.toThrow(/no linked discord account/u);
+
+    links = [];
+    await expect(call(built, { action: "list", scope: "user", client: "discord" })).rejects.toThrow(
+      /no linked discord account/u,
+    );
   });
 
   it("lets a Discord run read only the native threads that relayed into its channel", async () => {
@@ -494,41 +504,6 @@ describe("context tool", () => {
     expect(listed.items).toEqual([
       expect.objectContaining({ ref: stepChild.runId, controllable: false, self: false }),
     ]);
-  });
-
-  it("pages every stored Discord session and checks a Discord link on each call", async () => {
-    const config = {
-      ...CONFIG,
-      surface: {
-        ...CONFIG.surface,
-        discord: { ...CONFIG.surface.discord, allowedChannelIds: ["111"], allowedGuildIds: [] },
-      },
-    } as typeof CONFIG;
-    const limits: (number | undefined)[] = [];
-    let links: string[] = ["d-owner"];
-    const built = build({
-      config,
-      directory: {
-        native: { linkedDiscordIds: async () => links } as never,
-        discordAdapter: () =>
-          ({
-            listSessions: async (opts?: { limit?: number }) => {
-              limits.push(opts?.limit);
-              return Result.ok([
-                { ref: { platform: "discord", channelId: "111" }, kind: "channel" },
-              ]);
-            },
-          }) as never,
-      },
-    });
-    const listed = await call(built, { action: "list", scope: "user", client: "discord" });
-    expect(listed.items.map((item: { ref: string }) => item.ref)).toEqual(["discord:111"]);
-    expect(limits).toEqual([Number.MAX_SAFE_INTEGER]);
-
-    links = [];
-    await expect(call(built, { action: "list", scope: "user", client: "discord" })).rejects.toThrow(
-      /no linked discord account/u,
-    );
   });
 
   it("authorizes a subagent read on the run's own surface only", async () => {

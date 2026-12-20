@@ -57,6 +57,7 @@ describe("assistant citations", () => {
     expect(expanded).not.toContain("lilac-citation:");
     expect(expanded).not.toContain("<this>");
   });
+
   test("keeps distinct quotes and optional comments at their original positions", () => {
     const first = serializeCitation({ ...quote, text: "First claim", comment: undefined });
     const second = serializeCitation({ ...quote, text: "Second claim", comment: "Explain" });

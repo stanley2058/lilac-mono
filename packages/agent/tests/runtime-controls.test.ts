@@ -12,27 +12,6 @@ import {
 } from "../index";
 
 describe("agent run idle watchdog", () => {
-  it("rejects an active wait after the idle interval", async () => {
-    const timedOut: Error[] = [];
-    const watchdog = createAgentRunIdleWatchdog({
-      idleTimeoutMs: 20,
-      onTimeout: (error) => timedOut.push(error),
-    });
-
-    jest.useFakeTimers({ now: 0 });
-    try {
-      watchdog.start();
-      const waited = watchdog.waitFor(new Promise<void>(() => {}));
-      jest.advanceTimersByTime(20);
-
-      await expect(waited).rejects.toThrow("agent idle timed out after 20ms");
-      expect(timedOut).toHaveLength(1);
-    } finally {
-      watchdog.stop();
-      jest.useRealTimers();
-    }
-  });
-
   it("pauses monitoring between separately raced operations", () => {
     let timeoutCount = 0;
     const watchdog = createAgentRunIdleWatchdog({

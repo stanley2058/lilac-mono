@@ -150,6 +150,7 @@ describe("fs tool search wrappers", () => {
     expect(out.truncated).toBe(true);
     expect(out.error).toBeDefined();
     expect(out.error).toContain("rg");
+    expect(out.results).toEqual([]);
     expect(out.truncationHint).toContain("Narrow the query");
     expect(out.truncationHint).toContain("read");
     expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeGreaterThan(64);
@@ -159,7 +160,7 @@ describe("fs tool search wrappers", () => {
   it("truncates bounded search strings without splitting Unicode characters", async () => {
     const unicodeName = `${"😀".repeat(50)}.txt`;
     await writeFile(path.join(baseDir, "src", unicodeName), "unicode\n");
-    const tools = fsTool(baseDir, { maxOutputBytes: 300 });
+    const tools = fsTool(baseDir, { maxOutputBytes: 255 });
     const out = await resolveExecuteResult(
       tools.glob.execute!({ patterns: ["src/*.txt"] }, toolOptions("unicode-limit")),
     );
@@ -167,8 +168,9 @@ describe("fs tool search wrappers", () => {
     expect(out.mode).toBe("default");
     if (out.mode !== "default") throw new Error("expected default glob output");
     expect(out.paths).toHaveLength(1);
+    expect(out.paths[0]).toContain("[truncated]");
     expect(out.paths[0]).not.toMatch(/[\uD800-\uDFFF]/u);
-    expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(300);
+    expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(255);
   });
 
   it("caps read pages at 40 KiB characters", () => {

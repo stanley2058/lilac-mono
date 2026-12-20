@@ -40,17 +40,6 @@ async function readConfigValue(configPath: string) {
   return result.value;
 }
 
-function deferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
 async function createDataDir(): Promise<string> {
   const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-mcp-management-"));
   temporaryDirectories.push(dataDir);
@@ -354,6 +343,7 @@ describe("MCP management calls", () => {
         transport: "stdio",
         command: "alpha-command",
       }),
+      setup.tool.call("mcp.reload", {}),
       setup.tool.call("mcp.add", {
         serverId: "beta",
         transport: "stdio",
@@ -364,14 +354,14 @@ describe("MCP management calls", () => {
 
     expect(
       setup.providers.reconciledConfigs.map((config) => Object.keys(config.servers).sort()),
-    ).toEqual([["alpha"], ["alpha", "beta"], ["beta"]]);
-    expect(setup.registry.reloadCalls).toEqual(["alpha", "beta", "alpha"]);
+    ).toEqual([["alpha"], ["alpha"], ["alpha", "beta"], ["beta"]]);
+    expect(setup.registry.reloadCalls).toEqual(["alpha", undefined, "beta", "alpha"]);
   });
 
   it("waits for deferred registry initialization before reconciling providers and reloading", async () => {
     const setup = await createTool();
-    const initGate = deferred<void>();
-    const waitStarted = deferred<void>();
+    const initGate = Promise.withResolvers<void>();
+    const waitStarted = Promise.withResolvers<void>();
     setup.registry.waitUntilInitializedImpl = async () => {
       waitStarted.resolve();
       await initGate.promise;
@@ -395,29 +385,6 @@ describe("MCP management calls", () => {
 
     expect(setup.providers.reconciledConfigs).toHaveLength(1);
     expect(setup.registry.reloadCalls).toEqual(["deferred"]);
-  });
-
-  it("serializes explicit reload with config mutations", async () => {
-    const setup = await createTool();
-
-    await Promise.all([
-      setup.tool.call("mcp.add", {
-        serverId: "alpha",
-        transport: "stdio",
-        command: "alpha-command",
-      }),
-      setup.tool.call("mcp.reload", {}),
-      setup.tool.call("mcp.add", {
-        serverId: "beta",
-        transport: "stdio",
-        command: "beta-command",
-      }),
-    ]);
-
-    expect(
-      setup.providers.reconciledConfigs.map((config) => Object.keys(config.servers).sort()),
-    ).toEqual([["alpha"], ["alpha"], ["alpha", "beta"]]);
-    expect(setup.registry.reloadCalls).toEqual(["alpha", undefined, "beta"]);
   });
 
   it("retries callback binding through mcp.auth before starting authorization", async () => {

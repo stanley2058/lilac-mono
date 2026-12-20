@@ -219,12 +219,28 @@ describe("ClaudeCodeAgentAdapter", () => {
 
   test("cancel interrupts the current runtime and leaves persistent disposal to its owner", async () => {
     const f = fixture();
+    let replacementInterruptions = 0;
+    const replacement: MaterializedClaudeCodeRun = {
+      ...f.nativeRun,
+      control: {
+        ...f.nativeRun.control,
+        async interruptResult() {
+          replacementInterruptions += 1;
+          f.finish();
+          return Result.ok(true);
+        },
+      },
+    };
+    let current = f.nativeRun;
+    f.lifecycle.currentRun = () => current;
     const agent = new AgentExecutor({ system: "test", adapter: f.adapter });
     const running = agent.prompt("question");
     await f.started;
+    current = replacement;
     agent.cancel();
     await running;
-    expect(f.interruptions()).toBe(1);
+    expect(replacementInterruptions).toBe(1);
+    expect(f.interruptions()).toBe(0);
     expect(f.disposals()).toBe(0);
   });
 
@@ -336,32 +352,6 @@ describe("ClaudeCodeAgentAdapter", () => {
     releaseRetirement.resolve();
     await running;
     expect(order).toEqual(["prepare", "model", "policy", "retire", "prepare", "model"]);
-  });
-
-  test("controls resolve the current native candidate after preparation", async () => {
-    const f = fixture();
-    let replacementInterruptions = 0;
-    const replacement: MaterializedClaudeCodeRun = {
-      ...f.nativeRun,
-      control: {
-        ...f.nativeRun.control,
-        async interruptResult() {
-          replacementInterruptions += 1;
-          f.finish();
-          return Result.ok(true);
-        },
-      },
-    };
-    let current = f.nativeRun;
-    f.lifecycle.currentRun = () => current;
-    const agent = new AgentExecutor({ system: "test", adapter: f.adapter });
-    const running = agent.prompt("question");
-    await f.started;
-    current = replacement;
-    agent.cancel();
-    await running;
-    expect(replacementInterruptions).toBe(1);
-    expect(f.interruptions()).toBe(0);
   });
 
   test("an interruption Panic still settles SDK work and keeps the original defect", async () => {
@@ -483,6 +473,7 @@ describe("ClaudeCodeAgentAdapter", () => {
     expect(agent.state.messages.filter((message) => message.content === "late")).toHaveLength(1);
     expect(f.calls()).toBe(2);
   });
+
   test.each([true, false])(
     "late delivery callback %s during canonical turn publication retains unresolved input ownership",
     async (delivered) => {

@@ -234,6 +234,7 @@ describe("native store replay durability", () => {
     expect(JSON.stringify(reply)).not.toContain('"old"');
     expect(JSON.stringify(reply)).toContain('" new"');
   });
+
   test("checkpoint for another thread cannot return unchanged", () => {
     const { store } = fixture();
     const a = store.createThread("alice", { commandId: "a" }).unwrap();

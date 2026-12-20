@@ -170,99 +170,55 @@ describe("Discord prepared request publication", () => {
       return originalDelete(target);
     });
 
-    const published = await publishBusRequest({
-      logger: new Logger({ module: "discord-request-publish-test" }),
-      blobStore,
-      requestDelivery,
-      input: {
-        requestDeliveryId: "not-a-uuid",
-        requestId: "request-1",
-        sessionId: "session-1",
-        sessionConfigId: "config-1",
-        queue: "prompt",
-        triggerType: "mention",
-        sessionMode: "mention",
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "blob", blob: handle, mediaType: "text/plain" }],
+    const publishInvalid = () =>
+      publishBusRequest({
+        logger: new Logger({ module: "discord-request-publish-test" }),
+        blobStore,
+        requestDelivery,
+        input: {
+          requestDeliveryId: "not-a-uuid",
+          requestId: "request-1",
+          sessionId: "session-1",
+          sessionConfigId: "config-1",
+          queue: "prompt",
+          triggerType: "mention",
+          sessionMode: "mention",
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "blob", blob: handle, mediaType: "text/plain" }],
+            },
+          ],
+          inputHandles: [handle],
+          corePrimaryLineage: {
+            state: "fresh-only",
+            lineageVersion: 2,
+            currentCanonicalStart: 0,
+            reason: "test",
           },
-        ],
-        inputHandles: [handle],
-        corePrimaryLineage: {
-          state: "fresh-only",
-          lineageVersion: 2,
-          currentCanonicalStart: 0,
-          reason: "test",
+          originMessage: null,
+          raw: {},
         },
-        originMessage: null,
-        raw: {},
-      },
-    });
+      });
 
+    const published = await publishInvalid();
     expect(called).toBe(false);
     expect(deleted).toEqual([handle]);
     expect(published.status).toBe("error");
     if (published.status === "error") {
       expect(published.error).toBeInstanceOf(DiscordRequestDeliveryFailed);
     }
-    deleteBlob.mockRestore();
-  });
 
-  it("reports both envelope validation and request-handle cleanup failures", async () => {
-    const blobStore = await getTestBlobStore();
-    const handle: BlobHandleV1 = {
-      version: 1,
-      objectId: "b1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    };
     const cleanupFailure = new BlobInvalidReference({
       issues: ["forced cleanup failure"],
       message: "forced cleanup failure",
     });
-    const deleteBlob = spyOn(blobStore, "delete").mockResolvedValue(Result.err(cleanupFailure));
-
-    const published = await publishBusRequest({
-      logger: new Logger({ module: "discord-request-publish-test" }),
-      blobStore,
-      requestDelivery: {
-        async prepareAndPublish() {
-          return Result.ok(undefined);
-        },
-      },
-      input: {
-        requestDeliveryId: "not-a-uuid",
-        requestId: "request-1",
-        sessionId: "session-1",
-        sessionConfigId: "config-1",
-        queue: "prompt",
-        triggerType: "mention",
-        sessionMode: "mention",
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "blob", blob: handle, mediaType: "text/plain" }],
-          },
-        ],
-        inputHandles: [handle],
-        corePrimaryLineage: {
-          state: "fresh-only",
-          lineageVersion: 2,
-          currentCanonicalStart: 0,
-          reason: "test",
-        },
-        originMessage: null,
-        raw: {},
-      },
-    });
-
-    expect(published.status).toBe("error");
-    if (published.status === "error") {
-      expect(published.error).toBeInstanceOf(DiscordRequestPublishAndCleanupFailed);
-      if (DiscordRequestPublishAndCleanupFailed.is(published.error)) {
-        expect(published.error.primary).toBeInstanceOf(DiscordRequestDeliveryFailed);
-        expect(published.error.cleanup.failures).toEqual([cleanupFailure]);
-      }
-    }
+    deleteBlob.mockResolvedValue(Result.err(cleanupFailure));
+    const unclean = await publishInvalid();
+    const error = unclean.match({ ok: () => undefined, err: (failure) => failure });
+    if (!DiscordRequestPublishAndCleanupFailed.is(error)) throw new Error("expected both failures");
+    expect(error.primary).toBeInstanceOf(DiscordRequestDeliveryFailed);
+    expect(error.cleanup.failures).toEqual([cleanupFailure]);
     deleteBlob.mockRestore();
   });
 

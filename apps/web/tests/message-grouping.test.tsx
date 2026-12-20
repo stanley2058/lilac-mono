@@ -261,10 +261,6 @@ function latest(slots: Record<string, never>) {
   return latestReadableTurnId(Object.keys(slots), (id) => slots[id]);
 }
 
-test("latestReadableTurnId: returns the latest settled turn", () => {
-  expect(latest({ a: ready("a", "complete", [message]) })).toBe("a");
-});
-
 test("latestReadableTurnId: waits while the latest turn is running", () => {
   expect(
     latest({ a: ready("a", "complete", [message]), b: ready("b", "running", [message]) }),

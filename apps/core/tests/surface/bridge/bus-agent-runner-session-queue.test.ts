@@ -1,12 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import path from "node:path";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { createLilacBus, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { jsonSchema, tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
-import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
+import { type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import {
   mergeToSingleUserMessage,
@@ -15,11 +12,16 @@ import {
   type BusAgentRunnerRequestDelivery,
   unconsumedControlDisposition,
 } from "../../../src/surface/bridge/bus-agent-runner";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
 import type { JobService } from "../../../src/jobs/job-service";
 import { ResourceNotFound } from "../../../src/resource/errors";
 import type { ResourceAccess } from "../../../src/resource/service";
 import {
+  panicCommand,
+  temporaryDirectory,
+  scriptedAgent,
+  startScriptedRunner,
+  throwPanic,
+  untilAborted,
   scriptedModelConfig,
   TEST_BLOB_STORE,
   startBusAgentRunner,
@@ -28,7 +30,6 @@ import {
   level1ToolCallStep,
   createInMemoryRawBus,
   deferred,
-  observeRequestLifecycle,
   publishRunnerRequest,
   acceptedRunnerDelivery,
   corePrimaryTestPluginManager,
@@ -36,6 +37,38 @@ import {
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
 useTestBlobStore();
+
+type TerminalizedDelivery = { requestDeliveryId: string; kind: string; code?: string };
+
+/** Accepts the deliveries in `accepted` and records each terminal outcome. */
+function recordingDelivery(
+  terminalized: TerminalizedDelivery[],
+  accepted?: ReadonlyMap<string, ReturnType<typeof acceptedRunnerDelivery>>,
+  beforeTerminalize?: (requestDeliveryId: string) => Promise<void>,
+) {
+  return {
+    handleDelivery: async (requestDeliveryId: string) => {
+      if (!accepted) throw new Error("handleDelivery is not used here");
+      const record = accepted.get(requestDeliveryId);
+      return Result.ok({ disposition: "accepted", record, source: "new" });
+    },
+    replaceAcceptedWork: () => {
+      throw new Error("replaceAcceptedWork is not used here");
+    },
+    terminalize: async (input: {
+      requestDeliveryId: string;
+      outcome: { kind: string; code?: string };
+    }) => {
+      await beforeTerminalize?.(input.requestDeliveryId);
+      terminalized.push({
+        requestDeliveryId: input.requestDeliveryId,
+        kind: input.outcome.kind,
+        code: input.outcome.code,
+      });
+      return Result.ok(undefined);
+    },
+  } as unknown as BusAgentRunnerRequestDelivery;
+}
 
 describe("session queue admission", () => {
   function gatedBlobStore() {
@@ -75,33 +108,17 @@ describe("session queue admission", () => {
   }
 
   it("queues a new request while a recovered run is still materializing", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const blobs = gatedBlobStore();
     const modelCalls: string[] = [];
-    const runner = await startBusAgentRunner({
-      bus,
+    await using harness = await startScriptedRunner({
       blobStore: blobs.store,
-      subscriptionId: "materializing-admission",
       startPaused: true,
-      reportFatalPanic: (panic) => {
-        throw panic;
+      doStream: async ({ prompt }) => {
+        modelCalls.push(JSON.stringify(prompt).includes("recovered work") ? "A" : "B");
+        return level1TextStep("done");
       },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "materializing-admission", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "materializing-admission",
-            doStream: async ({ prompt }) => {
-              modelCalls.push(JSON.stringify(prompt).includes("recovered work") ? "A" : "B");
-              return level1TextStep("done");
-            },
-          }),
-        }),
     });
+    const { runner } = harness;
     const sessionId = "materializing-admission";
     const accepted = acceptedRunnerDelivery({
       requestDeliveryId: crypto.randomUUID(),
@@ -110,14 +127,13 @@ describe("session queue admission", () => {
       queue: "prompt",
       messages: [await uploadedBlobMessage("recovered work")],
     });
-    const lifecycleA = await observeRequestLifecycle(bus, accepted.requestId);
-    const lifecycleB = await observeRequestLifecycle(bus, "github:materializing-admission:b");
+    const lifecycleA = await harness.observe(accepted.requestId);
+    const lifecycleB = await harness.observe("github:materializing-admission:b");
     try {
       transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
       runner.activate();
       await blobs.opened.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:materializing-admission:b",
         sessionId,
         text: "new request",
@@ -129,41 +145,22 @@ describe("session queue admission", () => {
       expect(modelCalls).toEqual(["A", "B"]);
     } finally {
       blobs.gate.resolve(undefined);
-      await lifecycleA.stop();
-      await lifecycleB.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("keeps recovered work queued when its materialization outlives the drain deadline", async () => {
     const bus = createLilacBus(createInMemoryRawBus({ waitForActiveHandlersOnStop: true }));
-    const pluginManager = corePrimaryTestPluginManager();
     const blobs = gatedBlobStore();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
       blobStore: blobs.store,
-      subscriptionId: "materializing-drain",
       startPaused: true,
-      reportFatalPanic: (panic) => {
-        throw panic;
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("should not run");
       },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "materializing-drain", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "materializing-drain",
-            doStream: async () => {
-              modelCalls += 1;
-              return level1TextStep("should not run");
-            },
-          }),
-        }),
     });
+    const { runner } = harness;
     const sessionId = "materializing-drain";
     const accepted = acceptedRunnerDelivery({
       requestDeliveryId: crypto.randomUUID(),
@@ -172,7 +169,7 @@ describe("session queue admission", () => {
       queue: "prompt",
       messages: [await uploadedBlobMessage("recovered work")],
     });
-    const lifecycle = await observeRequestLifecycle(bus, accepted.requestId);
+    const lifecycle = await harness.observe(accepted.requestId);
     try {
       transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
       runner.activate();
@@ -186,15 +183,9 @@ describe("session queue admission", () => {
       expect(lifecycle.states).not.toContain("failed");
     } finally {
       blobs.gate.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("does not start the model when run setup outlives the drain deadline", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const setupEntered = deferred<void>();
     const releaseSetup = deferred<void>();
     let modelCalls = 0;
@@ -214,32 +205,17 @@ describe("session queue admission", () => {
       stopAwaitJobs: async () => undefined,
       onRunSettled: async () => undefined,
     } as unknown as JobService;
-    const runner = await startBusAgentRunner({
-      bus,
+    await using harness = await startScriptedRunner({
       jobs,
-      subscriptionId: "setup-drain",
-      reportFatalPanic: (panic) => {
-        throw panic;
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("should not run");
       },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "setup-drain", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "setup-drain",
-            doStream: async () => {
-              modelCalls += 1;
-              return level1TextStep("should not run");
-            },
-          }),
-        }),
     });
-    const lifecycle = await observeRequestLifecycle(bus, "github:setup-drain:request");
+    const { runner } = harness;
+    const lifecycle = await harness.observe("github:setup-drain:request");
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:setup-drain:request",
         sessionId: "setup-drain",
         text: "request",
@@ -253,60 +229,38 @@ describe("session queue admission", () => {
       expect(lifecycle.states).not.toContain("failed");
     } finally {
       releaseSetup.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("aborts the active run at the drain deadline while a bus handler blocks shutdown", async () => {
     const bus = createLilacBus(createInMemoryRawBus({ waitForActiveHandlersOnStop: true }));
-    const pluginManager = corePrimaryTestPluginManager();
     const firstStarted = deferred<void>();
     const firstAborted = deferred<void>();
     const intakeEntered = deferred<void>();
     const releaseIntake = deferred<void>();
     let intakeReleased = false;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "drain-blocked-subscription",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
       beforeRequestIntake: async (message) => {
         if (message.headers?.request_id !== "github:drain-blocked-subscription:second") return;
         intakeEntered.resolve(undefined);
         await releaseIntake.promise;
       },
-      issueControlCapability: () => ({ capability: "drain-blocked-subscription", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "drain-blocked-subscription",
-            doStream: async ({ abortSignal }) => {
-              firstStarted.resolve(undefined);
-              await new Promise<void>((resolve) => {
-                abortSignal?.addEventListener("abort", () => resolve(), { once: true });
-              });
-              firstAborted.resolve(undefined);
-              throw abortSignal?.reason ?? new Error("aborted");
-            },
-          }),
-        }),
+      doStream: async ({ abortSignal }) => {
+        firstStarted.resolve(undefined);
+        await untilAborted(abortSignal);
+        firstAborted.resolve(undefined);
+        throw abortSignal?.reason ?? new Error("aborted");
+      },
     });
+    const { runner } = harness;
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:drain-blocked-subscription:first",
         sessionId: "drain-blocked-subscription:first",
         text: "first request",
       });
       await firstStarted.promise;
-      const published = publishRunnerRequest({
-        bus,
+      const published = harness.publish({
         requestId: "github:drain-blocked-subscription:second",
         sessionId: "drain-blocked-subscription:second",
         text: "second request",
@@ -320,59 +274,22 @@ describe("session queue admission", () => {
       await published;
     } finally {
       releaseIntake.resolve(undefined);
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("fails recovered work whose messages cannot load and runs the next request", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
-    const terminalized: Array<{ requestDeliveryId: string; kind: string; code?: string }> = [];
+    const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "unmaterializable-recovery",
+    await using harness = await startScriptedRunner({
       startPaused: true,
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      requestDelivery: {
-        handleDelivery: async () => {
-          throw new Error("handleDelivery is not used by recovery");
-        },
-        replaceAcceptedWork: () => {
-          throw new Error("replaceAcceptedWork is not used by recovery");
-        },
-        terminalize: async (input: {
-          requestDeliveryId: string;
-          outcome: { kind: string; code?: string };
-        }) => {
-          terminalized.push({
-            requestDeliveryId: input.requestDeliveryId,
-            kind: input.outcome.kind,
-            code: input.outcome.code,
-          });
-          return Result.ok(undefined);
-        },
-      } as unknown as BusAgentRunnerRequestDelivery,
+      requestDelivery: recordingDelivery(terminalized),
       onRequestSettled: (requestDeliveryId) => settled.push(requestDeliveryId),
-      issueControlCapability: () => ({ capability: "unmaterializable", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "unmaterializable-recovery",
-            doStream: async () => {
-              modelCalls += 1;
-              return level1TextStep("next request ran");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("next request ran");
+      },
     });
+    const { runner } = harness;
     const sessionId = "unmaterializable-recovery";
     const broken = acceptedRunnerDelivery({
       requestDeliveryId: crypto.randomUUID(),
@@ -405,35 +322,25 @@ describe("session queue admission", () => {
       queue: "prompt",
       messages: [{ role: "user", content: "run after the broken request" }],
     });
-    const brokenLifecycle = await observeRequestLifecycle(bus, broken.requestId);
-    const followingLifecycle = await observeRequestLifecycle(bus, following.requestId);
-    try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(broken));
-      transcriptResultValue(await runner.resumeAcceptedDelivery(following));
-      runner.activate();
-      await expect(brokenLifecycle.terminal).resolves.toBe("failed");
-      await expect(followingLifecycle.terminal).resolves.toBe("resolved");
-      expect(modelCalls).toBe(1);
-      expect(terminalized).toContainEqual({
-        requestDeliveryId: broken.requestDeliveryId,
-        kind: "failed",
-        code: "stored-message-materialization-failed",
-      });
-      expect(settled).toContain(broken.requestDeliveryId);
-    } finally {
-      await brokenLifecycle.stop();
-      await followingLifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    const brokenLifecycle = await harness.observe(broken.requestId);
+    const followingLifecycle = await harness.observe(following.requestId);
+    transcriptResultValue(await runner.resumeAcceptedDelivery(broken));
+    transcriptResultValue(await runner.resumeAcceptedDelivery(following));
+    runner.activate();
+    await expect(brokenLifecycle.terminal).resolves.toBe("failed");
+    await expect(followingLifecycle.terminal).resolves.toBe("resolved");
+    expect(modelCalls).toBe(1);
+    expect(terminalized).toContainEqual({
+      requestDeliveryId: broken.requestDeliveryId,
+      kind: "failed",
+      code: "stored-message-materialization-failed",
+    });
+    expect(settled).toContain(broken.requestDeliveryId);
   });
   it("leaves work accepted during drain for the next start to recover", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const intakeEntered = deferred<void>();
     const releaseIntake = deferred<void>();
-    const terminalized: string[] = [];
+    const terminalized: TerminalizedDelivery[] = [];
     let modelCalls = 0;
     const sessionId = "drain-admission";
     const accepted = acceptedRunnerDelivery({
@@ -443,45 +350,23 @@ describe("session queue admission", () => {
       queue: "prompt",
       messages: [{ role: "user", content: "arrived during shutdown" }],
     });
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "drain-admission",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      requestDelivery: {
-        handleDelivery: async () =>
-          Result.ok({ disposition: "accepted", record: accepted, source: "new" }),
-        replaceAcceptedWork: () => {
-          throw new Error("replaceAcceptedWork is not used during drain");
-        },
-        terminalize: async (input: { requestDeliveryId: string }) => {
-          terminalized.push(input.requestDeliveryId);
-          return Result.ok(undefined);
-        },
-      } as unknown as BusAgentRunnerRequestDelivery,
+    await using harness = await startScriptedRunner({
+      requestDelivery: recordingDelivery(
+        terminalized,
+        new Map([[accepted.requestDeliveryId, accepted]]),
+      ),
       beforeRequestIntake: async () => {
         intakeEntered.resolve(undefined);
         await releaseIntake.promise;
       },
-      issueControlCapability: () => ({ capability: "drain-admission", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "drain-admission",
-            doStream: async () => {
-              modelCalls += 1;
-              return level1TextStep("should not run");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("should not run");
+      },
     });
+    const { runner } = harness;
     try {
-      const published = publishRunnerRequest({
-        bus,
+      const published = harness.publish({
         requestDeliveryId: accepted.requestDeliveryId,
         requestId: accepted.requestId,
         sessionId,
@@ -495,56 +380,36 @@ describe("session queue admission", () => {
       expect(modelCalls).toBe(0);
     } finally {
       releaseIntake.resolve(undefined);
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
+
   it("finishes the active run during drain without starting queued work", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
     const modelCalls: string[] = [];
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "drain-queued",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "drain-queued", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "drain-queued",
-            doStream: async ({ prompt }) => {
-              const first = JSON.stringify(prompt).includes("first request");
-              modelCalls.push(first ? "first" : "queued");
-              if (first) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-              }
-              return level1TextStep("done");
-            },
-          }),
-        }),
-    });
     const sessionId = "drain-queued";
-    const firstLifecycle = await observeRequestLifecycle(bus, "github:drain-queued:first");
-    const queuedLifecycle = await observeRequestLifecycle(bus, "github:drain-queued:queued");
+    await using harness = await startScriptedRunner({
+      doStream: async ({ prompt }) => {
+        const first = JSON.stringify(prompt).includes("first request");
+        modelCalls.push(first ? "first" : "queued");
+        if (first) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        }
+        return level1TextStep("done");
+      },
+    });
+    const { runner } = harness;
+    const firstLifecycle = await harness.observe("github:drain-queued:first");
+    const queuedLifecycle = await harness.observe("github:drain-queued:queued");
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:drain-queued:first",
         sessionId,
         text: "first request",
       });
       await firstStarted.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:drain-queued:queued",
         sessionId,
         text: "queued request",
@@ -559,17 +424,10 @@ describe("session queue admission", () => {
       expect(runner.getActiveLevel1Work()).toEqual([]);
     } finally {
       releaseFirst.resolve(undefined);
-      await firstLifecycle.stop();
-      await queuedLifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const settleEntered = deferred<void>();
     const releaseSettle = deferred<void>();
     const secondStarted = deferred<void>();
@@ -587,40 +445,23 @@ describe("session queue admission", () => {
         await releaseSettle.promise;
       },
     } as unknown as NonNullable<Parameters<typeof startBusAgentRunner>[0]["jobs"]>;
-    const runner = await startBusAgentRunner({
-      bus,
-      blobStore: transcriptResultValue(await createMemoryBlobStore()),
-      pluginManager,
+    await using harness = await startScriptedRunner({
       jobs,
-      config: scriptedModelConfig(),
-      subscriptionId: "native-finalizing-drain",
       startPaused: true,
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
       nativeExecution: {
         validate: () => Result.ok({ safetyMode: "restricted" }),
         settled: async () => Result.ok(undefined),
       },
-      issueControlCapability: () => ({ capability: "native-finalizing", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "native-finalizing",
-            doStream: async ({ prompt, abortSignal }) => {
-              if (JSON.stringify(prompt).includes("first native request")) {
-                return level1TextStep("first done");
-              }
-              secondStarted.resolve(undefined);
-              await new Promise<void>((resolve) => {
-                abortSignal?.addEventListener("abort", () => resolve(), { once: true });
-              });
-              throw Object.assign(new Error("cancelled"), { name: "AbortError" });
-            },
-          }),
-        }),
+      doStream: async ({ prompt, abortSignal }) => {
+        if (JSON.stringify(prompt).includes("first native request")) {
+          return level1TextStep("first done");
+        }
+        secondStarted.resolve(undefined);
+        await untilAborted(abortSignal);
+        throw Object.assign(new Error("cancelled"), { name: "AbortError" });
+      },
     });
+    const { runner } = harness;
     const sessionId = "native:finalizing";
     const nativeDelivery = (name: string, text: string) =>
       acceptedRunnerDelivery({
@@ -648,28 +489,11 @@ describe("session queue admission", () => {
       expect(early).toBe("waiting");
     } finally {
       releaseSettle.resolve(undefined);
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("stops within the caller's deadline while terminal cleanup hangs", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-stop-deadline-"));
-    const commandDir = path.join(dataDir, "cmds", "panic");
-    await mkdir(commandDir, { recursive: true });
-    await writeFile(
-      path.join(commandDir, "def.json"),
-      JSON.stringify({ name: "panic", description: "Raise a test Panic" }),
-      "utf8",
-    );
-    await writeFile(
-      path.join(commandDir, "index.ts"),
-      "export async function execute() { return { type: 'json', value: null }; }\n",
-      "utf8",
-    );
-    const customCommands = new CustomCommandManager(dataDir);
-    const customCommandsInit = await customCommands.init();
-    if (customCommandsInit.status === "error") throw customCommandsInit.error;
+    await using temporary = await temporaryDirectory();
+    const customCommands = await panicCommand(temporary.dataDir);
     const panic = new Panic({ message: "custom command invariant failed" });
     customCommands.execute = async () => {
       throw panic;
@@ -712,9 +536,9 @@ describe("session queue admission", () => {
     } finally {
       await pluginManager.destroy();
       await bus.close();
-      await rm(dataDir, { recursive: true, force: true });
     }
   });
+
   it("stops within the caller's deadline while the subscription stop hangs", async () => {
     const baseBus = createLilacBus(createInMemoryRawBus());
     const stopRequested = deferred<void>();
@@ -735,9 +559,7 @@ describe("session queue admission", () => {
     const runner = await startBusAgentRunner({
       bus,
       subscriptionId: "stop-subscription-deadline",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
+      reportFatalPanic: throwPanic,
       config: scriptedModelConfig(),
       pluginManager,
       issueControlCapability: () => ({ capability: "stop-subscription-deadline", principal: null }),
@@ -799,58 +621,31 @@ describe("session queue admission", () => {
     }
   });
   it("evicts session state once its runs finish", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "idle-eviction",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "idle-eviction", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "idle-eviction",
-            doStream: async () => level1TextStep("done"),
-          }),
-        }),
+    await using harness = await startScriptedRunner({
+      doStream: async () => level1TextStep("done"),
     });
-    const lifecycle = await observeRequestLifecycle(bus, "github:idle-eviction:request");
-    try {
-      await publishRunnerRequest({
-        bus,
-        requestId: "github:idle-eviction:request",
-        sessionId: "idle-eviction",
-        text: "finish and leave",
-      });
-      await expect(lifecycle.terminal).resolves.toBe("resolved");
-      await runner.waitForIdle();
-      expect(runner.trackedSessionCount()).toBe(0);
+    const { runner } = harness;
+    const lifecycle = await harness.observe("github:idle-eviction:request");
+    await harness.publish({
+      requestId: "github:idle-eviction:request",
+      sessionId: "idle-eviction",
+      text: "finish and leave",
+    });
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await runner.waitForIdle();
+    expect(runner.trackedSessionCount()).toBe(0);
 
-      await publishRunnerRequest({
-        bus,
-        requestId: "github:idle-eviction:stray-cancel",
-        sessionId: "idle-eviction-stray",
-        queue: "interrupt",
-        text: "",
-        messages: [],
-        raw: { cancel: true },
-      });
-      expect(runner.trackedSessionCount()).toBe(0);
-    } finally {
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    await harness.publish({
+      requestId: "github:idle-eviction:stray-cancel",
+      sessionId: "idle-eviction-stray",
+      queue: "interrupt",
+      text: "",
+      messages: [],
+      raw: { cancel: true },
+    });
+    expect(runner.trackedSessionCount()).toBe(0);
   });
   it("runs a steer whose run ended while it loaded as a new run", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const controlLoading = deferred<void>();
     const releaseControl = deferred<void>();
     const firstStarted = deferred<void>();
@@ -869,16 +664,8 @@ describe("session queue admission", () => {
         return Result.err(new ResourceNotFound({ uri, message: "gone" }));
       },
     } as unknown as Pick<ResourceAccess, "describe" | "open">;
-    const runner = await startBusAgentRunner({
-      bus,
+    await using harness = await startScriptedRunner({
       resourceAccess,
-      subscriptionId: "ended-target-control",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "ended-target-control", principal: null }),
       createAgent: (options) => {
         agentsCreated += 1;
         return new AiSdkPiAgent({
@@ -900,13 +687,13 @@ describe("session queue admission", () => {
         });
       },
     });
+    const { runner } = harness;
     const sessionId = "ended-target-control";
     const requestId = "github:ended-target-control:request";
     try {
-      await publishRunnerRequest({ bus, requestId, sessionId, text: "first request" });
+      await harness.publish({ requestId, sessionId, text: "first request" });
       await firstStarted.promise;
-      const steer = publishRunnerRequest({
-        bus,
+      const steer = harness.publish({
         requestId,
         sessionId,
         queue: "steer",
@@ -935,8 +722,7 @@ describe("session queue admission", () => {
       // The rerouted steer must run inside the session's tracked state, so later work queues behind it.
       expect(runner.trackedSessionCount()).toBe(1);
       expect(runner.isSessionBusy(sessionId)).toBe(true);
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: "github:ended-target-control:third",
         sessionId,
         text: "third request",
@@ -949,14 +735,9 @@ describe("session queue admission", () => {
       releaseFirst.resolve(undefined);
       releaseControl.resolve(undefined);
       releaseSecond.resolve(undefined);
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("runs a steer that its run ended without consuming as the next prompt", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const sessionId = "unconsumed-steer";
     const requestId = "github:unconsumed-steer:request";
     const first = acceptedRunnerDelivery({
@@ -977,71 +758,34 @@ describe("session queue admission", () => {
       [first.requestDeliveryId, first],
       [steer.requestDeliveryId, steer],
     ]);
-    const terminalized: Array<{ requestDeliveryId: string; kind: string; code?: string }> = [];
+    const terminalized: TerminalizedDelivery[] = [];
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
     const secondPrompt = deferred<string>();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "unconsumed-steer",
-      reportFatalPanic: (panic) => {
-        throw panic;
+    await using harness = await startScriptedRunner({
+      requestDelivery: recordingDelivery(terminalized, accepted),
+      doStream: async ({ prompt }) => {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+          throw new Error("provider rejected the request");
+        }
+        secondPrompt.resolve(JSON.stringify(prompt));
+        return level1TextStep("steer handled");
       },
-      config: scriptedModelConfig(),
-      pluginManager,
-      requestDelivery: {
-        handleDelivery: async (requestDeliveryId: string) =>
-          Result.ok({
-            disposition: "accepted",
-            record: accepted.get(requestDeliveryId),
-            source: "new",
-          }),
-        replaceAcceptedWork: () => {
-          throw new Error("replaceAcceptedWork is not used by steering");
-        },
-        terminalize: async (input: {
-          requestDeliveryId: string;
-          outcome: { kind: string; code?: string };
-        }) => {
-          terminalized.push({
-            requestDeliveryId: input.requestDeliveryId,
-            kind: input.outcome.kind,
-            code: input.outcome.code,
-          });
-          return Result.ok(undefined);
-        },
-      } as unknown as BusAgentRunnerRequestDelivery,
-      issueControlCapability: () => ({ capability: "unconsumed-steer", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "unconsumed-steer",
-            doStream: async ({ prompt }) => {
-              modelCalls += 1;
-              if (modelCalls === 1) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-                throw new Error("provider rejected the request");
-              }
-              secondPrompt.resolve(JSON.stringify(prompt));
-              return level1TextStep("steer handled");
-            },
-          }),
-        }),
     });
+    const { runner } = harness;
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestDeliveryId: first.requestDeliveryId,
         requestId,
         sessionId,
         text: "first request",
       });
       await firstStarted.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestDeliveryId: steer.requestDeliveryId,
         requestId,
         sessionId,
@@ -1064,25 +808,12 @@ describe("session queue admission", () => {
       ]);
     } finally {
       releaseFirst.resolve(undefined);
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   it("returns from an interrupt delivery before the agent settles", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const stuckStarted = deferred<void>();
     const releaseStuck = deferred<void>();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "control-isolation",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "control-isolation", principal: null }),
+    await using harness = await startScriptedRunner({
       createAgent: (options) => {
         let modelCalls = 0;
         return new AiSdkPiAgent({
@@ -1113,28 +844,26 @@ describe("session queue admission", () => {
         });
       },
     });
+    const { runner } = harness;
     const stuckRequestId = "github:control-isolation:stuck";
     const otherRequestId = "github:control-isolation:other";
-    const stuckLifecycle = await observeRequestLifecycle(bus, stuckRequestId);
-    const otherLifecycle = await observeRequestLifecycle(bus, otherRequestId);
+    const stuckLifecycle = await harness.observe(stuckRequestId);
+    const otherLifecycle = await harness.observe(otherRequestId);
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: stuckRequestId,
         sessionId: "control-isolation-stuck",
         text: "ignore aborts",
       });
       await stuckStarted.promise;
       // The in-memory bus resolves a publish once its handler returns.
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: stuckRequestId,
         sessionId: "control-isolation-stuck",
         queue: "interrupt",
         text: "interrupt now",
       });
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: otherRequestId,
         sessionId: "control-isolation-other",
         text: "independent work",
@@ -1145,11 +874,6 @@ describe("session queue admission", () => {
       await runner.waitForIdle();
     } finally {
       releaseStuck.resolve(undefined);
-      await stuckLifecycle.stop();
-      await otherLifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
   /**
@@ -1191,7 +915,7 @@ describe("session queue admission", () => {
     const sessionId = "unconsumed-controls";
     const requestId = "github:unconsumed-controls:request";
     const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
-    const terminalized: Array<{ requestDeliveryId: string; kind: string; code?: string }> = [];
+    const terminalized: TerminalizedDelivery[] = [];
     const prompts: string[][] = [];
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
@@ -1199,9 +923,7 @@ describe("session queue admission", () => {
     const runner = await startBusAgentRunner({
       bus,
       subscriptionId: "unconsumed-controls",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
+      reportFatalPanic: throwPanic,
       config: scriptedModelConfig(),
       pluginManager,
       ...(hooks.beforeQuestionCancel
@@ -1213,48 +935,19 @@ describe("session queue admission", () => {
             } as unknown as NonNullable<Parameters<typeof startBusAgentRunner>[0]["questions"]>,
           }
         : {}),
-      requestDelivery: {
-        handleDelivery: async (requestDeliveryId: string) =>
-          Result.ok({
-            disposition: "accepted",
-            record: accepted.get(requestDeliveryId),
-            source: "new",
-          }),
-        replaceAcceptedWork: () => {
-          throw new Error("replaceAcceptedWork is not used by these controls");
-        },
-        terminalize: async (input: {
-          requestDeliveryId: string;
-          outcome: { kind: string; code?: string };
-        }) => {
-          await hooks.beforeTerminalize?.(input.requestDeliveryId);
-          terminalized.push({
-            requestDeliveryId: input.requestDeliveryId,
-            kind: input.outcome.kind,
-            code: input.outcome.code,
-          });
-          return Result.ok(undefined);
-        },
-      } as unknown as BusAgentRunnerRequestDelivery,
+      requestDelivery: recordingDelivery(terminalized, accepted, hooks.beforeTerminalize),
       issueControlCapability: () => ({ capability: "unconsumed-controls", principal: null }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "unconsumed-controls",
-            doStream: async ({ prompt }) => {
-              modelCalls += 1;
-              if (modelCalls === 1) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-                if (hooks.firstCallSucceeds) return level1TextStep("first answer");
-                throw new Error("provider rejected the request");
-              }
-              prompts.push(userTexts(prompt));
-              return level1TextStep("handled");
-            },
-          }),
-        }),
+      createAgent: scriptedAgent("unconsumed-controls", async ({ prompt }) => {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+          if (hooks.firstCallSucceeds) return level1TextStep("first answer");
+          throw new Error("provider rejected the request");
+        }
+        prompts.push(userTexts(prompt));
+        return level1TextStep("handled");
+      }),
     });
 
     const publish = async (input: {
@@ -1489,11 +1182,11 @@ describe("session queue admission", () => {
 });
 
 describe("unconsumedControlDisposition", () => {
-  const ended = { terminalPanic: false, terminalized: true, cancelled: false };
-
   it("runs a primary run's unconsumed controls as the next prompts", () => {
     expect(unconsumedControlDisposition({ ...ended, workflowRequest: false })).toBe("requeue");
   });
+
+  const ended = { terminalPanic: false, terminalized: true, cancelled: false };
 
   it("ends a workflow request's unconsumed controls with it", () => {
     expect(unconsumedControlDisposition({ ...ended, workflowRequest: true })).toBe("abandon");
@@ -1635,10 +1328,7 @@ describe("mergeToSingleUserMessage", () => {
     ] satisfies ModelMessage[]);
 
     expect(out.role).toBe("user");
-    expect(typeof out.content).toBe("string");
-    expect(out.content).toContain("B one");
-    expect(out.content).toContain("C two");
-    expect(out.content).toContain("D steer");
+    expect(out.content).toBe("B one\n\nC two\n\nD steer");
   });
 
   it("preserves later metadata lines at merged block boundaries", () => {

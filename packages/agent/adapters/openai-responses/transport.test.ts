@@ -539,6 +539,7 @@ describe("Responses transport behavior parity", () => {
     h.sockets[0]!.emit(completed("response-2"));
     await untilTerminal(resumed);
     const replayed = h.sockets[0]!.sent[2];
+    expect(replayed).not.toHaveProperty("previous_response_id");
     expect(replayed).toMatchObject({
       client_metadata: { trace: "trace-1", "x-codex-turn-state": "turn-1" },
     });

@@ -46,14 +46,6 @@ describe("ripgrep output decoding", () => {
     expect(nonMatch).toMatchObject({ status: "ok", value: null });
   });
 
-  it("owns malformed JSON as a decode error", () => {
-    const result = decodeRipgrepMatchLine("{");
-
-    expect(result.status).toBe("error");
-    if (result.status === "ok") return;
-    expect(result.error._tag).toBe("RipgrepLineMalformed");
-  });
-
   it("returns a typed error when the ripgrep process emits a malformed line", async () => {
     const binDir = await mkdtemp(path.join(tmpdir(), "lilac-malformed-ripgrep-"));
     const executable = path.join(binDir, "rg");

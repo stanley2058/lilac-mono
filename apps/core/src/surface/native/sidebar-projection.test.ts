@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Result } from "better-result";
-import type { ReadyTurnSlot } from "@stanley2058/lilac-client-protocol";
+import { nativeThreadSchema, type ReadyTurnSlot } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore } from "./store-surface";
 
@@ -122,7 +122,9 @@ describe("native sidebar display projection", () => {
     f.store.setActiveRun(f.thread.id, 0, "first").unwrap();
     f.store.setRunWaiting(f.thread.id, "first", true);
     f.store.setActiveRun(f.thread.id, 0, "second").unwrap();
-    expect(f.store.getThread("alice", f.thread.id).unwrap().waitingOn).toBeUndefined();
+    const second = nativeThreadSchema.parse(f.store.getThread("alice", f.thread.id).unwrap());
+    expect(second.activeRunId).toBe("second");
+    expect(second.waitingOn).toBeUndefined();
     f.store.setRunWaiting(f.thread.id, "second", true);
     f.store.setRunWaiting(f.thread.id, "first", false);
     expect(f.store.getThread("alice", f.thread.id).unwrap().waitingOn).toBe("other");

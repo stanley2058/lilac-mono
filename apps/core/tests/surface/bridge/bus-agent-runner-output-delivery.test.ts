@@ -31,6 +31,12 @@ import { createCoreToolPluginManager } from "../../../src/plugins";
 import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
 import {
+  fictionalModelConfig,
+  originCapability,
+  scriptedModelConfig,
+  startScriptedRunner,
+  temporaryDirectory,
+  temporaryTranscriptStore,
   FICTIONAL_OPENAI_MODELS,
   startBusAgentRunner,
   transcriptResultValue,
@@ -42,8 +48,6 @@ import {
   level1TextAndToolCallStep,
   createInMemoryRawBus,
   deferred,
-  observeRequestLifecycle,
-  publishRunnerRequest,
   acceptedRunnerDelivery,
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
@@ -108,7 +112,6 @@ describe("startBusAgentRunner production path", () => {
     const pluginManager = corePrimaryTestPluginManager((context) => {
       bindingContexts.push(context);
     }, toolset);
-    const bus = createLilacBus(createInMemoryRawBus());
     let fallbackCalls = 0;
     const fallbackModel = new MockLanguageModelV4({
       modelId: "fallback",
@@ -119,25 +122,12 @@ describe("startBusAgentRunner production path", () => {
           : level1TextStep("done");
       },
     });
-    const runner = await startBusAgentRunner({
-      bus,
+    const harness = await startScriptedRunner({
       blobStore,
       config,
       pluginManager,
-      subscriptionId: "fallback-concurrent-follow-up",
-      reportFatalPanic: () => undefined,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
-      issueControlCapability: (input) => ({
-        capability: "test-capability",
-        principal: input.authenticatedOrigin
-          ? {
-              platform: input.authenticatedOrigin.platform,
-              userId: input.authenticatedOrigin.userId,
-            }
-          : null,
-        authenticatedOrigin: input.authenticatedOrigin ?? null,
-        safetyMode: input.safetyMode,
-      }),
+      issueControlCapability: originCapability,
       createAgent: (options) => {
         const agent = new AiSdkPiAgent({
           ...options,
@@ -161,6 +151,7 @@ describe("startBusAgentRunner production path", () => {
         return agent;
       },
     });
+    const { runner } = harness;
     const sessionId = "fallback-concurrent-follow-up";
     const requestId = `discord:${sessionId}:first`;
     const origin = (userId: string, messageId: string) => ({
@@ -170,7 +161,7 @@ describe("startBusAgentRunner production path", () => {
         messageRef: { platform: "discord", channelId: sessionId, messageId },
       },
     });
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     try {
       transcriptResultValue(
         await runner.resumeAcceptedDelivery(
@@ -204,8 +195,7 @@ describe("startBusAgentRunner production path", () => {
           lifecycle.terminal,
         ]),
       ).toBe("fallback-read");
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         requestClient: "discord",
@@ -230,35 +220,23 @@ describe("startBusAgentRunner production path", () => {
       });
     } finally {
       releaseFallbackRead.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
+      await harness.close();
       transcriptResultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
     }
   });
 
   it("publishes OpenAI phases and honors a final-answer NO_REPLY", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/phased" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-phased-output-"));
+    const config = fictionalModelConfig("openai/phased");
+    await using temporary = await temporaryDirectory();
+    const { dataDir } = temporary;
     const pluginManager = createCoreToolPluginManager({
       runtime: { config },
       dataDir,
     });
-    const bus = createLilacBus(createInMemoryRawBus());
     let createdAgents = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "production-phased-output",
-      reportFatalPanic: () => undefined,
+    await using harness = await startScriptedRunner({
       config,
       pluginManager,
-      issueControlCapability: () => ({
-        capability: "test-capability",
-        principal: null,
-      }),
       createAgent: (options) => {
         createdAgents += 1;
         return new AiSdkPiAgent({
@@ -270,8 +248,9 @@ describe("startBusAgentRunner production path", () => {
         });
       },
     });
+    const { bus } = harness;
     const requestId = "github:phased-output:request";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     const responsePublished = deferred<void>();
     const textDeltas: Array<{
       delta: string;
@@ -295,8 +274,7 @@ describe("startBusAgentRunner production path", () => {
     if (outputSubscriptionResult.status === "error") throw outputSubscriptionResult.error;
     const outputSubscription = outputSubscriptionResult.value;
 
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "phased-output",
       text: "show both phases",
@@ -314,7 +292,7 @@ describe("startBusAgentRunner production path", () => {
     ]);
 
     const skippedRequestId = "github:phased-output:skip";
-    const skippedLifecycle = await observeRequestLifecycle(bus, skippedRequestId);
+    const skippedLifecycle = await harness.observe(skippedRequestId);
     const skippedDeltas: typeof textDeltas = [];
     const skippedResets: string[] = [];
     const skippedResponse = deferred<{
@@ -342,8 +320,7 @@ describe("startBusAgentRunner production path", () => {
       throw skippedOutputSubscriptionResult.error;
     }
     const skippedOutputSubscription = skippedOutputSubscriptionResult.value;
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId: skippedRequestId,
       sessionId: "phased-output-skip",
       text: "skip the final response",
@@ -359,14 +336,8 @@ describe("startBusAgentRunner production path", () => {
 
     const skippedOutputStopped = await skippedOutputSubscription.stop();
     if (skippedOutputStopped.status === "error") throw skippedOutputStopped.error;
-    await skippedLifecycle.stop();
     const outputStopped = await outputSubscription.stop();
     if (outputStopped.status === "error") throw outputStopped.error;
-    await lifecycle.stop();
-    await runner.stop();
-    await pluginManager.destroy();
-    await bus.close();
-    await rm(dataDir, { recursive: true, force: true });
   });
 
   it.each([
@@ -396,7 +367,6 @@ describe("startBusAgentRunner production path", () => {
     config.models.capability = FICTIONAL_OPENAI_MODELS;
     const requestId = "discord:channel:101";
     const reason = "The discussion is between other participants.";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
     const concurrent = mode === "skip-first" || mode === "skip-follow-up";
     const firstStarted = deferred<void>();
     const followUpApplied = deferred<void>();
@@ -413,18 +383,12 @@ Alex, can you check?`,
       },
     });
     let calls = 0;
-    const runner = await startBusAgentRunner({
+    const harness = await startScriptedRunner({
       bus,
-      subscriptionId: "test-discord-skip",
       startPaused: mode === "recovered-skip-follow-up",
       config,
       pluginManager,
       transcriptStore: store,
-      blobStore: transcriptResultValue(await createMemoryBlobStore()),
-      issueControlCapability: () => ({ capability: "test", principal: null }),
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
       createAgent: (options) => {
         const agent = new AiSdkPiAgent({
           ...options,
@@ -468,6 +432,8 @@ Alex, can you check?`,
         return agent;
       },
     });
+    const { runner } = harness;
+    const lifecycle = await harness.observe(requestId);
     try {
       const root = inputMessage("101");
       const rootMessages = [{ role: "user" as const, content: root.text }];
@@ -567,8 +533,7 @@ Alex, can you check?`,
           runner.activate();
         }
       } else {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId: "channel",
           requestClient: "discord",
@@ -592,8 +557,7 @@ Alex, can you check?`,
         expect(
           await Promise.race([firstStarted.promise.then(() => "started"), lifecycle.terminal]),
         ).toBe("started");
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId: "channel",
           requestClient: "discord",
@@ -684,64 +648,36 @@ Alex, can you check?`,
       info.mockRestore();
       warn.mockRestore();
       releaseFirst.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
+      await harness.close();
       store.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
 
   it("silences an intermediate NO_REPLY turn while preserving its tool exchange", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/silent-turn" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    config.agent.retry = {
-      enabled: false,
-      maxRetries: 0,
-      baseDelayMs: 0,
-      maxDelayMs: 0,
-    };
-    const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-silent-turn-"));
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
-    );
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
+    const config = fictionalModelConfig("openai/silent-turn");
+    config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
     const modelPrompts: ModelMessage[][] = [];
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "production-silent-turn",
-      reportFatalPanic: () => undefined,
+    await using harness = await startScriptedRunner({
       config,
-      pluginManager,
       transcriptStore: store,
-      issueControlCapability: () => ({
-        capability: "test-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "silent-turn",
-            doStream: async (call) => {
-              modelPrompts.push([...call.prompt]);
-              modelCalls += 1;
-              return modelCalls === 1
-                ? level1TextAndToolCallStep("NO_REPLY", {
-                    toolCallId: "call-silent",
-                    toolName: "builtin",
-                  })
-                : level1TextStep("final answer");
-            },
-          }),
-        }),
+      doStream: async (call) => {
+        modelPrompts.push([...call.prompt]);
+        modelCalls += 1;
+        return modelCalls === 1
+          ? level1TextAndToolCallStep("NO_REPLY", {
+              toolCallId: "call-silent",
+              toolName: "builtin",
+            })
+          : level1TextStep("final answer");
+      },
     });
+    const { bus } = harness;
     const requestId = "github:silent-turn-session:request";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     const responsePublished = deferred<void>();
     const outputEvents: Array<Message<unknown>> = [];
     const outputSubscriptionResult = await bus.subscribeTopic(
@@ -759,8 +695,7 @@ Alex, can you check?`,
     if (outputSubscriptionResult.status === "error") throw outputSubscriptionResult.error;
     const outputSubscription = outputSubscriptionResult.value;
 
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "silent-turn-session",
       text: "wait for the work",
@@ -786,12 +721,6 @@ Alex, can you check?`,
 
     const outputStopped = await outputSubscription.stop();
     if (outputStopped.status === "error") throw outputStopped.error;
-    await lifecycle.stop();
-    await runner.stop();
-    await pluginManager.destroy();
-    store.close();
-    await bus.close();
-    await rm(dataDir, { recursive: true, force: true });
   });
 });
 
@@ -832,9 +761,9 @@ it.each([
     config.models.main = { model: "anthropic/claude-opus-5-5" };
     config.surface.heartbeat.enabled = true;
     config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
-    const dataDir = await mkdtemp(path.join(tmpdir(), "thinking-recovery-"));
+    await using temporary = await temporaryDirectory();
+    const { dataDir } = temporary;
     const pluginManager = createCoreToolPluginManager({ runtime: { config }, dataDir });
-    const bus = createLilacBus(createInMemoryRawBus());
     const store = new SqliteTranscriptStore(
       migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
     );
@@ -861,11 +790,9 @@ it.each([
     let calls = 0;
     let liveAgent: AiSdkPiAgent<ToolSet> | undefined;
     const prompts: unknown[] = [];
-    const runner = await startBusAgentRunner({
-      bus,
+    const harness = await startScriptedRunner({
       config,
       pluginManager,
-      subscriptionId: "thinking-recovery",
       transcriptStore: store,
       blobStore,
       ...(!resume ? { agentRunJournal: journal } : {}),
@@ -874,8 +801,6 @@ it.each([
         settled: async () => Result.ok(undefined),
       },
       issueHeartbeatCapability: () => "test-heartbeat-capability",
-      issueControlCapability: () => ({ capability: "test-capability", principal: null }),
-      reportFatalPanic: () => undefined,
       createAgent: (options) => {
         if (setupFailure) throw new Error("model setup failed");
         expect(JSON.stringify(options.system)).not.toContain("Heartbeat Context");
@@ -923,9 +848,10 @@ it.each([
         return liveAgent;
       },
     });
+    const { runner } = harness;
     const requestId = "native:thinking-recovery:request";
     const requestDeliveryId = crypto.randomUUID();
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     try {
       const raw = {
         native: {
@@ -1002,6 +928,14 @@ it.each([
           transcriptStore: store,
         });
       const storedMessages = await persistMessages(messages);
+      const storedBlobs = storedMessages.flatMap((message) =>
+        message.role === "assistant" && typeof message.content !== "string"
+          ? message.content.filter((part) => part.type === "blob")
+          : [],
+      );
+      expect(
+        storedBlobs.map((part) => store.getCoreOwnedBlob({ ownerId: part.blob.objectId }).status),
+      ).toEqual(nonDurable ? [] : ["ok"]);
       if (checkpointKind === "missing-discarded-attachment")
         for (const message of storedMessages) {
           if (message.role !== "assistant" || typeof message.content === "string") continue;
@@ -1071,8 +1005,7 @@ it.each([
         );
         runner.activate();
       } else if (nonDurable) {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           requestDeliveryId,
           sessionId,
@@ -1134,21 +1067,18 @@ it.each([
       );
       expect(generated).toHaveLength(1);
     } finally {
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
+      await harness.close();
       store.close();
       transcriptResultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-      await rm(dataDir, { recursive: true, force: true });
     }
   },
 );
 
 it("keeps the custom command result in response-only transcripts with heartbeat enabled", async () => {
-  const config = parseCoreConfigV2ToUniversal({});
+  const config = scriptedModelConfig();
   config.surface.heartbeat.enabled = true;
-  const dataDir = await mkdtemp(path.join(tmpdir(), "heartbeat-command-"));
+  await using temporary = await temporaryTranscriptStore();
+  const { dataDir, store } = temporary;
   const commandDir = path.join(dataDir, "cmds", "fixture");
   await mkdir(commandDir, { recursive: true });
   await writeFile(
@@ -1160,52 +1090,31 @@ it("keeps the custom command result in response-only transcripts with heartbeat 
     "export async function execute() { return { type: 'text', value: 'command result' }; }",
   );
   const customCommands = new CustomCommandManager(dataDir);
-  const initialized = await customCommands.init();
-  if (initialized.status === "error") throw initialized.error;
-  const pluginManager = corePrimaryTestPluginManager();
-  const bus = createLilacBus(createInMemoryRawBus());
-  const store = new SqliteTranscriptStore(
-    migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
-  );
-  const runner = await startBusAgentRunner({
-    bus,
+  transcriptResultValue(await customCommands.init());
+  const prompts: unknown[] = [];
+  await using harness = await startScriptedRunner({
     config,
-    pluginManager,
     customCommands,
     transcriptStore: store,
-    subscriptionId: "heartbeat-command",
-    reportFatalPanic: () => undefined,
-    issueControlCapability: () => ({ capability: "test", principal: null }),
-    createAgent: (options) =>
-      new AiSdkPiAgent({
-        ...options,
-        model: new MockLanguageModelV4({
-          modelId: "test",
-          doStream: async () => level1TextStep("answer"),
-        }),
-      }),
+    doStream: async ({ prompt }) => {
+      prompts.push(prompt);
+      return level1TextStep("answer");
+    },
   });
   const requestId = "discord:heartbeat-command:input";
-  const lifecycle = await observeRequestLifecycle(bus, requestId);
-  try {
-    await publishRunnerRequest({
-      bus,
-      requestId,
-      sessionId: "heartbeat-command",
-      requestClient: "discord",
-      text: "/lilac:fixture",
-      raw: { customCommand: { name: "fixture", args: [], text: "/lilac:fixture", source: "text" } },
-    });
-    expect(await lifecycle.terminal).toBe("resolved");
-    const saved = getRequestTranscript(store, { requestId });
-    expect(JSON.stringify(saved?.messages)).toContain("command result");
-    expect(JSON.stringify(saved?.messages)).not.toContain("heartbeat_context");
-  } finally {
-    await lifecycle.stop();
-    await runner.stop();
-    await pluginManager.destroy();
-    await bus.close();
-    store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  }
+  const lifecycle = await harness.observe(requestId);
+
+  await harness.publish({
+    requestId,
+    sessionId: "heartbeat-command",
+    requestClient: "discord",
+    text: "/lilac:fixture",
+    raw: { customCommand: { name: "fixture", args: [], text: "/lilac:fixture", source: "text" } },
+  });
+
+  expect(await lifecycle.terminal).toBe("resolved");
+  expect(JSON.stringify(prompts[0])).toContain(`sourceRequestId='${requestId}'`);
+  const saved = getRequestTranscript(store, { requestId });
+  expect(JSON.stringify(saved?.messages)).toContain("command result");
+  expect(JSON.stringify(saved?.messages)).not.toContain("heartbeat_context");
 });

@@ -196,15 +196,16 @@ async function subscribeTopicForTest<TTopic extends LilacTopic>(
   };
 }
 
+const ROUTER_DEBOUNCE_MS = 5;
+
 async function triggerRouterDebounce(
   trigger: () => Promise<unknown>,
   completed: Promise<unknown>,
-  debounceMs = 5,
 ): Promise<void> {
   jest.useFakeTimers({ now: Date.now() });
   try {
     await trigger();
-    jest.advanceTimersByTime(debounceMs);
+    jest.advanceTimersByTime(ROUTER_DEBOUNCE_MS);
     await completed;
   } finally {
     jest.useRealTimers();
@@ -214,13 +215,17 @@ async function triggerRouterDebounce(
 function observeRouterDecision() {
   const logger = new Logger({ module: "bus-request-router-decision-test" });
   const decided = Promise.withResolvers<void>();
-  const resolveDecision = (message: unknown) => {
-    if (message === "router.route.decision") decided.resolve();
+  const decisions: unknown[] = [];
+  const resolveDecision = (message: unknown, context?: unknown) => {
+    if (message !== "router.route.decision") return;
+    decisions.push(context);
+    decided.resolve();
   };
   const info = spyOn(logger, "info").mockImplementation(resolveDecision);
   const debug = spyOn(logger, "debug").mockImplementation(resolveDecision);
   return {
     logger,
+    decisions,
     decided: decided.promise.finally(() => {
       info.mockRestore();
       debug.mockRestore();
@@ -570,6 +575,157 @@ function collectUserText(messages: readonly (ModelMessage | BusMessageV2)[]): st
   return parts.join("\n\n");
 }
 
+function routingConfig(
+  options: {
+    defaultMode?: "active" | "mention";
+    sessionModes?: Record<string, unknown>;
+    activeDebounceMs?: number;
+    gate?: boolean;
+    entity?: Record<string, unknown>;
+  } = {},
+): RouterConfigOverride {
+  return {
+    surface: {
+      discord: {
+        tokenEnv: "DISCORD_TOKEN",
+        allowedChannelIds: [],
+        allowedGuildIds: [],
+        botName: "lilac",
+        outputMode: "inline",
+        previewFinalOutputStyle: "embed",
+      },
+      router: {
+        defaultMode: options.defaultMode ?? "active",
+        sessionModes: options.sessionModes ?? {},
+        activeDebounceMs: options.activeDebounceMs ?? ROUTER_DEBOUNCE_MS,
+        activeGate: { enabled: options.gate ?? true, timeoutMs: 2500 },
+      },
+    },
+    agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
+    models: {
+      def: {},
+      main: { model: "openrouter/openai/gpt-4o" },
+      fast: { model: "openrouter/openai/gpt-4o-mini" },
+    },
+    ...(options.entity ? { entity: options.entity } : {}),
+  };
+}
+
+function discordMessage(
+  channelId: string,
+  messageId: string,
+  fields: Pick<SurfaceMessage, "text"> &
+    Partial<Pick<SurfaceMessage, "userId" | "userName" | "ts" | "raw">>,
+): SurfaceMessage {
+  const author = fields.userId ? {} : { userName: "user1" };
+  return {
+    ref: { platform: "discord", channelId, messageId },
+    session: { platform: "discord", channelId },
+    userId: "u1",
+    ts: Date.now(),
+    raw: { reference: {} },
+    ...author,
+    ...fields,
+  };
+}
+
+function messagesByRef(messages: readonly SurfaceMessage[]): Record<string, SurfaceMessage> {
+  return Object.fromEntries(
+    messages.map((message) => [`${message.ref.channelId}:${message.ref.messageId}`, message]),
+  );
+}
+
+function publishLifecycle(
+  bus: LilacBus,
+  state: "running" | "resolved",
+  requestId: string,
+  sessionId: string,
+) {
+  return bus.publish(
+    lilacEventTypes.EvtRequestLifecycleChanged,
+    { state, ts: Date.now() },
+    { headers: { request_id: requestId, session_id: sessionId, request_client: "discord" } },
+  );
+}
+
+function publishOutputMessage(
+  bus: LilacBus,
+  requestId: string,
+  sessionId: string,
+  messageId: string,
+) {
+  return bus.publish(
+    lilacEventTypes.EvtSurfaceOutputMessageCreated,
+    { msgRef: { platform: "discord", channelId: sessionId, messageId } },
+    { headers: { request_id: requestId, session_id: sessionId, request_client: "discord" } },
+  );
+}
+
+async function startRouting({
+  messages,
+  adapter = new FakeAdapter(messagesByRef(messages)),
+  ...options
+}: Partial<Omit<TestDiscordRequestRouterInput, "bus">> & { messages: readonly SurfaceMessage[] }) {
+  const raw = createInMemoryRawBus();
+  const bus = createLilacBus(raw);
+  const router = await startBusRequestRouter({
+    adapter,
+    bus,
+    subscriptionId: "router-test",
+    config: routingConfig(),
+    ...options,
+  });
+  const received: any[] = [];
+  const requests = await subscribeTopicForTest(
+    bus,
+    "cmd.request",
+    { mode: "fanout", subscriptionId: "test", consumerId: "c1" },
+    async (message) => {
+      if (message.type === lilacEventTypes.CmdRequestMessage) received.push(message);
+      return Result.ok(undefined);
+    },
+  );
+  const reanchors: any[] = [];
+  const surface = await subscribeTopicForTest(
+    bus,
+    "cmd.surface",
+    { mode: "fanout", subscriptionId: "test-surface", consumerId: "c2" },
+    async (message) => {
+      if (message.type === lilacEventTypes.CmdSurfaceOutputReanchor) reanchors.push(message);
+      return Result.ok(undefined);
+    },
+  );
+  return {
+    raw,
+    bus,
+    router,
+    received,
+    reanchors,
+    waitForRequest: requests.waitForDelivery,
+    publishMessage: (messageId: string, flags: Record<string, unknown> = {}) => {
+      const message = messages.find(({ ref }) => ref.messageId === messageId);
+      if (!message) throw new Error(`no test message ${messageId}`);
+      return bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
+        platform: "discord",
+        channelId: message.ref.channelId,
+        messageId,
+        userId: message.userId,
+        userName: message.userName,
+        text: message.text,
+        ts: message.ts,
+        raw: {
+          discord: { isDMBased: false, mentionsBot: false, replyToBot: false, ...flags },
+        },
+      });
+    },
+    stop: async () => {
+      await surface.stop();
+      await requests.stop();
+      await router.stop();
+    },
+  };
+}
+
 describe("Discord request composition failure policy", () => {
   it.each([
     new SurfaceRateLimited({
@@ -622,30 +778,7 @@ describe("Discord request composition failure policy", () => {
 });
 
 describe("Discord context text command", () => {
-  const config: RouterConfigOverride = {
-    surface: {
-      discord: {
-        tokenEnv: "DISCORD_TOKEN",
-        allowedChannelIds: [],
-        allowedGuildIds: [],
-        botName: "lilac",
-        outputMode: "inline",
-        previewFinalOutputStyle: "embed",
-      },
-      router: {
-        defaultMode: "active",
-        sessionModes: {},
-        activeDebounceMs: 5,
-        activeGate: { enabled: true, timeoutMs: 2_500 },
-      },
-    },
-    agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-    models: {
-      def: {},
-      main: { model: "openrouter/openai/gpt-4o" },
-      fast: { model: "openrouter/openai/gpt-4o-mini" },
-    },
-  };
+  const config = routingConfig();
 
   it("reports a snapshot at rest without publishing an agent request", async () => {
     const raw = createInMemoryRawBus();
@@ -1216,42 +1349,6 @@ describe("Discord request router context fallbacks", () => {
     getReplyContext.mockRestore();
   });
 
-  it("uses a linked bot transcript for replied-message context without calling Discord", async () => {
-    const adapter = new FakeAdapter({});
-    const readMsg = spyOn(adapter, "readMsg").mockRejectedValue(
-      new Panic({ message: "live message should not be read" }),
-    );
-    const transcriptStore = new TemporaryTranscriptStore();
-    transcriptStore.saveRequestTranscript({
-      requestId: "request",
-      sessionId: "channel",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "stored answer" }],
-      finalText: "stored answer",
-    });
-    const replyRef = {
-      platform: "discord" as const,
-      channelId: "channel",
-      messageId: "answer",
-    };
-    transcriptStore.linkSurfaceMessagesToRequest({
-      requestId: "request",
-      created: [replyRef],
-      last: replyRef,
-    });
-
-    const resolved = await resolveRepliedToMessageText({
-      adapter,
-      transcriptStore,
-      input: { sessionId: "channel", replyToMessageId: "answer" },
-    });
-
-    expect(resolved).toBe("stored answer");
-    expect(readMsg).not.toHaveBeenCalled();
-    transcriptStore.close();
-    readMsg.mockRestore();
-  });
-
   it("reads only the linked final text for replied-message gate context", async () => {
     const adapter = new FakeAdapter({});
     const transcriptStore = new TemporaryTranscriptStore();
@@ -1269,6 +1366,7 @@ describe("Discord request router context fallbacks", () => {
       last: replyRef,
     });
     const fullRead = spyOn(transcriptStore, "getTranscriptBySurfaceMessage");
+    const readMsg = spyOn(adapter, "readMsg");
 
     const resolved = await resolveRepliedToMessageText({
       adapter,
@@ -1278,6 +1376,7 @@ describe("Discord request router context fallbacks", () => {
 
     expect(resolved).toBe("stored answer");
     expect(fullRead).not.toHaveBeenCalled();
+    expect(readMsg).not.toHaveBeenCalled();
     expect(
       transcriptStore.getSurfaceMessageFinalText({
         ...replyRef,
@@ -1286,44 +1385,39 @@ describe("Discord request router context fallbacks", () => {
       }),
     ).toEqual(Result.ok(null));
     fullRead.mockRestore();
+    readMsg.mockRestore();
     transcriptStore.close();
   });
 
-  it("falls back when previous-message context has a typed failure", async () => {
+  it("falls back when previous-message or replied-message context has a typed failure", async () => {
     const adapter = new FakeAdapter({});
-    const getReplyContext = spyOn(adapter, "getReplyContext").mockResolvedValueOnce(
-      Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "read-message",
-          message: "reply context unavailable",
-        }),
-      ),
+    const unavailable = Result.err(
+      new SurfaceUnavailable({
+        platform: "discord",
+        operation: "read-message",
+        message: "unavailable",
+      }),
     );
-    const input = {
-      msgRef: { platform: "discord" as const, channelId: "channel", messageId: "message" },
-      triggerTs: 1,
-    };
+    const getReplyContext = spyOn(adapter, "getReplyContext").mockResolvedValueOnce(unavailable);
+    const readMsg = spyOn(adapter, "readMsg").mockResolvedValueOnce(unavailable);
 
-    expect(await resolvePreviousMessageText({ adapter, input })).toBeUndefined();
-    getReplyContext.mockRestore();
-  });
-
-  it("falls back when replied-message context has a typed failure", async () => {
-    const adapter = new FakeAdapter({});
-    const readMsg = spyOn(adapter, "readMsg").mockResolvedValueOnce(
-      Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "read-message",
-          message: "message unavailable",
-        }),
-      ),
-    );
-    const input = { sessionId: "channel", replyToMessageId: "message" };
-
-    expect(await resolveRepliedToMessageText({ adapter, input })).toBeUndefined();
-    readMsg.mockRestore();
+    expect(
+      await resolvePreviousMessageText({
+        adapter,
+        input: {
+          msgRef: { platform: "discord", channelId: "channel", messageId: "message" },
+          triggerTs: 1,
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      await resolveRepliedToMessageText({
+        adapter,
+        input: { sessionId: "channel", replyToMessageId: "message" },
+      }),
+    ).toBeUndefined();
+    expect(getReplyContext).toHaveBeenCalledTimes(1);
+    expect(readMsg).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1949,134 +2043,35 @@ describe("startBusRequestRouter", () => {
   });
 
   it("includes reply-thread root when mention is part of a mergeable reply burst (active channel)", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
-
-    const messages: Record<string, SurfaceMessage> = {};
-
-    const add = (m: SurfaceMessage) => {
-      messages[`${m.session.channelId}:${m.ref.messageId}`] = m;
-    };
-
-    add({
-      ref: { platform: "discord", channelId: sessionId, messageId: "root" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u0",
-      userName: "rooter",
-      text: "Root",
-      ts: 0,
-      raw: { reference: {} },
-    });
-
-    for (let i = 1; i <= 7; i++) {
-      add({
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: `f${i}`,
-        },
-        session: { platform: "discord", channelId: sessionId },
+    const filler = Array.from({ length: 7 }, (_, index) =>
+      discordMessage(sessionId, `f${index + 1}`, {
         userId: "ux",
         userName: "other",
-        text: `filler ${i}`,
-        ts: i * 100,
-        raw: { reference: {} },
-      });
-    }
-
-    add({
-      ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 1",
-      ts: 1000,
-      raw: { reference: { messageId: "root", channelId: sessionId } },
-    });
-
-    add({
-      ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "user msg 2",
-      ts: 1100,
-      raw: { reference: {} },
-    });
-
-    add({
-      ref: { platform: "discord", channelId: sessionId, messageId: "m3" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> user msg 3",
-      ts: 1200,
-      raw: { reference: {} },
-    });
-
-    const adapter = new FakeAdapter(messages);
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
+        text: `filler ${index + 1}`,
+        ts: (index + 1) * 100,
+      }),
     );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: "m3",
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> user msg 3",
-      ts: Date.now(),
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "root", {
+          userId: "u0",
+          userName: "rooter",
+          text: "Root",
+          ts: 0,
+        }),
+        ...filler,
+        discordMessage(sessionId, "m1", {
+          text: "user msg 1",
+          ts: 1000,
+          raw: { reference: { messageId: "root", channelId: sessionId } },
+        }),
+        discordMessage(sessionId, "m2", { text: "user msg 2", ts: 1100 }),
+        discordMessage(sessionId, "m3", { text: "<@bot> user msg 3", ts: 1200 }),
+      ],
     });
+
+    await publishMessage("m3", { mentionsBot: true });
 
     expect(received.length).toBe(1);
     const evt = received[0];
@@ -2104,44 +2099,12 @@ describe("startBusRequestRouter", () => {
     expect(evt.data.raw?.chainMessageIds).toContain("m2");
     expect(evt.data.raw?.chainMessageIds).toContain("m3");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
   it("forks from a stored transcript when replying to a linked bot message", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const replyToMessageId = "bot-1";
     const msgId = "m2";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${replyToMessageId}`]: {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: replyToMessageId,
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "(bot message)",
-        ts: Date.now() - 10_000,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "replying",
-        ts: Date.now(),
-        raw: {
-          reference: { messageId: replyToMessageId },
-          discord: { attachments: [] },
-        },
-      },
-    });
 
     const baseTranscript: StoredMessageV1[] = [
       { role: "assistant", content: "stored assistant context" },
@@ -2164,70 +2127,23 @@ describe("startBusRequestRouter", () => {
       close: () => {},
     };
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, replyToMessageId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "(bot message)",
+          ts: Date.now() - 10_000,
+        }),
+        discordMessage(sessionId, msgId, {
+          text: "replying",
+          raw: { reference: { messageId: replyToMessageId }, discord: { attachments: [] } },
+        }),
+      ],
       transcriptStore,
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "replying",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-        },
-      },
-    });
+    await publishMessage(msgId, { replyToBot: true });
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
@@ -2242,207 +2158,55 @@ describe("startBusRequestRouter", () => {
     expect(received[0].data.messages[0].role).toBe("assistant");
     expect(received[0].data.messages[1].role).toBe("user");
 
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("publishes cmd.request.message for active-mode mention trigger as a reply", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    // capture cmd.request.message
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].headers?.session_id).toBe(sessionId);
-    expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:${msgId}`);
-
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("suppresses routing when shouldSuppressAdapterEvent returns suppress=true", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const msgId = "m1";
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "<@bot> hi" })],
       shouldSuppressAdapterEvent: async () => ({
         suppress: true,
         reason: "test",
       }),
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
     // capture cmd.request.message
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
 
     // Would normally trigger (mentionsBot=true), but should be suppressed.
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishMessage(msgId, { mentionsBot: true });
 
     expect(received.length).toBe(0);
 
-    await sub.stop();
-    await router.stop();
+    await stop();
+  });
+
+  it("publishes cmd.request.message for active-mode mention trigger as a reply", async () => {
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "<@bot> hi" })],
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(received.length).toBe(1);
+    expect(received[0].data.queue).toBe("prompt");
+    expect(received[0].headers?.session_id).toBe("chan");
+    expect(received[0].headers?.request_id).toBe("discord:chan:m1");
+
+    await stop();
   });
 
   it("logs suppression TaggedErrors through the redacted bridge projection", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
+    const bus = createLilacBus(createInMemoryRawBus());
     const logger = new Logger({ module: "bus-request-router-test" });
     const sessionId = "suppression-log";
     const messageId = "message";
     const router = await startBusRequestRouter({
-      adapter: new FakeAdapter({
-        [`${sessionId}:${messageId}`]: {
-          ref: { platform: "discord", channelId: sessionId, messageId },
-          session: { platform: "discord", channelId: sessionId },
-          userId: "user",
-          text: "hello",
-          ts: Date.now(),
-          raw: { reference: {} },
-        },
-      }),
+      adapter: new FakeAdapter(
+        messagesByRef([discordMessage(sessionId, messageId, { userId: "user", text: "hello" })]),
+      ),
       bus,
       subscriptionId: "router-suppression-log",
       config: parseCoreConfigV1ToUniversal({}),
@@ -2487,103 +2251,7 @@ describe("startBusRequestRouter", () => {
     }
   });
 
-  it("skips active channel batch when gate returns forward=false", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const decision = observeRouterDecision();
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      logger: decision.logger,
-      routerGate: async () => ({ forward: false, reason: "no" }),
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      decision.decided,
-    );
-
-    expect(received.length).toBe(0);
-
-    await sub.stop();
-    await router.stop();
-  });
-
   it("drops a gated batch when a mention publishes while the gate is pending", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const logger = new Logger({ module: "bus-request-router-supersede-test" });
     const batchDecision = Promise.withResolvers<unknown>();
     const info = spyOn(logger, "info").mockImplementation((message: unknown, context?: unknown) => {
@@ -2592,100 +2260,24 @@ describe("startBusRequestRouter", () => {
 
     const sessionId = "chan";
     const now = Date.now();
-    const adapter = new FakeAdapter({
-      [`${sessionId}:m1`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:m2`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
-    });
 
     const gateEntered = Promise.withResolvers<void>();
     const gateDecision = Promise.withResolvers<{ forward: boolean; reason: string }>();
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "m1", { text: "hello there", ts: now }),
+        discordMessage(sessionId, "m2", { text: "<@bot> hi", ts: now + 1 }),
+      ],
       logger,
       routerGate: async () => {
         gateEntered.resolve();
         return await gateDecision.promise;
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "test", consumerId: "c1" },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) received.push(m);
-        return Result.ok(undefined);
-      },
-    );
+    await triggerRouterDebounce(() => publishMessage("m1"), gateEntered.promise);
 
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "m1",
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: { discord: { isDMBased: false, mentionsBot: false, replyToBot: false } },
-        }),
-      gateEntered.promise,
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: "m2",
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: now + 1,
-      raw: { discord: { isDMBased: false, mentionsBot: true, replyToBot: false } },
-    });
+    await publishMessage("m2", { mentionsBot: true });
     expect(received).toHaveLength(1);
     expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:m2`);
 
@@ -2697,13 +2289,10 @@ describe("startBusRequestRouter", () => {
     expect(received).toHaveLength(1);
 
     info.mockRestore();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("joins a mention to a batch that is still composing instead of publishing twice", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const sessionId = "chan";
     const now = Date.now();
     const compositionEntered = Promise.withResolvers<void>();
@@ -2719,66 +2308,24 @@ describe("startBusRequestRouter", () => {
         return await super.listMsg(sessionRef, opts);
       }
     }
-    const adapter = new PausingAdapter({
-      [`${sessionId}:m1`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "m1" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:m2`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
+    const messages = [
+      discordMessage(sessionId, "m1", { text: "hello there", ts: now }),
+      discordMessage(sessionId, "m2", { text: "<@bot> hi", ts: now + 1 }),
+    ];
+
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages,
+      adapter: new PausingAdapter(messagesByRef(messages)),
+      config: routingConfig({ gate: false }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
     const batchPublished = Promise.withResolvers<void>();
-    const sub = await subscribeTopicForTest(
+    const batchSub = await subscribeTopicForTest(
       bus,
       "cmd.request",
-      { mode: "fanout", subscriptionId: "test", consumerId: "c1" },
+      { mode: "fanout", subscriptionId: "test-batch", consumerId: "c1" },
       async (m) => {
         if (m.type !== lilacEventTypes.CmdRequestMessage) return Result.ok(undefined);
-        received.push(m);
         const isBatchPrompt =
           m.data.queue === "prompt" && !String(m.headers?.request_id).startsWith("discord:");
         if (isBatchPrompt) batchPublished.resolve();
@@ -2786,31 +2333,9 @@ describe("startBusRequestRouter", () => {
       },
     );
 
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "m1",
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: { discord: { isDMBased: false, mentionsBot: false, replyToBot: false } },
-        }),
-      compositionEntered.promise,
-    );
+    await triggerRouterDebounce(() => publishMessage("m1"), compositionEntered.promise);
 
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: "m2",
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: now + 1,
-      raw: { discord: { isDMBased: false, mentionsBot: true, replyToBot: false } },
-    });
+    await publishMessage("m2", { mentionsBot: true });
 
     resumeComposition.resolve();
     await batchPublished.promise;
@@ -2819,13 +2344,11 @@ describe("startBusRequestRouter", () => {
     expect(requestIds.size).toBe(1);
     expect(received.filter((m) => m.data.queue === "prompt")).toHaveLength(1);
 
-    await sub.stop();
-    await router.stop();
+    await batchSub.stop();
+    await stop();
   });
 
   it("releases the session claim when a batch fails to publish", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const logger = new Logger({ module: "bus-request-router-claim-release-test" });
     const batchFailed = Promise.withResolvers<void>();
     const markFailed = () => batchFailed.resolve();
@@ -2833,17 +2356,11 @@ describe("startBusRequestRouter", () => {
     spyOn(logger, "error").mockImplementation(markFailed);
     const sessionId = "chan";
     const now = Date.now();
-    const adapter = new FakeAdapter({
-      [`${sessionId}:m2`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "m2" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
-    });
+    const messages = [
+      discordMessage(sessionId, "m1", { text: "hello there", ts: now }),
+      discordMessage(sessionId, "m2", { text: "<@bot> hi", ts: now + 1 }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
     const listFailure = new SurfaceUnavailable({
       platform: "discord",
       operation: "list-messages",
@@ -2858,278 +2375,65 @@ describe("startBusRequestRouter", () => {
       return await listMsg(sessionRef, opts);
     });
 
-    const router = await startBusRequestRouter({
+    const { received, publishMessage, stop } = await startRouting({
+      messages,
       adapter,
-      bus,
-      subscriptionId: "router-test",
       logger,
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({ gate: false }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "test", consumerId: "c1" },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) received.push(m);
-        return Result.ok(undefined);
-      },
-    );
+    await triggerRouterDebounce(() => publishMessage("m1"), batchFailed.promise);
 
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: "m1",
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: { discord: { isDMBased: false, mentionsBot: false, replyToBot: false } },
-        }),
-      batchFailed.promise,
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: "m2",
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: now + 1,
-      raw: { discord: { isDMBased: false, mentionsBot: true, replyToBot: false } },
-    });
+    await publishMessage("m2", { mentionsBot: true });
 
     expect(received).toHaveLength(1);
     expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:m2`);
     expect(received[0].data.queue).toBe("prompt");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("forwards active channel batch when gate is disabled", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const msgId = "m1";
 
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "hello there", ts: now })],
       routerGate: async () => {
         throw new Error("routerGate should not be called when gate is disabled");
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({ gate: false }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId), waitForRequest());
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
     expect(String(received[0].headers?.request_id).startsWith("discord:")).toBe(false);
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("forwards active channel batch when gate is disabled per session", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
       routerGate: async () => {
         throw new Error("routerGate should not be called when gate is disabled per session");
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {
-              [sessionId]: { mode: "active", gate: false },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({ sessionModes: { chan: { mode: "active", gate: false } } }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
+    await triggerRouterDebounce(() => publishMessage("m1"), waitForRequest());
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("skips active channel batch when gate is enabled per session", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const decision = observeRouterDecision();
 
     const sessionId = "chan";
@@ -3137,322 +2441,29 @@ describe("startBusRequestRouter", () => {
 
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
     let called = 0;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "hello there", ts: now })],
       logger: decision.logger,
       routerGate: async () => {
         called += 1;
         return { forward: false, reason: "no" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {
-              [sessionId]: { mode: "active", gate: true },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({
+        sessionModes: { [sessionId]: { mode: "active", gate: true } },
+        gate: false,
+      }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      decision.decided,
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId), decision.decided);
 
     expect(called).toBe(1);
     expect(received.length).toBe(0);
 
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("inherits guild mode, gate, and additionalPrompts for Discord threads", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const parentChannelId = "parent-chan";
-    const guildId = "guild-1";
-    const threadId = "thread-1";
-    const msgId = "m1";
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId },
-        userId: "u1",
-        userName: "user1",
-        text: "thread hello",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      routerGate: async () => {
-        throw new Error("routerGate should not be called when inherited gate is disabled");
-      },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: { model: "parent-model" },
-              [guildId]: {
-                mode: "active",
-                gate: false,
-                additionalPrompts: ["guild memo"],
-              },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: threadId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "thread hello",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              parentChannelId,
-              guildId,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].data.raw?.sessionMode).toBe("active");
-    expect(received[0].data.raw?.sessionConfigId).toBe(guildId);
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("uses parent sessionConfigId when parent defines additionalPrompts and thread does not", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const parentChannelId = "parent-chan";
-    const guildId = "guild-1";
-    const threadId = "thread-1";
-    const msgId = "m1";
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId },
-        userId: "u1",
-        userName: "user1",
-        text: "thread hello",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      routerGate: async () => {
-        throw new Error("routerGate should not be called when inherited gate is disabled");
-      },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: {
-                mode: "active",
-                gate: false,
-                additionalPrompts: ["parent memo"],
-              },
-              [guildId]: { additionalPrompts: ["guild memo"] },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: threadId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "thread hello",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              parentChannelId,
-              guildId,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].data.raw?.sessionMode).toBe("active");
-    expect(received[0].data.raw?.sessionConfigId).toBe(parentChannelId);
-
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("uses thread override instead of parent channel session mode", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const decision = observeRouterDecision();
 
     const parentChannelId = "parent-chan";
@@ -3460,399 +2471,167 @@ describe("startBusRequestRouter", () => {
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId },
-        userId: "u1",
-        userName: "user1",
-        text: "thread hello",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(threadId, msgId, { text: "thread hello", ts: now })],
       logger: decision.logger,
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: { mode: "active", gate: false },
-              [threadId]: { mode: "mention", gate: false },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: {
+          [parentChannelId]: { mode: "active", gate: false },
+          [threadId]: { mode: "mention", gate: false },
         },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+        gate: false,
+      }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: threadId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "thread hello",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              parentChannelId,
-            },
-          },
-        }),
-      decision.decided,
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId, { parentChannelId }), decision.decided);
 
     expect(received.length).toBe(0);
 
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("keeps inheriting parent mode when thread only overrides gate", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const parentChannelId = "parent-chan";
-    const threadId = "thread-1";
-    const msgId = "m1";
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId },
-        userId: "u1",
-        userName: "user1",
-        text: "thread hello",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      routerGate: async () => {
-        throw new Error("routerGate should not be called when thread gate override disables it");
-      },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: { mode: "active", gate: true },
-              [threadId]: { gate: false },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: threadId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "thread hello",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              parentChannelId,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.raw?.sessionMode).toBe("active");
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("forwards active channel batch when gate returns forward=true (prompt only)", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      routerGate: async () => ({ forward: true, reason: "yes" }),
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(String(received[0].headers?.request_id).startsWith("discord:")).toBe(false);
-
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("passes parentChannelId through gate-forwarded active thread batches", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const parentChannelId = "parent-chan";
     const threadId = "thread-1";
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId },
-        userId: "u1",
-        userName: "user1",
-        text: "thread hello",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(threadId, msgId, { text: "thread hello", ts: now })],
       routerGate: async () => ({ forward: true, reason: "yes" }),
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: { mode: "active", gate: true, safetyMode: "restricted" },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: {
+          [parentChannelId]: { mode: "active", gate: true, safetyMode: "restricted" },
         },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: threadId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "thread hello",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              parentChannelId,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId, { parentChannelId }), waitForRequest());
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
     expect(received[0].data.raw?.sessionMode).toBe("active");
     expect(received[0].data.raw?.parentChannelId).toBe(parentChannelId);
+    expect(String(received[0].headers?.request_id).startsWith("discord:")).toBe(false);
 
-    await sub.stop();
-    await router.stop();
+    await stop();
+  });
+
+  it.each([
+    [{}, "guild-model"],
+    [{ "parent-chan": { model: "parent-model" } }, "parent-model"],
+  ] as const)(
+    "inherits guild mode, gate, and additionalPrompts for Discord threads with parent config %j",
+    async (parentModes, modelOverride) => {
+      const { received, waitForRequest, publishMessage, stop } = await startRouting({
+        messages: [discordMessage("thread-1", "m1", { text: "thread hello" })],
+        routerGate: async () => {
+          throw new Error("routerGate should not be called when inherited gate is disabled");
+        },
+        config: routingConfig({
+          defaultMode: "mention",
+          sessionModes: {
+            ...parentModes,
+            "guild-1": {
+              mode: "active",
+              gate: false,
+              model: "guild-model",
+              additionalPrompts: ["guild memo"],
+            },
+          },
+        }),
+      });
+
+      await triggerRouterDebounce(
+        () => publishMessage("m1", { parentChannelId: "parent-chan", guildId: "guild-1" }),
+        waitForRequest(),
+      );
+
+      expect(received.length).toBe(1);
+      expect(received[0].data.queue).toBe("prompt");
+      expect(received[0].data.raw?.sessionMode).toBe("active");
+      expect(received[0].data.raw?.sessionConfigId).toBe("guild-1");
+      expect(received[0].data.modelOverride).toBe(modelOverride);
+
+      await stop();
+    },
+  );
+
+  it("uses parent sessionConfigId when parent defines additionalPrompts and thread does not", async () => {
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("thread-1", "m1", { text: "thread hello" })],
+      routerGate: async () => {
+        throw new Error("routerGate should not be called when inherited gate is disabled");
+      },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: {
+          "parent-chan": { mode: "active", gate: false, additionalPrompts: ["parent memo"] },
+          "guild-1": { additionalPrompts: ["guild memo"] },
+        },
+      }),
+    });
+
+    await triggerRouterDebounce(
+      () => publishMessage("m1", { parentChannelId: "parent-chan", guildId: "guild-1" }),
+      waitForRequest(),
+    );
+
+    expect(received.length).toBe(1);
+    expect(received[0].data.queue).toBe("prompt");
+    expect(received[0].data.raw?.sessionMode).toBe("active");
+    expect(received[0].data.raw?.sessionConfigId).toBe("parent-chan");
+
+    await stop();
+  });
+
+  it("keeps inheriting parent mode when thread only overrides gate", async () => {
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("thread-1", "m1", { text: "thread hello" })],
+      routerGate: async () => {
+        throw new Error("routerGate should not be called when thread gate override disables it");
+      },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: {
+          "parent-chan": { mode: "active", gate: true },
+          "thread-1": { gate: false },
+        },
+      }),
+    });
+
+    await triggerRouterDebounce(
+      () => publishMessage("m1", { parentChannelId: "parent-chan" }),
+      waitForRequest(),
+    );
+
+    expect(received.length).toBe(1);
+    expect(received[0].data.raw?.sessionMode).toBe("active");
+
+    await stop();
+  });
+
+  it("skips active channel batch when gate returns forward=false", async () => {
+    const decision = observeRouterDecision();
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
+      logger: decision.logger,
+      routerGate: async () => ({ forward: false, reason: "no" }),
+    });
+
+    await triggerRouterDebounce(() => publishMessage("m1"), decision.decided);
+
+    expect(decision.decisions).toEqual([
+      expect.objectContaining({ decision: "skip", reason: "active_batch_gate:no" }),
+    ]);
+    expect(received.length).toBe(0);
+
+    await stop();
   });
 
   it("passes previous-message context to active channel gate", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const decision = observeRouterDecision();
 
     const sessionId = "chan";
@@ -3860,199 +2639,58 @@ describe("startBusRequestRouter", () => {
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${prevId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: prevId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u0",
-        userName: "user0",
-        text: "earlier context from before the batch",
-        ts: now - 10,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
     let gateInput: any = null;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, prevId, {
+          userId: "u0",
+          userName: "user0",
+          text: "earlier context from before the batch",
+          ts: now - 10,
+        }),
+        discordMessage(sessionId, msgId, { text: "hello there", ts: now }),
+      ],
       logger: decision.logger,
       routerGate: async (input) => {
         gateInput = input;
         return { forward: false, reason: "no" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      decision.decided,
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId), decision.decided);
 
     expect(received.length).toBe(0);
     expect(gateInput).not.toBeNull();
     expect(gateInput.context?.mode).toBe("active-batch");
     expect(gateInput.context?.previousMessageText).toContain("earlier context");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("bypasses the active gate for bare !cont reopen messages and posts normally", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const oldId = "m0";
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${oldId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: oldId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u0",
-        userName: "user0",
-        text: "earlier context",
-        ts: now - 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "!cont=1 resume please",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
     let gateCalled = 0;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, oldId, {
+          userId: "u0",
+          userName: "user0",
+          text: "earlier context",
+          ts: now - 1,
+        }),
+        discordMessage(sessionId, msgId, { text: "!cont=1 resume please", ts: now }),
+      ],
       routerGate: async () => {
         gateCalled += 1;
         return { forward: false, reason: "skip" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "!cont=1 resume please",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
+    await publishMessage(msgId);
 
     expect(gateCalled).toBe(0);
     expect(received.length).toBe(1);
@@ -4061,104 +2699,33 @@ describe("startBusRequestRouter", () => {
     expect(collectUserText(received[0].data.messages as ModelMessage[])).toContain("resume please");
     expect(collectUserText(received[0].data.messages as ModelMessage[])).not.toContain("!cont=");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("bypasses the active gate for mention-head !cont reopen messages and replies to the mention", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const oldId = "m0";
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${oldId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: oldId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u0",
-        userName: "user0",
-        text: "earlier context",
-        ts: now - 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> !cont=1 resume please",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
     let gateCalled = 0;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, oldId, {
+          userId: "u0",
+          userName: "user0",
+          text: "earlier context",
+          ts: now - 1,
+        }),
+        discordMessage(sessionId, msgId, { text: "<@bot> !cont=1 resume please", ts: now }),
+      ],
       routerGate: async () => {
         gateCalled += 1;
         return { forward: false, reason: "skip" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> !cont=1 resume please",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishMessage(msgId, { mentionsBot: true });
 
     expect(gateCalled).toBe(0);
     expect(received.length).toBe(1);
@@ -4167,112 +2734,39 @@ describe("startBusRequestRouter", () => {
     expect(collectUserText(received[0].data.messages as ModelMessage[])).toContain("resume please");
     expect(collectUserText(received[0].data.messages as ModelMessage[])).not.toContain("!cont=");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("ignores !cont reopen semantics on non-head reply messages", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const repliedToId = "m0";
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${repliedToId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: repliedToId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u0",
-        userName: "user0",
-        text: "earlier context",
-        ts: now - 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "!cont=1 resume please",
-        ts: now,
-        raw: { reference: { messageId: repliedToId, channelId: sessionId } },
-      },
-    });
-
     let gateCalled = 0;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, repliedToId, {
+          userId: "u0",
+          userName: "user0",
+          text: "earlier context",
+          ts: now - 1,
+        }),
+        discordMessage(sessionId, msgId, {
+          text: "!cont=1 resume please",
+          ts: now,
+          raw: { reference: { messageId: repliedToId, channelId: sessionId } },
+        }),
+      ],
       routerGate: async () => {
         gateCalled += 1;
         return { forward: true, reason: "forward" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
     await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "!cont=1 resume please",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-              replyToMessageId: repliedToId,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
+      () => publishMessage(msgId, { replyToMessageId: repliedToId }),
+      waitForRequest(),
     );
 
     expect(gateCalled).toBe(1);
@@ -4282,102 +2776,25 @@ describe("startBusRequestRouter", () => {
     expect(collectUserText(received[0].data.messages as ModelMessage[])).toContain("resume please");
     expect(collectUserText(received[0].data.messages as ModelMessage[])).not.toContain("!cont=");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("strips !cont in mention mode without changing mention routing", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "mention-chan";
-    const msgId = "m1";
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> !cont=3 tell me more",
-        ts: now,
-        raw: { reference: {} },
-      },
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("mention-chan", "m1", { text: "<@bot> !cont=3 tell me more" })],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> !cont=3 tell me more",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishMessage("m1", { mentionsBot: true });
 
     expect(received.length).toBe(1);
-    expect(collectUserText(received[0].data.messages as ModelMessage[])).toContain("tell me more");
-    expect(collectUserText(received[0].data.messages as ModelMessage[])).not.toContain("!cont=");
+    expect(collectUserText(received[0].data.messages)).toContain("tell me more");
+    expect(collectUserText(received[0].data.messages)).not.toContain("!cont=");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("keeps sticky !cont working when the earlier directive used a bot alias", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "alias-chan";
     const botUserId = "bot";
     const firstId = "m1";
@@ -4385,143 +2802,30 @@ describe("startBusRequestRouter", () => {
     const earlierId = "m0";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${earlierId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: earlierId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "earlier context",
-        ts: now - 2,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${firstId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: firstId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "@BotAlias !cont=1 reopen with alias",
-        ts: now - 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${secondId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: secondId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "plain follow-up",
-        ts: now,
-        raw: { reference: {} },
-      },
+    const { bus, received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, earlierId, { text: "earlier context", ts: now - 2 }),
+        discordMessage(sessionId, firstId, {
+          text: "@BotAlias !cont=1 reopen with alias",
+          ts: now - 1,
+        }),
+        discordMessage(sessionId, secondId, { text: "plain follow-up", ts: now }),
+      ],
+      config: routingConfig({
+        gate: false,
+        entity: { users: { BotAlias: { discord: botUserId } }, sessions: { discord: {} } },
+      }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-        entity: {
-          users: {
-            BotAlias: { discord: botUserId },
-          },
-          sessions: { discord: {} },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: firstId,
-      userId: "u1",
-      userName: "user1",
-      text: "@BotAlias !cont=1 reopen with alias",
-      ts: now - 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: false,
-          botUserId,
-        },
-      },
-    });
+    await publishMessage(firstId, { botUserId });
 
     expect(received).toHaveLength(1);
     const firstRequestId = String(received[0]?.headers?.request_id);
     expect(firstRequestId.startsWith("discord:")).toBe(false);
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: Date.now() },
-      {
-        headers: {
-          request_id: firstRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "resolved", firstRequestId, sessionId);
 
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: secondId,
-          userId: "u1",
-          userName: "user1",
-          text: "plain follow-up",
-          ts: now,
-          raw: {
-            discord: {
-              isDMBased: false,
-              mentionsBot: false,
-              replyToBot: false,
-            },
-          },
-        }),
-      sub.waitForDelivery(),
-    );
+    await triggerRouterDebounce(() => publishMessage(secondId), waitForRequest());
 
     expect(received.length).toBe(2);
     const secondUserText = collectUserText(received[1].data.messages as ModelMessage[]);
@@ -4529,58 +2833,43 @@ describe("startBusRequestRouter", () => {
     expect(secondUserText).toContain("reopen with alias");
     expect(secondUserText).not.toContain("!cont=");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("uses gate for direct replies with non-self mentions and includes neighboring context", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const repliedToId = "a1";
     const beforeId = "u-prev";
     const triggerId = "u-trigger";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${repliedToId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: repliedToId },
-        session: { platform: "discord", channelId: sessionId },
+    const messages = [
+      discordMessage(sessionId, repliedToId, {
         userId: "bot",
         userName: "lilac",
         text: "bot answer to prior question",
         ts: now - 20,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${beforeId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: beforeId },
-        session: { platform: "discord", channelId: sessionId },
+      }),
+      discordMessage(sessionId, beforeId, {
         userId: "u2",
         userName: "user2",
         text: "side note before the new reply",
         ts: now - 5,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${triggerId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: triggerId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
+      }),
+      discordMessage(sessionId, triggerId, {
         text: "@otherbot what do you think?",
         ts: now,
-        raw: {
-          reference: { messageId: repliedToId },
-        },
-      },
-    });
+        raw: { reference: { messageId: repliedToId } },
+      }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
     const getReplyContext = spyOn(adapter, "getReplyContext");
     const readMsg = spyOn(adapter, "readMsg");
 
     let gateInput: any = null;
-    const router = await startBusRequestRouter({
+    const { received, publishMessage, stop } = await startRouting({
+      messages,
       adapter,
-      bus,
       messageCache: {
         getIndexedMessage: () => ({
           ref: { platform: "discord", channelId: sessionId, messageId: repliedToId },
@@ -4607,73 +2896,18 @@ describe("startBusRequestRouter", () => {
           },
         ],
       },
-      subscriptionId: "router-test",
       routerGate: async (input) => {
         gateInput = input;
         return { forward: false, reason: "addressed-to-peer" };
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [sessionId]: { mode: "mention", gate: true },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: { [sessionId]: { mode: "mention", gate: true } },
+        gate: false,
+      }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: triggerId,
-      userId: "u1",
-      userName: "user1",
-      text: "@otherbot what do you think?",
-      ts: now,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: repliedToId,
-        },
-      },
-    });
+    await publishMessage(triggerId, { replyToBot: true, replyToMessageId: repliedToId });
 
     expect(received.length).toBe(0);
     expect(gateInput).not.toBeNull();
@@ -4684,538 +2918,65 @@ describe("startBusRequestRouter", () => {
     expect(getReplyContext).not.toHaveBeenCalled();
     expect(readMsg).not.toHaveBeenCalled();
 
-    await sub.stop();
-    await router.stop();
+    await stop();
     getReplyContext.mockRestore();
     readMsg.mockRestore();
   });
 
-  it("routes in-flight active channel non-reply messages as buffered prompts", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "follow up",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const requestId = `discord:${sessionId}:anchor`;
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    // Mark request running so router treats session as active.
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "follow up",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].headers?.request_id).toBe(`queued:${requestId}`);
-    expect(received[0].data.raw?.bufferedForActiveRequestId).toBe(requestId);
-    expect(received[0].data.raw?.chainMessageIds).toContain(msgId);
-
-    const promptText = collectUserText(received[0].data.messages);
-    expect(promptText).toContain("follow up");
-
-    await sub.stop();
-    await router.stop();
-  });
-
   it("routes DM in-flight messages as followUp", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "dm";
     const msgId = "m1";
 
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "dm steer",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
     const requestId = `discord:${sessionId}:anchor`;
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "dm steer", ts: now })],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "dm steer",
-      ts: now,
-      raw: {
-        discord: { isDMBased: true, mentionsBot: false, replyToBot: false },
-      },
-    });
+    await publishLifecycle(bus, "running", requestId, sessionId);
+    await publishMessage(msgId, { isDMBased: true });
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("followUp");
     expect(received[0].data.corePrimaryLineage?.state).toBe("fresh-only");
     expect(received[0].headers?.request_id).toBe(requestId);
 
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("keeps active-channel buffered prompts queued and sends non-reply mention as steer", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const activeRequestId = `discord:${sessionId}:anchor`;
-    const promptMsgOne = "p1";
-    const promptMsgTwo = "p2";
-    const steerMsgId = "s1";
-    const now = Date.now();
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${promptMsgOne}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: promptMsgOne },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${promptMsgTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: promptMsgTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "C two",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${steerMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: steerMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u3",
-        userName: "user3",
-        text: "<@bot> D steer",
-        ts: now + 2,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: promptMsgOne,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: promptMsgTwo,
-      userId: "u2",
-      userName: "user2",
-      text: "C two",
-      ts: now + 1,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: steerMsgId,
-      userId: "u3",
-      userName: "user3",
-      text: "<@bot> D steer",
-      ts: now + 2,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
-
-    expect(received.length).toBe(3);
-    expect(received.map((m) => m.data.queue)).toEqual(["prompt", "prompt", "steer"]);
-    expect(received[0].headers?.request_id).toBe(`queued:${activeRequestId}`);
-    expect(received[1].headers?.request_id).toBe(`queued:${activeRequestId}`);
-    expect(received[2].headers?.request_id).toBe(activeRequestId);
-    expect(received[0].data.raw?.bufferedForActiveRequestId).toBe(activeRequestId);
-    expect(received[1].data.raw?.bufferedForActiveRequestId).toBe(activeRequestId);
-
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(activeRequestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(true);
-    expect(surfaceCmd[0].data.mode).toBe("steer");
-
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("sends non-reply mention !int as interrupt while keeping buffered prompts queued", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const promptMsg = "p1";
     const interruptMsgId = "i1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${promptMsg}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: promptMsg },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${interruptMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: interruptMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "<@bot> !int D interrupt",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, promptMsg, { text: "B one", ts: now }),
+        discordMessage(sessionId, interruptMsgId, {
+          userId: "u2",
+          userName: "user2",
+          text: "<@bot> !int D interrupt",
+          ts: now + 1,
+        }),
+      ],
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: promptMsg,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: interruptMsgId,
-      userId: "u2",
-      userName: "user2",
-      text: "<@bot> !int D interrupt",
-      ts: now + 1,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
-
-    expect(received.length).toBe(2);
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishMessage(promptMsg);
+    expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
     expect(received[0].headers?.request_id).toBe(`queued:${activeRequestId}`);
     expect(received[0].data.raw?.bufferedForActiveRequestId).toBe(activeRequestId);
+    expect(received[0].data.raw?.chainMessageIds).toContain(promptMsg);
+    expect(collectUserText(received[0].data.messages)).toContain("B one");
+
+    await publishMessage(interruptMsgId, { mentionsBot: true });
+    expect(received.length).toBe(2);
     expect(received[1].data.queue).toBe("interrupt");
     expect(received[1].headers?.request_id).toBe(activeRequestId);
 
@@ -5225,20 +2986,60 @@ describe("startBusRequestRouter", () => {
     expect(interruptText as string).toContain("D interrupt");
     expect(interruptText as string).not.toContain("!int");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(activeRequestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(true);
-    expect(surfaceCmd[0].data.mode).toBe("interrupt");
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(activeRequestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(true);
+    expect(reanchors[0].data.mode).toBe("interrupt");
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
+  });
+
+  it("keeps active-channel buffered prompts queued and sends non-reply mention as steer", async () => {
+    const sessionId = "chan";
+    const activeRequestId = `discord:${sessionId}:anchor`;
+    const now = Date.now();
+
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "p1", { text: "B one", ts: now }),
+        discordMessage(sessionId, "p2", {
+          userId: "u2",
+          userName: "user2",
+          text: "C two",
+          ts: now + 1,
+        }),
+        discordMessage(sessionId, "s1", {
+          userId: "u3",
+          userName: "user3",
+          text: "<@bot> D steer",
+          ts: now + 2,
+        }),
+      ],
+    });
+
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishMessage("p1");
+    await publishMessage("p2");
+    await publishMessage("s1", { mentionsBot: true });
+
+    expect(received.map((m) => m.data.queue)).toEqual(["prompt", "prompt", "steer"]);
+    expect(received.map((m) => m.headers?.request_id)).toEqual([
+      `queued:${activeRequestId}`,
+      `queued:${activeRequestId}`,
+      activeRequestId,
+    ]);
+    expect(received[0].data.raw?.bufferedForActiveRequestId).toBe(activeRequestId);
+    expect(received[1].data.raw?.bufferedForActiveRequestId).toBe(activeRequestId);
+
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(activeRequestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(true);
+    expect(reanchors[0].data.mode).toBe("steer");
+
+    await stop();
   });
 
   it("routes in-flight active channel replies as queued prompts; other messages remain followUps", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const replyMsgId = "m-reply";
     const followMsgId = "m-follow";
@@ -5246,139 +3047,26 @@ describe("startBusRequestRouter", () => {
 
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${replyMsgId}`]: {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: replyMsgId,
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "replying",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${followMsgId}`]: {
-        ref: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: followMsgId,
-        },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "follow up",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, replyMsgId, { text: "replying", ts: now }),
+        discordMessage(sessionId, followMsgId, {
+          userId: "u2",
+          userName: "user2",
+          text: "follow up",
+          ts: now + 1,
+        }),
+      ],
     });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
 
     // Mark request running so router treats session as active.
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "running", requestId, sessionId);
 
     // Reply forks into a queued-behind prompt.
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: replyMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "replying",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: true },
-      },
-    });
+    await publishMessage(replyMsgId, { replyToBot: true });
 
     // Non-reply messages remain followUps into the running request.
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgId,
-      userId: "u2",
-      userName: "user2",
-      text: "follow up",
-      ts: now + 1,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishMessage(followMsgId, { mentionsBot: true });
 
     expect(received.length).toBe(2);
     expect(received[0].data.queue).toBe("prompt");
@@ -5386,124 +3074,30 @@ describe("startBusRequestRouter", () => {
     expect(received[1].data.queue).toBe("steer");
     expect(received[1].headers?.request_id).toBe(requestId);
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(requestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(true);
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(requestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(true);
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("routes in-flight active-channel @mention !interrupt as interrupt and strips directive", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const requestId = `discord:${sessionId}:anchor`;
     const msgId = "m-interrupt";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot>, !interrupt switch to concise answer",
-        ts: now,
-        raw: { reference: {} },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, msgId, {
+          text: "<@bot>, !interrupt switch to concise answer",
+          ts: now,
+        }),
+      ],
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot>, !interrupt switch to concise answer",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishLifecycle(bus, "running", requestId, sessionId);
+    await publishMessage(msgId, { mentionsBot: true });
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("interrupt");
@@ -5515,149 +3109,36 @@ describe("startBusRequestRouter", () => {
     expect(interruptText as string).toContain("switch to concise answer");
     expect(interruptText as string).not.toContain("!interrupt");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(requestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(true);
-    expect(surfaceCmd[0].data.mode).toBe("interrupt");
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(requestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(true);
+    expect(reanchors[0].data.mode).toBe("interrupt");
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("routes reply+mention !int to active output as interrupt and strips directive", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const requestId = `discord:${sessionId}:anchor`;
     const replyToActiveId = "a2";
     const msgId = "m-int";
-    const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "<@bot>: !int focus on failing test first",
-        ts: now,
-        raw: { reference: {} },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, msgId, {
+          userId: "u2",
+          userName: "user2",
+          text: "<@bot>: !int focus on failing test first",
+        }),
+      ],
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: replyToActiveId,
-        },
-      },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u2",
-      userName: "user2",
-      text: "<@bot>: !int focus on failing test first",
-      ts: now,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: true,
-          replyToMessageId: replyToActiveId,
-        },
-      },
+    await publishLifecycle(bus, "running", requestId, sessionId);
+    await publishOutputMessage(bus, requestId, sessionId, replyToActiveId);
+    await publishMessage(msgId, {
+      mentionsBot: true,
+      replyToBot: true,
+      replyToMessageId: replyToActiveId,
     });
 
     expect(received.length).toBe(1);
@@ -5670,21 +3151,16 @@ describe("startBusRequestRouter", () => {
     expect(interruptText as string).toContain("focus on failing test first");
     expect(interruptText as string).not.toContain("!int");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(requestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(false);
-    expect(surfaceCmd[0].data.replyTo?.messageId).toBe(msgId);
-    expect(surfaceCmd[0].data.mode).toBe("interrupt");
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(requestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(false);
+    expect(reanchors[0].data.replyTo?.messageId).toBe(msgId);
+    expect(reanchors[0].data.mode).toBe("interrupt");
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("supports bot alias prefix for reply+mention !int interrupt directives", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const requestId = `discord:${sessionId}:anchor`;
     const replyToActiveId = "a2";
@@ -5692,136 +3168,27 @@ describe("startBusRequestRouter", () => {
     const botUserId = "bot-123";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "@BotAlias: !int focus on failing test first",
-        ts: now,
-        raw: { reference: {} },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, msgId, {
+          userId: "u2",
+          userName: "user2",
+          text: "@BotAlias: !int focus on failing test first",
+          ts: now,
+        }),
+      ],
+      config: routingConfig({
+        entity: { users: { BotAlias: { discord: botUserId } }, sessions: { discord: {} } },
+      }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-        entity: {
-          users: {
-            BotAlias: { discord: botUserId },
-          },
-          sessions: { discord: {} },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: replyToActiveId,
-        },
-      },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u2",
-      userName: "user2",
-      text: "@BotAlias: !int focus on failing test first",
-      ts: now,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: true,
-          replyToMessageId: replyToActiveId,
-          botUserId,
-        },
-      },
+    await publishLifecycle(bus, "running", requestId, sessionId);
+    await publishOutputMessage(bus, requestId, sessionId, replyToActiveId);
+    await publishMessage(msgId, {
+      mentionsBot: true,
+      replyToBot: true,
+      replyToMessageId: replyToActiveId,
+      botUserId,
     });
 
     expect(received.length).toBe(1);
@@ -5834,21 +3201,16 @@ describe("startBusRequestRouter", () => {
     expect(interruptText as string).toContain("focus on failing test first");
     expect(interruptText as string).not.toContain("!int");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(requestId);
-    expect(surfaceCmd[0].data.inheritReplyTo).toBe(false);
-    expect(surfaceCmd[0].data.replyTo?.messageId).toBe(msgId);
-    expect(surfaceCmd[0].data.mode).toBe("interrupt");
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(requestId);
+    expect(reanchors[0].data.inheritReplyTo).toBe(false);
+    expect(reanchors[0].data.replyTo?.messageId).toBe(msgId);
+    expect(reanchors[0].data.mode).toBe("interrupt");
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("ignores non-triggers in mention-only channels, and queues triggers behind active requests", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const requestId = `discord:${sessionId}:anchor`;
     const msgMention = "m-mention";
@@ -5856,263 +3218,67 @@ describe("startBusRequestRouter", () => {
 
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgMention}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgMention },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${msgOther}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgOther },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "hello everyone",
-        ts: now + 1,
-        raw: { reference: {} },
-      },
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, msgMention, { text: "<@bot> hi", ts: now }),
+        discordMessage(sessionId, msgOther, {
+          userId: "u2",
+          userName: "user2",
+          text: "hello everyone",
+          ts: now + 1,
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
 
     // Mark request running.
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "running", requestId, sessionId);
 
     // Non-trigger ignored.
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgOther,
-      userId: "u2",
-      userName: "user2",
-      text: "hello everyone",
-      ts: now + 1,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
+    await publishMessage(msgOther);
 
     // Trigger queues behind active request.
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgMention,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: true, replyToBot: false },
-      },
-    });
+    await publishMessage(msgMention, { mentionsBot: true });
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
     expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:${msgMention}`);
     expect(received[0].data.raw?.triggerType).toBe("mention");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("defers reply-only active-output messages in mention mode and publishes prompt after active resolves", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
     const followMsgId = "b1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${activeMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: activeMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "A output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${followMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now + 1,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, activeMsgId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "A output",
+          ts: now,
+        }),
+        discordMessage(sessionId, followMsgId, {
+          text: "B one",
+          ts: now + 1,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: activeMsgId,
-        },
-      },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now + 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
+    await publishMessage(followMsgId, { replyToBot: true, replyToMessageId: activeMsgId });
 
     expect(received.length).toBe(0);
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
@@ -6125,31 +3291,22 @@ describe("startBusRequestRouter", () => {
     });
     const projection = projectAuthenticatedRequest(received[0]).unwrap();
     expect(projection?.verifiedIngress).toBe(true);
-    expect(
-      resolveAuthenticatedRequestSafetyMode({
-        projection: projection!,
-        assertedSafetyMode: "trusted",
-        correlatedAuthority: true,
-      }),
-    ).toBe("trusted");
-    expect(
-      resolveAuthenticatedRequestSafetyMode({
-        projection: projection!,
-        assertedSafetyMode: "restricted",
-        correlatedAuthority: true,
-      }),
-    ).toBe("restricted");
+    for (const assertedSafetyMode of ["trusted", "restricted"] as const) {
+      expect(
+        resolveAuthenticatedRequestSafetyMode({
+          projection: projection!,
+          assertedSafetyMode,
+          correlatedAuthority: true,
+        }),
+      ).toBe(assertedSafetyMode);
+    }
     expect(received[0].data.raw?.participantUserIds).toEqual(["u1"]);
     expect(collectUserText(received[0].data.messages)).toContain("B one");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("batches multiple deferred mention-mode replies and anchors the next prompt to the latest reply", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -6157,162 +3314,38 @@ describe("startBusRequestRouter", () => {
     const followMsgTwo = "b2";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${activeMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: activeMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "A output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${followMsgOne}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgOne },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now + 1,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
-      [`${sessionId}:${followMsgTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "B two",
-        ts: now + 2,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, activeMsgId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "A output",
+          ts: now,
+        }),
+        discordMessage(sessionId, followMsgOne, {
+          text: "B one",
+          ts: now + 1,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+        discordMessage(sessionId, followMsgTwo, {
+          userId: "u2",
+          userName: "user2",
+          text: "B two",
+          ts: now + 2,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: activeMsgId,
-        },
-      },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgOne,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now + 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgTwo,
-      userId: "u2",
-      userName: "user2",
-      text: "B two",
-      ts: now + 2,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
+    await publishMessage(followMsgOne, { replyToBot: true, replyToMessageId: activeMsgId });
+    await publishMessage(followMsgTwo, { replyToBot: true, replyToMessageId: activeMsgId });
 
     expect(received.length).toBe(0);
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
 
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
@@ -6330,253 +3363,108 @@ describe("startBusRequestRouter", () => {
     expect(userText).toContain("B two");
     expect(userText.indexOf("B one")).toBeLessThan(userText.indexOf("B two"));
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("retains unconfirmed rollover items across partial publication failure and redelivery", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const sessionId = "batch-source-handoff";
     const requestOne = `discord:${sessionId}:request-one`;
     const requestTwo = `discord:${sessionId}:request-two`;
-    const outputOne = "output-one";
-    const outputTwo = "output-two";
-    const replyOneA = "reply-one-a";
-    const replyOneB = "reply-one-b";
-    const replyTwo = "reply-two";
     const now = Date.now();
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${outputOne}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: outputOne },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        text: "first output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${replyOneA}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyOneA },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-one",
-        text: "first deferred reply A",
-        ts: now + 1,
-        raw: { reference: { messageId: outputOne, channelId: sessionId } },
-      },
-      [`${sessionId}:${replyOneB}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyOneB },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-one",
-        text: "first deferred reply B",
-        ts: now + 2,
-        raw: { reference: { messageId: outputOne, channelId: sessionId } },
-      },
-      [`${sessionId}:${outputTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: outputTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        text: "second output",
-        ts: now + 3,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${replyTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-two",
-        text: "second deferred reply",
-        ts: now + 4,
-        raw: { reference: { messageId: outputTwo, channelId: sessionId } },
-      },
+    const replyOneA = "first deferred reply A";
+    const replyOneB = "first deferred reply B";
+    const replyTwo = "second deferred reply";
+    const { raw, bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "output-one", { userId: "bot", text: "first output", ts: now }),
+        discordMessage(sessionId, "reply-one-a", {
+          userId: "user-one",
+          text: replyOneA,
+          ts: now + 1,
+          raw: { reference: { messageId: "output-one", channelId: sessionId } },
+        }),
+        discordMessage(sessionId, "reply-one-b", {
+          userId: "user-one",
+          text: replyOneB,
+          ts: now + 2,
+          raw: { reference: { messageId: "output-one", channelId: sessionId } },
+        }),
+        discordMessage(sessionId, "output-two", {
+          userId: "bot",
+          text: "second output",
+          ts: now + 3,
+        }),
+        discordMessage(sessionId, "reply-two", {
+          userId: "user-two",
+          text: replyTwo,
+          ts: now + 4,
+          raw: { reference: { messageId: "output-two", channelId: sessionId } },
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-batch-source-handoff",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-    const received: DecodedLilacMessageForTopic<"cmd.request">[] = [];
-    let failAfterFirstOldFollowUp = false;
-    const sub = await subscribeTopicForTest(
+    let failSecondFollowUp = true;
+    const failureInjector = await subscribeTopicForTest(
       bus,
       "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "batch-source-handoff-observer",
-        consumerId: "batch-source-handoff-consumer",
-      },
-      async (message) => {
-        if (message.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(message);
-          if (
-            failAfterFirstOldFollowUp &&
-            message.headers?.request_id === requestOne &&
-            message.data.queue === "followUp"
-          ) {
-            failAfterFirstOldFollowUp = false;
-            raw.failNextPublicationTo(
-              "cmd.request",
-              new Error("forced rollover publication failure"),
-            );
-          }
-        }
+      { mode: "fanout", subscriptionId: "fail-second-follow-up", consumerId: "c3" },
+      async () => {
+        if (!failSecondFollowUp) return Result.ok(undefined);
+        failSecondFollowUp = false;
+        raw.failNextPublicationTo("cmd.request", new Error("forced rollover publication failure"));
         return Result.ok(undefined);
       },
     );
-    const publishLifecycle = async (requestId: string, state: "running" | "resolved") => {
-      await bus.publish(
-        lilacEventTypes.EvtRequestLifecycleChanged,
-        { state, ts: Date.now() },
-        {
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: "discord",
-          },
-        },
-      );
-    };
-    const publishOutput = async (requestId: string, messageId: string) => {
-      await bus.publish(
-        lilacEventTypes.EvtSurfaceOutputMessageCreated,
-        { msgRef: { platform: "discord", channelId: sessionId, messageId } },
-        {
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: "discord",
-          },
-        },
-      );
-    };
-    const publishReply = async (input: {
-      readonly messageId: string;
-      readonly outputMessageId: string;
-      readonly userId: string;
-      readonly text: string;
-      readonly ts: number;
-    }) => {
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: input.messageId,
-        userId: input.userId,
-        text: input.text,
-        ts: input.ts,
-        raw: {
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: true,
-            replyToMessageId: input.outputMessageId,
-          },
-        },
-      });
-    };
-
-    await publishLifecycle(requestOne, "running");
-    await publishOutput(requestOne, outputOne);
-    await publishReply({
-      messageId: replyOneA,
-      outputMessageId: outputOne,
-      userId: "user-one",
-      text: "first deferred reply A",
-      ts: now + 1,
-    });
-    await publishReply({
-      messageId: replyOneB,
-      outputMessageId: outputOne,
-      userId: "user-one",
-      text: "first deferred reply B",
-      ts: now + 2,
-    });
-    expect(received).toHaveLength(0);
-
-    await publishLifecycle(requestTwo, "running");
-    await publishOutput(requestTwo, outputTwo);
-    failAfterFirstOldFollowUp = true;
-    await publishReply({
-      messageId: replyTwo,
-      outputMessageId: outputTwo,
-      userId: "user-two",
-      text: "second deferred reply",
-      ts: now + 4,
-    });
-
-    expect(received).toHaveLength(1);
-    expect(received[0]?.headers?.request_id).toBe(requestOne);
-    expect(received[0]?.data.queue).toBe("followUp");
-    expect(collectUserText(received[0]?.data.messages ?? [])).toContain("first deferred reply A");
-    expect(
+    const publications = () =>
+      received.map((message) => ({
+        requestId: message.headers?.request_id,
+        queue: message.data.queue,
+        replies: [replyOneA, replyOneB, replyTwo].filter((text) =>
+          collectUserText(message.data.messages).includes(text),
+        ),
+      }));
+    const adapterDispositions = () =>
       raw.deliveryActions
         .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition)
-        .at(-1),
-    ).toBe("park-pending");
+        .map(({ action }) => action.disposition);
+    const publishReply = (messageId: string, replyToMessageId: string) =>
+      publishMessage(messageId, { replyToBot: true, replyToMessageId });
 
-    await publishReply({
-      messageId: replyTwo,
-      outputMessageId: outputTwo,
-      userId: "user-two",
-      text: "second deferred reply",
-      ts: now + 4,
+    await publishLifecycle(bus, "running", requestOne, sessionId);
+    await publishOutputMessage(bus, requestOne, sessionId, "output-one");
+    await publishReply("reply-one-a", "output-one");
+    await publishReply("reply-one-b", "output-one");
+    await publishLifecycle(bus, "running", requestTwo, sessionId);
+    await publishOutputMessage(bus, requestTwo, sessionId, "output-two");
+    expect(publications()).toEqual([]);
+
+    await publishReply("reply-two", "output-two");
+
+    const firstFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneA] };
+    expect(publications()).toEqual([firstFollowUp]);
+    expect(adapterDispositions().at(-1)).toBe("park-pending");
+
+    await publishReply("reply-two", "output-two");
+
+    const secondFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneB] };
+    expect(publications()).toEqual([firstFollowUp, secondFollowUp]);
+    expect(adapterDispositions().slice(-2)).toEqual(["park-pending", "commit"]);
+
+    await publishLifecycle(bus, "resolved", requestOne, sessionId);
+    expect(publications()).toEqual([firstFollowUp, secondFollowUp]);
+
+    await publishLifecycle(bus, "resolved", requestTwo, sessionId);
+    expect(publications()).toEqual([
+      firstFollowUp,
+      secondFollowUp,
+      { requestId: `discord:${sessionId}:reply-two`, queue: "prompt", replies: [replyTwo] },
+    ]);
+    expect(received[2].data.raw).toMatchObject({
+      pendingMentionReplyBatch: { sourceRequestId: requestTwo, size: 1 },
     });
 
-    expect(received).toHaveLength(2);
-    expect(received[1]?.headers?.request_id).toBe(requestOne);
-    expect(received[1]?.data.queue).toBe("followUp");
-    expect(collectUserText(received[1]?.data.messages ?? [])).toContain("first deferred reply B");
-    expect(
-      received.filter((message) =>
-        collectUserText(message.data.messages ?? []).includes("first deferred reply A"),
-      ),
-    ).toHaveLength(1);
-    expect(
-      raw.deliveryActions
-        .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition)
-        .slice(-2),
-    ).toEqual(["park-pending", "commit"]);
-
-    await publishLifecycle(requestOne, "resolved");
-    expect(received).toHaveLength(2);
-
-    await publishLifecycle(requestTwo, "resolved");
-    expect(received).toHaveLength(3);
-    expect(received[2]?.headers?.request_id).toBe(`discord:${sessionId}:${replyTwo}`);
-    expect(received[2]?.data.queue).toBe("prompt");
-    expect(received[2]?.data.raw).toMatchObject({
-      pendingMentionReplyBatch: {
-        sourceRequestId: requestTwo,
-        size: 1,
-      },
-    });
-    expect(collectUserText(received[2]?.data.messages ?? [])).toContain("second deferred reply");
-
-    await sub.stop();
-    await router.stop();
+    await failureInjector.stop();
+    await stop();
   });
 
   it("retains a source-handoff batch across typed composition failure and redelivery", async () => {
@@ -6591,59 +3479,51 @@ describe("startBusRequestRouter", () => {
     const replyOneB = "reply-one-b";
     const replyTwo = "reply-two";
     const now = Date.now();
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${outputOne}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: outputOne },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        text: "first output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${replyOneA}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyOneA },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-one",
-        text: "first deferred reply A",
-        ts: now + 1,
-        raw: {
-          reference: { messageId: outputOne, channelId: sessionId },
-          discord: {
-            attachments: [
-              {
-                url: "https://cdn.discordapp.com/attachments/1/2/file.png",
-                filename: "file.png",
-                mimeType: "image/png",
-              },
-            ],
+    const adapter = new FakeAdapter(
+      messagesByRef([
+        discordMessage(sessionId, outputOne, {
+          userId: "bot",
+          text: "first output",
+          ts: now,
+          raw: { reference: {} },
+        }),
+        discordMessage(sessionId, replyOneA, {
+          userId: "user-one",
+          text: "first deferred reply A",
+          ts: now + 1,
+          raw: {
+            reference: { messageId: outputOne, channelId: sessionId },
+            discord: {
+              attachments: [
+                {
+                  url: "https://cdn.discordapp.com/attachments/1/2/file.png",
+                  filename: "file.png",
+                  mimeType: "image/png",
+                },
+              ],
+            },
           },
-        },
-      },
-      [`${sessionId}:${replyOneB}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyOneB },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-one",
-        text: "first deferred reply B",
-        ts: now + 2,
-        raw: { reference: { messageId: outputOne, channelId: sessionId } },
-      },
-      [`${sessionId}:${outputTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: outputTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        text: "second output",
-        ts: now + 3,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${replyTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: replyTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user-two",
-        text: "second deferred reply",
-        ts: now + 4,
-        raw: { reference: { messageId: outputTwo, channelId: sessionId } },
-      },
-    });
+        }),
+        discordMessage(sessionId, replyOneB, {
+          userId: "user-one",
+          text: "first deferred reply B",
+          ts: now + 2,
+          raw: { reference: { messageId: outputOne, channelId: sessionId } },
+        }),
+        discordMessage(sessionId, outputTwo, {
+          userId: "bot",
+          text: "second output",
+          ts: now + 3,
+          raw: { reference: {} },
+        }),
+        discordMessage(sessionId, replyTwo, {
+          userId: "user-two",
+          text: "second deferred reply",
+          ts: now + 4,
+          raw: { reference: { messageId: outputTwo, channelId: sessionId } },
+        }),
+      ]),
+    );
     const transcriptStore = new TemporaryTranscriptStore();
     let failComposition = true;
     const workingResourceRegistry = createTestResourceRegistry();
@@ -6671,30 +3551,7 @@ describe("startBusRequestRouter", () => {
       transcriptStore,
       resourceRegistry,
       logger,
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({ defaultMode: "mention" }),
     });
     const received: DecodedLilacMessageForTopic<"cmd.request">[] = [];
     const sub = await subscribeTopicForTest(
@@ -6710,32 +3567,6 @@ describe("startBusRequestRouter", () => {
         return Result.ok(undefined);
       },
     );
-    const publishLifecycle = async (requestId: string, state: "running" | "resolved") => {
-      await bus.publish(
-        lilacEventTypes.EvtRequestLifecycleChanged,
-        { state, ts: Date.now() },
-        {
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: "discord",
-          },
-        },
-      );
-    };
-    const publishOutput = async (requestId: string, messageId: string) => {
-      await bus.publish(
-        lilacEventTypes.EvtSurfaceOutputMessageCreated,
-        { msgRef: { platform: "discord", channelId: sessionId, messageId } },
-        {
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: "discord",
-          },
-        },
-      );
-    };
     const publishReply = async (input: {
       readonly messageId: string;
       readonly outputMessageId: string;
@@ -6769,8 +3600,8 @@ describe("startBusRequestRouter", () => {
     };
 
     try {
-      await publishLifecycle(requestOne, "running");
-      await publishOutput(requestOne, outputOne);
+      await publishLifecycle(bus, "running", requestOne, sessionId);
+      await publishOutputMessage(bus, requestOne, sessionId, outputOne);
       await publishReply({
         messageId: replyOneA,
         outputMessageId: outputOne,
@@ -6793,8 +3624,8 @@ describe("startBusRequestRouter", () => {
         ts: now + 2,
       });
 
-      await publishLifecycle(requestTwo, "running");
-      await publishOutput(requestTwo, outputTwo);
+      await publishLifecycle(bus, "running", requestTwo, sessionId);
+      await publishOutputMessage(bus, requestTwo, sessionId, outputTwo);
       await publishReply({
         messageId: replyTwo,
         outputMessageId: outputTwo,
@@ -6846,7 +3677,7 @@ describe("startBusRequestRouter", () => {
           .slice(-2),
       ).toEqual(["park-pending", "commit"]);
 
-      await publishLifecycle(requestTwo, "resolved");
+      await publishLifecycle(bus, "resolved", requestTwo, sessionId);
 
       expect(received).toHaveLength(3);
       expect(received[2]?.headers?.request_id).toBe(`discord:${sessionId}:${replyTwo}`);
@@ -6874,9 +3705,6 @@ describe("startBusRequestRouter", () => {
   });
 
   it("converts deferred mention-mode reply batch into followUps when steer arrives", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -6885,192 +3713,45 @@ describe("startBusRequestRouter", () => {
     const steerMsg = "c1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${activeMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: activeMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "A output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${followMsgOne}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgOne },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now + 1,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
-      [`${sessionId}:${followMsgTwo}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgTwo },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "B two",
-        ts: now + 2,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
-      [`${sessionId}:${steerMsg}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: steerMsg },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u3",
-        userName: "user3",
-        text: "<@bot> steer now",
-        ts: now + 3,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, activeMsgId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "A output",
+          ts: now,
+        }),
+        discordMessage(sessionId, followMsgOne, {
+          text: "B one",
+          ts: now + 1,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+        discordMessage(sessionId, followMsgTwo, {
+          userId: "u2",
+          userName: "user2",
+          text: "B two",
+          ts: now + 2,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+        discordMessage(sessionId, steerMsg, {
+          userId: "u3",
+          userName: "user3",
+          text: "<@bot> steer now",
+          ts: now + 3,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: activeMsgId,
-        },
-      },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgOne,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now + 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgTwo,
-      userId: "u2",
-      userName: "user2",
-      text: "B two",
-      ts: now + 2,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: steerMsg,
-      userId: "u3",
-      userName: "user3",
-      text: "<@bot> steer now",
-      ts: now + 3,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
+    await publishMessage(followMsgOne, { replyToBot: true, replyToMessageId: activeMsgId });
+    await publishMessage(followMsgTwo, { replyToBot: true, replyToMessageId: activeMsgId });
+    await publishMessage(steerMsg, {
+      mentionsBot: true,
+      replyToBot: true,
+      replyToMessageId: activeMsgId,
     });
 
     expect(received.length).toBe(3);
@@ -7088,33 +3769,18 @@ describe("startBusRequestRouter", () => {
     expect(followTextOne as string).toContain("B one");
     expect(followTextTwo as string).toContain("B two");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(activeRequestId);
-    expect(surfaceCmd[0].data.replyTo?.messageId).toBe(steerMsg);
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(activeRequestId);
+    expect(reanchors[0].data.replyTo?.messageId).toBe(steerMsg);
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
 
     expect(received.length).toBe(3);
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("converts deferred mention-mode reply batch into followUps when interrupt arrives", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -7122,376 +3788,151 @@ describe("startBusRequestRouter", () => {
     const interruptMsg = "c1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${activeMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: activeMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "A output",
-        ts: now,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${followMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: followMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "B one",
-        ts: now + 1,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
-      [`${sessionId}:${interruptMsg}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: interruptMsg },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u2",
-        userName: "user2",
-        text: "<@bot> !int switch to direct answer",
-        ts: now + 2,
-        raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-      },
+    const { bus, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, activeMsgId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "A output",
+          ts: now,
+        }),
+        discordMessage(sessionId, followMsgId, {
+          text: "B one",
+          ts: now + 1,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+        discordMessage(sessionId, interruptMsg, {
+          userId: "u2",
+          userName: "user2",
+          text: "<@bot> !int switch to direct answer",
+          ts: now + 2,
+          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
+        }),
+      ],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
+    await publishMessage(followMsgId, { replyToBot: true, replyToMessageId: activeMsgId });
+    await publishMessage(interruptMsg, {
+      mentionsBot: true,
+      replyToBot: true,
+      replyToMessageId: activeMsgId,
     });
 
-    const received: any[] = [];
-    const surfaceCmd: any[] = [];
-
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    const subSurface = await subscribeTopicForTest(
-      bus,
-      "cmd.surface",
-      {
-        mode: "fanout",
-        subscriptionId: "test-surface",
-        consumerId: "c2",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdSurfaceOutputReanchor) {
-          surfaceCmd.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(
-      lilacEventTypes.EvtSurfaceOutputMessageCreated,
-      {
-        msgRef: {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: activeMsgId,
-        },
-      },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: followMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "B one",
-      ts: now + 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: interruptMsg,
-      userId: "u2",
-      userName: "user2",
-      text: "<@bot> !int switch to direct answer",
-      ts: now + 2,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: true,
-          replyToMessageId: activeMsgId,
-        },
-      },
-    });
-
-    expect(received.length).toBe(2);
-    expect(received[0].data.queue).toBe("interrupt");
-    expect(received[1].data.queue).toBe("followUp");
-    expect(received[0].headers?.request_id).toBe(activeRequestId);
-    expect(received[1].headers?.request_id).toBe(activeRequestId);
+    expect(received.map((m) => m.data.queue)).toEqual(["interrupt", "followUp"]);
+    expect(received.map((m) => m.headers?.request_id)).toEqual([activeRequestId, activeRequestId]);
 
     const followText = received[1].data.messages?.[0]?.content;
     expect(typeof followText).toBe("string");
     expect(followText as string).toContain("B one");
 
-    expect(surfaceCmd.length).toBe(1);
-    expect(surfaceCmd[0].headers?.request_id).toBe(activeRequestId);
-    expect(surfaceCmd[0].data.mode).toBe("interrupt");
+    expect(reanchors.length).toBe(1);
+    expect(reanchors[0].headers?.request_id).toBe(activeRequestId);
+    expect(reanchors[0].data.mode).toBe("interrupt");
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: Date.now() },
-      {
-        headers: {
-          request_id: activeRequestId,
-          session_id: sessionId,
-          request_client: "discord",
-        },
-      },
-    );
+    await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
 
     expect(received.length).toBe(2);
 
-    await subSurface.stop();
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("propagates session model override from adapter raw", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const msgId = "m1";
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "<@bot> hi" })],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          sessionModelOverride: "sonnet",
-        },
-      },
-    });
+    await publishMessage(msgId, { mentionsBot: true, sessionModelOverride: "sonnet" });
 
     expect(received.length).toBe(1);
     expect(received[0].data.modelOverride).toBe("sonnet");
     expect(received[0].data.raw?.modelOverride).toBe("sonnet");
 
-    await sub.stop();
-    await router.stop();
+    await stop();
+  });
+
+  it("inherits parent model override from core config for threads", async () => {
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("thread", "m1", { text: "<@bot> hi" })],
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: { parent: { model: "sonnet" } },
+      }),
+    });
+
+    await publishMessage("m1", { mentionsBot: true, parentChannelId: "parent" });
+
+    expect(received.length).toBe(1);
+    expect(received[0].data.modelOverride).toBe("sonnet");
+
+    await stop();
+  });
+
+  it("applies model precedence: prompt > in-memory > session config > global", async () => {
+    const now = Date.now();
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage("chan-config", "m-prompt", { text: "<@bot> !m:one-shot hi", ts: now }),
+        discordMessage("chan-config", "m-memory", { text: "<@bot> hi from memory", ts: now + 1 }),
+        discordMessage("chan-config", "m-config", { text: "<@bot> hi from config", ts: now + 2 }),
+        discordMessage("chan-global", "m-global", { text: "<@bot> hi from global", ts: now + 3 }),
+      ],
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: { "chan-config": { model: "from-config" } },
+      }),
+    });
+
+    await publishMessage("m-prompt", { mentionsBot: true, sessionModelOverride: "from-memory" });
+    await publishMessage("m-memory", { mentionsBot: true, sessionModelOverride: "from-memory" });
+    await publishMessage("m-config", { mentionsBot: true });
+    await publishMessage("m-global", { mentionsBot: true });
+
+    expect(received.map((message) => message.data.modelOverride)).toEqual([
+      "one-shot",
+      "from-memory",
+      "from-config",
+      undefined,
+    ]);
+
+    await stop();
+  });
+
+  it("supports one-shot !model override alias", async () => {
+    const oneShot = "openrouter/anthropic/claude-sonnet-4.6";
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: `<@bot> !model:${oneShot} hi` })],
+      config: routingConfig({ defaultMode: "mention" }),
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(received.length).toBe(1);
+    expect(received[0].data.modelOverride).toBe(oneShot);
+    const userText = collectUserText(received[0].data.messages);
+    expect(userText).toContain("hi");
+    expect(userText).not.toContain("!model:");
+
+    await stop();
   });
 
   it("prefers one-shot !m override over session override", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan";
     const msgId = "m1";
     const oneShot = "openrouter/anthropic/claude-sonnet-4.6";
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: `<@bot> !m:${oneShot} hi`,
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: `<@bot> !m:${oneShot} hi` })],
+      config: routingConfig({ defaultMode: "mention" }),
     });
 
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: `<@bot> !m:${oneShot} hi`,
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          sessionModelOverride: "sonnet",
-        },
-      },
-    });
+    await publishMessage(msgId, { mentionsBot: true, sessionModelOverride: "sonnet" });
 
     expect(received.length).toBe(1);
     expect(received[0].data.modelOverride).toBe(oneShot);
@@ -7502,976 +3943,116 @@ describe("startBusRequestRouter", () => {
       false,
     );
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
-  it("supports one-shot !model override alias", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
+  it.each(["!m:", "!model:"])(
+    "strips %s directive from earlier message in active debounce batch",
+    async (directive) => {
+      const sessionId = "chan";
+      const firstMsgId = "m1";
+      const secondMsgId = "m2";
 
-    const sessionId = "chan";
-    const msgId = "m1";
-    const oneShot = "openrouter/anthropic/claude-sonnet-4.6";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: `<@bot> !model:${oneShot} hi`,
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: `<@bot> !model:${oneShot} hi`,
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-        },
-      },
-    });
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.modelOverride).toBe(oneShot);
-    const lastUser = [...received[0].data.messages]
-      .reverse()
-      .find((m: ModelMessage) => m.role === "user");
-    const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
-    expect(lastUserText.includes("!model:")).toBe(false);
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("uses session model override from core config", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const msgId = "m1";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [sessionId]: {
-                model: "sonnet",
-              },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-        },
-      },
-    });
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.modelOverride).toBe("sonnet");
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("inherits parent model override from core config for threads", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const parentChannelId = "parent";
-    const threadId = "thread";
-    const msgId = "m1";
-
-    const adapter = new FakeAdapter({
-      [`${threadId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: threadId, messageId: msgId },
-        session: { platform: "discord", channelId: threadId, parentChannelId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [parentChannelId]: {
-                model: "sonnet",
-              },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: threadId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          parentChannelId,
-        },
-      },
-    });
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.modelOverride).toBe("sonnet");
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("applies model precedence: prompt > in-memory > session config > global", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const configuredSessionId = "chan-config";
-    const globalSessionId = "chan-global";
-
-    const promptMsgId = "m-prompt";
-    const memoryMsgId = "m-memory";
-    const configMsgId = "m-config";
-    const globalMsgId = "m-global";
-
-    const adapter = new FakeAdapter({
-      [`${configuredSessionId}:${promptMsgId}`]: {
-        ref: { platform: "discord", channelId: configuredSessionId, messageId: promptMsgId },
-        session: { platform: "discord", channelId: configuredSessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> !m:one-shot hi",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-      [`${configuredSessionId}:${memoryMsgId}`]: {
-        ref: { platform: "discord", channelId: configuredSessionId, messageId: memoryMsgId },
-        session: { platform: "discord", channelId: configuredSessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi from memory",
-        ts: Date.now() + 1,
-        raw: { reference: {} },
-      },
-      [`${configuredSessionId}:${configMsgId}`]: {
-        ref: { platform: "discord", channelId: configuredSessionId, messageId: configMsgId },
-        session: { platform: "discord", channelId: configuredSessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi from config",
-        ts: Date.now() + 2,
-        raw: { reference: {} },
-      },
-      [`${globalSessionId}:${globalMsgId}`]: {
-        ref: { platform: "discord", channelId: globalSessionId, messageId: globalMsgId },
-        session: { platform: "discord", channelId: globalSessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "<@bot> hi from global",
-        ts: Date.now() + 3,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [configuredSessionId]: {
-                model: "from-config",
-              },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: configuredSessionId,
-      messageId: promptMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> !m:one-shot hi",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          sessionModelOverride: "from-memory",
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: configuredSessionId,
-      messageId: memoryMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi from memory",
-      ts: Date.now() + 1,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          sessionModelOverride: "from-memory",
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: configuredSessionId,
-      messageId: configMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi from config",
-      ts: Date.now() + 2,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-        },
-      },
-    });
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: globalSessionId,
-      messageId: globalMsgId,
-      userId: "u1",
-      userName: "user1",
-      text: "<@bot> hi from global",
-      ts: Date.now() + 3,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-        },
-      },
-    });
-
-    expect(received.length).toBe(4);
-    expect(received[0].data.modelOverride).toBe("one-shot");
-    expect(received[1].data.modelOverride).toBe("from-memory");
-    expect(received[2].data.modelOverride).toBe("from-config");
-    expect(received[3].data.modelOverride).toBeUndefined();
-
-    await sub.stop();
-    await router.stop();
-  });
-
-  it("strips !m directive from earlier message in active debounce batch", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const firstMsgId = "m1";
-    const secondMsgId = "m2";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${firstMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: firstMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "!m:sonnet write a short haiku",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${secondMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: secondMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "about shipping code",
-        ts: Date.now() + 1,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(async () => {
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: firstMsgId,
-        userId: "u1",
-        userName: "user1",
-        text: "!m:sonnet write a short haiku",
-        ts: Date.now(),
-        raw: {
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: false,
-          },
-        },
+      const { received, waitForRequest, publishMessage, stop } = await startRouting({
+        messages: [
+          discordMessage(sessionId, firstMsgId, { text: `${directive}sonnet write a short haiku` }),
+          discordMessage(sessionId, secondMsgId, {
+            text: "about shipping code",
+            ts: Date.now() + 1,
+          }),
+        ],
+        config: routingConfig({ gate: false }),
       });
 
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: secondMsgId,
-        userId: "u1",
-        userName: "user1",
-        text: "about shipping code",
-        ts: Date.now() + 1,
-        raw: {
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: false,
-          },
-        },
-      });
-    }, sub.waitForDelivery());
+      await triggerRouterDebounce(async () => {
+        await publishMessage(firstMsgId);
 
-    expect(received.length).toBe(1);
-    expect(received[0].data.modelOverride).toBe("sonnet");
+        await publishMessage(secondMsgId);
+      }, waitForRequest());
 
-    const userContents = (received[0].data.messages as ModelMessage[])
-      .filter((m) => m.role === "user" && typeof m.content === "string")
-      .map((m) => m.content as string);
-    expect(userContents.some((text) => text.includes("!m:"))).toBe(false);
+      expect(received.length).toBe(1);
+      expect(received[0].data.modelOverride).toBe("sonnet");
 
-    await sub.stop();
-    await router.stop();
-  });
+      const userContents = (received[0].data.messages as ModelMessage[])
+        .filter((m) => m.role === "user" && typeof m.content === "string")
+        .map((m) => m.content as string);
+      expect(userContents.some((text) => text.includes(directive))).toBe(false);
 
-  it("strips !model directive from earlier message in active debounce batch", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
-    const sessionId = "chan";
-    const firstMsgId = "m1";
-    const secondMsgId = "m2";
-
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${firstMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: firstMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "!model:sonnet write a short haiku",
-        ts: Date.now(),
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${secondMsgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: secondMsgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "about shipping code",
-        ts: Date.now() + 1,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
-    });
-
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(async () => {
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: firstMsgId,
-        userId: "u1",
-        userName: "user1",
-        text: "!model:sonnet write a short haiku",
-        ts: Date.now(),
-        raw: {
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: false,
-          },
-        },
-      });
-
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: secondMsgId,
-        userId: "u1",
-        userName: "user1",
-        text: "about shipping code",
-        ts: Date.now() + 1,
-        raw: {
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: false,
-          },
-        },
-      });
-    }, sub.waitForDelivery());
-
-    expect(received.length).toBe(1);
-    expect(received[0].data.modelOverride).toBe("sonnet");
-
-    const userContents = (received[0].data.messages as ModelMessage[])
-      .filter((m) => m.role === "user" && typeof m.content === "string")
-      .map((m) => m.content as string);
-    expect(userContents.some((text) => text.includes("!model:"))).toBe(false);
-
-    await sub.stop();
-    await router.stop();
-  });
+      await stop();
+    },
+  );
 
   it("fails open for direct-reply disambiguation gate errors", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-
     const sessionId = "chan-fail-open";
     const repliedToId = "a1";
     const triggerId = "u-trigger";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${repliedToId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: repliedToId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "bot",
-        userName: "lilac",
-        text: "previous bot answer",
-        ts: now - 10,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:${triggerId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: triggerId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "@otherbot should we proceed?",
-        ts: now,
-        raw: { reference: { messageId: repliedToId } },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, repliedToId, {
+          userId: "bot",
+          userName: "lilac",
+          text: "previous bot answer",
+          ts: now - 10,
+        }),
+        discordMessage(sessionId, triggerId, {
+          text: "@otherbot should we proceed?",
+          ts: now,
+          raw: { reference: { messageId: repliedToId } },
+        }),
+      ],
       subscriptionId: "router-test-fail-open",
       routerGate: async () => {
         throw new Error("gate failed");
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "mention",
-            sessionModes: {
-              [sessionId]: { mode: "mention", gate: true },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({
+        defaultMode: "mention",
+        sessionModes: { [sessionId]: { mode: "mention", gate: true } },
+        gate: false,
+      }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test-fail-open",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: triggerId,
-      userId: "u1",
-      userName: "user1",
-      text: "@otherbot should we proceed?",
-      ts: now,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: true,
-          replyToMessageId: repliedToId,
-        },
-      },
-    });
+    await publishMessage(triggerId, { replyToBot: true, replyToMessageId: repliedToId });
 
     expect(received.length).toBe(1);
     expect(received[0].type).toBe(lilacEventTypes.CmdRequestMessage);
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("fails closed for active-batch gate errors", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const decision = observeRouterDecision();
 
     const sessionId = "chan-fail-closed";
     const msgId = "m1";
     const now = Date.now();
 
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "hello there", ts: now })],
       subscriptionId: "router-test-fail-closed",
       logger: decision.logger,
       routerGate: async () => {
         throw new Error("batch gate failed");
       },
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {
-              [sessionId]: { mode: "active", gate: true },
-            },
-            activeDebounceMs: 5,
-            activeGate: { enabled: true, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+      config: routingConfig({ sessionModes: { [sessionId]: { mode: "active", gate: true } } }),
     });
 
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test-fail-closed",
-        consumerId: "c1",
-      },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) {
-          received.push(m);
-        }
-        return Result.ok(undefined);
-      },
-    );
-
-    await triggerRouterDebounce(
-      () =>
-        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-          platform: "discord",
-          channelId: sessionId,
-          messageId: msgId,
-          userId: "u1",
-          userName: "user1",
-          text: "hello there",
-          ts: now,
-          raw: {
-            discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-          },
-        }),
-      decision.decided,
-    );
+    await triggerRouterDebounce(() => publishMessage(msgId), decision.decided);
 
     expect(received.length).toBe(0);
 
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it("reports Panic from a detached debounce publication through router.done", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const sessionId = "chan-debounce-panic";
     const msgId = "m1";
     const now = Date.now();
     const panic = new Panic({ message: "debounce publication invariant failed" });
-    const adapter = new FakeAdapter({
-      [`${sessionId}:${msgId}`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: msgId },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "u1",
-        userName: "user1",
-        text: "hello there",
-        ts: now,
-        raw: { reference: {} },
-      },
-    });
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-test-debounce-panic",
-      config: {
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [],
-            allowedGuildIds: [],
-            botName: "lilac",
-            outputMode: "inline",
-            previewFinalOutputStyle: "embed",
-          },
-          router: {
-            defaultMode: "active",
-            sessionModes: {},
-            activeDebounceMs: 1,
-            activeGate: { enabled: false, timeoutMs: 2500 },
-          },
-        },
-        agent: { systemPrompt: "(unused in tests; compiled at runtime)" },
-        models: {
-          def: {},
-          main: { model: "openrouter/openai/gpt-4o" },
-          fast: { model: "openrouter/openai/gpt-4o-mini" },
-        },
-      },
+    const { raw, router, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, msgId, { text: "hello there", ts: now })],
+      config: routingConfig({ activeDebounceMs: 1, gate: false }),
     });
     raw.failPublicationsTo("cmd.request", panic);
     const supervised = router.done.then(
@@ -8479,20 +4060,9 @@ describe("startBusRequestRouter", () => {
       (cause: unknown) => cause,
     );
 
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: msgId,
-      userId: "u1",
-      userName: "user1",
-      text: "hello there",
-      ts: now,
-      raw: {
-        discord: { isDMBased: false, mentionsBot: false, replyToBot: false },
-      },
-    });
+    await publishMessage(msgId);
 
     expect(await supervised).toBe(panic);
-    await router.stop();
+    await stop();
   });
 });

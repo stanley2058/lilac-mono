@@ -55,6 +55,7 @@ describe("native search authority", () => {
     expect(result.nextCursor).toBeUndefined();
     expect(search.query("owner", { query: "needle" }).unwrap().items).toHaveLength(2);
   });
+
   test("search rows carry the matched message and its turn position", () => {
     const created = thread("alice", "located", "first turn");
     db.query("INSERT INTO native_records VALUES ('turn', 'turn_later', ?, 1, 1001, 1, ?)").run(
@@ -160,6 +161,7 @@ describe("native search authority", () => {
     );
     expect(found()).toEqual(retained);
   });
+
   test("share removal revokes content, metadata, and reads immediately", () => {
     const hidden = thread("alice", "secret", "needle");
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: "read" }).unwrap();

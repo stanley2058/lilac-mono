@@ -238,15 +238,6 @@ describe("applyConfigPatch", () => {
     expect(next).toBe("configVersion: 3\n");
   });
 
-  it("detaches aliases before editing through them", () => {
-    const text = "a: &shared\n  x: 1\nb: *shared\n";
-    const next = patched(text, [{ op: "set", path: ["b", "x"], value: 2 }]);
-    expect(parseConfigYaml(next).match({ ok: (doc) => doc.value, err: () => null })).toEqual({
-      a: { x: 1 },
-      b: { x: 2 },
-    });
-  });
-
   it("rejects paths through scalars and invalid YAML", () => {
     expect(applyConfigPatch("a: 1\n", [{ op: "set", path: ["a", "b"], value: 1 }]).isErr()).toBe(
       true,

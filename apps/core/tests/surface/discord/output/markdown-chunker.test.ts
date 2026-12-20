@@ -84,33 +84,13 @@ describe("markdown-chunker", () => {
   });
 
   it("should normalize outer fences and neutralize nested fence markers", () => {
-    const chunks = chunkMarkdownForEmbeds("````txt\n```ts\ncode\n```\n````", {
+    const chunks = chunkMarkdownForEmbeds("````txt\n```ts\nThe ``` marker\n```\n````", {
       maxChunkLength: 100,
       maxLastChunkLength: 100,
       useSmartSplitting: true,
     });
 
-    expect(chunks).toEqual(["```txt\n`​``ts\ncode\n`​``\n```"]);
-  });
-
-  it("should neutralize mid-line fence markers inside displayed code", () => {
-    const chunks = chunkMarkdownForEmbeds("```txt\nThe ``` marker stays code\n```", {
-      maxChunkLength: 100,
-      maxLastChunkLength: 100,
-      useSmartSplitting: true,
-    });
-
-    expect(chunks).toEqual(["```txt\nThe `​`` marker stays code\n```"]);
-  });
-
-  it("should preserve tilde runs inside displayed code", () => {
-    const chunks = chunkMarkdownForEmbeds("```txt\nThe ~~~ marker stays literal\n```", {
-      maxChunkLength: 100,
-      maxLastChunkLength: 100,
-      useSmartSplitting: true,
-    });
-
-    expect(chunks).toEqual(["```txt\nThe ~~~ marker stays literal\n```"]);
+    expect(chunks).toEqual(["```txt\n`​``ts\nThe `​`` marker\n`​``\n```"]);
   });
 
   it("should not close fences on mixed marker runs", () => {

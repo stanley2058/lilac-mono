@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -137,7 +137,9 @@ describe("native thread actions stop jobs without telling the agent", () => {
       const reader = h.fixture.connect(
         await h.fixture.loginAs("reader", "reader-fixture-password"),
       ).client;
+      const stopSession = spyOn(h.jobs, "stopSession");
       await reader.sidebar.move({ threadId: h.thread.id, section: "settled" });
+      expect(stopSession).not.toHaveBeenCalled();
       expect(h.read(job.jobId)?.status).toBe("running");
     } finally {
       await h.close();
@@ -295,6 +297,7 @@ describe("native job wakes", () => {
       await idle(h);
 
       expect(wake(h, wakeId)).toBe("accepted");
+      expect(integrationValue(h.fixture.store.listPendingInputs(h.thread.id))).toEqual([]);
       await h.fixture.runtime.execution.kick(h.thread.id);
       expect(h.prompts).toHaveLength(sent + 1);
     } finally {

@@ -97,41 +97,6 @@ test("leaves other providers and unsupported Claude models unchanged", () => {
   }
 });
 
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 1, text: 1, reasoning: 0 },
-};
-function call(toolName: string, toolCallId: string) {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "tool-call" as const, toolName, toolCallId, input: "{}" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "tool-calls" as const, raw: "tool_use" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-function done() {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: "done" },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "end_turn" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-
 test("search activates execution authority without changing the provider declarations", async () => {
   let selected = false;
   let executed = 0;
@@ -171,6 +136,41 @@ test("search activates execution authority without changing the provider declara
   expect(provider.doStreamCalls[2]?.tools).toEqual(provider.doStreamCalls[0]?.tools);
   expect(JSON.stringify(provider.doStreamCalls[1]?.prompt)).toContain("tool-reference");
 });
+
+const usage = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+function call(toolName: string, toolCallId: string) {
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: "tool-call" as const, toolName, toolCallId, input: "{}" },
+        {
+          type: "finish" as const,
+          finishReason: { unified: "tool-calls" as const, raw: "tool_use" },
+          usage,
+        },
+      ],
+    }),
+  };
+}
+function done() {
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: "text-start" as const, id: "text" },
+        { type: "text-delta" as const, id: "text", delta: "done" },
+        { type: "text-end" as const, id: "text" },
+        {
+          type: "finish" as const,
+          finishReason: { unified: "stop" as const, raw: "end_turn" },
+          usage,
+        },
+      ],
+    }),
+  };
+}
 
 test("deferred declarations do not authorize execution before discovery", async () => {
   let executed = 0;
@@ -274,6 +274,46 @@ test("retains native references across production output overflow and checkpoint
   });
   expect(JSON.stringify(replayed.messages)).toContain("tool-reference");
   expect(replayed.messages).toHaveLength(agent.state.messages.length);
+});
+
+test("retains native references when output normalization replaces the search result", async () => {
+  let selected = false;
+  const provider = new MockLanguageModelV4({
+    provider: "anthropic.messages",
+    modelId: "claude-opus-5-5",
+    doStream: [call("find_tools", "search"), done()],
+  });
+  const agent = new AiSdkPiAgent({
+    system: "test",
+    model: provider,
+    tools: {
+      find_tools: tool({
+        inputSchema: schema,
+        execute: () => {
+          selected = true;
+          return { matches: [{ name: "lookup" }] };
+        },
+      }),
+      lookup: definition,
+    },
+    deferredToolNames: () => ["lookup"],
+    normalizeToolResultOutput: () => ({ type: "text", value: "[tool result overflow]" }),
+    beforeStep: () => {
+      agent.setActiveTools(new Set(selected ? ["find_tools", "lookup"] : ["find_tools"]));
+    },
+  });
+  await agent.prompt("find lookup");
+  expect(agent.state.messages.find((message) => message.role === "tool")).toMatchObject({
+    content: [
+      {
+        output: { type: "text", value: "[tool result overflow]" },
+        providerOptions: { anthropic: { toolSearchReferences: ["lookup"] } },
+      },
+    ],
+  });
+  const prompt = JSON.stringify(provider.doStreamCalls[1]?.prompt);
+  expect(prompt).not.toContain("[tool result overflow]");
+  expect(prompt).toContain("tool-reference");
 });
 
 test("retains inherited selection after signed history without moving the existing prefix", async () => {

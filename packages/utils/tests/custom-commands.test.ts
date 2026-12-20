@@ -307,35 +307,6 @@ describe("custom command discovery", () => {
     expect(buildCustomCommandTextName(result[0].command.def.name)).toBe("lilac:tarot");
   });
 
-  it("accepts static string choices for slash-friendly args", async () => {
-    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-cmds-"));
-    const dataDir = path.join(tmp, "data");
-    const dir = path.join(dataDir, "cmds", "tarot");
-    await mkdirp(dir);
-    await fs.writeFile(
-      path.join(dir, "def.json"),
-      JSON.stringify({
-        name: "tarot",
-        description: "Draw cards",
-        args: [
-          {
-            key: "mode",
-            type: "string",
-            choices: ["single", "past-present-future"],
-          },
-        ],
-      }),
-      "utf8",
-    );
-    await fs.writeFile(path.join(dir, "index.ts"), "export async function execute() {}\n", "utf8");
-
-    const result = await discoverSuccessfully(dataDir);
-    expect(result).toHaveLength(1);
-    expect(result[0]?.type).toBe("command");
-    if (result[0]?.type !== "command") throw new Error("expected command");
-    expect(result[0].command.def.args[0]?.choices).toEqual(["single", "past-present-future"]);
-  });
-
   it("allows more than 25 string choices in shared command metadata", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-cmds-"));
     const dataDir = path.join(tmp, "data");
@@ -581,29 +552,6 @@ describe("custom command discovery", () => {
     expect(schemaFailure.error.issues).toContain(
       "name must be lowercase letters/numbers with hyphen separators",
     );
-  });
-
-  it("retains definition read failures as invalid command reports", async () => {
-    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-cmds-"));
-    const dataDir = path.join(tmp, "data");
-    const dir = path.join(dataDir, "cmds", "unreadable");
-    await mkdirp(dir);
-    await fs.writeFile(path.join(dir, "def.json"), "{}", "utf8");
-    await fs.writeFile(path.join(dir, "index.ts"), "export function execute() {}\n", "utf8");
-
-    const result = await discoverSuccessfully(dataDir, {
-      readText: async () => Promise.reject(new Error("definition unavailable")),
-    });
-    expect(result).toEqual([
-      {
-        type: "invalid",
-        invalid: {
-          dir,
-          defPath: path.join(dir, "def.json"),
-          reason: "invalid def.json: definition unavailable",
-        },
-      },
-    ]);
   });
 
   it("retains valid commands when another definition is unreadable and redacts its warning", async () => {

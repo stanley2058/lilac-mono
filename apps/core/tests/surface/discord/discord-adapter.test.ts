@@ -2034,33 +2034,33 @@ describe("DiscordAdapter.disconnect", () => {
 });
 
 describe("DiscordAdapter detached event supervision", () => {
-  const event: AdapterEvent = {
-    type: "adapter.request.cancel",
-    platform: "discord",
-    ts: 1,
-    requestId: "request-1",
-    sessionId: "channel-1",
-  };
-
   it("keeps ordinary detached handler failures best-effort", async () => {
     const reported: Panic[] = [];
-    let resolveHandled!: () => void;
-    const handled = new Promise<void>((resolve) => {
-      resolveHandled = resolve;
-    });
+    const panic = new Panic({ message: "handler invariant failure" });
+    const panicReported = Promise.withResolvers<void>();
     const adapter = new DiscordAdapter({
-      reportFatalPanic: (panic) => reported.push(panic),
+      reportFatalPanic: (failure) => {
+        reported.push(failure);
+        if (failure === panic) panicReported.resolve();
+      },
     });
     await adapter.subscribe(async () => {
       throw new Error("ordinary handler failure");
     });
-    await adapter.subscribe(() => resolveHandled());
+    await adapter.subscribe(async () => {
+      throw panic;
+    });
 
-    (adapter as unknown as { emit(evt: AdapterEvent): void }).emit(event);
-    await handled;
-    await Promise.resolve();
+    (adapter as unknown as { emit(evt: AdapterEvent): void }).emit({
+      type: "adapter.request.cancel",
+      platform: "discord",
+      ts: 1,
+      requestId: "request-1",
+      sessionId: "channel-1",
+    });
+    await panicReported.promise;
 
-    expect(reported).toEqual([]);
+    expect(reported).toEqual([panic]);
   });
 });
 
@@ -2233,7 +2233,9 @@ it("preserves idle presence when the configured status message changes", async (
   }
 });
 
-describe("DiscordAdapter.deleteMsg", () => {
+describe("DiscordAdapter message writes by id", () => {
+  const ref = { platform: "discord", channelId: "c1", messageId: "m1" } as const;
+
   it("deletes by id without reading the message first", async () => {
     const calls: string[] = [];
     const adapter = createTestDiscordAdapter();
@@ -2253,43 +2255,12 @@ describe("DiscordAdapter.deleteMsg", () => {
       },
     };
 
-    const result = await adapter.deleteMsg({
-      platform: "discord",
-      channelId: "c1",
-      messageId: "m1",
-    });
+    const result = await adapter.deleteMsg(ref);
 
     expect(result.status).toBe("ok");
     expect(calls).toEqual(["delete:m1"]);
   });
 
-  it("classifies a missing message", async () => {
-    const adapter = createTestDiscordAdapter();
-    (adapter as unknown as { client: unknown }).client = {
-      channels: {
-        fetch: async () => ({
-          messages: {
-            delete: async () => {
-              throw Object.assign(new Error("Unknown Message"), { code: 10_008, status: 404 });
-            },
-          },
-        }),
-      },
-    };
-
-    const result = await adapter.deleteMsg({
-      platform: "discord",
-      channelId: "c1",
-      messageId: "m1",
-    });
-
-    expect(result.status).toBe("error");
-    if (result.status === "ok") throw new Error("expected delete failure");
-    expect(result.error).toBeInstanceOf(SurfaceMessageNotFound);
-  });
-});
-
-describe("DiscordAdapter reactions", () => {
   it("adds a reaction by id without reading the message first", async () => {
     const calls: string[] = [];
     const adapter = createTestDiscordAdapter();
@@ -2309,39 +2280,32 @@ describe("DiscordAdapter reactions", () => {
       },
     };
 
-    const result = await adapter.addReaction(
-      { platform: "discord", channelId: "c1", messageId: "m1" },
-      "👀",
-    );
+    const result = await adapter.addReaction(ref, "👀");
 
     expect(result.status).toBe("ok");
     expect(calls).toEqual(["react:m1:👀"]);
   });
 
-  it("classifies a missing message when adding a reaction", async () => {
+  it.each([
+    ["deleteMsg", (adapter: DiscordAdapter) => adapter.deleteMsg(ref)],
+    ["addReaction", (adapter: DiscordAdapter) => adapter.addReaction(ref, "👀")],
+  ])("classifies a missing message in %s", async (_operation, write) => {
+    const missing = async () => {
+      throw Object.assign(new Error("Unknown Message"), { code: 10_008, status: 404 });
+    };
     const adapter = createTestDiscordAdapter();
     (adapter as unknown as { client: unknown }).client = {
-      channels: {
-        fetch: async () => ({
-          messages: {
-            react: async () => {
-              throw Object.assign(new Error("Unknown Message"), { code: 10_008, status: 404 });
-            },
-          },
-        }),
-      },
+      channels: { fetch: async () => ({ messages: { delete: missing, react: missing } }) },
     };
 
-    const result = await adapter.addReaction(
-      { platform: "discord", channelId: "c1", messageId: "m1" },
-      "👀",
-    );
+    const result = await write(adapter);
 
-    expect(result.status).toBe("error");
-    if (result.status === "ok") throw new Error("expected reaction failure");
+    if (result.status === "ok") throw new Error("expected a missing message failure");
     expect(result.error).toBeInstanceOf(SurfaceMessageNotFound);
   });
+});
 
+describe("DiscordAdapter reactions", () => {
   it("removes a reaction through a cache-backed message read", async () => {
     const fetchCalls: unknown[] = [];
     const removed: string[] = [];

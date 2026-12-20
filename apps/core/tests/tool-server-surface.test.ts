@@ -342,7 +342,9 @@ describe("tool-server surface", () => {
         true,
       );
       expect(notifications).toHaveLength(5);
-      await tool.call("surface.reactions.list", target);
+      expect(await tool.call("surface.reactions.list", target)).toEqual([
+        { emoji: "👍", count: 2 },
+      ]);
       expect(notifications).toHaveLength(5);
     } finally {
       store.close();
@@ -455,45 +457,6 @@ describe("tool-server surface", () => {
       kind: "not_found",
       code: "unknown_callable",
     });
-  });
-
-  it("returns reaction counts", async () => {
-    const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
-
-    const adapter = new FakeAdapter(
-      [{ ref: { platform: "discord", channelId }, kind: "channel" }],
-      {
-        [channelId]: [
-          {
-            ref: { platform: "discord", channelId, messageId: "m1" },
-            session: { platform: "discord", channelId },
-            userId: "u",
-            text: "hi",
-            ts: 0,
-          },
-        ],
-      },
-    );
-
-    const tool = new Surface({ adapter, config: cfg });
-    const res = await tool.call("surface.reactions.list", {
-      client: "discord",
-      sessionId: channelId,
-      messageId: "m1",
-    });
-
-    expect(res).toEqual([{ emoji: "👍", count: 2 }]);
   });
 
   it("filters sessions list by allowlist and includes alias", async () => {
@@ -2372,93 +2335,9 @@ describe("tool-server surface", () => {
         { context: { requestClient: "native" } },
       );
       expect(fromNative).toEqual(out);
-    } finally {
-      transcriptStore.close();
-    }
-  });
 
-  it("skips hidden recent writes before applying the final limit", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
-
-    const adapter = new FakeAdapter([], {
-      c1: [
-        {
-          ref: { platform: "discord", channelId: "c1", messageId: "m-visible" },
-          session: { platform: "discord", channelId: "c1" },
-          userId: "bot",
-          userName: "lilac",
-          text: "visible write",
-          ts: 1,
-        },
-      ],
-      c2: [
-        {
-          ref: { platform: "discord", channelId: "c2", messageId: "m-hidden" },
-          session: { platform: "discord", channelId: "c2" },
-          userId: "bot",
-          userName: "lilac",
-          text: "hidden write",
-          ts: 2,
-        },
-      ],
-    });
-
-    const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-surface-transcript-"));
-    const transcriptStore = new SqliteTranscriptStore(join(tmp, "transcripts.sqlite"));
-
-    try {
-      transcriptStore.saveRequestTranscript({
-        requestId: "heartbeat:visible",
-        sessionId: "__heartbeat__",
-        requestClient: "unknown",
-        messages: [],
-        finalText: "visible write",
-      });
-      transcriptStore.linkSurfaceMessagesToRequest({
-        requestId: "heartbeat:visible",
-        created: [{ platform: "discord", channelId: "c1", messageId: "m-visible" }],
-        last: { platform: "discord", channelId: "c1", messageId: "m-visible" },
-      });
-
-      // test-wait-justification: gives the hidden transcript a later wall-clock timestamp before limit filtering
-      await new Promise((resolve) => setTimeout(resolve, 5));
-
-      transcriptStore.saveRequestTranscript({
-        requestId: "heartbeat:hidden",
-        sessionId: "__heartbeat__",
-        requestClient: "unknown",
-        messages: [],
-        finalText: "hidden write",
-      });
-      transcriptStore.linkSurfaceMessagesToRequest({
-        requestId: "heartbeat:hidden",
-        created: [{ platform: "discord", channelId: "c2", messageId: "m-hidden" }],
-        last: { platform: "discord", channelId: "c2", messageId: "m-hidden" },
-      });
-
-      const tool = new Surface({ adapter, config: cfg, transcriptStore });
-      const out = (await tool.call("surface.activities.recentAgentWrites", {
-        limit: 1,
-      })) as Array<{ requestId: string; sessionId: string; messageId: string }>;
-
-      expect(out).toHaveLength(1);
-      expect(out[0]).toEqual(
-        expect.objectContaining({
-          requestId: "heartbeat:visible",
-          sessionId: "c1",
-          messageId: "m-visible",
-        }),
-      );
+      const newestOnly = await tool.call("surface.activities.recentAgentWrites", { limit: 1 });
+      expect(newestOnly).toEqual(out);
     } finally {
       transcriptStore.close();
     }

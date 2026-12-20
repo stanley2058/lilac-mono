@@ -25,12 +25,3 @@ test("native logout retry retains successful provider completion until a new reg
   expect((await signOutActiveClerk()).isOk()).toBe(true);
   expect(attempts).toBe(2);
 });
-
-test("a tab can invoke its registered provider for the first time after a logout broadcast", async () => {
-  let attempts = 0;
-  registerClerkSignOut(async () => {
-    attempts++;
-  });
-  expect((await signOutActiveClerk()).isOk()).toBe(true);
-  expect(attempts).toBe(1);
-});

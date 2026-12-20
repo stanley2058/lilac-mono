@@ -154,6 +154,7 @@ test("failed and done runs page separately, so failures never wait on successes"
     await service.list("owner", { state: "done", limit: 2, cursor: first.nextCursor })
   ).unwrap();
   expect(names(second.items)).toEqual(["ok-2"]);
+  expect((await list("owner", { cursor: "nope" })).isErr()).toBe(true);
 });
 
 test("a query matches any part of the name, ignores case, and keeps paging and access", async () => {
@@ -348,10 +349,6 @@ test("a page keeps scanning past runs this viewer cannot read", async () => {
   const page = (await list("alice", { limit: 2 })).unwrap();
   expect(names(page.items)).toEqual(["visible"]);
   expect(page.nextCursor).toBeUndefined();
-});
-
-test("rejects a malformed cursor", async () => {
-  expect((await list("owner", { cursor: "nope" })).isErr()).toBe(true);
 });
 
 test("the sidebar flag follows active runs and survives a restart through seeding", () => {

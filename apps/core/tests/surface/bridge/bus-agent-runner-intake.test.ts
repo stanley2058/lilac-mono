@@ -23,6 +23,10 @@ import type { CoreToolPluginManager } from "../../../src/plugins";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
 import {
+  fictionalModelConfig,
+  originCapability,
+  startScriptedRunner,
+  throwPanic,
   FICTIONAL_OPENAI_MODELS,
   TEST_BLOB_STORE,
   startBusAgentRunner,
@@ -32,7 +36,6 @@ import {
   createInMemoryRawBus,
   deferred,
   observeRequestLifecycle,
-  publishRunnerRequest,
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
@@ -79,9 +82,7 @@ describe("startBusAgentRunner production path", () => {
         pluginManager,
         cwd: root,
         subscriptionId: "heartbeat-delegation",
-        reportFatalPanic: (panic) => {
-          throw panic;
-        },
+        reportFatalPanic: throwPanic,
         durableWorkflowStore: store,
         workflowLiveParentBridge: bridge,
         workflowSubagentDispatcher: dispatcher,
@@ -200,61 +201,33 @@ describe("startBusAgentRunner production path", () => {
   it.each(["discord", "github"] as const)(
     "normalizes native links in %s model input",
     async (requestClient) => {
-      const config = parseCoreConfigV2ToUniversal({});
-      config.models.main = { model: "openai/reference-input" };
-      config.models.capability = FICTIONAL_OPENAI_MODELS;
+      const config = fictionalModelConfig("openai/reference-input");
       config.surface.native.publicUrl = "https://chat.example/";
-      const bus = createLilacBus(createInMemoryRawBus());
-      const pluginManager = corePrimaryTestPluginManager();
       let modelInput = "";
-      const runner = await startBusAgentRunner({
-        bus,
-        subscriptionId: `references-${requestClient}`,
-        reportFatalPanic: () => undefined,
+      await using harness = await startScriptedRunner({
         config,
-        pluginManager,
-        issueControlCapability: () => ({ capability: "reference-input", principal: null }),
-        createAgent: (options) =>
-          new AiSdkPiAgent({
-            ...options,
-            model: new MockLanguageModelV4({
-              modelId: "reference-input",
-              doStream: async ({ prompt }) => {
-                modelInput = JSON.stringify(prompt);
-                return level1TextStep("reference received");
-              },
-            }),
-          }),
+        doStream: async ({ prompt }) => {
+          modelInput = JSON.stringify(prompt);
+          return level1TextStep("reference received");
+        },
       });
       const requestId = `${requestClient}:reference-session:reference-message`;
-      const lifecycle = await observeRequestLifecycle(bus, requestId);
-      try {
-        await publishRunnerRequest({
-          bus,
-          requestId,
-          sessionId: "reference-session",
-          requestClient,
-          text: "Read https://chat.example/?ref=native%3Atarget&message=anchor",
-        });
-        expect(await lifecycle.terminal, JSON.stringify(lifecycle.details)).toBe("resolved");
-        expect(modelInput).toContain("Conversation references (coordinates only");
-        expect(modelInput).toContain("native:target");
-        expect(modelInput).toContain('\\"client\\":\\"native\\"');
-        expect(modelInput).toContain('\\"messageId\\":\\"anchor\\"');
-      } finally {
-        await lifecycle.stop();
-        await runner.stop();
-        await pluginManager.destroy();
-        await bus.close();
-      }
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({
+        requestId,
+        sessionId: "reference-session",
+        requestClient,
+        text: "Read https://chat.example/?ref=native%3Atarget&message=anchor",
+      });
+      expect(await lifecycle.terminal, JSON.stringify(lifecycle.details)).toBe("resolved");
+      expect(modelInput).toContain("Conversation references (coordinates only");
+      expect(modelInput).toContain("native:target");
+      expect(modelInput).toContain('\\"client\\":\\"native\\"');
+      expect(modelInput).toContain('\\"messageId\\":\\"anchor\\"');
     },
   );
 
   it("carries one projected origin through capability issuance and Level 1 context", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/identity-propagation" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
     let level1RequestContext:
       | Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
@@ -265,11 +238,8 @@ describe("startBusAgentRunner production path", () => {
     let issuedOrigin: Parameters<
       NonNullable<Parameters<typeof startBusAgentRunner>[0]["issueControlCapability"]>
     >[0]["authenticatedOrigin"];
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "identity-propagation",
-      reportFatalPanic: () => undefined,
-      config,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/identity-propagation"),
       pluginManager,
       requestMessageCache,
       resolveDiscordSessionContext: () => ({
@@ -290,64 +260,49 @@ describe("startBusAgentRunner production path", () => {
           safetyMode: input.safetyMode,
         };
       },
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "identity-propagation",
-            doStream: async () => level1TextStep("identity propagated"),
-          }),
-        }),
+      doStream: async () => level1TextStep("identity propagated"),
     });
+    const { runner } = harness;
     const requestId = "discord:identity-session:identity-message";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
-    try {
-      await publishRunnerRequest({
-        bus,
-        requestId,
-        sessionId: "identity-session",
-        requestClient: "discord",
-        text: "propagate identity",
-        raw: {
-          authenticatedOrigin: {
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({
+      requestId,
+      sessionId: "identity-session",
+      requestClient: "discord",
+      text: "propagate identity",
+      raw: {
+        authenticatedOrigin: {
+          platform: "discord",
+          userId: "identity-user",
+          messageRef: {
             platform: "discord",
-            userId: "identity-user",
-            messageRef: {
-              platform: "discord",
-              channelId: "identity-session",
-              messageId: "identity-message",
-            },
+            channelId: "identity-session",
+            messageId: "identity-message",
           },
         },
-      });
-      await expect(lifecycle.terminal).resolves.toBe("resolved");
-      expect(issuedOrigin).toEqual({
+      },
+    });
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    expect(issuedOrigin).toEqual({
+      platform: "discord",
+      userId: "identity-user",
+      sessionRef: { platform: "discord", channelId: "identity-session" },
+      messageRef: {
         platform: "discord",
-        userId: "identity-user",
-        sessionRef: { platform: "discord", channelId: "identity-session" },
-        messageRef: {
-          platform: "discord",
-          channelId: "identity-session",
-          messageId: "identity-message",
-        },
-      });
-      expect(level1RequestContext).toMatchObject({
-        requestId,
-        sessionId: "identity-session",
-        requestClient: "discord",
-        requestInitiator: { platform: "discord", userId: "identity-user" },
-        requestInitiatorSessionId: "identity-session",
-        currentTurnUserId: "identity-user",
-      });
-      await runner.waitForIdle();
-      expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
-    } finally {
-      await lifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+        channelId: "identity-session",
+        messageId: "identity-message",
+      },
+    });
+    expect(level1RequestContext).toMatchObject({
+      requestId,
+      sessionId: "identity-session",
+      requestClient: "discord",
+      requestInitiator: { platform: "discord", userId: "identity-user" },
+      requestInitiatorSessionId: "identity-session",
+      currentTurnUserId: "identity-user",
+    });
+    await runner.waitForIdle();
+    expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
   });
 
   const runRejectedMediaScenario = async (input: {
@@ -367,15 +322,10 @@ describe("startBusAgentRunner production path", () => {
       },
     };
     config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
-    const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager(() => undefined);
     const prompts: string[] = [];
     let activeAgent: AiSdkPiAgent<ToolSet> | undefined;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: input.name,
-      reportFatalPanic: () => undefined,
-      issueControlCapability: () => ({ capability: "test-capability", principal: null }),
+    await using harness = await startScriptedRunner({
       config,
       pluginManager,
       createAgent: (options) => {
@@ -429,25 +379,18 @@ describe("startBusAgentRunner production path", () => {
         return activeAgent;
       },
     });
+    const { runner } = harness;
     const requestId = `discord:${input.name}:message`;
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
-    try {
-      await publishRunnerRequest({
-        bus,
-        requestId,
-        sessionId: input.name,
-        requestClient: "discord",
-        text: "summarize the bulletin",
-      });
-      const terminal = await lifecycle.terminal;
-      await runner.waitForIdle();
-      return { terminal, prompts, canonical: JSON.stringify(activeAgent?.state.messages) };
-    } finally {
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({
+      requestId,
+      sessionId: input.name,
+      requestClient: "discord",
+      text: "summarize the bulletin",
+    });
+    const terminal = await lifecycle.terminal;
+    await runner.waitForIdle();
+    return { terminal, prompts, canonical: JSON.stringify(activeAgent?.state.messages) };
   };
 
   it("retries without the latest-turn attachments a provider rejects", async () => {
@@ -490,10 +433,6 @@ describe("startBusAgentRunner production path", () => {
   it.each(["followUp", "steer"] as const)(
     "keeps the initiator and updates tool context for different-user %s",
     async (queue) => {
-      const config = parseCoreConfigV2ToUniversal({});
-      config.models.main = { model: "openai/current-turn-user" };
-      config.models.capability = FICTIONAL_OPENAI_MODELS;
-      const bus = createLilacBus(createInMemoryRawBus());
       const requestMessageCache = createRequestMessageCache();
       const firstCallStarted = deferred<void>();
       const releaseFirstCall = deferred<void>();
@@ -526,28 +465,15 @@ describe("startBusAgentRunner production path", () => {
         level1RequestContext = requestContext;
       }, toolset);
       let modelCalls = 0;
-      const runner = await startBusAgentRunner({
-        bus,
-        subscriptionId: "current-turn-user",
-        reportFatalPanic: () => undefined,
-        config,
+      await using harness = await startScriptedRunner({
+        config: fictionalModelConfig("openai/current-turn-user"),
         pluginManager,
         requestMessageCache,
         resolveDiscordSessionContext: () => ({
           parentChannelId: null,
           guildId: null,
         }),
-        issueControlCapability: (input) => ({
-          capability: "current-turn-capability",
-          principal: input.authenticatedOrigin
-            ? {
-                platform: input.authenticatedOrigin.platform,
-                userId: input.authenticatedOrigin.userId,
-              }
-            : null,
-          authenticatedOrigin: input.authenticatedOrigin ?? null,
-          safetyMode: input.safetyMode,
-        }),
+        issueControlCapability: originCapability,
         createAgent: (options) => {
           const agent = new AiSdkPiAgent({
             ...options,
@@ -576,10 +502,9 @@ describe("startBusAgentRunner production path", () => {
         },
       });
       const requestId = "discord:turn-session:first-message";
-      const lifecycle = await observeRequestLifecycle(bus, requestId);
+      const lifecycle = await harness.observe(requestId);
       try {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId: "turn-session",
           requestClient: "discord",
@@ -597,8 +522,7 @@ describe("startBusAgentRunner production path", () => {
           },
         });
         await firstCallStarted.promise;
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId: "turn-session",
           requestClient: "discord",
@@ -650,75 +574,40 @@ describe("startBusAgentRunner production path", () => {
         ]);
       } finally {
         releaseFirstCall.resolve(undefined);
-        await lifecycle.stop();
-        await runner.stop();
-        await requestMessageCache.stop();
-        await pluginManager.destroy();
-        await bus.close();
       }
     },
   );
 
   it("admits the work subscription while paused and releases retained delivery synchronously", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/paused-admission" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "paused-admission",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/paused-admission"),
       requestMessageCache,
       startPaused: true,
-      issueControlCapability: () => ({
-        capability: "paused-admission",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "paused-admission",
-            doStream: async () => {
-              modelCalls += 1;
-              return level1TextStep("released");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("released");
+      },
     });
+    const { runner } = harness;
     const requestId = "github:paused-admission:request";
-    try {
-      const publication = publishRunnerRequest({
-        bus,
-        requestId,
-        sessionId: "paused-admission",
-        text: "retained",
-      });
-      await Promise.resolve();
-      expect(modelCalls).toBe(0);
-      expect(requestMessageCache.get(requestId)).toBeUndefined();
+    const publication = harness.publish({
+      requestId,
+      sessionId: "paused-admission",
+      text: "retained",
+    });
+    await Promise.resolve();
+    expect(modelCalls).toBe(0);
+    expect(requestMessageCache.get(requestId)).toBeUndefined();
 
-      expect(runner.activate()).toBeUndefined();
-      await publication;
-      await runner.waitForIdle();
-      expect(modelCalls).toBe(1);
-    } finally {
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    expect(runner.activate()).toBeUndefined();
+    await publication;
+    await runner.waitForIdle();
+    expect(modelCalls).toBe(1);
   });
 
   it("releases paused delivery before stopping a host that waits for active callbacks", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/paused-stop" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const deliveryStarted = deferred<void>();
     const rawBus = createInMemoryRawBus({
       waitForActiveHandlersOnStop: true,
@@ -726,20 +615,12 @@ describe("startBusAgentRunner production path", () => {
     });
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "paused-stop",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/paused-stop"),
       requestMessageCache,
       startPaused: true,
-      issueControlCapability: () => ({
-        capability: "paused-stop",
-        principal: null,
-      }),
       createAgent: (agentOptions) =>
         new AiSdkPiAgent({
           ...agentOptions,
@@ -752,145 +633,90 @@ describe("startBusAgentRunner production path", () => {
           }),
         }),
     });
+    const { runner } = harness;
     const requestId = "github:paused-stop:request";
-    try {
-      const publication = publishRunnerRequest({
-        bus,
-        requestId,
-        sessionId: "paused-stop",
-        text: "retained until shutdown",
-      });
-      await deliveryStarted.promise;
+    const publication = harness.publish({
+      requestId,
+      sessionId: "paused-stop",
+      text: "retained until shutdown",
+    });
+    await deliveryStarted.promise;
 
-      await runner.stop();
-      await publication;
+    await runner.stop();
+    await publication;
 
-      expect(modelCalls).toBe(0);
-      expect(requestMessageCache.get(requestId)).toBeUndefined();
-    } finally {
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    expect(modelCalls).toBe(0);
+    expect(requestMessageCache.get(requestId)).toBeUndefined();
   });
 
   it("retains identity and cache state across park-pending intake redelivery", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/park-redelivery" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     let intakeAttempts = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "park-redelivery",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/park-redelivery"),
       requestMessageCache,
-      issueControlCapability: () => ({
-        capability: "park-capability",
-        principal: null,
-      }),
       beforeRequestIntake: () => {
         intakeAttempts += 1;
         if (intakeAttempts === 1) throw new Error("transient intake failure");
       },
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "park-redelivery",
-            doStream: async () => level1TextStep("recovered"),
-          }),
-        }),
+      doStream: async () => level1TextStep("recovered"),
     });
+    const { runner } = harness;
     const requestId = "discord:park-session:park-message";
-    try {
-      await publishRunnerRequest({
-        bus,
-        requestId,
-        sessionId: "park-session",
-        requestClient: "discord",
-        text: "first attempt",
-      });
-      expect(requestMessageCache.snapshot(requestId)?.parkedEventIds).toHaveLength(1);
-      expect(requestMessageCache.get(requestId)).toHaveLength(1);
+    await harness.publish({
+      requestId,
+      sessionId: "park-session",
+      requestClient: "discord",
+      text: "first attempt",
+    });
+    expect(requestMessageCache.snapshot(requestId)?.parkedEventIds).toHaveLength(1);
+    expect(requestMessageCache.get(requestId)).toHaveLength(1);
 
-      const lifecycle = await observeRequestLifecycle(bus, requestId);
-      try {
-        await rawBus.redeliverRequest(requestId);
-        await expect(lifecycle.terminal).resolves.toBe("resolved");
-        await runner.waitForIdle();
-        expect(intakeAttempts).toBe(2);
-        expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
-      } finally {
-        await lifecycle.stop();
-      }
-    } finally {
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
-    }
+    const lifecycle = await harness.observe(requestId);
+    await rawBus.redeliverRequest(requestId);
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await runner.waitForIdle();
+    expect(intakeAttempts).toBe(2);
+    expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
   });
 
   it("rolls back an ordinary queued owner when lifecycle publication fails", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/queue-rollback" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
     const secondStarted = deferred<void>();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "ordinary-queue-rollback",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/queue-rollback"),
       requestMessageCache,
       resolveDiscordSessionContext: (sessionId) => ({
         parentChannelId: sessionId,
         guildId: null,
       }),
-      issueControlCapability: () => ({
-        capability: "rollback-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "queue-rollback",
-            doStream: async () => {
-              modelCalls += 1;
-              if (modelCalls === 1) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-              } else {
-                secondStarted.resolve(undefined);
-              }
-              return level1TextStep("rollback complete");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        } else {
+          secondStarted.resolve(undefined);
+        }
+        return level1TextStep("rollback complete");
+      },
     });
+    const { runner } = harness;
     const firstRequestId = "discord:rollback-session:first";
     const queuedRequestId = "discord:rollback-session:queued";
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: firstRequestId,
         sessionId: "rollback-session",
         requestClient: "discord",
@@ -898,8 +724,7 @@ describe("startBusAgentRunner production path", () => {
       });
       await firstStarted.promise;
       rawBus.failNextQueuedLifecycle();
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: queuedRequestId,
         sessionId: "rollback-session",
         requestClient: "discord",
@@ -918,50 +743,25 @@ describe("startBusAgentRunner production path", () => {
       expect(modelCalls).toBe(2);
     } finally {
       releaseFirst.resolve(undefined);
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
     }
   });
 
   it("releases every coalesced buffered-prompt owner", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/coalesced-owner" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "coalesced-owner-cleanup",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/coalesced-owner"),
       requestMessageCache,
       resolveDiscordSessionContext: (sessionId) => ({
         parentChannelId: sessionId,
         guildId: null,
       }),
-      issueControlCapability: () => ({
-        capability: "coalesced-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "coalesced-owner",
-            doStream: async () => {
-              firstStarted.resolve(undefined);
-              await releaseFirst.promise;
-              return level1TextStep("coalesced complete");
-            },
-          }),
-        }),
+      doStream: async () => {
+        firstStarted.resolve(undefined);
+        await releaseFirst.promise;
+        return level1TextStep("coalesced complete");
+      },
     });
     const activeRequestId = "discord:coalesce-session:active";
     const bufferedRequestIds = [
@@ -969,8 +769,7 @@ describe("startBusAgentRunner production path", () => {
       "discord:coalesce-session:buffered-2",
     ];
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId: "coalesce-session",
         requestClient: "discord",
@@ -978,8 +777,7 @@ describe("startBusAgentRunner production path", () => {
       });
       await firstStarted.promise;
       for (const requestId of bufferedRequestIds) {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId: "coalesce-session",
           requestClient: "discord",
@@ -988,8 +786,7 @@ describe("startBusAgentRunner production path", () => {
         });
         expect(requestMessageCache.snapshot(requestId)?.ownerCount).toBe(1);
       }
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId: "coalesce-session",
         requestClient: "discord",
@@ -1001,18 +798,10 @@ describe("startBusAgentRunner production path", () => {
       }
     } finally {
       releaseFirst.resolve(undefined);
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
 
   it("keeps the tool call paired with its result when steering during tool execution", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/steer-during-tool" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
     const toolEntered = deferred<void>();
     const releaseTool = deferred<void>();
@@ -1028,38 +817,23 @@ describe("startBusAgentRunner production path", () => {
     );
     const modelPrompts: ModelMessage[][] = [];
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "steer-during-tool",
-      reportFatalPanic: () => undefined,
-      config,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/steer-during-tool"),
       pluginManager,
       requestMessageCache,
-      issueControlCapability: () => ({
-        capability: "steer-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "steer-during-tool",
-            doStream: async (call) => {
-              modelPrompts.push([...call.prompt]);
-              modelCalls += 1;
-              return modelCalls === 1
-                ? level1ToolCallStep([{ toolCallId: "active-tool", toolName: "builtin" }])
-                : level1TextStep("steered response");
-            },
-          }),
-        }),
+      doStream: async (call) => {
+        modelPrompts.push([...call.prompt]);
+        modelCalls += 1;
+        return modelCalls === 1
+          ? level1ToolCallStep([{ toolCallId: "active-tool", toolName: "builtin" }])
+          : level1TextStep("steered response");
+      },
     });
     const sessionId = "steer-during-tool";
     const requestId = `discord:${sessionId}:input`;
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         requestClient: "discord",
@@ -1067,8 +841,7 @@ describe("startBusAgentRunner production path", () => {
       });
       await toolEntered.promise;
 
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         requestClient: "discord",
@@ -1105,19 +878,10 @@ describe("startBusAgentRunner production path", () => {
       expect(steeringIndex).toBeGreaterThan(toolResultIndex);
     } finally {
       releaseTool.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
 
   it("shows a steer in native output where the agent reads it", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/steer-native-output" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const toolEntered = deferred<void>();
     const releaseTool = deferred<void>();
     const pluginManager = corePrimaryTestPluginManager(
@@ -1132,13 +896,9 @@ describe("startBusAgentRunner production path", () => {
     );
     const payloads: NativeOutputEvent["payload"][] = [];
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "steer-native-output",
-      reportFatalPanic: () => undefined,
-      config,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/steer-native-output"),
       pluginManager,
-      issueControlCapability: () => ({ capability: "steer-capability", principal: null }),
       createNativeOutput: ({ requestId }) =>
         createNativeOutputPublisher({
           requestId,
@@ -1152,28 +912,20 @@ describe("startBusAgentRunner production path", () => {
             return Result.ok(undefined);
           },
         }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "steer-native-output",
-            doStream: async () => {
-              modelCalls += 1;
-              return modelCalls === 1
-                ? level1ToolCallStep([{ toolCallId: "active-tool", toolName: "builtin" }])
-                : level1TextStep("steered response");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        return modelCalls === 1
+          ? level1ToolCallStep([{ toolCallId: "active-tool", toolName: "builtin" }])
+          : level1TextStep("steered response");
+      },
     });
     const sessionId = "steer-native-output";
     const requestId = `github:${sessionId}:input`;
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     try {
-      await publishRunnerRequest({ bus, requestId, sessionId, text: "run the tool" });
+      await harness.publish({ requestId, sessionId, text: "run the tool" });
       await toolEntered.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         queue: "steer",
@@ -1190,18 +942,10 @@ describe("startBusAgentRunner production path", () => {
       expect(order).toEqual(["tool", "use the result carefully", "steered response"]);
     } finally {
       releaseTool.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
 
   it("releases queue-drain coalescing owners after terminal completion", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/drain-coalescing" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
     const contexts: Array<
       Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
@@ -1213,57 +957,36 @@ describe("startBusAgentRunner production path", () => {
     const releaseCoalesced = deferred<void>();
     const prompts: string[] = [];
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "queue-drain-coalescing-owner-cleanup",
-      reportFatalPanic: () => undefined,
-      config,
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/drain-coalescing"),
       pluginManager,
       requestMessageCache,
-      issueControlCapability: (input) => ({
-        capability: "coalescing-capability",
-        principal: input.authenticatedOrigin
-          ? {
-              platform: input.authenticatedOrigin.platform,
-              userId: input.authenticatedOrigin.userId,
-            }
-          : null,
-        authenticatedOrigin: input.authenticatedOrigin ?? null,
-        safetyMode: input.safetyMode,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "drain-coalescing",
-            doStream: async (modelInput) => {
-              modelCalls += 1;
-              prompts.push(JSON.stringify(modelInput.prompt));
-              if (modelCalls === 1) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-              } else {
-                coalescedStarted.resolve(undefined);
-                await releaseCoalesced.promise;
-              }
-              return level1TextStep("complete");
-            },
-          }),
-        }),
+      issueControlCapability: originCapability,
+      doStream: async (modelInput) => {
+        modelCalls += 1;
+        prompts.push(JSON.stringify(modelInput.prompt));
+        if (modelCalls === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        } else {
+          coalescedStarted.resolve(undefined);
+          await releaseCoalesced.promise;
+        }
+        return level1TextStep("complete");
+      },
     });
+    const { runner } = harness;
     const activeRequestId = "github:drain-coalescing:active";
     const coalescedRequestId = "discord:drain-coalescing:first-message";
-    const lifecycle = await observeRequestLifecycle(bus, coalescedRequestId);
+    const lifecycle = await harness.observe(coalescedRequestId);
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId: "drain-coalescing",
         text: "active",
       });
       await firstStarted.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: coalescedRequestId,
         sessionId: "drain-coalescing",
         requestClient: "discord",
@@ -1280,8 +1003,7 @@ describe("startBusAgentRunner production path", () => {
           },
         },
       });
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: coalescedRequestId,
         sessionId: "drain-coalescing",
         requestClient: "discord",
@@ -1321,11 +1043,6 @@ describe("startBusAgentRunner production path", () => {
     } finally {
       releaseFirst.resolve(undefined);
       releaseCoalesced.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
     }
   });
 });

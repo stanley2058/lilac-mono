@@ -483,9 +483,16 @@ describe("JobService", () => {
     it("leaves a busy session to drain the event, and wakes once the run settles", async () => {
       shortenWakeDebounce();
       let busy = true;
-      const wakes = wakeService({ busy: () => busy });
+      const checked = Promise.withResolvers<void>();
+      const wakes = wakeService({
+        busy: () => {
+          checked.resolve();
+          return busy;
+        },
+      });
       const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
       await untilEnded(wakes.service, job.jobId);
+      await checked.promise;
       expect(wakes.delivered).toEqual([]);
 
       busy = false;

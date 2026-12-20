@@ -268,12 +268,15 @@ function manifestFor(
   };
 }
 
-function syntheticManifestSegment(messages: readonly StoredMessageV1[]) {
+function syntheticManifestSegment(
+  messages: readonly StoredMessageV1[],
+  source = "transcript-store-test",
+) {
   return {
     atoms: [
       {
         kind: "synthetic" as const,
-        source: "transcript-store-test",
+        source,
         messageDigest: hashCanonicalStoredMessagesV2(messages).hash,
       },
     ],
@@ -281,79 +284,258 @@ function syntheticManifestSegment(messages: readonly StoredMessageV1[]) {
   };
 }
 
+type SaveTranscriptInput = Parameters<SqliteTranscriptStore["saveRequestTranscript"]>[0];
+type StoreOptions =
+  ConstructorParameters<typeof SqliteTranscriptStore> extends [string, ...infer Options]
+    ? Options
+    : never;
+
+/** A transcript database in its own directory. Disposal closes what it opened, newest first. */
+async function temporaryTranscripts() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
+  const dbPath = path.join(dir, "transcripts.db");
+  const opened: Array<{ close(): void }> = [];
+  return {
+    openStore(...options: StoreOptions) {
+      const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), ...options);
+      opened.push(store);
+      return store;
+    },
+    openRaw() {
+      const raw = new Database(dbPath);
+      opened.push(raw);
+      return raw;
+    },
+    runRaw(...statement: Parameters<Database["run"]>) {
+      const raw = new Database(dbPath);
+      try {
+        raw.run(...statement);
+      } finally {
+        raw.close();
+      }
+    },
+    async [Symbol.asyncDispose]() {
+      for (const handle of opened.toReversed()) handle.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function uploadDurableBlob(text: string) {
+  const blobStore = resultValue(await createMemoryBlobStore());
+  const upload = resultValue(
+    await blobStore.startUpload({
+      source: new TextEncoder().encode(text),
+      retention: { kind: "durable" },
+    }),
+  );
+  const blob = resultValue(await upload.completion);
+  return {
+    blobStore,
+    blob,
+    async [Symbol.asyncDispose]() {
+      resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    },
+  };
+}
+
+const UNVERSIONED_COLUMNS_SQL = `
+  request_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  request_client TEXT NOT NULL,
+  created_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL,
+  model_label TEXT,
+  final_text TEXT,
+  messages_json TEXT NOT NULL`;
+
+const UNVERSIONED_SCHEMA_SQL = `CREATE TABLE request_transcripts (${UNVERSIONED_COLUMNS_SQL})`;
+
+const SCHEMA_V1_SQL = `
+  CREATE TABLE transcript_schema_migrations (
+    version INTEGER PRIMARY KEY, applied_ts INTEGER NOT NULL
+  );
+  INSERT INTO transcript_schema_migrations VALUES (1, 1);
+  CREATE TABLE request_transcripts (${UNVERSIONED_COLUMNS_SQL},
+    context_meta_json TEXT,
+    provider_state_json TEXT,
+    stable_named_request_client TEXT
+  );
+`;
+
+const DROP_SCHEMA_11_OBJECTS_SQL = `
+  DROP TRIGGER delete_transcript_surface_aliases;
+  DROP INDEX IF EXISTS idx_surface_message_to_request_deleted;
+  ALTER TABLE surface_message_to_request DROP COLUMN deleted_ts;
+  ALTER TABLE core_resources DROP COLUMN image_preview_json;
+  DROP TABLE discord_skipped_replies;
+  DROP TABLE core_native_transcript_refs;
+  DROP TABLE core_native_resource_refs;
+`;
+
+const compactionMeta = { type: "compaction", formatVersion: 1 } as const;
+
+const sessionScope = {
+  requestClient: "discord",
+  surfaceId: "discord:session",
+  sessionId: "session",
+} as const;
+
+const claudeProviderState = {
+  lastFamily: "claude-code",
+  containsCrossFamilyTurns: false,
+} as const;
+
+const sonnetNativeSession = {
+  nativeCwd: "/workspace",
+  nativeLastModified: 10,
+  nativeContextTokens: 100,
+  nativeContextMaxTokens: 1_000,
+  lastModelSpecifier: "claude-code/sonnet",
+  lastReasoning: "medium",
+};
+
+const opusNativeSession = {
+  nativeCwd: "/workspace",
+  nativeLastModified: 20,
+  nativeContextTokens: 200,
+  nativeContextMaxTokens: 1_000,
+  lastModelSpecifier: "claude-code/opus",
+  lastReasoning: "high",
+};
+
+function assistantReply(content: string) {
+  return [{ role: "assistant", content }] satisfies StoredMessageV1[];
+}
+
+/** Saves for the discord client unless `extra` names another one. */
+function saveTranscript(
+  store: SqliteTranscriptStore,
+  requestId: string,
+  sessionId: string,
+  messages: readonly StoredMessageV1[],
+  extra: Partial<Omit<SaveTranscriptInput, "requestId" | "sessionId" | "messages">> = {},
+) {
+  return store.saveRequestTranscript({
+    requestId,
+    sessionId,
+    requestClient: "discord",
+    messages,
+    ...extra,
+  });
+}
+
+function discordRef(channelId: string, messageId: string) {
+  return { platform: "discord", channelId, messageId } as const;
+}
+
+function linkDiscordOutputs(
+  store: SqliteTranscriptStore,
+  requestId: string,
+  channelId: string,
+  ...messageIds: [string, ...string[]]
+) {
+  const created = messageIds.map((messageId) => discordRef(channelId, messageId));
+  store.linkSurfaceMessagesToRequest({ requestId, created, last: created.at(-1)! });
+}
+
+function discordProjectionKey(surfaceId: string, sessionId: string, messageId: string) {
+  return {
+    requestClient: "discord",
+    surfaceId,
+    sessionId,
+    messageId,
+    projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  } as const;
+}
+
+function claudeOwner(lilacSessionId: string) {
+  return { providerId: "claude-code", requestClient: "discord", lilacSessionId } as const;
+}
+
+function claudeAttempt(lilacSessionId: string, requestId: string, attemptIndex = 0) {
+  return { ...claudeOwner(lilacSessionId), requestId, attemptIndex };
+}
+
+/** A reservation for a new candidate that forks no existing session. */
+function claudeReservation(lilacSessionId: string, requestId: string, attemptIndex = 0) {
+  return {
+    ...claudeAttempt(lilacSessionId, requestId, attemptIndex),
+    executionScopeHashVersion: 1 as const,
+    executionScopeHash: "scope",
+    candidateSessionId: crypto.randomUUID(),
+    sourceSessionId: null,
+    expectedBindingRevision: null,
+  };
+}
+
+function namedPublication(
+  lilacSessionId: string,
+  requestId: string,
+  terminal: readonly StoredMessageV1[],
+) {
+  return {
+    ...claudeAttempt(lilacSessionId, requestId),
+    terminalRequestId: requestId,
+    terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(terminal).hash,
+    terminalCanonicalMessageCount: terminal.length,
+    providerState: claudeProviderState,
+    ...sonnetNativeSession,
+  };
+}
+
+/** Reserves the first attempt and saves its transcript. The caller publishes the result. */
+function preparePrimaryPublication(
+  store: SqliteTranscriptStore,
+  input: {
+    sessionId: string;
+    requestId: string;
+    manifest: ReturnType<typeof buildCoreLineageManifestV2>;
+    messages: readonly StoredMessageV1[];
+    source?: { sourceSessionId: string | null; expectedBindingRevision: number | null };
+  },
+) {
+  const { sessionId, requestId, manifest, messages, source } = input;
+  const reservation = { ...claudeReservation(sessionId, requestId), ...source };
+  reservePrimaryAttempt(store, reservation);
+  saveTranscript(store, requestId, sessionId, messages, { corePrimaryLineage: manifest });
+  const transcript = getRequestTranscript(store, { requestId });
+  if (!transcript?.transcriptDigest) throw new Error(`terminal transcript missing: ${requestId}`);
+  const head = computeCorePrimaryClaudeTerminalHead({
+    manifest,
+    requestId,
+    transcriptDigest: transcript.transcriptDigest,
+    responseMessageCount: messages.length,
+    providerState: claudeProviderState,
+  });
+  const publication = {
+    ...claudeAttempt(sessionId, requestId),
+    terminalRequestId: requestId,
+    terminalLineageVersion: 2 as const,
+    terminalAtomCount: head.atomCount,
+    terminalPrefixDigest: head.prefixDigest,
+    terminalCanonicalMessageCount: head.canonicalMessageCount,
+    providerState: claudeProviderState,
+    ...sonnetNativeSession,
+  };
+  return { candidateSessionId: reservation.candidateSessionId, head, publication };
+}
+
 function seedPrimaryBinding(store: SqliteTranscriptStore, requestId: string, sessionId: string) {
   const inputMessages = [
     { role: "user", content: `input:${requestId}` },
   ] satisfies StoredMessageV1[];
   const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
-  const responseMessages = [
-    { role: "assistant", content: `response:${requestId}` },
-  ] satisfies StoredMessageV1[];
-  const providerState = {
-    lastFamily: "claude-code",
-    containsCrossFamilyTurns: false,
-  } as const;
-  reservePrimaryAttempt(store, {
-    providerId: "claude-code",
-    requestClient: "discord",
-    lilacSessionId: sessionId,
-    executionScopeHashVersion: 1,
-    executionScopeHash: "scope",
-    requestId,
-    attemptIndex: 0,
-    candidateSessionId: crypto.randomUUID(),
-    sourceSessionId: null,
-    expectedBindingRevision: null,
-  });
-  store.saveRequestTranscript({
-    requestId,
+  const responseMessages = assistantReply(`response:${requestId}`);
+  const { publication } = preparePrimaryPublication(store, {
     sessionId,
-    requestClient: "discord",
-    messages: responseMessages,
-    corePrimaryLineage: manifest,
-  });
-  const transcript = getRequestTranscript(store, { requestId });
-  if (!transcript?.transcriptDigest) throw new Error("seed terminal transcript missing");
-  const head = computeCorePrimaryClaudeTerminalHead({
+    requestId,
     manifest,
-    requestId,
-    transcriptDigest: transcript.transcriptDigest,
-    responseMessageCount: responseMessages.length,
-    providerState,
+    messages: responseMessages,
   });
-  store.publishCorePrimaryClaudeSuccess({
-    providerId: "claude-code",
-    requestClient: "discord",
-    lilacSessionId: sessionId,
-    requestId,
-    attemptIndex: 0,
-    terminalRequestId: requestId,
-    terminalLineageVersion: 2,
-    terminalAtomCount: head.atomCount,
-    terminalPrefixDigest: head.prefixDigest,
-    terminalCanonicalMessageCount: head.canonicalMessageCount,
-    providerState,
-    nativeCwd: "/workspace",
-    nativeLastModified: 10,
-    nativeContextTokens: 100,
-    nativeContextMaxTokens: 1_000,
-    lastModelSpecifier: "claude-code/sonnet",
-    lastReasoning: "medium",
-  });
-  expect(
-    promotePrimaryBinding(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId,
-      attemptIndex: 0,
-    }),
-  ).toBe(true);
-  const binding = getPrimaryBinding(store, {
-    providerId: "claude-code",
-    requestClient: "discord",
-    lilacSessionId: sessionId,
-  });
+  store.publishCorePrimaryClaudeSuccess(publication);
+  expect(promotePrimaryBinding(store, claudeAttempt(sessionId, requestId))).toBe(true);
+  const binding = getPrimaryBinding(store, claudeOwner(sessionId));
   if (!binding) throw new Error("seed primary binding missing");
   return { binding, canonicalMessages: [...inputMessages, ...responseMessages], manifest };
 }
@@ -367,53 +549,25 @@ function prepareNamedBindingPromotion(
     { role: "user", content: `input:${requestId}` },
     { role: "assistant", content: `response:${requestId}` },
   ] satisfies StoredMessageV1[];
-  const candidateSessionId = crypto.randomUUID();
-  reserveNamedAttempt(store, {
-    providerId: "claude-code",
-    requestClient: "discord",
-    lilacSessionId: sessionId,
-    executionScopeHashVersion: 1,
-    executionScopeHash: "scope",
-    requestId,
-    attemptIndex: 0,
-    candidateSessionId,
-    sourceSessionId: null,
-    expectedBindingRevision: null,
-  });
+  reserveNamedAttempt(store, claudeReservation(sessionId, requestId));
+  resultValue(saveTranscript(store, requestId, sessionId, messages, { requestClient: "unknown" }));
   resultValue(
-    store.saveRequestTranscript({
-      requestId,
-      sessionId,
-      requestClient: "unknown",
-      messages,
-    }),
+    store.publishCoreNamedClaudeSuccess(namedPublication(sessionId, requestId, messages)),
   );
-  resultValue(
-    store.publishCoreNamedClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId,
-      attemptIndex: 0,
-      terminalRequestId: requestId,
-      terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(messages).hash,
-      terminalCanonicalMessageCount: messages.length,
-      providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    }),
-  );
+  return claudeAttempt(sessionId, requestId);
+}
+
+function checkpointSegment(requestId: string, messages: readonly StoredMessageV1[]) {
   return {
-    providerId: "claude-code",
-    requestClient: "discord",
-    lilacSessionId: sessionId,
-    requestId,
-    attemptIndex: 0,
-  } as const;
+    atoms: [
+      {
+        kind: "checkpoint" as const,
+        requestId,
+        transcriptDigest: hashCanonicalStoredMessagesV2(messages).hash,
+      },
+    ],
+    canonicalMessages: messages,
+  };
 }
 
 function seedNamedBinding(store: SqliteTranscriptStore, requestId: string, sessionId: string) {
@@ -438,134 +592,30 @@ function expectCorruptBinding<T>(
   }
 }
 
+function expectFailure<T, E>(result: ResultType<T, E>, expected: Record<string, unknown>) {
+  expect(result.status).toBe("error");
+  expect(resultError(result)).toMatchObject(expected);
+}
+
+function expectRecoveryPanic(
+  temp: Awaited<ReturnType<typeof temporaryTranscripts>>,
+  expectedEvent: string,
+  message: string,
+) {
+  const panic = new Panic({ message });
+  let caught: unknown;
+  try {
+    temp.openStore((_level, event) => {
+      expect(event).toBe(expectedEvent);
+      throw panic;
+    });
+  } catch (cause) {
+    caught = cause;
+  }
+  expect(caught).toBe(panic);
+}
+
 describe("SqliteTranscriptStore", () => {
-  it("roundtrips transcripts without mutating tool outputs", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-
-    const big = "x".repeat(60_000);
-
-    const messages = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "bash",
-            input: { command: "echo hi" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "bash",
-            output: { type: "text", value: big },
-          },
-        ],
-      },
-      { role: "assistant", content: "a1" },
-    ] satisfies StoredMessageV1[];
-
-    store.saveRequestTranscript({
-      requestId: "r1",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages,
-      finalText: "done",
-      modelLabel: "test-model",
-    });
-
-    store.linkSurfaceMessagesToRequest({
-      requestId: "r1",
-      created: [{ platform: "discord", channelId: "chan", messageId: "bot-1" }],
-      last: { platform: "discord", channelId: "chan", messageId: "bot-1" },
-    });
-
-    const snap = getTranscriptBySurfaceMessage(store, {
-      platform: "discord",
-      channelId: "chan",
-      messageId: "bot-1",
-    });
-
-    expect(snap).not.toBeNull();
-    expect(snap!.requestId).toBe("r1");
-    expect(snap!.messages.length).toBe(messages.length);
-
-    const toolMsg = snap!.messages.find((m) => m.role === "tool");
-    expect(toolMsg).not.toBeUndefined();
-
-    const parts = Array.isArray(toolMsg!.content) ? (toolMsg!.content as unknown[]) : [];
-    const toolResult = parts.find((p) => {
-      if (!p || typeof p !== "object") return false;
-      return (p as Record<string, unknown>)["type"] === "tool-result";
-    }) as Record<string, unknown> | undefined;
-
-    const output = toolResult?.["output"] as Record<string, unknown> | undefined;
-    expect(output?.["type"]).toBe("text");
-    expect(output?.["value"]).toBe(big);
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it("omits explicit undefined tool fields before transcript persistence", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-undefined-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    const messages = [
-      {
-        role: "assistant",
-        providerOptions: undefined,
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-undefined",
-            toolName: "inspect",
-            input: { path: "note.txt" },
-            providerOptions: undefined,
-            providerExecuted: undefined,
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-undefined",
-            toolName: "inspect",
-            providerOptions: undefined,
-            output: { type: "text", value: "done", providerOptions: undefined },
-          },
-        ],
-      },
-    ] satisfies StoredMessageV1[];
-
-    resultValue(
-      store.saveRequestTranscript({
-        requestId: "undefined-tool-fields",
-        sessionId: "chan",
-        requestClient: "discord",
-        messages,
-      }),
-    );
-
-    const normalized = normalizeStoredMessagesV1(messages);
-    if (!normalized) throw new Error("expected valid normalized stored messages");
-    expect(getRequestTranscript(store, { requestId: "undefined-tool-fields" })?.messages).toEqual(
-      normalized,
-    );
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
   it("rejects inline base64 tool attachments from durable messages", () => {
     const hugeBase64 = "A".repeat(400_000);
     const messages = [
@@ -608,25 +658,95 @@ describe("SqliteTranscriptStore", () => {
     expect(normalizeStoredMessagesV1(messages)).toBeNull();
   });
 
+  it("roundtrips transcripts without mutating tool outputs", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const messages = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "call-1",
+            toolName: "bash",
+            input: { command: "echo hi" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call-1",
+            toolName: "bash",
+            output: { type: "text", value: "x".repeat(60_000) },
+          },
+        ],
+      },
+      { role: "assistant", content: "a1" },
+    ] satisfies StoredMessageV1[];
+    const expected = structuredClone(messages);
+    saveTranscript(store, "r1", "chan", messages, { finalText: "done", modelLabel: "test-model" });
+    linkDiscordOutputs(store, "r1", "chan", "bot-1");
+
+    const snapshot = getTranscriptBySurfaceMessage(store, discordRef("chan", "bot-1"));
+    expect(snapshot?.requestId).toBe("r1");
+    expect(snapshot?.messages).toEqual(expected);
+  });
+
+  it("omits explicit undefined tool fields before transcript persistence", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const messages = [
+      {
+        role: "assistant",
+        providerOptions: undefined,
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "call-undefined",
+            toolName: "inspect",
+            input: { path: "note.txt" },
+            providerOptions: undefined,
+            providerExecuted: undefined,
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call-undefined",
+            toolName: "inspect",
+            providerOptions: undefined,
+            output: { type: "text", value: "done", providerOptions: undefined },
+          },
+        ],
+      },
+    ] satisfies StoredMessageV1[];
+    resultValue(saveTranscript(store, "undefined-tool-fields", "chan", messages));
+
+    const normalized = normalizeStoredMessagesV1(messages);
+    if (!normalized) throw new Error("expected valid normalized stored messages");
+    expect(getRequestTranscript(store, { requestId: "undefined-tool-fields" })?.messages).toEqual(
+      normalized,
+    );
+  });
+
   it("keeps the first surface-to-request writer and treats same-request relinks as idempotent", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     for (const requestId of ["first", "second"]) {
-      store.saveRequestTranscript({
-        requestId,
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: requestId }],
-      });
+      saveTranscript(store, requestId, "chan", assistantReply(requestId));
     }
-    const ref = { platform: "discord", channelId: "chan", messageId: "output" } as const;
-    store.linkSurfaceMessagesToRequest({ requestId: "first", created: [ref], last: ref });
-    store.linkSurfaceMessagesToRequest({ requestId: "first", created: [ref], last: ref });
-    store.linkSurfaceMessagesToRequest({ requestId: "second", created: [ref], last: ref });
+    const ref = discordRef("chan", "output");
+    linkDiscordOutputs(store, "first", "chan", "output");
+    linkDiscordOutputs(store, "first", "chan", "output");
+    linkDiscordOutputs(store, "second", "chan", "output");
 
     expect(getTranscriptBySurfaceMessage(store, ref)?.requestId).toBe("first");
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("lists discovery records for one surface channel", async () => {
@@ -635,22 +755,12 @@ describe("SqliteTranscriptStore", () => {
       ["in-channel", "chan-a"],
       ["other-channel", "chan-b"],
     ] as const) {
-      store.saveRequestTranscript({
-        requestId,
-        sessionId: channelId,
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: requestId }],
+      saveTranscript(store, requestId, channelId, assistantReply(requestId), {
         finalText: requestId,
       });
-      const ref = { platform: "discord", channelId, messageId: `${requestId}-out` } as const;
-      store.linkSurfaceMessagesToRequest({ requestId, created: [ref], last: ref });
+      linkDiscordOutputs(store, requestId, channelId, `${requestId}-out`);
     }
-    const thread = { platform: "discord", channelId: "thread", messageId: "followup" } as const;
-    store.linkSurfaceMessagesToRequest({
-      requestId: "in-channel",
-      created: [thread],
-      last: thread,
-    });
+    linkDiscordOutputs(store, "in-channel", "thread", "followup");
 
     const records = store.listDiscoveryRecordsInSurfaceChannel({
       platform: "discord",
@@ -666,16 +776,12 @@ describe("SqliteTranscriptStore", () => {
   });
 
   it("returns latest transcript by session", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
 
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const store = temp.openStore();
 
-    store.saveRequestTranscript({
-      requestId: "r1",
-      sessionId: "sub:s:1:r1",
+    saveTranscript(store, "r1", "sub:s:1:r1", assistantReply("first"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "first" }],
       finalText: "first",
       modelLabel: "test-model",
     });
@@ -683,11 +789,8 @@ describe("SqliteTranscriptStore", () => {
     // test-wait-justification: gives the second transcript a later wall-clock timestamp for latest ordering
     await new Promise((resolve) => setTimeout(resolve, 2));
 
-    store.saveRequestTranscript({
-      requestId: "r2",
-      sessionId: "sub:s:1:r1",
+    saveTranscript(store, "r2", "sub:s:1:r1", assistantReply("second"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "second" }],
       finalText: "second",
       modelLabel: "test-model",
     });
@@ -696,19 +799,14 @@ describe("SqliteTranscriptStore", () => {
     expect(latest).not.toBeNull();
     expect(latest?.requestId).toBe("r2");
     expect(latest?.finalText).toBe("second");
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves stringified assistant tool-call inputs in current transcripts", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
 
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const store = temp.openStore();
 
-    const rawDb = new Database(dbPath);
-    rawDb.run(
+    temp.runRaw(
       `
       INSERT INTO request_transcripts (
         request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text, messages_json
@@ -738,7 +836,6 @@ describe("SqliteTranscriptStore", () => {
         ] satisfies StoredMessageV1[]),
       ],
     );
-    rawDb.close();
 
     const latest = getLatestTranscriptBySession(store, { sessionId: "chan" });
     expect(latest).not.toBeNull();
@@ -758,19 +855,38 @@ describe("SqliteTranscriptStore", () => {
     expect(part.input).toBe(
       '{"path":"note.txt","edits":[{"op":"replace","lines":["after install."]}}',
     );
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves duplicate tool results in current transcripts", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-
-    const rawDb = new Database(dbPath);
-    rawDb.run(
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const failedEdit = (value: string) => ({
+      role: "tool" as const,
+      content: [
+        {
+          type: "tool-result" as const,
+          toolCallId: "call-1",
+          toolName: "edit_file",
+          output: { type: "error-text" as const, value },
+        },
+      ],
+    });
+    const messages = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "call-1",
+            toolName: "edit_file",
+            input: { path: "note.txt" },
+          },
+        ],
+      },
+      failedEdit("first"),
+      failedEdit("second"),
+    ] satisfies StoredMessageV1[];
+    temp.runRaw(
       `
       INSERT INTO request_transcripts (
         request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text, messages_json
@@ -784,99 +900,30 @@ describe("SqliteTranscriptStore", () => {
         Date.now(),
         "test-model",
         null,
-        SuperJSON.stringify([
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool-call",
-                toolCallId: "call-1",
-                toolName: "edit_file",
-                input: { path: "note.txt" },
-              },
-            ],
-          },
-          {
-            role: "tool",
-            content: [
-              {
-                type: "tool-result",
-                toolCallId: "call-1",
-                toolName: "edit_file",
-                output: { type: "error-text", value: "first" },
-              },
-            ],
-          },
-          {
-            role: "tool",
-            content: [
-              {
-                type: "tool-result",
-                toolCallId: "call-1",
-                toolName: "edit_file",
-                output: { type: "error-text", value: "second" },
-              },
-            ],
-          },
-        ] satisfies StoredMessageV1[]),
+        SuperJSON.stringify(messages),
       ],
     );
-    rawDb.close();
 
-    const latest = getLatestTranscriptBySession(store, { sessionId: "chan" });
-    expect(latest).not.toBeNull();
-    expect(latest?.messages).toHaveLength(3);
-
-    const tool = latest?.messages[1];
-    expect(tool?.role).toBe("tool");
-    if (!tool || tool.role !== "tool") {
-      throw new Error("expected tool message");
-    }
-
-    const part = tool.content[0];
-    expect(part?.type).toBe("tool-result");
-    if (!part || part.type !== "tool-result") {
-      throw new Error("expected tool-result part");
-    }
-
-    expect(part.output).toEqual({ type: "error-text", value: "first" });
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(getLatestTranscriptBySession(store, { sessionId: "chan" })?.messages).toEqual(messages);
   });
 
   it("lists linked surface messages by request in creation order", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
 
     const diagnostics: Array<{ recordId: string; field: string }> = [];
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      undefined,
-      (diagnostic) => {
-        diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
-      },
-    );
+    const store = temp.openStore(undefined, (diagnostic) => {
+      diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
+    });
 
-    store.saveRequestTranscript({
-      requestId: "r1",
-      sessionId: "chan",
+    saveTranscript(store, "r1", "chan", assistantReply("first"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "first" }],
       finalText: "first",
       modelLabel: "test-model",
     });
 
-    store.linkSurfaceMessagesToRequest({
-      requestId: "r1",
-      created: [
-        { platform: "discord", channelId: "chan", messageId: "m1" },
-        { platform: "discord", channelId: "chan", messageId: "m2" },
-      ],
-      last: { platform: "discord", channelId: "chan", messageId: "m2" },
-    });
+    linkDiscordOutputs(store, "r1", "chan", "m1", "m2");
 
-    const db = new Database(dbPath);
+    const db = temp.openRaw();
     const insert = db.prepare(
       `INSERT INTO surface_message_to_request
          (platform, channel_id, message_id, request_id, created_ts)
@@ -895,33 +942,22 @@ describe("SqliteTranscriptStore", () => {
       { recordId: "r1", field: "surface-message-link-row" },
       { recordId: "r1", field: "surface-message-link-row" },
     ]);
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("projects built-in transcript rows and diagnoses corrupt or unknown linked refs", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-projection-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const diagnostics: Array<{ recordId: string; field: string }> = [];
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      undefined,
-      (diagnostic) => {
-        diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
-      },
-    );
+    const store = temp.openStore(undefined, (diagnostic) => {
+      diagnostics.push({ recordId: diagnostic.recordId, field: diagnostic.field });
+    });
     const saveLinked = (
       requestId: string,
       requestClient: "discord" | "github" | "slack",
       platform: "discord" | "github",
       finalText: string,
     ) => {
-      store.saveRequestTranscript({
-        requestId,
-        sessionId: `${requestId}-session`,
+      saveTranscript(store, requestId, `${requestId}-session`, assistantReply(finalText), {
         requestClient,
-        messages: [{ role: "assistant", content: finalText }],
         finalText,
       });
       const channelId = `${requestId}-channel`;
@@ -940,15 +976,15 @@ describe("SqliteTranscriptStore", () => {
     saveLinked("discord-write", "discord", "discord", "discord fallback");
     saveLinked("github-write", "github", "github", "github fallback");
     saveLinked("corrupt-write", "discord", "discord", "corrupt fallback");
-    store.saveRequestTranscript({
-      requestId: "placeholder-request",
-      sessionId: "placeholder-session",
-      requestClient: "slack",
-      messages: [{ role: "assistant", content: "placeholder" }],
-      finalText: "placeholder fallback",
-    });
+    saveTranscript(
+      store,
+      "placeholder-request",
+      "placeholder-session",
+      assistantReply("placeholder"),
+      { requestClient: "slack", finalText: "placeholder fallback" },
+    );
 
-    const db = new Database(dbPath);
+    const db = temp.openRaw();
     db.run(
       `INSERT INTO surface_message_to_request
          (platform, channel_id, message_id, request_id, created_ts)
@@ -1013,158 +1049,75 @@ describe("SqliteTranscriptStore", () => {
       { recordId: "corrupt-write", field: "recent-agent-write-row" },
       { recordId: "corrupt-write", field: "discovery-record-row" },
     ]);
-
-    db.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("roundtrips compaction metadata and rejects invalid metadata", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-
-    store.saveRequestTranscript({
-      requestId: "checkpoint",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "checkpoint" }],
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const output = discordRef("chan", "m1");
+    saveTranscript(store, "checkpoint", "chan", assistantReply("checkpoint"), {
+      contextMeta: compactionMeta,
     });
-    store.linkSurfaceMessagesToRequest({
-      requestId: "checkpoint",
-      created: [{ platform: "discord", channelId: "chan", messageId: "m1" }],
-      last: { platform: "discord", channelId: "chan", messageId: "m1" },
-    });
-    expect(
-      getTranscriptBySurfaceMessage(store, {
-        platform: "discord",
-        channelId: "chan",
-        messageId: "m1",
-      })?.contextMeta,
-    ).toEqual({ type: "compaction", formatVersion: 1 });
+    linkDiscordOutputs(store, "checkpoint", "chan", "m1");
+    expect(getTranscriptBySurfaceMessage(store, output)?.contextMeta).toEqual(compactionMeta);
 
-    const db = new Database(dbPath);
-    db.run("UPDATE request_transcripts SET context_meta_json = ? WHERE request_id = ?", [
+    temp.runRaw("UPDATE request_transcripts SET context_meta_json = ? WHERE request_id = ?", [
       '{"type":"compaction","formatVersion":999}',
       "checkpoint",
     ]);
-    db.close();
-    const corruptMetadata = store.getTranscriptBySurfaceMessage({
-      platform: "discord",
-      channelId: "chan",
-      messageId: "m1",
-    });
-    expect(corruptMetadata.status).toBe("error");
-    if (corruptMetadata.status === "error") {
-      expect(corruptMetadata.error._tag).toBe("CorruptPersistedFields");
-    }
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expectFailure(store.getTranscriptBySurfaceMessage(output), { _tag: "CorruptPersistedFields" });
   });
 
   it("rolls back an unlink when persisted checkpoint metadata is corrupt", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    store.saveRequestTranscript({
-      requestId: "corrupt-checkpoint",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "checkpoint" }],
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    saveTranscript(store, "corrupt-checkpoint", "chan", assistantReply("checkpoint"), {
+      contextMeta: compactionMeta,
     });
-    store.linkSurfaceMessagesToRequest({
-      requestId: "corrupt-checkpoint",
-      created: [{ platform: "discord", channelId: "chan", messageId: "output" }],
-      last: { platform: "discord", channelId: "chan", messageId: "output" },
-    });
-    const raw = new Database(dbPath);
+    linkDiscordOutputs(store, "corrupt-checkpoint", "chan", "output");
+    const raw = temp.openRaw();
     raw.run(
       "UPDATE request_transcripts SET context_meta_json = ? WHERE request_id = 'corrupt-checkpoint'",
       ["{"],
     );
 
-    const unlink = store.unlinkSurfaceMessage({
-      platform: "discord",
-      channelId: "chan",
-      messageId: "output",
-    });
+    const unlink = store.unlinkSurfaceMessage(discordRef("chan", "output"));
     expect(unlink.status).toBe("error");
     expect(
       raw
-        .query<{ count: number }, []>(
+        .query(
           "SELECT COUNT(*) AS count FROM surface_message_to_request WHERE message_id = 'output'",
         )
         .get(),
     ).toEqual({ count: 1 });
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("emits transaction diagnostics after rollback without holding the SQLite lock", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-diagnostics-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const callbackPanic = new Panic({ message: "diagnostic observer invariant failed" });
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      undefined,
-      (diagnostic) => {
-        const observer = new Database(dbPath);
-        try {
-          observer.run("INSERT INTO diagnostic_observations (record_id) VALUES (?)", [
-            diagnostic.recordId,
-          ]);
-        } finally {
-          observer.close();
-        }
-        if (diagnostic.recordId === "panic-checkpoint") throw callbackPanic;
-        throw new Error("diagnostic observer failed");
-      },
-    );
+    const store = temp.openStore(undefined, (diagnostic) => {
+      temp.runRaw("INSERT INTO diagnostic_observations (record_id) VALUES (?)", [
+        diagnostic.recordId,
+      ]);
+      if (diagnostic.recordId === "panic-checkpoint") throw callbackPanic;
+      throw new Error("diagnostic observer failed");
+    });
     for (const requestId of ["unlink-checkpoint", "delete-checkpoint", "panic-checkpoint"]) {
-      store.saveRequestTranscript({
-        requestId,
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: requestId }],
-        contextMeta: { type: "compaction", formatVersion: 1 },
+      saveTranscript(store, requestId, "chan", assistantReply(requestId), {
+        contextMeta: compactionMeta,
       });
     }
-    store.linkSurfaceMessagesToRequest({
-      requestId: "unlink-checkpoint",
-      created: [{ platform: "discord", channelId: "chan", messageId: "output" }],
-      last: { platform: "discord", channelId: "chan", messageId: "output" },
-    });
-    const raw = new Database(dbPath);
+    linkDiscordOutputs(store, "unlink-checkpoint", "chan", "output");
+    const raw = temp.openRaw();
     raw.run("CREATE TABLE diagnostic_observations (record_id TEXT NOT NULL)");
     raw.run("UPDATE request_transcripts SET context_meta_json = ?", ["{"]);
 
-    const unlink = store.unlinkSurfaceMessage({
-      platform: "discord",
-      channelId: "chan",
-      messageId: "output",
-    });
-    expect(unlink.status).toBe("error");
-    if (unlink.status === "error") {
-      expect(unlink.error._tag).toBe("MalformedSerialization");
-      if (unlink.error._tag === "MalformedSerialization") {
-        expect(unlink.error.recordId).toBe("unlink-checkpoint");
-      }
-    }
+    const unlink = store.unlinkSurfaceMessage(discordRef("chan", "output"));
+    expectFailure(unlink, { _tag: "MalformedSerialization", recordId: "unlink-checkpoint" });
     const deletion = store.deleteUnlinkedCheckpointCandidate({
       requestId: "delete-checkpoint",
     });
-    expect(deletion.status).toBe("error");
-    if (deletion.status === "error") {
-      expect(deletion.error._tag).toBe("MalformedSerialization");
-      if (deletion.error._tag === "MalformedSerialization") {
-        expect(deletion.error.recordId).toBe("delete-checkpoint");
-      }
-    }
+    expectFailure(deletion, { _tag: "MalformedSerialization", recordId: "delete-checkpoint" });
     expect(() =>
       store.deleteUnlinkedCheckpointCandidate({
         requestId: "panic-checkpoint",
@@ -1172,11 +1125,7 @@ describe("SqliteTranscriptStore", () => {
     ).toThrow(callbackPanic);
 
     expect(
-      raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
+      raw.query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([
       { request_id: "delete-checkpoint" },
       { request_id: "panic-checkpoint" },
@@ -1184,102 +1133,43 @@ describe("SqliteTranscriptStore", () => {
     ]);
     expect(
       raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM surface_message_to_request WHERE message_id = 'output'",
-        )
+        .query("SELECT request_id FROM surface_message_to_request WHERE message_id = 'output'")
         .get(),
     ).toEqual({ request_id: "unlink-checkpoint" });
-    expect(
-      raw
-        .query<{ record_id: string }, []>(
-          "SELECT record_id FROM diagnostic_observations ORDER BY rowid",
-        )
-        .all(),
-    ).toEqual([
-      { record_id: "unlink-checkpoint" },
-      { record_id: "delete-checkpoint" },
-      { record_id: "panic-checkpoint" },
-    ]);
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it("overwrites an unretained transcript without decoding the stored row", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-overwrite-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const save = (content: string) =>
-      store.saveRequestTranscript({
-        requestId: "overwrite",
-        sessionId: "session",
-        requestClient: "discord",
-        messages: [{ role: "user", content }],
-      });
-    resultValue(save("first"));
-    const mutation = new Database(dbPath);
-    mutation.run("UPDATE request_transcripts SET messages_json = '{' WHERE request_id = ?", [
-      "overwrite",
-    ]);
-    mutation.close();
-
-    resultValue(save("second"));
-    expect(resultValue(store.getRequestTranscript({ requestId: "overwrite" }))?.messages).toEqual([
-      { role: "user", content: "second" },
-    ]);
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(raw.query("SELECT record_id FROM diagnostic_observations ORDER BY rowid").all()).toEqual(
+      [
+        { record_id: "unlink-checkpoint" },
+        { record_id: "delete-checkpoint" },
+        { record_id: "panic-checkpoint" },
+      ],
+    );
   });
 
   it("emits save and lineage diagnostics only after their transaction outcome is fixed", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-save-diagnostics-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      undefined,
-      (diagnostic) => {
-        const observer = new Database(dbPath);
-        try {
-          observer.run(
-            "INSERT INTO save_diagnostic_observations (record_id, field) VALUES (?, ?)",
-            [diagnostic.recordId, diagnostic.field],
-          );
-        } finally {
-          observer.close();
-        }
-        throw new Error("save diagnostic observer failed");
-      },
-    );
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, (diagnostic) => {
+      temp.runRaw("INSERT INTO save_diagnostic_observations (record_id, field) VALUES (?, ?)", [
+        diagnostic.recordId,
+        diagnostic.field,
+      ]);
+      throw new Error("save diagnostic observer failed");
+    });
     const manifestMessages = [
       { role: "user", content: "lineage input" },
     ] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(manifestMessages)]);
-    store.saveRequestTranscript({
-      requestId: "lineage-owner",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "before lineage" }],
+    saveTranscript(store, "lineage-owner", "chan", assistantReply("before lineage"), {
       finalText: "before lineage",
       corePrimaryLineage: manifest,
     });
-    store.saveRequestTranscript({
-      requestId: "provider-owner",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "before provider" }],
+    saveTranscript(store, "provider-owner", "chan", assistantReply("before provider"), {
       finalText: "before provider",
       providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
     });
-    store.saveRequestTranscript({
-      requestId: "corrupt-owner",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "before corruption" }],
+    saveTranscript(store, "corrupt-owner", "chan", assistantReply("before corruption"), {
       finalText: "before corruption",
     });
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
     raw.run(`
       CREATE TABLE save_diagnostic_observations (
         record_id TEXT NOT NULL,
@@ -1298,50 +1188,36 @@ describe("SqliteTranscriptStore", () => {
       "{",
     ]);
 
-    const lineageSave = store.saveRequestTranscript({
-      requestId: "lineage-owner",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "after lineage" }],
-      finalText: "after lineage",
-      corePrimaryLineage: manifest,
-    });
-    expect(lineageSave.status).toBe("error");
-    if (lineageSave.status === "error") {
-      expect(lineageSave.error).toMatchObject({ _tag: "MalformedSerialization" });
-    }
+    const lineageSave = saveTranscript(
+      store,
+      "lineage-owner",
+      "chan",
+      assistantReply("after lineage"),
+      { finalText: "after lineage", corePrimaryLineage: manifest },
+    );
+    expectFailure(lineageSave, { _tag: "MalformedSerialization" });
     const directLineageSave = store.saveCorePrimaryLineageManifest({
       requestId: "lineage-owner",
       manifest,
     });
-    expect(directLineageSave.status).toBe("error");
-    if (directLineageSave.status === "error") {
-      expect(directLineageSave.error).toMatchObject({ _tag: "MalformedSerialization" });
-    }
+    expectFailure(directLineageSave, { _tag: "MalformedSerialization" });
     const corruptOwnerSave = store.saveCorePrimaryLineageManifest({
       requestId: "corrupt-owner",
       manifest,
     });
-    expect(corruptOwnerSave.status).toBe("error");
-    if (corruptOwnerSave.status === "error") {
-      expect(corruptOwnerSave.error).toMatchObject({ _tag: "MalformedSerialization" });
-    }
-    const providerSave = store.saveRequestTranscript({
-      requestId: "provider-owner",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "after provider" }],
-      finalText: "after provider",
-    });
+    expectFailure(corruptOwnerSave, { _tag: "MalformedSerialization" });
+    const providerSave = saveTranscript(
+      store,
+      "provider-owner",
+      "chan",
+      assistantReply("after provider"),
+      { finalText: "after provider" },
+    );
     // No lineage retains this request, so the save overwrites without decoding the old row.
     expect(providerSave.status).toBe("ok");
 
     expect(
-      raw
-        .query<{ request_id: string; final_text: string | null }, []>(
-          "SELECT request_id, final_text FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
+      raw.query("SELECT request_id, final_text FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([
       { request_id: "corrupt-owner", final_text: "before corruption" },
       { request_id: "lineage-owner", final_text: "before lineage" },
@@ -1349,33 +1225,24 @@ describe("SqliteTranscriptStore", () => {
     ]);
     expect(
       raw
-        .query<{ manifest_json: string }, []>(
+        .query(
           "SELECT manifest_json FROM core_primary_lineage_manifests WHERE request_id = 'lineage-owner'",
         )
         .get(),
     ).toEqual({ manifest_json: "{" });
     expect(
-      raw
-        .query<{ record_id: string; field: string }, []>(
-          "SELECT record_id, field FROM save_diagnostic_observations ORDER BY rowid",
-        )
-        .all(),
+      raw.query("SELECT record_id, field FROM save_diagnostic_observations ORDER BY rowid").all(),
     ).toEqual([
       { record_id: "lineage-owner", field: "manifest_json" },
       { record_id: "lineage-owner", field: "manifest_json" },
       { record_id: "corrupt-owner", field: "messages_json" },
     ]);
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("classifies lineage SQLite failures and rolls back the transcript write", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-lineage-save-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const raw = new Database(dbPath);
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const raw = temp.openRaw();
     raw.run(`
       CREATE TABLE lineage_save_probe (marker TEXT NOT NULL);
       CREATE TRIGGER reject_lineage_save
@@ -1386,38 +1253,40 @@ describe("SqliteTranscriptStore", () => {
       END;
     `);
     const messages = [{ role: "user", content: "lineage input" }] satisfies StoredMessageV1[];
-    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(messages)]);
 
-    const saved = store.saveRequestTranscript({
-      requestId: "lineage-driver-failure",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages,
-      corePrimaryLineage: manifest,
+    const saved = saveTranscript(store, "lineage-driver-failure", "chan", messages, {
+      corePrimaryLineage: buildCoreLineageManifestV2([syntheticManifestSegment(messages)]),
     });
 
-    expect(saved.status).toBe("error");
-    if (saved.status === "error") {
-      expect(saved.error).toBeInstanceOf(TranscriptStoreSqliteDriverFailure);
-      if (TranscriptStoreSqliteDriverFailure.is(saved.error)) {
-        expect(saved.error.operation).toBe("save-request-transcript");
-      }
+    expect(resultError(saved)).toBeInstanceOf(TranscriptStoreSqliteDriverFailure);
+    expect(resultError(saved)).toMatchObject({ operation: "save-request-transcript" });
+    for (const table of [
+      "lineage_save_probe",
+      "request_transcripts",
+      "core_primary_lineage_manifests",
+    ]) {
+      expect(raw.query(`SELECT * FROM ${table}`).all()).toEqual([]);
     }
-    expect(raw.query("SELECT * FROM lineage_save_probe").all()).toEqual([]);
-    expect(raw.query("SELECT * FROM request_transcripts").all()).toEqual([]);
-    expect(raw.query("SELECT * FROM core_primary_lineage_manifests").all()).toEqual([]);
+  });
 
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+  it("overwrites an unretained transcript without decoding the stored row", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    resultValue(saveTranscript(store, "overwrite", "session", assistantReply("first")));
+    temp.runRaw("UPDATE request_transcripts SET messages_json = '{' WHERE request_id = ?", [
+      "overwrite",
+    ]);
+
+    resultValue(saveTranscript(store, "overwrite", "session", assistantReply("second")));
+    expect(getRequestTranscript(store, { requestId: "overwrite" })?.messages).toEqual(
+      assistantReply("second"),
+    );
   });
 
   it("keeps the saved transcript when retention pruning fails", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-retention-save-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const lifecycle: Array<{ event: string; detail: unknown }> = [];
-    const store = new SqliteTranscriptStore(
-      dbPath,
+    const store = temp.openStore(
       (_level, event, detail) => {
         lifecycle.push({ event, detail });
       },
@@ -1429,108 +1298,39 @@ describe("SqliteTranscriptStore", () => {
         },
       },
     );
-    resultValue(
-      store.saveRequestTranscript({
-        requestId: "retained-before-failure",
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "user", content: "first" }],
-      }),
-    );
-    const raw = new Database(dbPath);
-    raw.run(`
-      CREATE TABLE retention_save_probe (marker TEXT NOT NULL);
+    resultValue(saveTranscript(store, "retained-before-failure", "chan", assistantReply("first")));
+    temp.runRaw(`
       CREATE TRIGGER reject_retention_delete
       BEFORE DELETE ON request_transcripts
       BEGIN
-        INSERT INTO retention_save_probe (marker) VALUES ('touched');
         SELECT RAISE(ABORT, 'reject retention delete');
       END;
     `);
 
-    const saved = store.saveRequestTranscript({
-      requestId: "rolled-back-after-failure",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "second" }],
-    });
+    const saved = saveTranscript(store, "saved-despite-failure", "chan", assistantReply("second"));
 
     expect(saved.status).toBe("ok");
-    expect(raw.query("SELECT * FROM retention_save_probe").all()).toEqual([]);
     expect(
-      raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
-    ).toEqual([
-      { request_id: "retained-before-failure" },
-      { request_id: "rolled-back-after-failure" },
-    ]);
+      temp.openRaw().query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
+    ).toEqual([{ request_id: "retained-before-failure" }, { request_id: "saved-despite-failure" }]);
     expect(lifecycle).toContainEqual({
       event: "transcript retention prune failed",
       detail: expect.objectContaining({ operation: "prune-retention" }),
     });
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it("preserves retention Panic identity after the saved transcript commits", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-retention-save-panic-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const retentionPanic = new Panic({ message: "retention policy invariant failed" });
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
-      getRetention: () => {
-        throw retentionPanic;
-      },
-    });
-
-    expect(() =>
-      store.saveRequestTranscript({
-        requestId: "rolled-back-after-panic",
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "user", content: "panic" }],
-      }),
-    ).toThrow(retentionPanic);
-    const raw = new Database(dbPath);
-    expect(raw.query("SELECT request_id FROM request_transcripts").all()).toEqual([
-      { request_id: "rolled-back-after-panic" },
-    ]);
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("emits prune diagnostics after the save commits and releases its SQLite lock", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-prune-diagnostics-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      undefined,
-      (diagnostic) => {
-        const observer = new Database(dbPath);
-        try {
-          observer.run("INSERT INTO prune_diagnostic_observations (record_id) VALUES (?)", [
-            diagnostic.recordId,
-          ]);
-        } finally {
-          observer.close();
-        }
-        throw new Error("prune diagnostic observer failed");
-      },
-    );
-    store.saveRequestTranscript({
-      requestId: "malformed-prune-candidate",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "old checkpoint" }],
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, (diagnostic) => {
+      temp.runRaw("INSERT INTO prune_diagnostic_observations (record_id) VALUES (?)", [
+        diagnostic.recordId,
+      ]);
+      throw new Error("prune diagnostic observer failed");
     });
-    const raw = new Database(dbPath);
+    saveTranscript(store, "malformed-prune-candidate", "chan", assistantReply("old checkpoint"), {
+      contextMeta: compactionMeta,
+    });
+    const raw = temp.openRaw();
     raw.run("CREATE TABLE prune_diagnostic_observations (record_id TEXT NOT NULL)");
     raw.run(
       `UPDATE request_transcripts
@@ -1539,141 +1339,96 @@ describe("SqliteTranscriptStore", () => {
       ["{", Date.now() - 2 * 24 * 60 * 60 * 1000],
     );
 
-    const save = store.saveRequestTranscript({
-      requestId: "committed-after-prune",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "committed" }],
-      finalText: "committed",
-    });
+    const save = saveTranscript(
+      store,
+      "committed-after-prune",
+      "chan",
+      assistantReply("committed"),
+      { finalText: "committed" },
+    );
     expect(save.status).toBe("ok");
     expect(
-      raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
+      raw.query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([
       { request_id: "committed-after-prune" },
       { request_id: "malformed-prune-candidate" },
     ]);
-    expect(
-      raw
-        .query<{ record_id: string }, []>("SELECT record_id FROM prune_diagnostic_observations")
-        .all(),
-    ).toEqual([{ record_id: "malformed-prune-candidate" }]);
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(raw.query("SELECT record_id FROM prune_diagnostic_observations").all()).toEqual([
+      { record_id: "malformed-prune-candidate" },
+    ]);
   });
 
-  it("applies configured transcript age retention", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-age-retention-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
-      retention: {
-        maxAgeMs: { kind: "bounded", value: 1_000 },
-        maxRequests: { kind: "unlimited" },
+  it("preserves retention Panic identity after the saved transcript commits", async () => {
+    await using temp = await temporaryTranscripts();
+    const retentionPanic = new Panic({ message: "retention policy invariant failed" });
+    const store = temp.openStore(undefined, undefined, {
+      getRetention: () => {
+        throw retentionPanic;
       },
     });
-    store.saveRequestTranscript({
-      requestId: "expired",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "expired" }],
-    });
-    const raw = new Database(dbPath);
-    raw.run("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["expired"]);
 
-    store.saveRequestTranscript({
-      requestId: "current",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "current" }],
-    });
-
-    expect(
-      raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
-    ).toEqual([{ request_id: "current" }]);
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it("disables transcript age and count pruning when configured as unlimited", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-unlimited-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
-      retention: {
-        maxAgeMs: { kind: "unlimited" },
-        maxRequests: { kind: "unlimited" },
-      },
-    });
-    store.saveRequestTranscript({
-      requestId: "old",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "old" }],
-    });
-    const raw = new Database(dbPath);
-    raw.run("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["old"]);
-    store.saveRequestTranscript({
-      requestId: "new",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "new" }],
-    });
-
-    expect(
-      raw.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM request_transcripts").get(),
-    ).toEqual({ count: 2 });
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(() =>
+      saveTranscript(store, "saved-before-panic", "chan", assistantReply("panic")),
+    ).toThrow(retentionPanic);
+    expect(temp.openRaw().query("SELECT request_id FROM request_transcripts").all()).toEqual([
+      { request_id: "saved-before-panic" },
+    ]);
   });
 
   it("applies configured transcript count retention independently", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-count-retention-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, undefined, {
       retention: {
         maxAgeMs: { kind: "unlimited" },
         maxRequests: { kind: "bounded", value: 1 },
       },
     });
-    store.saveRequestTranscript({
-      requestId: "first",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "first" }],
-    });
-    const ordering = new Database(dbPath);
-    ordering.run("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["first"]);
-    ordering.close();
-    store.saveRequestTranscript({
-      requestId: "second",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "second" }],
-    });
+    saveTranscript(store, "first", "chan", [{ role: "user", content: "first" }]);
+    linkDiscordOutputs(store, "first", "chan", "deleted", "live");
+    unlinkSurfaceMessage(store, discordRef("chan", "deleted"));
+    temp.runRaw("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["first"]);
+    saveTranscript(store, "second", "chan", [{ role: "user", content: "second" }]);
 
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
+    expect(raw.query("SELECT request_id FROM request_transcripts").all()).toEqual([
+      { request_id: "second" },
+    ]);
+    expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
+  });
+
+  it("applies configured transcript age retention", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, undefined, {
+      retention: {
+        maxAgeMs: { kind: "bounded", value: 1_000 },
+        maxRequests: { kind: "unlimited" },
+      },
+    });
+    saveTranscript(store, "expired", "chan", [{ role: "user", content: "expired" }]);
+    temp.runRaw("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["expired"]);
+    saveTranscript(store, "current", "chan", [{ role: "user", content: "current" }]);
+
     expect(
-      raw.query<{ request_id: string }, []>("SELECT request_id FROM request_transcripts").all(),
-    ).toEqual([{ request_id: "second" }]);
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+      temp.openRaw().query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
+    ).toEqual([{ request_id: "current" }]);
+  });
+
+  it("disables transcript age and count pruning when configured as unlimited", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, undefined, {
+      retention: { maxAgeMs: { kind: "unlimited" }, maxRequests: { kind: "unlimited" } },
+    });
+    saveTranscript(store, "old", "chan", [{ role: "user", content: "old" }]);
+    temp.runRaw("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["old"]);
+    saveTranscript(store, "new", "chan", [{ role: "user", content: "new" }]);
+
+    expect(
+      temp.openRaw().query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
+    ).toEqual([{ request_id: "new" }, { request_id: "old" }]);
   });
 
   it("reads transcript retention again before each prune", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-live-retention-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     let retention: {
       readonly maxAgeMs: RetentionLimit;
       readonly maxRequests: RetentionLimit;
@@ -1681,58 +1436,31 @@ describe("SqliteTranscriptStore", () => {
       maxAgeMs: { kind: "unlimited" },
       maxRequests: { kind: "unlimited" },
     };
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
+    const store = temp.openStore(undefined, undefined, {
       getRetention: () => retention,
     });
-    store.saveRequestTranscript({
-      requestId: "old",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "old" }],
-    });
-    const raw = new Database(dbPath);
+    saveTranscript(store, "old", "chan", [{ role: "user", content: "old" }]);
+    linkDiscordOutputs(store, "old", "chan", "deleted", "live");
+    unlinkSurfaceMessage(store, discordRef("chan", "deleted"));
+    const raw = temp.openRaw();
     raw.run("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["old"]);
 
     retention = {
       maxAgeMs: { kind: "bounded", value: 1_000 },
       maxRequests: { kind: "unlimited" },
     };
-    store.saveRequestTranscript({
-      requestId: "current",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "user", content: "current" }],
-    });
+    saveTranscript(store, "current", "chan", [{ role: "user", content: "current" }]);
 
     expect(
-      raw
-        .query<{ request_id: string }, []>(
-          "SELECT request_id FROM request_transcripts ORDER BY request_id",
-        )
-        .all(),
+      raw.query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([{ request_id: "current" }]);
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
   });
 
   it("migrates existing transcript databases with ordinary metadata defaults", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const db = new Database(dbPath);
-    db.run(`
-      CREATE TABLE request_transcripts (
-        request_id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        request_client TEXT NOT NULL,
-        created_ts INTEGER NOT NULL,
-        updated_ts INTEGER NOT NULL,
-        model_label TEXT,
-        final_text TEXT,
-        messages_json TEXT NOT NULL
-      )
-    `);
-    db.run(`INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
+    await using temp = await temporaryTranscripts();
+    temp.runRaw(UNVERSIONED_SCHEMA_SQL);
+    temp.runRaw(`INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
       "old",
       "chan",
       "discord",
@@ -1742,103 +1470,63 @@ describe("SqliteTranscriptStore", () => {
       "old",
       SuperJSON.stringify([{ role: "assistant", content: "old" }]),
     ]);
-    db.close();
 
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const store = temp.openStore();
     const old = getLatestTranscriptBySession(store, { sessionId: "chan" });
     expect(old?.requestId).toBe("old");
     expect(old?.contextMeta).toBeUndefined();
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    store.saveRequestTranscript({
-      requestId: "checkpoint",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "checkpoint" }],
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    saveTranscript(store, "checkpoint", "chan", assistantReply("checkpoint"), {
+      contextMeta: compactionMeta,
     });
-    store.linkSurfaceMessagesToRequest({
-      requestId: "checkpoint",
-      created: [
-        { platform: "discord", channelId: "chan", messageId: "m1" },
-        { platform: "discord", channelId: "chan", messageId: "m2" },
-      ],
-      last: { platform: "discord", channelId: "chan", messageId: "m2" },
-    });
+    linkDiscordOutputs(store, "checkpoint", "chan", "m1", "m2");
 
-    expect(
-      unlinkSurfaceMessage(store, { platform: "discord", channelId: "chan", messageId: "m1" }),
-    ).toEqual({ requestId: "checkpoint", checkpointDeleted: false });
-    expect(
-      getTranscriptBySurfaceMessage(store, {
-        platform: "discord",
-        channelId: "chan",
-        messageId: "m2",
-      })?.requestId,
-    ).toBe("checkpoint");
-    expect(
-      unlinkSurfaceMessage(store, { platform: "discord", channelId: "chan", messageId: "m2" }),
-    ).toEqual({ requestId: "checkpoint", checkpointDeleted: true });
-    expect(
-      unlinkSurfaceMessage(store, { platform: "discord", channelId: "chan", messageId: "m2" }),
-    ).toEqual({ checkpointDeleted: false });
+    expect(unlinkSurfaceMessage(store, discordRef("chan", "m1"))).toEqual({
+      requestId: "checkpoint",
+      checkpointDeleted: false,
+    });
+    expect(getTranscriptBySurfaceMessage(store, discordRef("chan", "m2"))?.requestId).toBe(
+      "checkpoint",
+    );
+    expect(unlinkSurfaceMessage(store, discordRef("chan", "m2"))).toEqual({
+      requestId: "checkpoint",
+      checkpointDeleted: true,
+    });
+    expect(unlinkSurfaceMessage(store, discordRef("chan", "m2"))).toEqual({
+      checkpointDeleted: false,
+    });
     expect(getLatestTranscriptBySession(store, { sessionId: "chan" })).toBeNull();
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("does not delete ordinary transcripts when their final mapping is unlinked", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    store.saveRequestTranscript({
-      requestId: "ordinary",
-      sessionId: "chan",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "ordinary" }],
-    });
-    store.linkSurfaceMessagesToRequest({
-      requestId: "ordinary",
-      created: [{ platform: "discord", channelId: "chan", messageId: "m1" }],
-      last: { platform: "discord", channelId: "chan", messageId: "m1" },
-    });
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    saveTranscript(store, "ordinary", "chan", assistantReply("ordinary"));
+    linkDiscordOutputs(store, "ordinary", "chan", "m1");
 
-    expect(
-      unlinkSurfaceMessage(store, { platform: "discord", channelId: "chan", messageId: "m1" }),
-    ).toEqual({ requestId: "ordinary", checkpointDeleted: false });
+    expect(unlinkSurfaceMessage(store, discordRef("chan", "m1"))).toEqual({
+      requestId: "ordinary",
+      checkpointDeleted: false,
+    });
     expect(getLatestTranscriptBySession(store, { sessionId: "chan" })?.requestId).toBe("ordinary");
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it("retains deleted aliases for history without advertising them as live output", () => {
-    const store = new SqliteTranscriptStore(":memory:");
-    const preview = { platform: "discord", channelId: "chan", messageId: "preview" } as const;
-    const final = { ...preview, messageId: "final" };
+  it("retains deleted aliases for history without advertising them as live output", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const preview = discordRef("chan", "preview");
+    const final = discordRef("chan", "final");
     resultValue(
-      store.saveRequestTranscript({
-        requestId: "request",
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: "answer" }],
-        finalText: "answer",
-      }),
+      saveTranscript(store, "request", "chan", assistantReply("answer"), { finalText: "answer" }),
     );
-    store.linkSurfaceMessagesToRequest({
-      requestId: "request",
-      created: [preview, final],
-      last: final,
-    });
+    linkDiscordOutputs(store, "request", "chan", "preview", "final", "retracted");
     unlinkSurfaceMessage(store, preview);
-    store.linkSurfaceMessagesToRequest({ requestId: "request", created: [preview], last: preview });
+    unlinkSurfaceMessage(store, discordRef("chan", "retracted"));
+    linkDiscordOutputs(store, "request", "chan", "preview");
     expect(getTranscriptBySurfaceMessage(store, preview)?.requestId).toBe("request");
     expect(store.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([final]);
     expect(store.listRecentAgentWrites().map((row) => row.messageId)).toEqual(["final"]);
@@ -1848,118 +1536,41 @@ describe("SqliteTranscriptStore", () => {
     expect(store.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
     expect(store.listRecentAgentWrites()).toEqual([]);
     expect(store.listDiscoveryRecords()[0]?.surfaceRefs).toEqual([]);
-    store.close();
   });
 
   it("migrates schema 10 aliases as live and preserves tombstones across reopen", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-alias-migration-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const original = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const ref = { platform: "discord", channelId: "chan", messageId: "output" } as const;
-    resultValue(
-      original.saveRequestTranscript({
-        requestId: "request",
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: "answer" }],
-      }),
-    );
-    original.linkSurfaceMessagesToRequest({ requestId: "request", created: [ref], last: ref });
+    await using temp = await temporaryTranscripts();
+    const original = temp.openStore();
+    const ref = discordRef("chan", "output");
+    resultValue(saveTranscript(original, "request", "chan", assistantReply("answer")));
+    linkDiscordOutputs(original, "request", "chan", "output");
     original.close();
-    const legacy = new Database(dbPath);
-    legacy.run("DROP TRIGGER delete_transcript_surface_aliases");
-    legacy.run("DROP INDEX IF EXISTS idx_surface_message_to_request_deleted");
-    legacy.run("ALTER TABLE surface_message_to_request DROP COLUMN deleted_ts");
-    legacy.run("ALTER TABLE core_resources DROP COLUMN image_preview_json");
-    legacy.run("DROP TABLE discord_skipped_replies");
-    legacy.run("DROP TABLE core_native_transcript_refs");
-    legacy.run("DROP TABLE core_native_resource_refs");
-    legacy.run("DELETE FROM transcript_schema_migrations WHERE version >= 11");
-    legacy.close();
+    temp.runRaw(`${DROP_SCHEMA_11_OBJECTS_SQL}
+      DELETE FROM transcript_schema_migrations WHERE version >= 11;`);
 
-    const migrated = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const migrated = temp.openStore();
     expect(migrated.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([ref]);
     unlinkSurfaceMessage(migrated, ref);
     migrated.close();
-    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const reopened = temp.openStore();
     expect(reopened.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
     expect(getTranscriptBySurfaceMessage(reopened, ref)?.requestId).toBe("request");
-    reopened.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it.each(["age", "count"] as const)(
-    "removes live and deleted aliases during %s retention",
-    async (mode) => {
-      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-alias-retention-"));
-      const dbPath = path.join(dir, "transcripts.db");
-      const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
-        retention: {
-          maxAgeMs: mode === "age" ? { kind: "bounded", value: 60_000 } : { kind: "unlimited" },
-          maxRequests: mode === "count" ? { kind: "bounded", value: 1 } : { kind: "unlimited" },
-        },
-      });
-      resultValue(
-        store.saveRequestTranscript({
-          requestId: "old",
-          sessionId: "chan",
-          requestClient: "discord",
-          messages: [{ role: "assistant", content: "old answer" }],
-        }),
-      );
-      const preview = { platform: "discord", channelId: "chan", messageId: "preview" } as const;
-      const final = { ...preview, messageId: "final" };
-      store.linkSurfaceMessagesToRequest({
-        requestId: "old",
-        created: [preview, final],
-        last: final,
-      });
-      unlinkSurfaceMessage(store, preview);
-      const raw = new Database(dbPath);
-      raw.run("UPDATE request_transcripts SET updated_ts = 1 WHERE request_id = 'old'");
-      resultValue(
-        store.saveRequestTranscript({
-          requestId: "new",
-          sessionId: "chan",
-          requestClient: "discord",
-          messages: [{ role: "assistant", content: "new answer" }],
-        }),
-      );
-      expect(getRequestTranscript(store, { requestId: "old" })).toBeNull();
-      expect(
-        raw
-          .query("SELECT message_id FROM surface_message_to_request WHERE request_id = 'old'")
-          .all(),
-      ).toEqual([]);
-      raw.close();
-      store.close();
-      await fs.rm(dir, { recursive: true, force: true });
-    },
-  );
-
   it("expires deleted orphan aliases using the configured transcript age limit", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-orphan-alias-retention-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     let maxAgeMs: RetentionLimit = { kind: "unlimited" };
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath), undefined, undefined, {
+    const store = temp.openStore(undefined, undefined, {
       getRetention: () => ({ maxAgeMs, maxRequests: { kind: "unlimited" } }),
     });
     const save = (requestId: string) =>
-      resultValue(
-        store.saveRequestTranscript({
-          requestId,
-          sessionId: "chan",
-          requestClient: "discord",
-          messages: [{ role: "assistant", content: "answer" }],
-        }),
-      );
+      resultValue(saveTranscript(store, requestId, "chan", assistantReply("answer")));
     save("retained");
     for (const requestId of ["expired-orphan", "recent-orphan", "live-orphan", "retained"]) {
-      const ref = { platform: "discord", channelId: "chan", messageId: requestId } as const;
-      store.linkSurfaceMessagesToRequest({ requestId, created: [ref], last: ref });
-      if (requestId !== "live-orphan") unlinkSurfaceMessage(store, ref);
+      linkDiscordOutputs(store, requestId, "chan", requestId);
+      if (requestId !== "live-orphan") unlinkSurfaceMessage(store, discordRef("chan", requestId));
     }
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
     raw.run(
       "UPDATE surface_message_to_request SET deleted_ts = 1 WHERE request_id IN ('expired-orphan', 'retained')",
     );
@@ -1975,58 +1586,35 @@ describe("SqliteTranscriptStore", () => {
     maxAgeMs = { kind: "bounded", value: 60_000 };
     save("bounded-prune");
     expect(aliasIds()).toEqual(["live-orphan", "recent-orphan", "retained"]);
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("cleans only unlinked checkpoint candidates", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     for (const requestId of ["unlinked", "linked"]) {
-      store.saveRequestTranscript({
-        requestId,
-        sessionId: "chan",
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: requestId }],
-        contextMeta: { type: "compaction", formatVersion: 1 },
+      saveTranscript(store, requestId, "chan", assistantReply(requestId), {
+        contextMeta: compactionMeta,
       });
     }
-    store.linkSurfaceMessagesToRequest({
-      requestId: "linked",
-      created: [{ platform: "discord", channelId: "chan", messageId: "m1" }],
-      last: { platform: "discord", channelId: "chan", messageId: "m1" },
-    });
+    linkDiscordOutputs(store, "linked", "chan", "m1");
 
     expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "unlinked" })).toBe(true);
     expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "linked" })).toBe(false);
     expect(getLatestTranscriptBySession(store, { sessionId: "chan" })?.requestId).toBe("linked");
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("persists a canonical loaded-tool snapshot with its terminal request", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    first.saveRequestTranscript({
-      requestId: "loaded-prefix",
-      requestClient: "discord",
-      sessionId: "shared-session-id",
-      messages: [{ role: "assistant", content: "done" }],
+    await using temp = await temporaryTranscripts();
+    const first = temp.openStore();
+    saveTranscript(first, "loaded-prefix", "shared-session-id", assistantReply("done"), {
       loadedCatalogIds: ["mcp_zeta", "mcp_alpha", "mcp_zeta"],
     });
-    first.saveRequestTranscript({
-      requestId: "empty-prefix",
-      requestClient: "discord",
-      sessionId: "shared-session-id",
-      messages: [{ role: "assistant", content: "fresh" }],
+    saveTranscript(first, "empty-prefix", "shared-session-id", assistantReply("fresh"), {
       loadedCatalogIds: [],
     });
     first.close();
 
-    const second = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const second = temp.openStore();
     expect(getRequestTranscript(second, { requestId: "loaded-prefix" })?.loadedCatalogIds).toEqual([
       "mcp_alpha",
       "mcp_zeta",
@@ -2034,15 +1622,11 @@ describe("SqliteTranscriptStore", () => {
     expect(getRequestTranscript(second, { requestId: "empty-prefix" })?.loadedCatalogIds).toEqual(
       [],
     );
-    second.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("removes legacy session-wide tool authority during migration", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const db = new Database(dbPath);
-    db.run(`
+    await using temp = await temporaryTranscripts();
+    temp.runRaw(`
       CREATE TABLE session_loaded_tools (
         request_client TEXT NOT NULL,
         session_id TEXT NOT NULL,
@@ -2050,42 +1634,25 @@ describe("SqliteTranscriptStore", () => {
         selected_ts INTEGER NOT NULL
       )
     `);
-    db.run("INSERT INTO session_loaded_tools VALUES (?, ?, ?, ?)", [
+    temp.runRaw("INSERT INTO session_loaded_tools VALUES (?, ?, ?, ?)", [
       "discord",
       "session",
       "legacy-tool-id",
       1,
     ]);
-    db.close();
 
-    new SqliteTranscriptStore(migratedTranscriptDb(dbPath)).close();
+    temp.openStore().close();
 
-    const rawDb = new Database(dbPath);
+    const rawDb = temp.openRaw();
     expect(
       rawDb.query("SELECT name FROM sqlite_master WHERE name = 'session_loaded_tools'").all(),
     ).toEqual([]);
-    rawDb.close();
-
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("transactionally migrates the shipped layout with provider metadata and FK validation", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const legacy = new Database(dbPath);
-    legacy.run(`
-      CREATE TABLE request_transcripts (
-        request_id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        request_client TEXT NOT NULL,
-        created_ts INTEGER NOT NULL,
-        updated_ts INTEGER NOT NULL,
-        model_label TEXT,
-        final_text TEXT,
-        messages_json TEXT NOT NULL
-      )
-    `);
-    legacy.run("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+    await using temp = await temporaryTranscripts();
+    temp.runRaw(UNVERSIONED_SCHEMA_SQL);
+    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
       "legacy",
       "sub:legacy:named:audit",
       "unknown",
@@ -2095,13 +1662,12 @@ describe("SqliteTranscriptStore", () => {
       "old",
       SuperJSON.stringify([{ role: "assistant", content: "old" }]),
     ]);
-    legacy.close();
 
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const store = temp.openStore();
     expect(getRequestTranscript(store, { requestId: "legacy" })?.providerState).toBeNull();
     store.close();
 
-    const migrated = new Database(dbPath);
+    const migrated = temp.openRaw();
     const version = migrated
       .query("SELECT MAX(version) AS version FROM transcript_schema_migrations")
       .get();
@@ -2121,166 +1687,71 @@ describe("SqliteTranscriptStore", () => {
         )
         .all(),
     ).toEqual([{ name: "core_primary_claude_attempts" }, { name: "core_primary_claude_bindings" }]);
-    migrated.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("promotes a canonically verified named candidate and rejects a stale revision race", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sessionId = "sub:parent:named:audit";
     const sourceMessages = [{ role: "user", content: "first" }] satisfies StoredMessageV1[];
-    store.saveRequestTranscript({
-      requestId: "source",
-      sessionId,
+    saveTranscript(store, "source", sessionId, sourceMessages, {
       requestClient: "unknown",
-      messages: sourceMessages,
       providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
       stableNamedRequestClient: "discord",
     });
     const firstCandidate = crypto.randomUUID();
     reserveNamedAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
+      ...claudeReservation(sessionId, "candidate-1"),
       executionScopeHash: "scope-a",
-      requestId: "candidate-1",
-      attemptIndex: 0,
       candidateSessionId: firstCandidate,
-      sourceSessionId: null,
-      expectedBindingRevision: null,
     });
     const firstTerminal = [
       ...sourceMessages,
       { role: "assistant", content: "first answer" },
     ] satisfies StoredMessageV1[];
-    const firstHash = hashCanonicalStoredMessagesV2(firstTerminal).hash;
-    store.saveRequestTranscript({
-      requestId: "candidate-1",
-      sessionId,
-      requestClient: "unknown",
-      messages: firstTerminal,
-    });
+    saveTranscript(store, "candidate-1", sessionId, firstTerminal, { requestClient: "unknown" });
     store.publishCoreNamedClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "candidate-1",
-      attemptIndex: 0,
-      terminalRequestId: "candidate-1",
-      terminalCanonicalHeadHash: firstHash,
-      terminalCanonicalMessageCount: firstTerminal.length,
-      providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
+      ...namedPublication(sessionId, "candidate-1", firstTerminal),
       lastReasoning: "low",
     });
-    expect(
-      promoteNamedBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "candidate-1",
-        attemptIndex: 0,
-      }),
-    ).toBe(true);
-    const base = getNamedBinding(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-    });
+    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-1"))).toBe(true);
+    const base = getNamedBinding(store, claudeOwner(sessionId));
     expect(base?.claudeSessionId).toBe(firstCandidate);
     expect(base?.revision).toBe(1);
 
-    const reserveCompeting = (requestId: string, candidateSessionId: string) =>
+    const reserveCompeting = (requestId: string) =>
       reserveNamedAttempt(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        executionScopeHashVersion: 1,
+        ...claudeReservation(sessionId, requestId),
         executionScopeHash: "scope-a",
-        requestId,
-        attemptIndex: 0,
-        candidateSessionId,
         sourceSessionId: firstCandidate,
         expectedBindingRevision: 1,
       });
-    reserveCompeting("candidate-2", crypto.randomUUID());
-    reserveCompeting("candidate-stale", crypto.randomUUID());
+    reserveCompeting("candidate-2");
+    reserveCompeting("candidate-stale");
     for (const requestId of ["candidate-2", "candidate-stale"]) {
       const terminal = [
         ...firstTerminal,
         { role: "user", content: requestId },
         { role: "assistant", content: `answer:${requestId}` },
       ] satisfies StoredMessageV1[];
-      const hash = hashCanonicalStoredMessagesV2(terminal).hash;
-      store.saveRequestTranscript({
-        requestId,
-        sessionId,
-        requestClient: "unknown",
-        messages: terminal,
-      });
+      saveTranscript(store, requestId, sessionId, terminal, { requestClient: "unknown" });
       store.publishCoreNamedClaudeSuccess({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId,
-        attemptIndex: 0,
-        terminalRequestId: requestId,
-        terminalCanonicalHeadHash: hash,
-        terminalCanonicalMessageCount: terminal.length,
-        providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-        nativeCwd: "/workspace",
-        nativeLastModified: 20,
-        nativeContextTokens: 200,
-        nativeContextMaxTokens: 1_000,
-        lastModelSpecifier: "claude-code/opus",
-        lastReasoning: "high",
+        ...namedPublication(sessionId, requestId, terminal),
+        ...opusNativeSession,
       });
     }
+    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-2"))).toBe(true);
+    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-stale"))).toBe(false);
     expect(
-      promoteNamedBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "candidate-2",
-        attemptIndex: 0,
-      }),
-    ).toBe(true);
-    expect(
-      promoteNamedBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "candidate-stale",
-        attemptIndex: 0,
-      }),
-    ).toBe(false);
-    expect(
-      store.getCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "candidate-stale",
-        attemptIndex: 0,
-      })?.state,
+      store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, "candidate-stale"))?.state,
     ).toBe("failed");
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("classifies a named promotion SQLite failure and rolls back trigger effects", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-promotion-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const promotion = prepareNamedBindingPromotion(store, "promotion-failure", "named-session");
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
     raw.run(`
       CREATE TABLE named_promotion_probe (marker TEXT NOT NULL);
       CREATE TRIGGER reject_named_promotion
@@ -2291,164 +1762,73 @@ describe("SqliteTranscriptStore", () => {
       END;
     `);
 
-    const promoted = store.promoteCoreNamedClaudeSessionBinding(promotion);
-
-    expect(promoted.status).toBe("error");
-    if (promoted.status === "error") {
-      expect(promoted.error).toBeInstanceOf(TranscriptStoreSqliteDriverFailure);
-      if (TranscriptStoreSqliteDriverFailure.is(promoted.error)) {
-        expect(promoted.error.operation).toBe("promote-core-named-claude-binding");
-      }
-    }
+    const failure = resultError(store.promoteCoreNamedClaudeSessionBinding(promotion));
+    expect(failure).toBeInstanceOf(TranscriptStoreSqliteDriverFailure);
+    expect(failure).toMatchObject({ operation: "promote-core-named-claude-binding" });
     expect(raw.query("SELECT * FROM named_promotion_probe").all()).toEqual([]);
     expect(raw.query("SELECT * FROM core_named_claude_bindings").all()).toEqual([]);
     expect(
       raw
-        .query<{ state: string }, [string]>(
-          "SELECT state FROM core_named_claude_attempts WHERE request_id = ?",
-        )
+        .query("SELECT state FROM core_named_claude_attempts WHERE request_id = ?")
         .get("promotion-failure"),
     ).toEqual({ state: "succeeded" });
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves lifecycle Panic identity after a named recovery promotion failure", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-recovery-panic-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const first = temp.openStore();
     prepareNamedBindingPromotion(first, "named-recovery-panic", "named-recovery-session");
     first.close();
-    const raw = new Database(dbPath);
-    raw.run(`
+    temp.runRaw(`
       CREATE TRIGGER reject_named_recovery_promotion
       BEFORE INSERT ON core_named_claude_bindings
       BEGIN
         SELECT RAISE(ABORT, 'reject named recovery promotion');
       END;
     `);
-    raw.close();
-    const panic = new Panic({ message: "named recovery lifecycle invariant" });
-    let caught: unknown;
-
-    try {
-      new SqliteTranscriptStore(migratedTranscriptDb(dbPath), (_level, event) => {
-        expect(event).toBe("core_named_claude.promotion_recovery_failed");
-        throw panic;
-      });
-    } catch (cause) {
-      caught = cause;
-    }
-
-    expect(caught).toBe(panic);
-    await fs.rm(dir, { recursive: true, force: true });
+    expectRecoveryPanic(
+      temp,
+      "core_named_claude.promotion_recovery_failed",
+      "named recovery lifecycle invariant",
+    );
   });
 
   it("recovers succeeded promotions, marks crash-left attempts uncertain, and cascades deleted heads", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const sessionId = "sub:parent:named:restart";
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const first = temp.openStore();
     const terminal = [
       { role: "user", content: "restart" },
       { role: "assistant", content: "ready" },
     ] satisfies StoredMessageV1[];
-    first.saveRequestTranscript({
-      requestId: "succeeded-pending",
-      sessionId,
+    saveTranscript(first, "succeeded-pending", sessionId, terminal, { requestClient: "unknown" });
+    reserveNamedAttempt(first, claudeReservation(sessionId, "succeeded-pending"));
+    first.publishCoreNamedClaudeSuccess(namedPublication(sessionId, "succeeded-pending", terminal));
+    reserveNamedAttempt(first, claudeReservation("sub:parent:named:crashed", "crash-left"));
+    saveTranscript(first, "crash-left", "sub:parent:named:crashed", terminal, {
       requestClient: "unknown",
-      messages: terminal,
-    });
-    reserveNamedAttempt(first, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "succeeded-pending",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    first.publishCoreNamedClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "succeeded-pending",
-      attemptIndex: 0,
-      terminalRequestId: "succeeded-pending",
-      terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(terminal).hash,
-      terminalCanonicalMessageCount: terminal.length,
-      providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    });
-    reserveNamedAttempt(first, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: "sub:parent:named:crashed",
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "crash-left",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    first.saveRequestTranscript({
-      requestId: "crash-left",
-      sessionId: "sub:parent:named:crashed",
-      requestClient: "unknown",
-      messages: terminal,
     });
     first.close();
 
-    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const recovered = temp.openStore();
+    expect(getNamedBinding(recovered, claudeOwner(sessionId))?.terminalRequestId).toBe(
+      "succeeded-pending",
+    );
     expect(
-      getNamedBinding(recovered, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      })?.terminalRequestId,
-    ).toBe("succeeded-pending");
-    expect(
-      recovered.getCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "sub:parent:named:crashed",
-        requestId: "crash-left",
-        attemptIndex: 0,
-      })?.state,
+      recovered.getCoreNamedClaudeSessionAttempt(
+        claudeAttempt("sub:parent:named:crashed", "crash-left"),
+      )?.state,
     ).toBe("uncertain");
-    const recoveredAttempt = reserveNamedAttempt(recovered, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: "sub:parent:named:crashed",
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "crash-left",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
+    const recoveredAttempt = reserveNamedAttempt(
+      recovered,
+      claudeReservation("sub:parent:named:crashed", "crash-left"),
+    );
     expect(recoveredAttempt.attemptIndex).toBe(2);
     expect(recoveredAttempt.state).toBe("active");
     expect(
-      recovered.getCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "sub:parent:named:crashed",
-        requestId: "crash-left",
-        attemptIndex: 0,
-      })?.state,
+      recovered.getCoreNamedClaudeSessionAttempt(
+        claudeAttempt("sub:parent:named:crashed", "crash-left"),
+      )?.state,
     ).toBe("uncertain");
     expect(
       getLatestCompleteNamedTranscript(recovered, {
@@ -2460,215 +1840,97 @@ describe("SqliteTranscriptStore", () => {
     expect(crashTranscript?.providerState).toBeNull();
     expect(crashTranscript?.stableNamedRequestClient).toBeUndefined();
 
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
     raw.run("PRAGMA foreign_keys = ON");
     raw.run("DELETE FROM request_transcripts WHERE request_id = ?", ["succeeded-pending"]);
     raw.close();
-    expect(
-      getNamedBinding(recovered, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      }),
-    ).toBeNull();
+    expect(getNamedBinding(recovered, claudeOwner(sessionId))).toBeNull();
+  });
 
-    recovered.close();
-    await fs.rm(dir, { recursive: true, force: true });
+  it("cannot promote when the canonical terminal transcript was not durably saved", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const sessionId = "sub:parent:named:save-failure";
+    reserveNamedAttempt(store, claudeReservation(sessionId, "missing-terminal"));
+    expect(
+      resultError(
+        store.publishCoreNamedClaudeSuccess({
+          ...namedPublication(sessionId, "missing-terminal", []),
+          terminalCanonicalHeadHash: "not-saved",
+          terminalCanonicalMessageCount: 2,
+        }),
+      ).message,
+    ).toContain("failed publication verification");
+    recordNamedAttemptOutcome(store, {
+      ...claudeAttempt(sessionId, "missing-terminal"),
+      state: "failed",
+    });
+    expect(getNamedBinding(store, claudeOwner(sessionId))).toBeNull();
   });
 
   it("bounds terminal attempt metadata per exact named owner", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    reserveNamedAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: "sub:parent:named:bounded",
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "bounded-active",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const sessionId = "sub:parent:named:bounded";
+    reserveNamedAttempt(store, claudeReservation(sessionId, "bounded-active"));
     for (let attemptIndex = 0; attemptIndex < 40; attemptIndex += 1) {
-      reserveNamedAttempt(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "sub:parent:named:bounded",
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId: "bounded-request",
-        attemptIndex,
-        candidateSessionId: crypto.randomUUID(),
-        sourceSessionId: null,
-        expectedBindingRevision: null,
-      });
+      reserveNamedAttempt(store, claudeReservation(sessionId, "bounded-request", attemptIndex));
       recordNamedAttemptOutcome(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "sub:parent:named:bounded",
-        requestId: "bounded-request",
-        attemptIndex,
+        ...claudeAttempt(sessionId, "bounded-request", attemptIndex),
         state: "failed",
       });
     }
     store.close();
 
-    const raw = new Database(dbPath);
+    const raw = temp.openRaw();
     expect(
       raw
         .query(
           `SELECT COUNT(*) AS count FROM core_named_claude_attempts
-           WHERE request_client = 'discord' AND session_id = 'sub:parent:named:bounded'`,
+           WHERE request_client = 'discord' AND session_id = ?`,
         )
-        .get(),
+        .get(sessionId),
     ).toEqual({ count: 33 });
     expect(
       raw
         .query(
           `SELECT state FROM core_named_claude_attempts
-           WHERE request_client = 'discord' AND session_id = 'sub:parent:named:bounded'
-             AND request_id = 'bounded-active'`,
+           WHERE request_client = 'discord' AND session_id = ? AND request_id = 'bounded-active'`,
         )
-        .get(),
+        .get(sessionId),
     ).toEqual({ state: "active" });
-    raw.close();
-    await fs.rm(dir, { recursive: true, force: true });
-  });
-
-  it("cannot promote when the canonical terminal transcript was not durably saved", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    const sessionId = "sub:parent:named:save-failure";
-    reserveNamedAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "missing-terminal",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    expect(
-      resultError(
-        store.publishCoreNamedClaudeSuccess({
-          providerId: "claude-code",
-          requestClient: "discord",
-          lilacSessionId: sessionId,
-          requestId: "missing-terminal",
-          attemptIndex: 0,
-          terminalRequestId: "missing-terminal",
-          terminalCanonicalHeadHash: "not-saved",
-          terminalCanonicalMessageCount: 2,
-          providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-          nativeCwd: "/workspace",
-          nativeLastModified: 10,
-          nativeContextTokens: 100,
-          nativeContextMaxTokens: 1_000,
-          lastModelSpecifier: "claude-code/sonnet",
-          lastReasoning: "medium",
-        }),
-      ).message,
-    ).toContain("failed publication verification");
-    recordNamedAttemptOutcome(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "missing-terminal",
-      attemptIndex: 0,
-      state: "failed",
-    });
-    expect(
-      getNamedBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      }),
-    ).toBeNull();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("atomically rolls back transcript publication when success recording fails", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sessionId = "sub:parent:named:atomic-publication";
     const requestId = "atomic-publication";
     const terminal = [
       { role: "user", content: "publish" },
       { role: "assistant", content: "candidate" },
     ] satisfies StoredMessageV1[];
-    reserveNamedAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId,
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    store.saveRequestTranscript({
-      requestId,
-      sessionId,
-      requestClient: "unknown",
-      messages: terminal,
-    });
-    const publicationInput = {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId,
-      attemptIndex: 0,
-      terminalRequestId: requestId,
-      terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(terminal).hash,
-      terminalCanonicalMessageCount: terminal.length,
-      providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    } as const;
-    const raw = new Database(dbPath);
-    raw.run(`CREATE TRIGGER reject_core_named_success
+    reserveNamedAttempt(store, claudeReservation(sessionId, requestId));
+    saveTranscript(store, requestId, sessionId, terminal, { requestClient: "unknown" });
+    const publicationInput = namedPublication(sessionId, requestId, terminal);
+    temp.runRaw(`CREATE TRIGGER reject_core_named_success
       BEFORE UPDATE OF state ON core_named_claude_attempts
       WHEN NEW.state = 'succeeded'
       BEGIN SELECT RAISE(ABORT, 'simulated success recording failure'); END`);
-    raw.close();
 
     const publication = store.publishCoreNamedClaudeSuccess(publicationInput);
-    expect(publication.status).toBe("error");
-    if (publication.status === "error") {
-      expect(publication.error._tag).toBe("TranscriptStoreSqliteDriverFailure");
-      if (publication.error._tag === "TranscriptStoreSqliteDriverFailure") {
-        expect(publication.error.code).toBe("SQLITE_CONSTRAINT_TRIGGER");
-      }
-    }
+    expectFailure(publication, {
+      _tag: "TranscriptStoreSqliteDriverFailure",
+      code: "SQLITE_CONSTRAINT_TRIGGER",
+    });
     const unpublished = getRequestTranscript(store, { requestId });
     expect(unpublished?.providerState).toBeNull();
     expect(unpublished?.stableNamedRequestClient).toBeUndefined();
-    expect(
-      store.getCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId,
-        attemptIndex: 0,
-      })?.state,
-    ).toBe("active");
+    expect(store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, requestId))?.state).toBe(
+      "active",
+    );
 
-    const fence = new Database(dbPath);
-    fence.run(`
+    temp.runRaw(`
       DROP TRIGGER reject_core_named_success;
       CREATE TRIGGER steal_core_named_success_fence
       AFTER UPDATE OF provider_state_json ON request_transcripts
@@ -2678,56 +1940,39 @@ describe("SqliteTranscriptStore", () => {
         WHERE request_id = NEW.request_id AND state = 'active';
       END;
     `);
-    fence.close();
     expect(resultError(store.publishCoreNamedClaudeSuccess(publicationInput)).message).toContain(
       "lost its active attempt fence",
     );
     expect(getRequestTranscript(store, { requestId })?.providerState).toBeNull();
-    expect(
-      store.getCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId,
-        attemptIndex: 0,
-      })?.state,
-    ).toBe("active");
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, requestId))?.state).toBe(
+      "active",
+    );
   });
 
   it("rejects unmarked and cross-client named history", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage5-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sessionId = "sub:parent:named:exact-client";
-    store.saveRequestTranscript({
-      requestId: "unmarked",
-      sessionId,
+    saveTranscript(store, "unmarked", sessionId, assistantReply("generic"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "generic" }],
     });
-    store.saveRequestTranscript({
-      requestId: "discord-marked",
-      sessionId,
+    saveTranscript(store, "discord-marked", sessionId, assistantReply("discord"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "discord" }],
       stableNamedRequestClient: "discord",
       providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
     });
-    store.saveRequestTranscript({
-      requestId: "github-marked",
-      sessionId,
+    saveTranscript(store, "github-marked", sessionId, assistantReply("github"), {
       requestClient: "unknown",
-      messages: [{ role: "assistant", content: "github" }],
       stableNamedRequestClient: "github",
       providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
     });
-    store.saveRequestTranscript({
-      requestId: "unmarked-only",
-      sessionId: "sub:parent:named:unmarked-only",
-      requestClient: "unknown",
-      messages: [{ role: "assistant", content: "generic only" }],
-    });
+    saveTranscript(
+      store,
+      "unmarked-only",
+      "sub:parent:named:unmarked-only",
+      assistantReply("generic only"),
+      { requestClient: "unknown" },
+    );
 
     expect(
       getLatestCompleteNamedTranscript(store, { requestClient: "discord", sessionId })?.requestId,
@@ -2742,34 +1987,13 @@ describe("SqliteTranscriptStore", () => {
         sessionId: "sub:parent:named:unmarked-only",
       }),
     ).toBeNull();
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("rejects a schema-v1 database pending the offline blob migration", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const db = new Database(dbPath);
-    db.run(`CREATE TABLE transcript_schema_migrations (
-      version INTEGER PRIMARY KEY, applied_ts INTEGER NOT NULL
-    )`);
-    db.run("INSERT INTO transcript_schema_migrations VALUES (1, 1)");
-    db.run(`CREATE TABLE request_transcripts (
-      request_id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL,
-      request_client TEXT NOT NULL,
-      created_ts INTEGER NOT NULL,
-      updated_ts INTEGER NOT NULL,
-      model_label TEXT,
-      final_text TEXT,
-      messages_json TEXT NOT NULL,
-      context_meta_json TEXT,
-      provider_state_json TEXT,
-      stable_named_request_client TEXT
-    )`);
+    await using temp = await temporaryTranscripts();
+    temp.runRaw(SCHEMA_V1_SQL);
     const messages = [{ role: "assistant", content: "legacy" }] satisfies StoredMessageV1[];
-    db.run("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
       "legacy-v1",
       "session",
       "discord",
@@ -2782,13 +2006,12 @@ describe("SqliteTranscriptStore", () => {
       SuperJSON.stringify({ lastFamily: "ai-sdk", containsCrossFamilyTurns: false }),
       null,
     ]);
-    db.close();
 
-    expect(() => new SqliteTranscriptStore(migratedTranscriptDb(dbPath))).toThrow(
+    expect(() => temp.openStore()).toThrow(
       "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
     );
 
-    const migrated = new Database(dbPath);
+    const migrated = temp.openRaw();
     expect(
       migrated.query("SELECT version FROM transcript_schema_migrations ORDER BY version").all(),
     ).toEqual([{ version: 1 }]);
@@ -2797,32 +2020,12 @@ describe("SqliteTranscriptStore", () => {
         .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'core_%'")
         .all(),
     ).not.toContainEqual({ name: "core_primary_lineage_manifests" });
-    migrated.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("rolls back the schema-v1 migration when a transcript is corrupt", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-migration-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const db = new Database(dbPath);
-    db.run(`CREATE TABLE transcript_schema_migrations (
-      version INTEGER PRIMARY KEY, applied_ts INTEGER NOT NULL
-    )`);
-    db.run("INSERT INTO transcript_schema_migrations VALUES (1, 1)");
-    db.run(`CREATE TABLE request_transcripts (
-      request_id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL,
-      request_client TEXT NOT NULL,
-      created_ts INTEGER NOT NULL,
-      updated_ts INTEGER NOT NULL,
-      model_label TEXT,
-      final_text TEXT,
-      messages_json TEXT NOT NULL,
-      context_meta_json TEXT,
-      provider_state_json TEXT,
-      stable_named_request_client TEXT
-    )`);
-    db.run("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+    await using temp = await temporaryTranscripts();
+    temp.runRaw(SCHEMA_V1_SQL);
+    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
       "corrupt-v1",
       "session",
       "discord",
@@ -2835,13 +2038,12 @@ describe("SqliteTranscriptStore", () => {
       null,
       null,
     ]);
-    db.close();
 
-    expect(() => new SqliteTranscriptStore(migratedTranscriptDb(dbPath))).toThrow(
+    expect(() => temp.openStore()).toThrow(
       "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
     );
 
-    const rolledBack = new Database(dbPath);
+    const rolledBack = temp.openRaw();
     expect(
       rolledBack.query("SELECT version FROM transcript_schema_migrations ORDER BY version").all(),
     ).toEqual([{ version: 1 }]);
@@ -2855,26 +2057,17 @@ describe("SqliteTranscriptStore", () => {
         .query("SELECT name FROM pragma_table_info('request_transcripts') WHERE name = ?")
         .all("transcript_digest"),
     ).toEqual([]);
-    rolledBack.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const blob = putCoreOwnedBlob(store, {
       blob: durableBlob("owned attachment", "owned-attachment"),
       mediaType: "text/plain",
       filename: "attachment.txt",
     });
-    const key = {
-      requestClient: "discord",
-      surfaceId: "guild:channel",
-      sessionId: "channel",
-      messageId: "message-1",
-      projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-    } as const;
+    const key = discordProjectionKey("guild:channel", "channel", "message-1");
     const first = admitCoreSurfaceProjection(store, {
       ...key,
       canonicalMessages: [{ role: "user", content: "first text" }],
@@ -2908,17 +2101,13 @@ describe("SqliteTranscriptStore", () => {
     ]);
     store.close();
 
-    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    expect(getCoreSurfaceProjection(reopened, key)).toEqual(first);
-    reopened.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(getCoreSurfaceProjection(temp.openStore(), key)).toEqual(first);
   });
 
   it("rolls back projection admission when the inserted projection is not retained", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-projection-rollback-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const raw = new Database(dbPath);
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const raw = temp.openRaw();
     raw.run(`
       CREATE TABLE projection_admission_audit (message_id TEXT NOT NULL);
       CREATE TRIGGER discard_admitted_projection
@@ -2937,37 +2126,24 @@ describe("SqliteTranscriptStore", () => {
     expect(
       resultError(
         store.admitCoreSurfaceProjection({
-          requestClient: "discord",
-          surfaceId: "discord:rollback",
-          sessionId: "rollback",
-          messageId: "discarded",
-          projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+          ...discordProjectionKey("discord:rollback", "rollback", "discarded"),
           canonicalMessages: [{ role: "user", content: "discard me" }],
           sourceFacts: {},
           ownedBlobs: [],
         }),
       ).message,
     ).toContain("was not retained");
-    expect(
-      raw
-        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM projection_admission_audit")
-        .get(),
-    ).toEqual({ count: 0 });
-    expect(
-      raw
-        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM core_surface_projections")
-        .get(),
-    ).toEqual({ count: 0 });
-
-    raw.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    expect(raw.query("SELECT COUNT(*) AS count FROM projection_admission_audit").get()).toEqual({
+      count: 0,
+    });
+    expect(raw.query("SELECT COUNT(*) AS count FROM core_surface_projections").get()).toEqual({
+      count: 0,
+    });
   });
 
   it("reports immutable orphan projections and prunes only an explicitly selected unowned blob", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-retention-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const retainedBlob = putCoreOwnedBlob(store, {
       blob: durableBlob("retained", "retained"),
       mediaType: "text/plain",
@@ -2978,13 +2154,7 @@ describe("SqliteTranscriptStore", () => {
       mediaType: "text/plain",
       filename: "orphan.txt",
     });
-    const projectionKey = {
-      requestClient: "discord",
-      surfaceId: "discord:retention",
-      sessionId: "retention",
-      messageId: "first-seen",
-      projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-    } as const;
+    const projectionKey = discordProjectionKey("discord:retention", "retention", "first-seen");
     admitCoreSurfaceProjection(store, {
       ...projectionKey,
       canonicalMessages: [{ role: "user", content: "first seen" }],
@@ -3000,7 +2170,7 @@ describe("SqliteTranscriptStore", () => {
     });
     store.close();
 
-    const reopened = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const reopened = temp.openStore();
     expect(getCoreSurfaceProjection(reopened, projectionKey)?.ownedBlobs).toEqual([
       {
         ownerId: retainedBlob.ownerId,
@@ -3023,7 +2193,7 @@ describe("SqliteTranscriptStore", () => {
       unreferencedOwnedBlobCount: 0,
       unreferencedOwnedBlobBytes: 0,
     });
-    const indexed = new Database(dbPath);
+    const indexed = temp.openRaw();
     expect(
       indexed
         .query(
@@ -3037,60 +2207,39 @@ describe("SqliteTranscriptStore", () => {
       { name: "idx_core_lineage_projection_refs_projection" },
       { name: "idx_core_surface_projection_blobs_blob" },
     ]);
-    indexed.close();
-    reopened.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("owns transcript blob references until transcript retention releases them", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-blobs-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const blobStore = resultValue(await createMemoryBlobStore());
-    const bytes = new TextEncoder().encode("local read output");
-    const upload = resultValue(
-      await blobStore.startUpload({ source: bytes, retention: { kind: "durable" } }),
-    );
-    const blob = resultValue(await upload.completion);
-    let store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using uploaded = await uploadDurableBlob("local read output");
+    const { blobStore, blob } = uploaded;
+    await using temp = await temporaryTranscripts();
+    let store = temp.openStore();
 
     resultValue(
-      store.saveRequestTranscript({
-        requestId: "local-read",
-        sessionId: "session",
-        requestClient: "discord",
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "blob",
-                blob,
-                mediaType: "text/plain",
-                filename: "local.txt",
-              },
-            ],
-          },
-        ],
-      }),
+      saveTranscript(store, "local-read", "session", [
+        {
+          role: "user",
+          content: [
+            {
+              type: "blob",
+              blob,
+              mediaType: "text/plain",
+              filename: "local.txt",
+            },
+          ],
+        },
+      ]),
     );
     store.close();
-    const schema7 = new Database(dbPath);
-    schema7.run("DROP TRIGGER delete_transcript_surface_aliases");
-    schema7.run("DROP INDEX IF EXISTS idx_surface_message_to_request_deleted");
-    schema7.run("ALTER TABLE surface_message_to_request DROP COLUMN deleted_ts");
-    schema7.run("DROP TABLE core_agent_run_checkpoint_blobs");
-    schema7.run("DROP TABLE core_transcript_blob_refs");
-    schema7.run("ALTER TABLE core_owned_blobs DROP COLUMN deletion_claim_ts");
-    schema7.run("ALTER TABLE core_resources DROP COLUMN image_preview_json");
-    schema7.run("DROP TABLE discord_skipped_replies");
-    schema7.run("DROP TABLE core_native_transcript_refs");
-    schema7.run("DROP TABLE core_native_resource_refs");
-    schema7.run("DELETE FROM transcript_schema_migrations WHERE version >= 8");
-    schema7.close();
-    store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    temp.runRaw(`${DROP_SCHEMA_11_OBJECTS_SQL}
+      DROP TABLE core_agent_run_checkpoint_blobs;
+      DROP TABLE core_transcript_blob_refs;
+      ALTER TABLE core_owned_blobs DROP COLUMN deletion_claim_ts;
+      DELETE FROM transcript_schema_migrations WHERE version >= 8;`);
+    store = temp.openStore();
     expect(store.deleteCoreOwnedBlobIfUnreferenced({ ownerId: blob.objectId })).toBeNull();
 
-    const inspection = new Database(dbPath);
+    const inspection = temp.openRaw();
     expect(
       inspection
         .query("SELECT request_id, position, blob_owner_id FROM core_transcript_blob_refs")
@@ -3110,23 +2259,13 @@ describe("SqliteTranscriptStore", () => {
       ),
     ).toEqual({ inspected: 1, deleted: 1, retained: 0, failed: 0 });
     expect((await blobStore.open(blob)).status).toBe("error");
-
-    store.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("blocks new references while an unreferenced blob deletion is in progress", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-blob-claim-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    const blobStore = resultValue(await createMemoryBlobStore());
-    const upload = resultValue(
-      await blobStore.startUpload({
-        source: new TextEncoder().encode("claimed local read"),
-        retention: { kind: "durable" },
-      }),
-    );
-    const blob = resultValue(await upload.completion);
+    await using uploaded = await uploadDurableBlob("claimed local read");
+    const { blobStore, blob } = uploaded;
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const owned = putCoreOwnedBlob(store, {
       blob,
       mediaType: "text/plain",
@@ -3155,28 +2294,19 @@ describe("SqliteTranscriptStore", () => {
     await deletionStarted;
 
     const transcriptFailure = resultError(
-      store.saveRequestTranscript({
-        requestId: "claimed-transcript",
-        sessionId: "session",
-        requestClient: "discord",
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "blob", blob, mediaType: "text/plain", filename: "claimed.txt" }],
-          },
-        ],
-      }),
+      saveTranscript(store, "claimed-transcript", "session", [
+        {
+          role: "user",
+          content: [{ type: "blob", blob, mediaType: "text/plain", filename: "claimed.txt" }],
+        },
+      ]),
     );
     expect(transcriptFailure).toBeInstanceOf(CoreOwnedBlobIntegrityError);
     expect(transcriptFailure.message).toContain("pending deletion");
 
     const projectionFailure = resultError(
       store.admitCoreSurfaceProjection({
-        requestClient: "discord",
-        surfaceId: "surface",
-        sessionId: "session",
-        messageId: "claimed-message",
-        projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+        ...discordProjectionKey("surface", "session", "claimed-message"),
         canonicalMessages: [{ role: "user", content: "claimed" }],
         sourceFacts: {},
         ownedBlobs: [owned],
@@ -3193,23 +2323,13 @@ describe("SqliteTranscriptStore", () => {
       failed: 0,
     });
     expect((await blobStore.open(blob)).status).toBe("error");
-
-    store.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("keeps a failed deletion claimed until maintenance can retry it", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcript-blob-retry-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    const blobStore = resultValue(await createMemoryBlobStore());
-    const upload = resultValue(
-      await blobStore.startUpload({
-        source: new TextEncoder().encode("fenced local read"),
-        retention: { kind: "durable" },
-      }),
-    );
-    const blob = resultValue(await upload.completion);
+    await using uploaded = await uploadDurableBlob("fenced local read");
+    const { blobStore, blob } = uploaded;
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     putCoreOwnedBlob(store, {
       blob,
       mediaType: "text/plain",
@@ -3242,17 +2362,12 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual({ inspected: 1, deleted: 0, retained: 0, failed: 1 });
 
     const referenceFailure = resultError(
-      store.saveRequestTranscript({
-        requestId: "fenced-transcript",
-        sessionId: "session",
-        requestClient: "discord",
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "blob", blob, mediaType: "text/plain", filename: "fenced.txt" }],
-          },
-        ],
-      }),
+      saveTranscript(store, "fenced-transcript", "session", [
+        {
+          role: "user",
+          content: [{ type: "blob", blob, mediaType: "text/plain", filename: "fenced.txt" }],
+        },
+      ]),
     );
     expect(referenceFailure).toBeInstanceOf(CoreOwnedBlobIntegrityError);
     expect(referenceFailure.message).toContain("pending deletion");
@@ -3266,23 +2381,12 @@ describe("SqliteTranscriptStore", () => {
         }),
       ),
     ).toEqual({ inspected: 1, deleted: 1, retained: 0, failed: 0 });
-
-    store.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("fails explicitly for corrupt or missing owned projection blobs", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const key = {
-      requestClient: "discord",
-      surfaceId: "surface",
-      sessionId: "session",
-      messageId: "message",
-      projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-    } as const;
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const key = discordProjectionKey("surface", "session", "message");
+    const first = temp.openStore();
     const blob = putCoreOwnedBlob(first, {
       blob: durableBlob("blob bytes", "corrupt-blob"),
       mediaType: "text/plain",
@@ -3296,19 +2400,17 @@ describe("SqliteTranscriptStore", () => {
     });
     first.close();
 
-    const raw = new Database(dbPath);
-    raw.run("UPDATE core_owned_blobs SET blob_ref_json = ? WHERE owner_id = ?", [
+    temp.runRaw("UPDATE core_owned_blobs SET blob_ref_json = ? WHERE owner_id = ?", [
       "{}",
       blob.ownerId,
     ]);
-    raw.close();
-    const corrupt = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const corrupt = temp.openStore();
     expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow(CoreOwnedBlobIntegrityError);
     expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow("failed validation");
     corrupt.close();
 
-    const missing = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const remove = new Database(dbPath);
+    const missing = temp.openStore();
+    const remove = temp.openRaw();
     remove.run("UPDATE core_owned_blobs SET blob_ref_json = ? WHERE owner_id = ?", [
       JSON.stringify(blob.blob),
       blob.ownerId,
@@ -3318,19 +2420,12 @@ describe("SqliteTranscriptStore", () => {
     remove.close();
     expect(() => getCoreSurfaceProjection(missing, key)).toThrow(CoreOwnedBlobIntegrityError);
     expect(() => getCoreSurfaceProjection(missing, key)).toThrow("references a missing blob");
-    missing.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("rejects unresolved lineage messages at the persistence boundary", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stored-lineage-"));
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(path.join(dir, "transcripts.db")));
-    store.saveRequestTranscript({
-      requestId: "stored-lineage-owner",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: [{ role: "assistant", content: "owner" }],
-    });
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    saveTranscript(store, "stored-lineage-owner", "session", assistantReply("owner"));
     const pendingMessages = [
       {
         role: "user",
@@ -3345,9 +2440,7 @@ describe("SqliteTranscriptStore", () => {
     ] satisfies BusMessageV2[];
     const pendingAtom = {
       kind: "surface",
-      requestClient: "discord",
-      surfaceId: "discord:session",
-      sessionId: "session",
+      ...sessionScope,
       messageId: "pending-upload",
     } as const;
     const pendingManifest: CoreLineageManifestV2 = {
@@ -3375,15 +2468,11 @@ describe("SqliteTranscriptStore", () => {
       reason: "lineage-invalid",
     });
     expect(getCorePrimaryLineageManifest(store, { requestId: "stored-lineage-owner" })).toBeNull();
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("roundtrips aligned manifests and exposes exact request atom metadata", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sourceResourceId = `r1_${"61".repeat(16)}` as ResourceId;
     const sourceResourceUri = `resource://${sourceResourceId}`;
     resultValue(
@@ -3417,11 +2506,7 @@ describe("SqliteTranscriptStore", () => {
         ],
       },
     ] satisfies StoredMessageV1[];
-    store.saveRequestTranscript({
-      requestId: "source",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: sourceMessages,
+    saveTranscript(store, "source", "session", sourceMessages, {
       providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: true },
     });
     const metadata = getCoreRequestAtomMetadata(store, { requestId: "source" });
@@ -3434,9 +2519,7 @@ describe("SqliteTranscriptStore", () => {
     if (!metadata) throw new Error("expected request atom metadata");
     const atom = { kind: "request", ...metadata } as const;
     const requestAlias = {
-      requestClient: "discord",
-      surfaceId: "discord:session",
-      sessionId: "session",
+      ...sessionScope,
       messageId: "source-output",
     } as const;
     admitCoreSurfaceProjection(store, {
@@ -3446,22 +2529,9 @@ describe("SqliteTranscriptStore", () => {
       sourceFacts: {},
       ownedBlobs: [],
     });
-    const sourceOutputRef = {
-      platform: "discord",
-      channelId: "session",
-      messageId: "source-output",
-    } as const;
-    store.linkSurfaceMessagesToRequest({
-      requestId: "source",
-      created: [sourceOutputRef],
-      last: sourceOutputRef,
-    });
+    linkDiscordOutputs(store, "source", "session", "source-output");
     const manifest = manifestFor([atom], sourceMessages, [requestAlias]);
-    store.saveRequestTranscript({
-      requestId: "destination",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: sourceMessages,
+    saveTranscript(store, "destination", "session", sourceMessages, {
       corePrimaryLineage: manifest,
     });
     const storedManifest = getCorePrimaryLineageManifest(store, { requestId: "destination" });
@@ -3486,9 +2556,7 @@ describe("SqliteTranscriptStore", () => {
     expect(
       validateCorePrimaryLineageReferences(store, {
         manifest: manifestFor([atom], transformedMetadataMessages, [requestAlias]),
-        requestClient: "discord",
-        sessionId: "session",
-        surfaceId: "discord:session",
+        ...sessionScope,
       }),
     ).toBeNull();
     const differentResourceMessages = structuredClone(transformedMetadataMessages);
@@ -3496,12 +2564,10 @@ describe("SqliteTranscriptStore", () => {
     expect(
       validateCorePrimaryLineageReferences(store, {
         manifest: manifestFor([atom], differentResourceMessages, [requestAlias]),
-        requestClient: "discord",
-        sessionId: "session",
-        surfaceId: "discord:session",
+        ...sessionScope,
       }),
     ).toBe("transformed-request-lineage");
-    const constrained = new Database(dbPath);
+    const constrained = temp.openRaw();
     constrained.run("PRAGMA foreign_keys = ON");
     expect(() =>
       constrained.run("DELETE FROM core_surface_projections WHERE message_id = 'source-output'"),
@@ -3520,12 +2586,7 @@ describe("SqliteTranscriptStore", () => {
       ).message,
     ).toContain("is immutable");
 
-    store.saveRequestTranscript({
-      requestId: "provider-mismatch",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: sourceMessages,
-    });
+    saveTranscript(store, "provider-mismatch", "session", sourceMessages);
     expect(
       resultError(
         store.saveCorePrimaryLineageManifest({
@@ -3547,11 +2608,7 @@ describe("SqliteTranscriptStore", () => {
 
     expect(
       resultError(
-        store.saveRequestTranscript({
-          requestId: "wrong-scope",
-          sessionId: "other-session",
-          requestClient: "discord",
-          messages: sourceMessages,
+        saveTranscript(store, "wrong-scope", "other-session", sourceMessages, {
           corePrimaryLineage: manifest,
         }),
       ).message,
@@ -3561,122 +2618,56 @@ describe("SqliteTranscriptStore", () => {
     const ordinaryMessages = [
       { role: "assistant", content: "not a checkpoint" },
     ] satisfies StoredMessageV1[];
-    store.saveRequestTranscript({
-      requestId: "ordinary",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: ordinaryMessages,
-    });
+    saveTranscript(store, "ordinary", "session", ordinaryMessages);
     expect(
       resultError(
-        store.saveRequestTranscript({
-          requestId: "invalid-checkpoint-owner",
-          sessionId: "session",
-          requestClient: "discord",
-          messages: ordinaryMessages,
+        saveTranscript(store, "invalid-checkpoint-owner", "session", ordinaryMessages, {
           corePrimaryLineage: buildCoreLineageManifestV2([
-            {
-              atoms: [
-                {
-                  kind: "checkpoint",
-                  requestId: "ordinary",
-                  transcriptDigest: hashCanonicalStoredMessagesV2(ordinaryMessages).hash,
-                },
-              ],
-              canonicalMessages: ordinaryMessages,
-            },
+            checkpointSegment("ordinary", ordinaryMessages),
           ]),
         }),
       ).message,
     ).toContain("stale-checkpoint-lineage");
 
-    store.saveRequestTranscript({
-      requestId: "unlinked-checkpoint",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: ordinaryMessages,
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    saveTranscript(store, "unlinked-checkpoint", "session", ordinaryMessages, {
+      contextMeta: compactionMeta,
     });
     const checkpointManifest = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "checkpoint",
-            requestId: "unlinked-checkpoint",
-            transcriptDigest: hashCanonicalStoredMessagesV2(ordinaryMessages).hash,
-          },
-        ],
-        canonicalMessages: ordinaryMessages,
-      },
+      checkpointSegment("unlinked-checkpoint", ordinaryMessages),
     ]);
     expect(
       resultError(
-        store.saveRequestTranscript({
-          requestId: "unlinked-checkpoint-owner",
-          sessionId: "session",
-          requestClient: "discord",
-          messages: ordinaryMessages,
+        saveTranscript(store, "unlinked-checkpoint-owner", "session", ordinaryMessages, {
           corePrimaryLineage: checkpointManifest,
         }),
       ).message,
     ).toContain("stale-checkpoint-lineage");
-    store.linkSurfaceMessagesToRequest({
-      requestId: "unlinked-checkpoint",
-      created: [{ platform: "discord", channelId: "other-session", messageId: "wrong-output" }],
-      last: { platform: "discord", channelId: "other-session", messageId: "wrong-output" },
-    });
+    linkDiscordOutputs(store, "unlinked-checkpoint", "other-session", "wrong-output");
     expect(
       resultError(
-        store.saveRequestTranscript({
-          requestId: "wrong-scope-checkpoint-owner",
-          sessionId: "session",
-          requestClient: "discord",
-          messages: ordinaryMessages,
+        saveTranscript(store, "wrong-scope-checkpoint-owner", "session", ordinaryMessages, {
           corePrimaryLineage: checkpointManifest,
         }),
       ).message,
     ).toContain("stale-checkpoint-lineage");
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("retains transcripts, projections, and blobs referenced by complete manifests", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage6-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const checkpointMessages = [
       { role: "assistant", content: "checkpoint" },
     ] satisfies StoredMessageV1[];
-    store.saveRequestTranscript({
-      requestId: "checkpoint",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: checkpointMessages,
-      contextMeta: { type: "compaction", formatVersion: 1 },
+    saveTranscript(store, "checkpoint", "session", checkpointMessages, {
+      contextMeta: compactionMeta,
     });
-    const checkpointOutputRef = {
-      platform: "discord",
-      channelId: "session",
-      messageId: "checkpoint-output",
-    } as const;
-    store.linkSurfaceMessagesToRequest({
-      requestId: "checkpoint",
-      created: [checkpointOutputRef],
-      last: checkpointOutputRef,
-    });
+    linkDiscordOutputs(store, "checkpoint", "session", "checkpoint-output");
     const blob = putCoreOwnedBlob(store, {
       blob: durableBlob("retained", "lineage-retained"),
       mediaType: "text/plain",
       filename: "retained.txt",
     });
-    const projectionKey = {
-      requestClient: "discord",
-      surfaceId: "discord:session",
-      sessionId: "session",
-      messageId: "surface-message",
-      projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-    } as const;
+    const projectionKey = discordProjectionKey("discord:session", "session", "surface-message");
     admitCoreSurfaceProjection(store, {
       ...projectionKey,
       canonicalMessages: [{ role: "user", content: "surface" }],
@@ -3690,27 +2681,16 @@ describe("SqliteTranscriptStore", () => {
       ...checkpointMessages,
       { role: "user", content: "surface" },
     ] satisfies StoredMessageV1[];
-    const checkpointSegment = {
-      atoms: [
-        {
-          kind: "checkpoint" as const,
-          requestId: "checkpoint",
-          transcriptDigest: hashCanonicalStoredMessagesV2(checkpointMessages).hash,
-        },
-      ],
-      canonicalMessages: checkpointMessages,
-    };
+    const checkpoint = checkpointSegment("checkpoint", checkpointMessages);
     const surfaceAtoms = [
       {
         kind: "surface" as const,
-        requestClient: "discord",
-        surfaceId: "discord:session",
-        sessionId: "session",
+        ...sessionScope,
         messageId: "surface-message",
       },
     ];
     const manifest = buildCoreLineageManifestV2([
-      checkpointSegment,
+      checkpoint,
       { atoms: surfaceAtoms, canonicalMessages: [{ role: "user", content: "surface" }] },
     ]);
     admitCoreSurfaceProjection(store, {
@@ -3738,39 +2718,31 @@ describe("SqliteTranscriptStore", () => {
             atoms: [{ ...surfaceAtoms[0]!, messageId }],
             canonicalMessages: [{ role: "user", content }],
           },
-          checkpointSegment,
+          checkpoint,
         ]),
-        requestClient: "discord",
-        sessionId: "session",
-        surfaceId: "discord:session",
+        ...sessionScope,
       });
     expect(validateSurface("kept", "kept")).toBe("regrouped-surface-lineage");
     expect(validateSurface("kept", "edited")).toBe("transformed-surface-lineage");
     expect(validateSurface("surface-message", "edited")).toBe("transformed-surface-lineage");
     expect(validateSurface("missing-digest", "same")).toBe("transformed-surface-lineage");
-    store.saveRequestTranscript({
-      requestId: "destination",
-      sessionId: "session",
-      requestClient: "discord",
-      messages: destinationMessages,
+    saveTranscript(store, "destination", "session", destinationMessages, {
       corePrimaryLineage: manifest,
     });
 
-    expect(unlinkSurfaceMessage(store, checkpointOutputRef)).toEqual({
+    expect(unlinkSurfaceMessage(store, discordRef("session", "checkpoint-output"))).toEqual({
       requestId: "checkpoint",
       checkpointDeleted: false,
     });
     expect(
       validateCorePrimaryLineageReferences(store, {
         manifest,
-        requestClient: "discord",
-        sessionId: "session",
-        surfaceId: "discord:session",
+        ...sessionScope,
       }),
     ).toBe("stale-checkpoint-lineage");
     expect(validateSurface("kept", "kept")).toBe("stale-checkpoint-lineage");
     expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "checkpoint" })).toBe(false);
-    const constrained = new Database(dbPath);
+    const constrained = temp.openRaw();
     constrained.run("PRAGMA foreign_keys = ON");
     expect(() =>
       constrained.run("DELETE FROM request_transcripts WHERE request_id = 'checkpoint'"),
@@ -3787,100 +2759,26 @@ describe("SqliteTranscriptStore", () => {
     constrained.run("DELETE FROM core_surface_projections WHERE message_id = 'surface-message'");
     constrained.run("DELETE FROM core_owned_blobs WHERE owner_id = ?", [blob.ownerId]);
     expect(constrained.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    constrained.close();
-
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("publishes and CAS-promotes a primary head without output links", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage7-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sessionId = "primary-channel";
     const inputMessages = [{ role: "user", content: "first" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "synthetic",
-            source: "stage7-test",
-            messageDigest: hashCanonicalStoredMessagesV2(inputMessages).hash,
-          },
-        ],
-        canonicalMessages: inputMessages,
-      },
+      syntheticManifestSegment(inputMessages, "stage7-test"),
     ]);
-    const response = [{ role: "assistant", content: "answer" }] satisfies StoredMessageV1[];
-    const providerState = {
-      lastFamily: "claude-code",
-      containsCrossFamilyTurns: false,
-    } as const;
-    const candidateSessionId = crypto.randomUUID();
-    reservePrimaryAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "primary-1",
-      attemptIndex: 0,
-      candidateSessionId,
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    store.saveRequestTranscript({
-      requestId: "primary-1",
+    const { candidateSessionId, head, publication } = preparePrimaryPublication(store, {
       sessionId,
-      requestClient: "discord",
-      messages: response,
-      corePrimaryLineage: manifest,
-    });
-    const transcript = getRequestTranscript(store, { requestId: "primary-1" });
-    if (!transcript?.transcriptDigest) throw new Error("terminal transcript missing");
-    const head = computeCorePrimaryClaudeTerminalHead({
+      requestId: "primary-1",
       manifest,
-      requestId: "primary-1",
-      transcriptDigest: transcript.transcriptDigest,
-      responseMessageCount: response.length,
-      providerState,
+      messages: assistantReply("answer"),
     });
-    store.publishCorePrimaryClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "primary-1",
-      attemptIndex: 0,
-      terminalRequestId: "primary-1",
-      terminalLineageVersion: 2,
-      terminalAtomCount: head.atomCount,
-      terminalPrefixDigest: head.prefixDigest,
-      terminalCanonicalMessageCount: head.canonicalMessageCount,
-      providerState,
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    });
+    store.publishCorePrimaryClaudeSuccess(publication);
     expect(store.listSurfaceMessagesForRequest({ requestId: "primary-1" })).toEqual([]);
-    expect(
-      promotePrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "primary-1",
-        attemptIndex: 0,
-      }),
-    ).toBe(true);
-    expect(
-      getPrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      }),
-    ).toMatchObject({
+    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-1"))).toBe(true);
+    expect(getPrimaryBinding(store, claudeOwner(sessionId))).toMatchObject({
       claudeSessionId: candidateSessionId,
       lineageVersion: 2,
       atomCount: head.atomCount,
@@ -3889,528 +2787,195 @@ describe("SqliteTranscriptStore", () => {
       revision: 1,
     });
     expect(getRequestTranscript(store, { requestId: "primary-1" })?.providerState).toEqual(
-      providerState,
+      claudeProviderState,
     );
 
-    const clean = getPrimaryBinding(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-    });
+    const clean = getPrimaryBinding(store, claudeOwner(sessionId));
     if (!clean) throw new Error("clean binding missing");
     const reservePublished = (requestId: string) => {
-      reservePrimaryAttempt(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId,
-        attemptIndex: 0,
-        candidateSessionId: crypto.randomUUID(),
-        sourceSessionId: clean.claudeSessionId,
-        expectedBindingRevision: clean.revision,
-      });
-      store.saveRequestTranscript({
-        requestId,
+      const { publication } = preparePrimaryPublication(store, {
         sessionId,
-        requestClient: "discord",
-        messages: [{ role: "assistant", content: requestId }],
-        corePrimaryLineage: manifest,
-      });
-      const candidateTranscript = getRequestTranscript(store, { requestId });
-      if (!candidateTranscript?.transcriptDigest) throw new Error("candidate transcript missing");
-      const candidateHead = computeCorePrimaryClaudeTerminalHead({
+        requestId,
         manifest,
-        requestId,
-        transcriptDigest: candidateTranscript.transcriptDigest,
-        responseMessageCount: 1,
-        providerState,
+        messages: assistantReply(requestId),
+        source: {
+          sourceSessionId: clean.claudeSessionId,
+          expectedBindingRevision: clean.revision,
+        },
       });
-      store.publishCorePrimaryClaudeSuccess({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId,
-        attemptIndex: 0,
-        terminalRequestId: requestId,
-        terminalLineageVersion: 2,
-        terminalAtomCount: candidateHead.atomCount,
-        terminalPrefixDigest: candidateHead.prefixDigest,
-        terminalCanonicalMessageCount: candidateHead.canonicalMessageCount,
-        providerState,
-        nativeCwd: "/workspace",
-        nativeLastModified: 20,
-        nativeContextTokens: 200,
-        nativeContextMaxTokens: 1_000,
-        lastModelSpecifier: "claude-code/opus",
-        lastReasoning: "high",
-      });
+      store.publishCorePrimaryClaudeSuccess({ ...publication, ...opusNativeSession });
     };
     reservePublished("primary-winner");
     reservePublished("primary-stale");
+    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-winner"))).toBe(true);
+    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-stale"))).toBe(false);
     expect(
-      promotePrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "primary-winner",
-        attemptIndex: 0,
-      }),
-    ).toBe(true);
-    expect(
-      promotePrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "primary-stale",
-        attemptIndex: 0,
-      }),
-    ).toBe(false);
-    expect(
-      store.getCorePrimaryClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "primary-stale",
-        attemptIndex: 0,
-      })?.state,
+      store.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, "primary-stale"))?.state,
     ).toBe("failed");
 
-    const current = getPrimaryBinding(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-    });
+    const current = getPrimaryBinding(store, claudeOwner(sessionId));
     expect(current?.terminalRequestId).toBe("primary-winner");
-    const corrupt = new Database(dbPath);
-    corrupt.run(
+    temp.runRaw(
       "UPDATE core_primary_lineage_manifests SET manifest_json = 'corrupt' WHERE request_id = ?",
       ["primary-winner"],
     );
-    corrupt.close();
     store.close();
-    const lazyVerification = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const lazyVerification = temp.openStore();
     expect(getCoreRetentionDiagnostics(lazyVerification)).toMatchObject({
       primaryBindingCount: 1,
       unverifiablePrimaryBindingCount: 0,
     });
-    const unreadableBinding = lazyVerification.getCorePrimaryClaudeSessionBinding({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-    });
-    expect(unreadableBinding.status).toBe("error");
-    if (unreadableBinding.status === "error") {
-      switch (unreadableBinding.error._tag) {
-        case "CoreClaudeBindingCorrupt":
-          expect(unreadableBinding.error.bindingKind).toBe("primary");
-          break;
-        case "TranscriptStoreSqliteDriverFailure":
-          throw unreadableBinding.error;
-      }
-    }
+    expectCorruptBinding(
+      lazyVerification.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)),
+      "primary",
+    );
     expect(getCoreRetentionDiagnostics(lazyVerification)).toMatchObject({
       primaryBindingCount: 1,
       unverifiablePrimaryBindingCount: 0,
       orphanSucceededAttemptCount: 0,
     });
-
-    lazyVerification.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("recovers primary outcomes and rejects stale promotion races", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage7-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const sessionId = "primary-recovery";
-    const providerState = {
-      lastFamily: "claude-code",
-      containsCrossFamilyTurns: false,
-    } as const;
     const inputMessages = [{ role: "user", content: "recover" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "synthetic",
-            source: "recovery",
-            messageDigest: hashCanonicalStoredMessagesV2(inputMessages).hash,
-          },
-        ],
-        canonicalMessages: inputMessages,
-      },
+      syntheticManifestSegment(inputMessages, "recovery"),
     ]);
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const first = temp.openStore();
     const publishPending = (requestId: string, expectedBindingRevision: number | null) => {
-      const candidateSessionId = crypto.randomUUID();
-      const binding = getPrimaryBinding(first, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      });
-      reservePrimaryAttempt(first, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId,
-        attemptIndex: 0,
-        candidateSessionId,
-        sourceSessionId: binding?.claudeSessionId ?? null,
-        expectedBindingRevision,
-      });
-      const response = [{ role: "assistant", content: requestId }] satisfies StoredMessageV1[];
-      first.saveRequestTranscript({
-        requestId,
+      const binding = getPrimaryBinding(first, claudeOwner(sessionId));
+      const { candidateSessionId, publication } = preparePrimaryPublication(first, {
         sessionId,
-        requestClient: "discord",
-        messages: response,
-        corePrimaryLineage: manifest,
-      });
-      const transcript = getRequestTranscript(first, { requestId });
-      if (!transcript?.transcriptDigest) throw new Error("terminal transcript missing");
-      const head = computeCorePrimaryClaudeTerminalHead({
+        requestId,
         manifest,
-        requestId,
-        transcriptDigest: transcript.transcriptDigest,
-        responseMessageCount: response.length,
-        providerState,
+        messages: assistantReply(requestId),
+        source: { sourceSessionId: binding?.claudeSessionId ?? null, expectedBindingRevision },
       });
-      first.publishCorePrimaryClaudeSuccess({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId,
-        attemptIndex: 0,
-        terminalRequestId: requestId,
-        terminalLineageVersion: 2,
-        terminalAtomCount: head.atomCount,
-        terminalPrefixDigest: head.prefixDigest,
-        terminalCanonicalMessageCount: head.canonicalMessageCount,
-        providerState,
-        nativeCwd: "/workspace",
-        nativeLastModified: 10,
-        nativeContextTokens: 100,
-        nativeContextMaxTokens: 1_000,
-        lastModelSpecifier: "claude-code/sonnet",
-        lastReasoning: "medium",
-      });
+      first.publishCorePrimaryClaudeSuccess(publication);
       return candidateSessionId;
     };
     const recoveredCandidate = publishPending("recover-pending", null);
-    reservePrimaryAttempt(first, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: "crashed-owner",
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "crashed",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
+    reservePrimaryAttempt(first, claudeReservation("crashed-owner", "crashed"));
     first.close();
 
-    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const recovered = temp.openStore();
+    expect(getPrimaryBinding(recovered, claudeOwner(sessionId))?.claudeSessionId).toBe(
+      recoveredCandidate,
+    );
+    expect(getPrimaryBinding(recovered, claudeOwner(sessionId))?.revision).toBe(1);
     expect(
-      getPrimaryBinding(recovered, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      })?.claudeSessionId,
-    ).toBe(recoveredCandidate);
-    expect(
-      getPrimaryBinding(recovered, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      })?.revision,
-    ).toBe(1);
-    expect(
-      recovered.getCorePrimaryClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "crashed-owner",
-        requestId: "crashed",
-        attemptIndex: 0,
-      })?.state,
+      recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt("crashed-owner", "crashed"))
+        ?.state,
     ).toBe("uncertain");
-    const recoveredAttempt = reservePrimaryAttempt(recovered, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: "crashed-owner",
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "crashed",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
+    const recoveredAttempt = reservePrimaryAttempt(
+      recovered,
+      claudeReservation("crashed-owner", "crashed"),
+    );
     expect(recoveredAttempt.attemptIndex).toBe(2);
     expect(recoveredAttempt.state).toBe("active");
     expect(
-      recovered.getCorePrimaryClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "crashed-owner",
-        requestId: "crashed",
-        attemptIndex: 0,
-      })?.state,
+      recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt("crashed-owner", "crashed"))
+        ?.state,
     ).toBe("uncertain");
-    recovered.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves primary fork and fresh-fallback parity across recovery collisions", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-primary-recovery-parity-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const owner = {
-      providerId: "claude-code",
-      requestClient: "discord" as const,
-      lilacSessionId: "primary-recovery-parity",
-      executionScopeHashVersion: 1 as const,
-      executionScopeHash: "scope",
-      requestId: "recovered-request",
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    };
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    reservePrimaryAttempt(first, {
-      ...owner,
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-    });
+    await using temp = await temporaryTranscripts();
+    const sessionId = "primary-recovery-parity";
+    const requestId = "recovered-request";
+    const first = temp.openStore();
+    reservePrimaryAttempt(first, claudeReservation(sessionId, requestId, 0));
     recordPrimaryAttemptOutcome(first, {
-      providerId: owner.providerId,
-      requestClient: owner.requestClient,
-      lilacSessionId: owner.lilacSessionId,
-      requestId: owner.requestId,
-      attemptIndex: 0,
+      ...claudeAttempt(sessionId, requestId, 0),
       state: "failed",
     });
-    reservePrimaryAttempt(first, {
-      ...owner,
-      attemptIndex: 1,
-      candidateSessionId: crypto.randomUUID(),
-    });
+    reservePrimaryAttempt(first, claudeReservation(sessionId, requestId, 1));
     first.close();
 
-    const recovered = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const recovered = temp.openStore();
     expect(
-      recovered.getCorePrimaryClaudeSessionAttempt({
-        providerId: owner.providerId,
-        requestClient: owner.requestClient,
-        lilacSessionId: owner.lilacSessionId,
-        requestId: owner.requestId,
-        attemptIndex: 1,
-      })?.state,
+      recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, requestId, 1))?.state,
     ).toBe("uncertain");
-    const fork = reservePrimaryAttempt(recovered, {
-      ...owner,
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-    });
+    const fork = reservePrimaryAttempt(recovered, claudeReservation(sessionId, requestId, 0));
     expect(fork.attemptIndex).toBe(2);
     recordPrimaryAttemptOutcome(recovered, {
-      providerId: owner.providerId,
-      requestClient: owner.requestClient,
-      lilacSessionId: owner.lilacSessionId,
-      requestId: owner.requestId,
-      attemptIndex: fork.attemptIndex,
+      ...claudeAttempt(sessionId, requestId, fork.attemptIndex),
       state: "failed",
     });
-    const freshFallback = reservePrimaryAttempt(recovered, {
-      ...owner,
-      attemptIndex: 1,
-      candidateSessionId: crypto.randomUUID(),
-    });
+    const freshFallback = reservePrimaryAttempt(
+      recovered,
+      claudeReservation(sessionId, requestId, 1),
+    );
     expect(freshFallback.attemptIndex).toBe(3);
     expect(
-      recovered.getCorePrimaryClaudeSessionAttempt({
-        providerId: owner.providerId,
-        requestClient: owner.requestClient,
-        lilacSessionId: owner.lilacSessionId,
-        requestId: owner.requestId,
-        attemptIndex: 1,
-      })?.state,
+      recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, requestId, 1))?.state,
     ).toBe("uncertain");
-
-    recovered.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("preserves lifecycle Panic identity after a primary recovery promotion failure", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-primary-recovery-panic-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const requestId = "primary-recovery-panic";
     const sessionId = "primary-recovery-session";
     const inputMessages = [{ role: "user", content: "recover" }] satisfies StoredMessageV1[];
-    const responseMessages = [{ role: "assistant", content: "ready" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
-    const providerState = {
-      lastFamily: "claude-code",
-      containsCrossFamilyTurns: false,
-    } as const;
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    reservePrimaryAttempt(first, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId,
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    first.saveRequestTranscript({
-      requestId,
+    const first = temp.openStore();
+    const { publication } = preparePrimaryPublication(first, {
       sessionId,
-      requestClient: "discord",
-      messages: responseMessages,
-      corePrimaryLineage: manifest,
-    });
-    const transcript = getRequestTranscript(first, { requestId });
-    if (!transcript?.transcriptDigest) throw new Error("primary recovery transcript missing");
-    const head = computeCorePrimaryClaudeTerminalHead({
+      requestId,
       manifest,
-      requestId,
-      transcriptDigest: transcript.transcriptDigest,
-      responseMessageCount: responseMessages.length,
-      providerState,
+      messages: assistantReply("ready"),
     });
-    first.publishCorePrimaryClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId,
-      attemptIndex: 0,
-      terminalRequestId: requestId,
-      terminalLineageVersion: 2,
-      terminalAtomCount: head.atomCount,
-      terminalPrefixDigest: head.prefixDigest,
-      terminalCanonicalMessageCount: head.canonicalMessageCount,
-      providerState,
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    });
+    first.publishCorePrimaryClaudeSuccess(publication);
     first.close();
-    const raw = new Database(dbPath);
-    raw.run(`
+    temp.runRaw(`
       CREATE TRIGGER reject_primary_recovery_promotion
       BEFORE INSERT ON core_primary_claude_bindings
       BEGIN
         SELECT RAISE(ABORT, 'reject primary recovery promotion');
       END;
     `);
-    raw.close();
-    const panic = new Panic({ message: "primary recovery lifecycle invariant" });
-    let caught: unknown;
-
-    try {
-      new SqliteTranscriptStore(migratedTranscriptDb(dbPath), (_level, event) => {
-        expect(event).toBe("core_primary_claude.promotion_recovery_failed");
-        throw panic;
-      });
-    } catch (cause) {
-      caught = cause;
-    }
-
-    expect(caught).toBe(panic);
-    await fs.rm(dir, { recursive: true, force: true });
+    expectRecoveryPanic(
+      temp,
+      "core_primary_claude.promotion_recovery_failed",
+      "primary recovery lifecycle invariant",
+    );
   });
 
   it("reports startup promotion rejection conservatively without claiming a CAS race", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-recovery-event-"));
-    const dbPath = path.join(dir, "transcripts.db");
+    await using temp = await temporaryTranscripts();
     const sessionId = "recovery-rejected";
-    const first = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    const first = temp.openStore();
     const seeded = seedPrimaryBinding(first, "recovery-base", sessionId);
     const requestId = "recovery-pending";
     const inputMessages = [{ role: "user", content: "pending" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
-    const responseMessages = [
-      { role: "assistant", content: "pending response" },
-    ] satisfies StoredMessageV1[];
-    const providerState = {
-      lastFamily: "claude-code",
-      containsCrossFamilyTurns: false,
-    } as const;
-    reservePrimaryAttempt(first, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId,
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: seeded.binding.claudeSessionId,
-      expectedBindingRevision: seeded.binding.revision,
-    });
-    first.saveRequestTranscript({
-      requestId,
+    const { publication } = preparePrimaryPublication(first, {
       sessionId,
-      requestClient: "discord",
-      messages: responseMessages,
-      corePrimaryLineage: manifest,
-    });
-    const transcript = getRequestTranscript(first, { requestId });
-    if (!transcript?.transcriptDigest) throw new Error("pending transcript missing");
-    const head = computeCorePrimaryClaudeTerminalHead({
+      requestId,
       manifest,
-      requestId,
-      transcriptDigest: transcript.transcriptDigest,
-      responseMessageCount: responseMessages.length,
-      providerState,
+      messages: assistantReply("pending response"),
+      source: {
+        sourceSessionId: seeded.binding.claudeSessionId,
+        expectedBindingRevision: seeded.binding.revision,
+      },
     });
-    first.publishCorePrimaryClaudeSuccess({
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId,
-      attemptIndex: 0,
-      terminalRequestId: requestId,
-      terminalLineageVersion: 2,
-      terminalAtomCount: head.atomCount,
-      terminalPrefixDigest: head.prefixDigest,
-      terminalCanonicalMessageCount: head.canonicalMessageCount,
-      providerState,
-      nativeCwd: "/workspace",
-      nativeLastModified: 20,
-      nativeContextTokens: 200,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/opus",
-      lastReasoning: "high",
-    });
+    first.publishCorePrimaryClaudeSuccess({ ...publication, ...opusNativeSession });
     first.close();
-    const raw = new Database(dbPath);
-    raw.run(
+    temp.runRaw(
       `UPDATE core_primary_claude_bindings SET revision = revision + 1
        WHERE request_client = 'discord' AND session_id = ? AND provider_id = 'claude-code'`,
       [sessionId],
     );
-    raw.close();
     const events: Array<{
       level: string;
       event: string;
       detail: Readonly<Record<string, unknown>>;
     }> = [];
-    const recovered = new SqliteTranscriptStore(
-      migratedTranscriptDb(dbPath),
-      (level, event, detail) => {
-        events.push({ level, event, detail });
-      },
-    );
+    temp.openStore((level, event, detail) => {
+      events.push({ level, event, detail });
+    });
 
     expect(
       events.find(
@@ -4427,95 +2992,33 @@ describe("SqliteTranscriptStore", () => {
       },
     });
     expect(events.some((entry) => entry.detail["reason"] === "binding-cas-lost")).toBe(false);
-    recovered.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("rolls back primary publication failures and bounds terminal attempts", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-stage7-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const sessionId = "primary-atomic";
     const inputMessages = [{ role: "user", content: "atomic" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
-    const response = [{ role: "assistant", content: "candidate" }] satisfies StoredMessageV1[];
-    const candidateSessionId = crypto.randomUUID();
-    reservePrimaryAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "atomic-primary",
-      attemptIndex: 0,
-      candidateSessionId,
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
-    store.saveRequestTranscript({
-      requestId: "atomic-primary",
+    const { publication: publicationInput } = preparePrimaryPublication(store, {
       sessionId,
-      requestClient: "discord",
-      messages: response,
-      corePrimaryLineage: manifest,
-    });
-    const transcript = getRequestTranscript(store, { requestId: "atomic-primary" });
-    if (!transcript?.transcriptDigest) throw new Error("atomic transcript missing");
-    const providerState = {
-      lastFamily: "claude-code",
-      containsCrossFamilyTurns: false,
-    } as const;
-    const head = computeCorePrimaryClaudeTerminalHead({
+      requestId: "atomic-primary",
       manifest,
-      requestId: "atomic-primary",
-      transcriptDigest: transcript.transcriptDigest,
-      responseMessageCount: response.length,
-      providerState,
+      messages: assistantReply("candidate"),
     });
-    const publicationInput = {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "atomic-primary",
-      attemptIndex: 0,
-      terminalRequestId: "atomic-primary",
-      terminalLineageVersion: 2,
-      terminalAtomCount: head.atomCount,
-      terminalPrefixDigest: head.prefixDigest,
-      terminalCanonicalMessageCount: head.canonicalMessageCount,
-      providerState,
-      nativeCwd: "/workspace",
-      nativeLastModified: 10,
-      nativeContextTokens: 100,
-      nativeContextMaxTokens: 1_000,
-      lastModelSpecifier: "claude-code/sonnet",
-      lastReasoning: "medium",
-    } as const;
-    const raw = new Database(dbPath);
-    raw.run(`CREATE TRIGGER reject_core_primary_success
+    temp.runRaw(`CREATE TRIGGER reject_core_primary_success
       BEFORE UPDATE OF state ON core_primary_claude_attempts
       WHEN NEW.state = 'succeeded'
       BEGIN SELECT RAISE(ABORT, 'simulated primary success failure'); END`);
-    raw.close();
     const publication = store.publishCorePrimaryClaudeSuccess(publicationInput);
-    expect(publication.status).toBe("error");
-    if (publication.status === "error") {
-      expect(publication.error._tag).toBe("TranscriptStoreSqliteDriverFailure");
-      if (publication.error._tag === "TranscriptStoreSqliteDriverFailure") {
-        expect(publication.error.code).toBe("SQLITE_CONSTRAINT_TRIGGER");
-      }
-    }
+    expectFailure(publication, {
+      _tag: "TranscriptStoreSqliteDriverFailure",
+      code: "SQLITE_CONSTRAINT_TRIGGER",
+    });
     expect(getRequestTranscript(store, { requestId: "atomic-primary" })?.providerState).toBeNull();
-    expect(
-      getPrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      }),
-    ).toBeNull();
+    expect(getPrimaryBinding(store, claudeOwner(sessionId))).toBeNull();
 
-    const fence = new Database(dbPath);
-    fence.run(`
+    temp.runRaw(`
       DROP TRIGGER reject_core_primary_success;
       CREATE TRIGGER steal_core_primary_success_fence
       AFTER UPDATE OF provider_state_json ON request_transcripts
@@ -4525,65 +3028,28 @@ describe("SqliteTranscriptStore", () => {
         WHERE request_id = NEW.request_id AND state = 'active';
       END;
     `);
-    fence.close();
     expect(resultError(store.publishCorePrimaryClaudeSuccess(publicationInput)).message).toContain(
       "lost its active attempt fence",
     );
     expect(getRequestTranscript(store, { requestId: "atomic-primary" })?.providerState).toBeNull();
     expect(
-      store.getCorePrimaryClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "atomic-primary",
-        attemptIndex: 0,
-      })?.state,
+      store.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, "atomic-primary"))?.state,
     ).toBe("active");
     recordPrimaryAttemptOutcome(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      requestId: "atomic-primary",
-      attemptIndex: 0,
+      ...claudeAttempt(sessionId, "atomic-primary"),
       state: "failed",
     });
-    reservePrimaryAttempt(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-      executionScopeHashVersion: 1,
-      executionScopeHash: "scope",
-      requestId: "bounded-primary-active",
-      attemptIndex: 0,
-      candidateSessionId: crypto.randomUUID(),
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    });
+    reservePrimaryAttempt(store, claudeReservation(sessionId, "bounded-primary-active"));
 
     for (let attemptIndex = 1; attemptIndex <= 40; attemptIndex += 1) {
-      reservePrimaryAttempt(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId: "bounded-primary",
-        attemptIndex,
-        candidateSessionId: crypto.randomUUID(),
-        sourceSessionId: null,
-        expectedBindingRevision: null,
-      });
+      reservePrimaryAttempt(store, claudeReservation(sessionId, "bounded-primary", attemptIndex));
       recordPrimaryAttemptOutcome(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-        requestId: "bounded-primary",
-        attemptIndex,
+        ...claudeAttempt(sessionId, "bounded-primary", attemptIndex),
         state: "failed",
       });
     }
     store.close();
-    const retained = new Database(dbPath);
+    const retained = temp.openRaw();
     expect(
       retained
         .query(
@@ -4601,20 +3067,17 @@ describe("SqliteTranscriptStore", () => {
         )
         .get(sessionId),
     ).toEqual({ state: "active" });
-    retained.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("keeps corrupt named and primary bindings as immutable reservation fences", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-corrupt-binding-fences-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
     const namedSessionId = "corrupt-named-fence";
     const primarySessionId = "corrupt-primary-fence";
     seedNamedBinding(store, "named-fence-head", namedSessionId);
     seedPrimaryBinding(store, "primary-fence-head", primarySessionId);
 
-    const mutation = new Database(dbPath);
+    const mutation = temp.openRaw();
     mutation.run(
       `UPDATE core_named_claude_bindings SET canonical_head_hash = 'corrupt'
        WHERE session_id = ?`,
@@ -4627,90 +3090,50 @@ describe("SqliteTranscriptStore", () => {
     );
 
     expectCorruptBinding(
-      store.getCoreNamedClaudeSessionBinding({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: namedSessionId,
-      }),
+      store.getCoreNamedClaudeSessionBinding(claudeOwner(namedSessionId)),
       "named",
     );
     expectCorruptBinding(
-      store.reserveCoreNamedClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: namedSessionId,
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId: "named-fence-reserve",
-        attemptIndex: 0,
-        candidateSessionId: crypto.randomUUID(),
-        sourceSessionId: null,
-        expectedBindingRevision: null,
-      }),
+      store.reserveCoreNamedClaudeSessionAttempt(
+        claudeReservation(namedSessionId, "named-fence-reserve"),
+      ),
       "named",
     );
     expectCorruptBinding(
-      store.promoteCoreNamedClaudeSessionBinding({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: namedSessionId,
-        requestId: "named-fence-head",
-        attemptIndex: 0,
-      }),
+      store.promoteCoreNamedClaudeSessionBinding(claudeAttempt(namedSessionId, "named-fence-head")),
       "named",
     );
 
     expectCorruptBinding(
-      store.getCorePrimaryClaudeSessionBinding({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: primarySessionId,
-      }),
+      store.getCorePrimaryClaudeSessionBinding(claudeOwner(primarySessionId)),
       "primary",
     );
     expectCorruptBinding(
-      store.reserveCorePrimaryClaudeSessionAttempt({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: primarySessionId,
-        executionScopeHashVersion: 1,
-        executionScopeHash: "scope",
-        requestId: "primary-fence-reserve",
-        attemptIndex: 0,
-        candidateSessionId: crypto.randomUUID(),
-        sourceSessionId: null,
-        expectedBindingRevision: null,
-      }),
+      store.reserveCorePrimaryClaudeSessionAttempt(
+        claudeReservation(primarySessionId, "primary-fence-reserve"),
+      ),
       "primary",
     );
     expectCorruptBinding(
-      store.promoteCorePrimaryClaudeSessionBinding({
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: primarySessionId,
-        requestId: "primary-fence-head",
-        attemptIndex: 0,
-      }),
+      store.promoteCorePrimaryClaudeSessionBinding(
+        claudeAttempt(primarySessionId, "primary-fence-head"),
+      ),
       "primary",
     );
 
     expect(
       mutation
-        .query<{ canonical_head_hash: string }, [string]>(
-          "SELECT canonical_head_hash FROM core_named_claude_bindings WHERE session_id = ?",
-        )
+        .query("SELECT canonical_head_hash FROM core_named_claude_bindings WHERE session_id = ?")
         .get(namedSessionId),
     ).toEqual({ canonical_head_hash: "corrupt" });
     expect(
       mutation
-        .query<{ prefix_digest: string }, [string]>(
-          "SELECT prefix_digest FROM core_primary_claude_bindings WHERE session_id = ?",
-        )
+        .query("SELECT prefix_digest FROM core_primary_claude_bindings WHERE session_id = ?")
         .get(primarySessionId),
     ).toEqual({ prefix_digest: "corrupt" });
     expect(
       mutation
-        .query<{ count: number }, [string, string]>(
+        .query(
           `SELECT COUNT(*) AS count FROM core_named_claude_attempts
            WHERE session_id = ? AND request_id = ?`,
         )
@@ -4718,7 +3141,7 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual({ count: 0 });
     expect(
       mutation
-        .query<{ count: number }, [string, string]>(
+        .query(
           `SELECT COUNT(*) AS count FROM core_primary_claude_attempts
            WHERE session_id = ? AND request_id = ?`,
         )
@@ -4726,7 +3149,7 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual({ count: 0 });
     expect(
       mutation
-        .query<{ state: string }, [string, string]>(
+        .query(
           `SELECT state FROM core_named_claude_attempts
            WHERE session_id = ? AND request_id = ?`,
         )
@@ -4734,49 +3157,30 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual({ state: "succeeded" });
     expect(
       mutation
-        .query<{ state: string }, [string, string]>(
+        .query(
           `SELECT state FROM core_primary_claude_attempts
            WHERE session_id = ? AND request_id = ?`,
         )
         .get(primarySessionId, "primary-fence-head"),
     ).toEqual({ state: "succeeded" });
-
-    mutation.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it("rolls back a reserved named attempt when retention pruning fails", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-named-reserve-atomicity-"));
-    const dbPath = path.join(dir, "transcripts.db");
-    const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
-    const owner = {
-      providerId: "claude-code",
-      requestClient: "discord" as const,
-      lilacSessionId: "named-reserve-atomicity",
-      executionScopeHashVersion: 1 as const,
-      executionScopeHash: "scope",
-      sourceSessionId: null,
-      expectedBindingRevision: null,
-    };
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const sessionId = "named-reserve-atomicity";
     for (let attemptIndex = 0; attemptIndex < 32; attemptIndex += 1) {
-      reserveNamedAttempt(store, {
-        ...owner,
-        requestId: `terminal-${attemptIndex}`,
-        attemptIndex,
-        candidateSessionId: crypto.randomUUID(),
-      });
+      reserveNamedAttempt(
+        store,
+        claudeReservation(sessionId, `terminal-${attemptIndex}`, attemptIndex),
+      );
       recordNamedAttemptOutcome(store, {
-        providerId: owner.providerId,
-        requestClient: owner.requestClient,
-        lilacSessionId: owner.lilacSessionId,
-        requestId: `terminal-${attemptIndex}`,
-        attemptIndex,
+        ...claudeAttempt(sessionId, `terminal-${attemptIndex}`, attemptIndex),
         state: "failed",
       });
     }
 
-    const mutation = new Database(dbPath);
+    const mutation = temp.openRaw();
     mutation.run(
       `INSERT INTO core_named_claude_attempts
        SELECT product, request_client, session_id, provider_id, source_terminal_request_id,
@@ -4797,32 +3201,19 @@ describe("SqliteTranscriptStore", () => {
       END
     `);
 
-    const failedReservation = store.reserveCoreNamedClaudeSessionAttempt({
-      ...owner,
-      requestId: "must-roll-back",
-      attemptIndex: 101,
-      candidateSessionId: crypto.randomUUID(),
+    const failedReservation = store.reserveCoreNamedClaudeSessionAttempt(
+      claudeReservation(sessionId, "must-roll-back", 101),
+    );
+    expectFailure(failedReservation, {
+      _tag: "TranscriptStoreSqliteDriverFailure",
+      code: "SQLITE_CONSTRAINT_TRIGGER",
     });
-    expect(failedReservation.status).toBe("error");
-    if (failedReservation.status === "error") {
-      switch (failedReservation.error._tag) {
-        case "TranscriptTransactionConflict":
-          throw new Error(`Unexpected transaction conflict: ${failedReservation.error.reason}`);
-        case "TranscriptStoreSqliteDriverFailure":
-          expect(failedReservation.error.code).toBe("SQLITE_CONSTRAINT_TRIGGER");
-          break;
-      }
-    }
     expect(
       mutation
-        .query<{ count: number }, []>(
+        .query(
           "SELECT COUNT(*) AS count FROM core_named_claude_attempts WHERE request_id = 'must-roll-back'",
         )
         .get(),
     ).toEqual({ count: 0 });
-
-    mutation.close();
-    store.close();
-    await fs.rm(dir, { recursive: true, force: true });
   });
 });

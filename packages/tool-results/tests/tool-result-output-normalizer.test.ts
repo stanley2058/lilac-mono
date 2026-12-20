@@ -151,10 +151,10 @@ describe("tool result output normalizer", () => {
   it("excludes generated overflow references from the settled active count", async () => {
     const normalize = createOverflowReferenceNormalizer({
       owner: { requestId: "request-a", scopeId: "scope-a" },
-      getOutputConfig: () => ({ ...outputConfig(), maxInlineBytes: 60 }),
+      getOutputConfig: () => ({ ...outputConfig(), maxInlineBytes: 300 }),
     });
     const spilled = await normalize(
-      { type: "text", value: "a".repeat(61) },
+      { type: "text", value: "a".repeat(301) },
       { toolCallId: "spilled", toolName: "plugin" },
     );
     if (spilled.type !== "text") throw new Error("expected a successful overflow reference");
@@ -164,10 +164,10 @@ describe("tool result output normalizer", () => {
         output: spilled,
         context: { toolCallId: "spilled", toolName: "plugin" },
       },
-      ...settledTextEntries(["b".repeat(40)]),
+      ...settledTextEntries(["b".repeat(290)]),
     ]);
 
-    expect(normalized).toEqual([spilled, { type: "text", value: "b".repeat(40) }]);
+    expect(normalized).toEqual([spilled, { type: "text", value: "b".repeat(290) }]);
   });
 
   it("force-spills selected bypass outputs and normalizes each unselected output once", async () => {

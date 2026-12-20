@@ -193,40 +193,6 @@ describe("formatToolArgsForDisplay", () => {
     ).toBe(" legacy.txt");
   });
 
-  it("preserves non-Bash arguments in bounded native activity details", () => {
-    const args = { pattern: "apps/core/src/surface/native/**/*.ts", cwd: "/workspace/lilac" };
-    expect(
-      formatToolArgsForDisplayWithSpecs(
-        "glob",
-        args,
-        BUILTIN_TOOL_SPECS,
-        undefined,
-        undefined,
-        8192,
-      ),
-    ).toBe(` ${JSON.stringify(args)}`);
-    expect(
-      formatToolArgsForDisplayWithSpecs(
-        "plugin_without_formatter",
-        args,
-        undefined,
-        undefined,
-        undefined,
-        8192,
-      ),
-    ).toBe(` ${JSON.stringify(args)}`);
-    expect(
-      formatToolArgsForDisplayWithSpecs(
-        "read",
-        { filePath: "a".repeat(9000) },
-        undefined,
-        undefined,
-        undefined,
-        8192,
-      ).length,
-    ).toBe(8193);
-  });
-
   it("omits unserializable native arguments", () => {
     expect(
       formatToolArgsForDisplayWithSpecs(
@@ -238,6 +204,20 @@ describe("formatToolArgsForDisplay", () => {
         8192,
       ),
     ).toBe("");
+
+    const args = { pattern: "apps/core/src/surface/native/**/*.ts", cwd: "/workspace/lilac" };
+    const formatNative = (toolName: string, value: unknown) =>
+      formatToolArgsForDisplayWithSpecs(
+        toolName,
+        value,
+        BUILTIN_TOOL_SPECS,
+        undefined,
+        undefined,
+        8192,
+      );
+    expect(formatNative("glob", args)).toBe(` ${JSON.stringify(args)}`);
+    expect(formatNative("plugin_without_formatter", args)).toBe(` ${JSON.stringify(args)}`);
+    expect(formatNative("read", { filePath: "a".repeat(9000) })).toHaveLength(8193);
   });
 
   it("prefers plugin metadata formatter when provided", () => {

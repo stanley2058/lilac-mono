@@ -101,6 +101,20 @@ describe("native turn transcripts", () => {
     return { f, finish, send };
   };
 
+  test("does not treat replacement thinking as a repaired cutoff", async () => {
+    const { f, finish, send } = harness("turn");
+    try {
+      await send(1_000);
+      await finish(undefined, "signed");
+      await send(2_000);
+      await finish(undefined, "replaced");
+      f.setMaxAge(1_500);
+      expect((await send(3_000)).history).toEqual(["m3"]);
+    } finally {
+      f.close();
+    }
+  });
+
   test.each(["signed", "separate"] as const)(
     "retains later turns across a repaired thinking cutoff (%s)",
     async (thinking) => {
@@ -142,20 +156,6 @@ describe("native turn transcripts", () => {
       }
     },
   );
-
-  test("does not treat replacement thinking as a repaired cutoff", async () => {
-    const { f, finish, send } = harness("turn");
-    try {
-      await send(1_000);
-      await finish(undefined, "signed");
-      await send(2_000);
-      await finish(undefined, "replaced");
-      f.setMaxAge(1_500);
-      expect((await send(3_000)).history).toEqual(["m3"]);
-    } finally {
-      f.close();
-    }
-  });
 
   test("retains repaired history across successive canonical starts", async () => {
     const { f, finish, send } = harness("turn");
@@ -250,6 +250,7 @@ describe("native turn transcripts", () => {
       f.close();
     }
   });
+
   test("a turn row cannot extend history when the selected start falls inside a checkpoint", async () => {
     const { f, finish, send } = harness("turn");
     try {

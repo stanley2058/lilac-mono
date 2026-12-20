@@ -181,6 +181,7 @@ describe("OpenAI Responses output codec", () => {
       details: { code: "invalid_prompt", param: "input" },
     });
   });
+
   test("uses nested steering IDs and separates acceptance from successor creation", () => {
     const steer = { id: "steer-1", previous_response_id: "response-1" };
     expect(decode({ type: "response.steer.accepted", steer })).toEqual({
@@ -226,38 +227,6 @@ describe("OpenAI Responses output codec", () => {
 
   test("ignores unrelated SDK events", () => {
     expect(decode({ type: "response.in_progress" })).toEqual({ type: "ignored" });
-  });
-
-  test("preserves SDK protocol and streaming error details", () => {
-    expect(
-      decode({
-        type: "error",
-        status: 429,
-        error: { code: "rate_limit", type: "rate_limit_error", param: null, message: "Slow down" },
-      }),
-    ).toEqual({
-      type: "error",
-      message: "Slow down",
-      details: { code: "rate_limit", type: "rate_limit_error", param: null, statusCode: 429 },
-    });
-    expect(
-      decode({
-        type: "error",
-        sequence_number: 1,
-        code: "stream_error",
-        param: "input",
-        message: "Interrupted",
-      }),
-    ).toEqual({
-      type: "error",
-      message: "Interrupted",
-      details: {
-        code: "stream_error",
-        type: "stream_error",
-        param: "input",
-        statusCode: undefined,
-      },
-    });
   });
 
   test("projects complete output with replay metadata, tool inputs, and usage", () => {

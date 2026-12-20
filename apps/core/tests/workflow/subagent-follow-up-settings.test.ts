@@ -73,14 +73,15 @@ describe("followUpRunSettings", () => {
       modelOverride: "fast",
       providerOptionsOverride: { speed: "fast" },
     });
-  });
 
-  it("drops options when the default model now maps to another provider", () => {
-    const onMain = { ...policy, model: null } as WorkflowRequestPolicy;
     const retargeted = parseCoreConfigV2ToUniversal({});
     retargeted.models.main = { model: "openai/gpt-5.5" };
     expect(
-      followUpRunSettings({ policy: onMain, targetReasoning: null, config: retargeted }),
+      followUpRunSettings({
+        policy: { ...policy, model: null },
+        targetReasoning: null,
+        config: retargeted,
+      }),
     ).toEqual({});
   });
 });

@@ -48,25 +48,13 @@ describe("tool env", () => {
     await fs.mkdir(secretDir);
 
     try {
+      expect(await loadToolEnv(dataDir)).toEqual({});
+
       await fs.writeFile(filePath, '{ // first\n "TOKEN": "one",\n}', { mode: 0o600 });
       expect(await loadToolEnv(dataDir)).toEqual({ TOKEN: "one" });
 
       await fs.writeFile(filePath, '{ "TOKEN": "two" }', { mode: 0o600 });
       expect(await loadToolEnv(dataDir)).toEqual({ TOKEN: "two" });
-    } finally {
-      await fs.rm(dataDir, { recursive: true, force: true });
-    }
-  });
-
-  it("returns an empty overlay for missing or malformed files", async () => {
-    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-env-"));
-    try {
-      expect(await loadToolEnv(dataDir)).toEqual({});
-      await fs.mkdir(path.join(dataDir, "secret"));
-      await fs.writeFile(path.join(dataDir, "secret", "tool-env.jsonc"), "{ nope", {
-        mode: 0o600,
-      });
-      expect(await loadToolEnv(dataDir)).toEqual({});
     } finally {
       await fs.rm(dataDir, { recursive: true, force: true });
     }
@@ -86,6 +74,9 @@ describe("tool env", () => {
         "tool env ignored: failed to read or validate file",
         expect.objectContaining({ errorTag: "ToolEnvInvalidError" }),
       );
+
+      await fs.writeFile(path.join(secretDir, "tool-env.jsonc"), "{ nope", { mode: 0o600 });
+      expect(await loadToolEnv(dataDir)).toEqual({});
     } finally {
       warning.mockRestore();
       await fs.rm(dataDir, { recursive: true, force: true });

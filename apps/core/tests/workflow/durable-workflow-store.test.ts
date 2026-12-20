@@ -17,6 +17,7 @@ import {
   type WorkflowOperation,
   type WorkflowRevision,
   type WorkflowRun,
+  type WorkflowSurfaceBinding,
 } from "../../src/workflow/workflow-domain";
 import {
   applyWorkflowBlobStorageSchema26Migration,
@@ -624,6 +625,35 @@ describe("durable workflow store minimal dispatch schema", () => {
         workflowStoreValue(store.listRunsNeedingProjectionReconciliation()).map(
           (item) => item.runId,
         ),
+      ).toEqual(["active-a", "active-b", "terminal"]);
+      const reconciledWithNewerBinding = (
+        permanentFailure: WorkflowSurfaceBinding["permanentFailure"],
+      ) => {
+        store.upsertSurfaceBinding({
+          runId: "terminal",
+          target: progressTarget,
+          messageRef: null,
+          lastRenderedSha256: null,
+          lastError: null,
+          retryCount: 0,
+          nextAttemptAt: null,
+          permanentFailure,
+          createdAt: 10,
+          updatedAt: 14,
+        });
+        return workflowStoreValue(store.listRunsNeedingProjectionReconciliation()).map(
+          (item) => item.runId,
+        );
+      };
+      expect(reconciledWithNewerBinding(null)).toEqual(["active-a", "active-b"]);
+      expect(
+        reconciledWithNewerBinding({
+          operation: "edit",
+          reason: "unsupported",
+          configurationRevision: "configuration-1",
+          message: "terminal edit unsupported",
+          failedAt: 14,
+        }),
       ).toEqual(["active-a", "active-b", "terminal"]);
     } finally {
       store.close();
@@ -1293,15 +1323,31 @@ it("orders same-millisecond follow-ups by registration, not run ID", () => {
   const store = new DurableWorkflowStore(dbPath("subagent-follow-ups"));
   try {
     store.createRevision(revision());
-    for (const id of ["z-first", "a-second"]) {
+    const sessions = [
+      ["z-first", "child-a"],
+      ["m-lone", "child-b"],
+      ["a-second", "child-a"],
+      ["b-third", "child-a"],
+    ] as const;
+    for (const [id, childSessionId] of sessions) {
       const child = liveParentRun(id, "parent-request");
       child.createdAt = 10;
       if (child.completionTarget.kind === "live_parent")
-        child.completionTarget = { ...child.completionTarget, childSessionId: "child-a" };
+        child.completionTarget = { ...child.completionTarget, childSessionId };
       expect(store.createRun(child)).toBe(true);
     }
-    expect(workflowStoreValue(store.listSubagentFollowUps("session-1", ["a-second"]))).toEqual(
-      new Map([["a-second", { firstRunId: "z-first", previousRunId: "z-first" }]]),
+    expect(
+      workflowStoreValue(
+        store.listSubagentFollowUps(
+          "session-1",
+          sessions.map(([id]) => id),
+        ),
+      ),
+    ).toEqual(
+      new Map([
+        ["a-second", { firstRunId: "z-first", previousRunId: "z-first" }],
+        ["b-third", { firstRunId: "z-first", previousRunId: "a-second" }],
+      ]),
     );
   } finally {
     store.close();
@@ -1371,43 +1417,6 @@ describe("workflow audit recovery invariants", () => {
         ),
       ).toThrow();
       expect(workflowStoreValue(store.getOperation("run-1", "sleep"))).toBeNull();
-    } finally {
-      db.close();
-      store.close();
-      rmSync(file, { force: true });
-    }
-  });
-
-  it("retains cancellation intent across reopen until publication is acknowledged", () => {
-    const file = dbPath("cancel-outbox");
-    let store = new DurableWorkflowStore(file);
-    const db = new Database(file);
-    try {
-      workflowStoreValue(store.createInvocation({ revision: revision(), run: run() }));
-      store.tryClaimRun({ runId: "run-1", claimerId: "worker", now: 20 });
-      store.createOperation(operation("run-1", "agent"), "worker");
-      db.run(
-        `INSERT INTO workflow_request_dispatches (request_id, run_id, operation_id, session_id, platform, policy_json, active, created_at, updated_at, dispatch_epoch) VALUES ('request', 'run-1', 'agent', 'session', 'discord', '{}', 1, 20, 20, 'epoch')`,
-      );
-      expect(
-        store.terminalizeRun({
-          runId: "run-1",
-          from: "running",
-          to: "failed",
-          ownerId: "worker",
-          now: 30,
-          detail: "failed",
-          result: null,
-          resultArtifact: null,
-        }),
-      ).toBe(true);
-      store.close();
-      store = new DurableWorkflowStore(file);
-      expect(store.pendingCancellations()).toEqual([
-        { requestId: "request", sessionId: "session", deliveryId: "workflow-cancel:request:epoch" },
-      ]);
-      store.completeCancellation("workflow-cancel:request:epoch");
-      expect(store.pendingCancellations()).toEqual([]);
     } finally {
       db.close();
       store.close();

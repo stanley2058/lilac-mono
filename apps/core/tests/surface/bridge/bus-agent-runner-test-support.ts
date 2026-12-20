@@ -1,4 +1,7 @@
 import { afterAll, beforeAll } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   buildCoreLineageManifestV2 as buildCoreLineageManifestResultV2,
   createLilacBus,
@@ -14,12 +17,14 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
-import { simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
+import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { startBusAgentRunner as startBusAgentRunnerProduction } from "../../../src/surface/bridge/bus-agent-runner";
 import { createCorePrimaryClaudeRuntime as createCorePrimaryClaudeRuntimeResult } from "../../../src/agent/core-primary-continuation";
+import { CustomCommandManager } from "../../../src/custom-commands/manager";
 import { type BuiltLevel1Toolset, type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -57,6 +62,7 @@ import type {
   SurfaceSelf,
   SurfaceSession,
 } from "../../../src/surface/types";
+import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
 import {
   subscribeForTest,
@@ -111,6 +117,13 @@ export function scriptedModelConfig(
   return config;
 }
 
+export function fictionalModelConfig(model: string): CoreConfig {
+  const config = parseCoreConfigV2ToUniversal({});
+  config.models.main = { model };
+  config.models.capability = FICTIONAL_OPENAI_MODELS;
+  return config;
+}
+
 export let TEST_BLOB_STORE: BlobStore;
 
 export function startBusAgentRunner(
@@ -123,6 +136,66 @@ export function startBusAgentRunner(
     blobStore: params.blobStore ?? TEST_BLOB_STORE,
     surfaceProtocolResolver: params.surfaceProtocolResolver ?? TEST_SURFACE_PROTOCOL_RESOLVER,
   });
+}
+
+export type RunnerParams = Parameters<typeof startBusAgentRunner>[0];
+export type ModelScript = NonNullable<
+  ConstructorParameters<typeof MockLanguageModelV4>[0]
+>["doStream"];
+
+export const throwPanic: RunnerParams["reportFatalPanic"] = (panic) => {
+  throw panic;
+};
+
+export function scriptedAgent(
+  modelId: string,
+  doStream: ModelScript,
+): NonNullable<RunnerParams["createAgent"]> {
+  return (options) =>
+    new AiSdkPiAgent({ ...options, model: new MockLanguageModelV4({ modelId, doStream }) });
+}
+
+/**
+ * Starts a runner on its own in-memory bus. `close` stops the observers, then the runner, then what
+ * the runner uses.
+ */
+export async function startScriptedRunner({
+  doStream,
+  ...params
+}: Partial<RunnerParams> & { doStream?: ModelScript }) {
+  const bus = params.bus ?? createLilacBus(createInMemoryRawBus());
+  const pluginManager = params.pluginManager ?? corePrimaryTestPluginManager();
+  const observers: { stop(): Promise<void> }[] = [];
+  const runner = await startBusAgentRunner({
+    subscriptionId: "scripted-runner",
+    reportFatalPanic: throwPanic,
+    config: scriptedModelConfig(),
+    issueControlCapability: () => ({ capability: "test-capability", principal: null }),
+    ...(doStream ? { createAgent: scriptedAgent("scripted-model", doStream) } : {}),
+    ...params,
+    bus,
+    pluginManager,
+  });
+  const close = async () => {
+    for (const observer of observers) await observer.stop();
+    await runner.stop();
+    await params.requestMessageCache?.stop();
+    await pluginManager.destroy();
+    await bus.close();
+  };
+  return {
+    bus,
+    runner,
+    publish: (input: Omit<Parameters<typeof publishRunnerRequest>[0], "bus">) =>
+      publishRunnerRequest({ bus, ...input }),
+    observe: async (requestId: string) => {
+      const lifecycle = await observeRequestLifecycle(bus, requestId);
+      observers.push(lifecycle);
+      return lifecycle;
+    },
+    close,
+    [Symbol.asyncDispose]: close,
+  };
 }
 
 export function transcriptResultValue<T, E>(result: ResultType<T, E>): T {
@@ -422,6 +495,84 @@ export function autoInjectPlanForQuery(query: string, intentSummary: string) {
         },
       },
     ],
+  };
+}
+
+export async function temporaryDirectory() {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-"));
+  return {
+    dataDir,
+    [Symbol.asyncDispose]: () => rm(dataDir, { recursive: true, force: true }),
+  };
+}
+
+export async function panicCommand(dataDir: string): Promise<CustomCommandManager> {
+  const commandDir = path.join(dataDir, "cmds", "panic");
+  await mkdir(commandDir, { recursive: true });
+  await writeFile(
+    path.join(commandDir, "def.json"),
+    JSON.stringify({ name: "panic", description: "Raise a test Panic" }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(commandDir, "index.ts"),
+    "export async function execute() { return { type: 'json', value: null }; }\n",
+    "utf8",
+  );
+  const customCommands = new CustomCommandManager(dataDir);
+  transcriptResultValue(await customCommands.init());
+  return customCommands;
+}
+
+export async function temporaryTranscriptStore() {
+  const { dataDir, [Symbol.asyncDispose]: removeDirectory } = await temporaryDirectory();
+  const store = new SqliteTranscriptStore(
+    migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
+  );
+  return {
+    dataDir,
+    store,
+    [Symbol.asyncDispose]: async () => {
+      store.close();
+      await removeDirectory();
+    },
+  };
+}
+
+export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
+/** Issues a capability to whoever the request's authenticated origin names. */
+export const originCapability: NonNullable<RunnerParams["issueControlCapability"]> = (input) => ({
+  capability: "test-capability",
+  principal: input.authenticatedOrigin
+    ? { platform: input.authenticatedOrigin.platform, userId: input.authenticatedOrigin.userId }
+    : null,
+  authenticatedOrigin: input.authenticatedOrigin ?? null,
+  safetyMode: input.safetyMode,
+});
+
+export function nativeRaw(requestId: string, requestDeliveryId: string, threadId: string) {
+  return {
+    native: {
+      requestId,
+      requestDeliveryId,
+      threadId,
+      authorUserId: "participant",
+      starterUserId: "starter",
+      turnId: "turn",
+      inputId: "input",
+      historyGeneration: 0,
+    },
+    authenticatedActor: { platform: "native", userId: "starter" },
+    authenticatedOrigin: {
+      platform: "native",
+      userId: "starter",
+      messageRef: { platform: "native", channelId: threadId, messageId: "test" },
+    },
   };
 }
 

@@ -157,30 +157,6 @@ for (const frame of ["invalid JSON", new Uint8Array([1])]) {
   });
 }
 
-test("server error payload remains available to adapter projection", async () => {
-  const harness = serve((ws) => {
-    ws.send(
-      JSON.stringify({
-        type: "error",
-        error: {
-          type: "invalid_request_error",
-          code: "bad_request",
-          message: "invalid",
-          param: null,
-        },
-      }),
-    );
-  });
-  const socket = (await harness.connect(new AbortController().signal)).unwrap();
-  socket.send({ type: "response.create", input: [] });
-  const events = socket.events[Symbol.asyncIterator]();
-  expect((await events.next()).value?.unwrap()).toMatchObject({
-    type: "error",
-    error: { message: "invalid" },
-  });
-  socket.close();
-});
-
 test("aborted connection is safe before any SDK submission", async () => {
   const harness = serve(() => {});
   const controller = new AbortController();

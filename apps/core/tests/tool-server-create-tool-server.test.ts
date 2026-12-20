@@ -19,7 +19,7 @@ import {
   type ToolServerOptions,
   type ToolServerHealthSnapshot,
 } from "../src/tool-server/create-tool-server";
-import type { RequestContext, ServerTool } from "../src/tool-server/types";
+import type { RequestContext, ServerTool, ServerToolListResult } from "../src/tool-server/types";
 import { RequestControlAuthority } from "../src/tool-server/request-control-authority";
 import { requestInvocationCwd } from "../src/tool-server/request-invocation-cwd";
 import { decodeToolInput } from "../src/tool-server/validation-error-message";
@@ -163,309 +163,309 @@ function observeHttpStop(server: ReturnType<typeof createToolServer>): Promise<v
   return stopped.promise;
 }
 
-describe("createToolServer", () => {
-  it("serves and cleans up the configured unix socket", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-socket-"));
-    const socketPath = path.join(root, "tool-server.sock");
-    const unrelatedPath = path.join(root, "unrelated.txt");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const server = createToolServer({ tools: [] });
-    let stopped = false;
+async function initToolServer(options: ToolServerOptions, create = createToolServer) {
+  const server = create(options);
+  try {
+    await server.init();
+  } catch (error) {
+    await Promise.allSettled([server.stop()]);
+    throw error;
+  }
+  return { ...server, [Symbol.asyncDispose]: server.stop };
+}
 
-    try {
-      await server.init();
-      await server.start(0);
-      const response = await fetch("http://localhost/healthz", {
-        unix: socketPath,
-      });
-      expect(response.status).toBe(200);
-      expect((await response.json()) as { live: boolean }).toMatchObject({
-        live: true,
-      });
-      await fs.writeFile(unrelatedPath, "keep");
-      process.env.TOOL_SERVER_BACKEND_SOCKET = unrelatedPath;
-      await server.stop();
-      stopped = true;
-      expect(await fs.readFile(unrelatedPath, "utf8")).toBe("keep");
-    } finally {
-      if (!stopped) await server.stop();
+type TestServer = Pick<ReturnType<typeof createToolServer>, "app">;
+
+function getPath(server: TestServer, pathname: string, headers?: Record<string, string>) {
+  return server.app.handle(new Request(`http://localhost${pathname}`, { headers }));
+}
+
+function callTool(
+  server: TestServer,
+  callableId: string,
+  input: unknown = {},
+  headers: Record<string, string> = {},
+) {
+  return server.app.handle(
+    new Request("http://localhost/call", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ callableId, input }),
+    }),
+  );
+}
+
+function toolError(kind: string, code: string, message: string, retryable = false) {
+  return { status: "error", error: { kind, code, message, retryable } };
+}
+
+function restrictedModeDenial(callableId: string) {
+  return toolError(
+    "denied",
+    "restricted_mode_denied",
+    `Tool '${callableId}' is not allowed in restricted public-session mode`,
+  );
+}
+
+function toolEntry(callableId: string, name = callableId, description = name) {
+  return { callableId, name, description, shortInput: [] };
+}
+
+function serverTool(
+  id: string,
+  entries: ServerToolListResult,
+  call: ServerTool["call"] = async () => Result.ok({ ok: true }),
+): ServerTool {
+  return { id, init: async () => {}, destroy: async () => {}, list: async () => entries, call };
+}
+
+function recordContexts(contexts: RequestContext[]): ServerTool["call"] {
+  return async (_callableId, _input, options) => {
+    if (options?.context) contexts.push(options.context);
+    return Result.ok({ ok: true });
+  };
+}
+
+function cachedOrigins(
+  getOrigin: NonNullable<NonNullable<ToolServerOptions["requestMessageCache"]>["getOrigin"]>,
+) {
+  return { get: () => [{ role: "user", content: "cached" }], getOrigin };
+}
+
+function createTestLogger(chunks: string[], module: string, logLevel?: "debug") {
+  const output = { write: (chunk: string) => chunks.push(chunk) };
+  return createLogger({ module, logLevel, outputFormat: "jsonl", stdout: output, stderr: output });
+}
+
+type TestPluginManager = typeof ToolPluginManager<
+  Record<string, never>,
+  Level1ToolSpec<Record<string, never>>,
+  ServerTool
+>;
+
+function createPluginManager(
+  options: Pick<ConstructorParameters<TestPluginManager>[0], "dataDir" | "builtinPlugins">,
+): InstanceType<TestPluginManager> {
+  return new ToolPluginManager({
+    runtime: {},
+    adaptLevel1Item: (spec) => spec,
+    adaptLevel2Item: (tool) => tool,
+    ...options,
+  });
+}
+
+const okHook = async () => Result.ok();
+const emptyPluginManager = {
+  init: okHook,
+  destroy: okHook,
+  reload: okHook,
+  getLevel2Tools: () => [],
+};
+
+async function useTemporarySocket(prefix: string, name = "server.sock") {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
+  const socketPath = path.join(root, name);
+  process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
+  return {
+    root,
+    path: socketPath,
+    async [Symbol.asyncDispose]() {
       if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
       else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      expect(await Bun.file(socketPath).exists()).toBe(false);
       await fs.rm(root, { recursive: true, force: true });
-    }
+    },
+  };
+}
+
+function leaveStaleSocket(socketPath: string) {
+  const child = Bun.spawnSync([
+    process.execPath,
+    "-e",
+    `Bun.serve({unix:${JSON.stringify(socketPath)},fetch:()=>new Response()});process.exit(0);`,
+  ]);
+  expect(child.exitCode).toBe(0);
+}
+
+function failHttpStop(server: TestServer, failure: Error) {
+  const originalStop = server.app.stop.bind(server.app);
+  jest.spyOn(server.app, "stop").mockImplementation(() => {
+    void originalStop();
+    throw failure;
+  });
+  return { [Symbol.dispose]: () => void jest.restoreAllMocks() };
+}
+
+function useFakeTimers() {
+  jest.useFakeTimers({ now: 0 });
+  return { [Symbol.dispose]: () => void jest.useRealTimers() };
+}
+
+describe("createToolServer", () => {
+  it("serves and cleans up the configured unix socket", async () => {
+    await using socket = await useTemporarySocket("lilac-tool-server-socket-", "tool-server.sock");
+    const unrelatedPath = path.join(socket.root, "unrelated.txt");
+    await using server = await initToolServer({ tools: [] });
+    await server.start(0);
+    const response = await fetch("http://localhost/healthz", { unix: socket.path });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ live: true });
+    await fs.writeFile(unrelatedPath, "keep");
+    process.env.TOOL_SERVER_BACKEND_SOCKET = unrelatedPath;
+    await server.stop();
+    expect(await fs.readdir(socket.root)).toEqual(["unrelated.txt"]);
+    expect(await fs.readFile(unrelatedPath, "utf8")).toBe("keep");
   });
 
   it("refuses a live socket without disrupting its server", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-live-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const first = createToolServer({ tools: [] });
-    const second = createToolServer({ tools: [] });
-    try {
-      await first.init();
-      await first.start(0);
-      const identity = await fs.lstat(socketPath);
-      await second.init();
-      await expect(second.start(0)).rejects.toThrow("already in use");
-      expect((await fs.lstat(socketPath)).ino).toBe(identity.ino);
-      expect((await first.getHealthSnapshot()).ready).toBe(true);
-      expect(second.app.server).toBeNull();
-    } finally {
-      await second.stop();
-      await first.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await using socket = await useTemporarySocket("lilac-socket-live-");
+    await using first = await initToolServer({ tools: [] });
+    await first.start(0);
+    const identity = await fs.lstat(socket.path);
+    await using second = await initToolServer({ tools: [] });
+    await expect(second.start(0)).rejects.toThrow("already in use");
+    expect((await fs.lstat(socket.path)).ino).toBe(identity.ino);
+    expect((await first.getHealthSnapshot()).ready).toBe(true);
+    expect(second.app.server).toBeNull();
   });
 
   it("allows only one concurrent startup to publish the socket", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-race-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
+    await using socket = await useTemporarySocket("lilac-socket-race-");
     const servers = [createToolServer({ tools: [] }), createToolServer({ tools: [] })];
     try {
       await Promise.all(servers.map((server) => server.init()));
       const results = await Promise.allSettled(servers.map((server) => server.start(0)));
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
-      const response = await fetch("http://localhost/readyz", { unix: socketPath });
+      const response = await fetch("http://localhost/readyz", { unix: socket.path });
       expect(response.status).toBe(200);
     } finally {
       await Promise.all(servers.map((server) => server.stop()));
-      expect(await fs.readdir(root)).toEqual([]);
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
+      expect(await fs.readdir(socket.root)).toEqual([]);
     }
   });
 
   it("bounds the readiness probe when the socket accepts but HTTP hangs", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-hung-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const server = createToolServer({ tools: [] });
+    await using _socket = await useTemporarySocket("lilac-socket-hung-");
+    await using server = await initToolServer({ tools: [] });
+    await server.start(0);
+    const originalFetch = server.app.fetch.bind(server.app);
+    const timeoutSignal = AbortSignal.timeout.bind(AbortSignal);
     try {
-      await server.init();
-      await server.start(0);
-      const originalFetch = server.app.fetch.bind(server.app);
       jest.spyOn(server.app, "fetch").mockImplementation((request) => {
         if (new URL(request.url).pathname === "/versionz") return new Promise<Response>(() => {});
         return originalFetch(request);
       });
-      const timeoutSignal = AbortSignal.timeout.bind(AbortSignal);
       jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeoutSignal(ms / 20));
       const health = await server.getHealthSnapshot();
       expect(health.ready).toBe(false);
       expect(health.live).toBe(true);
     } finally {
       jest.restoreAllMocks();
-      await server.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it("reclaims a socket left by an exited process", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-stale-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const child = Bun.spawnSync([
-      process.execPath,
-      "-e",
-      `Bun.serve({unix:${JSON.stringify(socketPath)},fetch:()=>new Response()});process.exit(0);`,
-    ]);
-    expect(child.exitCode).toBe(0);
-    expect((await fs.lstat(socketPath)).isSocket()).toBe(true);
-    const server = createToolServer({ tools: [] });
-    try {
-      await server.init();
-      await server.start(0);
-      expect((await server.getHealthSnapshot()).ready).toBe(true);
-      await server.stop();
-      expect(await fs.readdir(root)).toEqual([]);
-    } finally {
-      await server.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await using socket = await useTemporarySocket("lilac-socket-stale-");
+    leaveStaleSocket(socket.path);
+    expect((await fs.lstat(socket.path)).isSocket()).toBe(true);
+    await using server = await initToolServer({ tools: [] });
+    await server.start(0);
+    expect((await server.getHealthSnapshot()).ready).toBe(true);
+    await server.stop();
+    expect(await fs.readdir(socket.root)).toEqual([]);
   });
 
   it("finishes pending startup before shutting down both listeners", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-stop-start-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const server = createToolServer({ tools: [] });
+    await using socket = await useTemporarySocket("lilac-socket-stop-start-");
+    leaveStaleSocket(socket.path);
+    await using server = await initToolServer({ tools: [] });
     const httpStopped = observeHttpStop(server);
-    try {
-      const child = Bun.spawnSync([
-        process.execPath,
-        "-e",
-        `Bun.serve({unix:${JSON.stringify(socketPath)},fetch:()=>new Response()});process.exit(0);`,
-      ]);
-      expect(child.exitCode).toBe(0);
-      await server.init();
-      const starting = server.start(0);
-      await server.stop();
-      await starting;
-      await httpStopped;
-      expect(server.app.server).toBeNull();
-      expect(await fs.readdir(root)).toEqual([]);
-      expect((await server.getHealthSnapshot()).ready).toBe(false);
-    } finally {
-      await server.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    const starting = server.start(0);
+    await server.stop();
+    await starting;
+    await httpStopped;
+    expect(server.app.server).toBeNull();
+    expect(await fs.readdir(socket.root)).toEqual([]);
+    expect((await server.getHealthSnapshot()).ready).toBe(false);
   });
 
   it("reports an unlinked socket as unready and preserves its replacement on stop", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-socket-replaced-"));
-    const socketPath = path.join(root, "server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
+    await using socket = await useTemporarySocket("lilac-socket-replaced-");
     const first = createToolServer({ tools: [] });
     const second = createToolServer({ tools: [] });
     try {
       await first.init();
       await first.start(0);
-      await fs.unlink(socketPath);
+      await fs.unlink(socket.path);
       const health = await first.getHealthSnapshot();
       expect(health.live).toBe(true);
       expect(health.ready).toBe(false);
       expect(health.checks.find((check) => check.name === "tool-server.listening")?.ok).toBe(false);
-      expect((await first.app.handle(new Request("http://localhost/readyz"))).status).toBe(503);
+      expect((await getPath(first, "/readyz")).status).toBe(503);
       await second.init();
       await second.start(0);
       expect((await first.getHealthSnapshot()).ready).toBe(false);
       await first.stop();
       expect((await second.getHealthSnapshot()).ready).toBe(true);
-      expect((await fetch("http://localhost/readyz", { unix: socketPath })).status).toBe(200);
+      expect((await fetch("http://localhost/readyz", { unix: socket.path })).status).toBe(200);
       await second.stop();
-      expect(await fs.readdir(root)).toEqual([]);
+      expect(await fs.readdir(socket.root)).toEqual([]);
     } finally {
       await first.stop();
       await second.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it("refuses to replace a non-socket unix path", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-file-"));
-    const socketPath = path.join(root, "tool-server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
-    await fs.writeFile(socketPath, "keep");
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
-    const server = createToolServer({ tools: [] });
+    await using socket = await useTemporarySocket("lilac-tool-server-file-", "tool-server.sock");
+    await fs.writeFile(socket.path, "keep");
+    await using server = await initToolServer({ tools: [] });
 
-    try {
-      await server.init();
-      await expect(server.start(0)).rejects.toThrow("Refusing to remove non-socket");
-      expect(await fs.readFile(socketPath, "utf8")).toBe("keep");
-    } finally {
-      await server.stop();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await expect(server.start(0)).rejects.toThrow("Refusing to remove non-socket");
+    expect(await fs.readFile(socket.path, "utf8")).toBe("keep");
   });
 
   it("finishes transport cleanup without replacing the original shutdown failure", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-cleanup-"));
-    const socketPath = path.join(root, "tool-server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
+    await using socket = await useTemporarySocket("lilac-tool-server-cleanup-", "tool-server.sock");
     const secret = "token=cleanup-secret";
     const destroyFailure = new Error(`destroy failed: ${secret}`);
     const stopFailure = new Error("http stop failed");
     const chunks: string[] = [];
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
     const server = createToolServer({
-      pluginManager: {
-        init: async () => Result.ok(undefined),
-        destroy: async () => Promise.reject(destroyFailure),
-        reload: async () => Result.ok(undefined),
-        getLevel2Tools: () => [],
-      },
-      logger: createLogger({
-        module: "tool-server-cleanup-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      pluginManager: { ...emptyPluginManager, destroy: () => Promise.reject(destroyFailure) },
+      logger: createTestLogger(chunks, "tool-server-cleanup-test"),
     });
 
-    try {
-      const httpStopped = observeHttpStop(server);
-      await server.init();
-      await server.start(0);
-      const originalStop = server.app.stop.bind(server.app);
-      jest.spyOn(server.app, "stop").mockImplementation(() => {
-        void originalStop();
-        throw stopFailure;
-      });
+    const httpStopped = observeHttpStop(server);
+    await server.init();
+    await server.start(0);
+    using _failingStop = failHttpStop(server, stopFailure);
 
-      await expect(server.stop()).rejects.toBe(destroyFailure);
-      await httpStopped;
-      expect(server.app.server).toBeNull();
-      expect(await Bun.file(socketPath).exists()).toBe(false);
-      expect(chunks.join("\n")).not.toContain(secret);
-    } finally {
-      jest.restoreAllMocks();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await expect(server.stop()).rejects.toBe(destroyFailure);
+    await httpStopped;
+    expect(server.app.server).toBeNull();
+    expect(await Bun.file(socket.path).exists()).toBe(false);
+    expect(chunks.join("\n")).not.toContain(secret);
   });
 
   it("surfaces a cleanup Panic after attempting every transport cleanup", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-panic-"));
-    const socketPath = path.join(root, "tool-server.sock");
-    const previousSocket = process.env.TOOL_SERVER_BACKEND_SOCKET;
+    await using socket = await useTemporarySocket("lilac-tool-server-panic-", "tool-server.sock");
     const destroyFailure = new Error("destroy failed");
     const cleanupPanic = new Panic({ message: "http stop invariant" });
-    process.env.TOOL_SERVER_BACKEND_SOCKET = socketPath;
     const server = createToolServer({
-      pluginManager: {
-        init: async () => Result.ok(undefined),
-        destroy: async () => Promise.reject(destroyFailure),
-        reload: async () => Result.ok(undefined),
-        getLevel2Tools: () => [],
-      },
+      pluginManager: { ...emptyPluginManager, destroy: () => Promise.reject(destroyFailure) },
     });
 
-    try {
-      const httpStopped = observeHttpStop(server);
-      await server.init();
-      await server.start(0);
-      const originalStop = server.app.stop.bind(server.app);
-      jest.spyOn(server.app, "stop").mockImplementation(() => {
-        void originalStop();
-        throw cleanupPanic;
-      });
+    const httpStopped = observeHttpStop(server);
+    await server.init();
+    await server.start(0);
+    using _failingStop = failHttpStop(server, cleanupPanic);
 
-      await expect(server.stop()).rejects.toBe(cleanupPanic);
-      await httpStopped;
-      expect(server.app.server).toBeNull();
-      expect(await Bun.file(socketPath).exists()).toBe(false);
-    } finally {
-      jest.restoreAllMocks();
-      if (previousSocket === undefined) delete process.env.TOOL_SERVER_BACKEND_SOCKET;
-      else process.env.TOOL_SERVER_BACKEND_SOCKET = previousSocket;
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await expect(server.stop()).rejects.toBe(cleanupPanic);
+    await httpStopped;
+    expect(server.app.server).toBeNull();
+    expect(await Bun.file(socket.path).exists()).toBe(false);
   });
 
   it("surfaces an ordinary transport cleanup failure after shutdown", async () => {
@@ -474,19 +474,11 @@ describe("createToolServer", () => {
     const httpStopped = observeHttpStop(server);
     await server.init();
     await server.start(0);
-    const originalStop = server.app.stop.bind(server.app);
-    jest.spyOn(server.app, "stop").mockImplementation(() => {
-      void originalStop();
-      throw stopFailure;
-    });
+    using _failingStop = failHttpStop(server, stopFailure);
 
-    try {
-      await expect(server.stop()).rejects.toBe(stopFailure);
-      await httpStopped;
-      expect(server.app.server).toBeNull();
-    } finally {
-      jest.restoreAllMocks();
-    }
+    await expect(server.stop()).rejects.toBe(stopFailure);
+    await httpStopped;
+    expect(server.app.server).toBeNull();
   });
 
   it("rejects an invalid operator-token digest through the host option adapter", () => {
@@ -496,175 +488,57 @@ describe("createToolServer", () => {
   });
 
   it("returns a typed not-found failure for an unknown /call callable", async () => {
-    const server = createToolServer({ tools: [] });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "missing.call", input: {} }),
-        }),
-      );
+    await using server = await initToolServer({ tools: [] });
+    const response = await callTool(server, "missing.call");
 
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "not_found",
-          code: "unknown_callable",
-          message: "Unknown callable ID 'missing.call'",
-          retryable: false,
-        },
-      });
-    } finally {
-      await server.stop();
-    }
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      toolError("not_found", "unknown_callable", "Unknown callable ID 'missing.call'"),
+    );
   });
 
   it("returns a typed denial when /call authentication fails", async () => {
-    const tool: ServerTool = {
-      id: "authentication-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [{ callableId: "auth.call", name: "Auth", description: "Auth", shortInput: [] }];
-      },
-      async call() {
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool("authentication-test", [toolEntry("auth.call", "Auth")]);
+    await using server = await initToolServer({
       tools: [tool],
       authorizeControlRequest: () => null,
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "auth.call", input: {} }),
-        }),
-      );
+    const response = await callTool(server, "auth.call");
 
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "authentication_failed",
-          message: "Level-2 tools require an active server-issued request capability",
-          retryable: false,
-        },
-      });
-    } finally {
-      await server.stop();
-    }
-  });
-
-  it("preserves typed semantic tool failures over HTTP 200", async () => {
-    const failure = serverToolFailure({
-      kind: "unavailable",
-      code: "backend_offline",
-      message: "Backend is offline",
-      retryable: true,
-      details: { region: "west", attempts: [1, 2] },
-    });
-    const tool: ServerTool = {
-      id: "semantic-failure",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "semantic.fail",
-            name: "Semantic failure",
-            description: "Returns a typed failure",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
-        return Result.err(failure);
-      },
-    };
-    const server = createToolServer({ tools: [tool] });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "semantic.fail", input: {} }),
-        }),
-      );
-
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ status: "error", error: failure });
-    } finally {
-      await server.stop();
-    }
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      toolError(
+        "denied",
+        "authentication_failed",
+        "Level-2 tools require an active server-issued request capability",
+      ),
+    );
   });
 
   it("normalizes a side-effect-like successful value without executing the tool twice", async () => {
     let calls = 0;
-    const tool: ServerTool = {
-      id: "successful-output-projection",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "projection.side-effect",
-            name: "Projection side effect",
-            description: "Returns an optional success field",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "successful-output-projection",
+      [toolEntry("projection.side-effect")],
+      async () => {
         calls += 1;
         return Result.ok({ ok: true, optional: undefined });
       },
-    };
-    const server = createToolServer({ tools: [tool] });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "projection.side-effect", input: {} }),
-        }),
-      );
-
-      expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
-      expect(calls).toBe(1);
-    } finally {
-      await server.stop();
-    }
+    );
+    await using server = await initToolServer({ tools: [tool] });
+    const response = await callTool(server, "projection.side-effect");
+    expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
+    expect(calls).toBe(1);
   });
 
   it("reports output serialization defects opaquely while preserving mcp.add safety", async () => {
     const secret = "mcp-output-serialization-secret";
     const reported: Error[] = [];
     let calls = 0;
-    const tool: ServerTool = {
-      id: "output-serialization-defect",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "mcp.add",
-            name: "MCP add",
-            description: "Returns an unserializable successful value",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "output-serialization-defect",
+      [toolEntry("mcp.add", "MCP add", "Returns an unserializable successful value")],
+      async () => {
         calls += 1;
         return Result.ok({
           toJSON() {
@@ -672,180 +546,87 @@ describe("createToolServer", () => {
           },
         });
       },
-    };
+    );
     const chunks: string[] = [];
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "output-serialization-defect-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "output-serialization-defect-test"),
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "mcp.add", input: {} }),
-        }),
-      );
-      const body = await response.json();
+    const response = await callTool(server, "mcp.add");
+    const body = await response.json();
 
-      expect(body).toEqual({
-        status: "error",
-        error: {
-          kind: "internal",
-          code: "mcp_add_failed",
-          message: "mcp.add failed without exposing sensitive configuration",
-          retryable: false,
-        },
-      });
-      expect(calls).toBe(1);
-      expect(reported).toHaveLength(0);
-      expect(
-        `${JSON.stringify(body)}\n${chunks.join("\n")}\n${reported[0]?.message}`,
-      ).not.toContain(secret);
-    } finally {
-      await server.stop();
-    }
+    expect(body).toEqual(
+      toolError(
+        "internal",
+        "mcp_add_failed",
+        "mcp.add failed without exposing sensitive configuration",
+      ),
+    );
+    expect(calls).toBe(1);
+    expect(reported).toHaveLength(0);
+    expect(`${JSON.stringify(body)}\n${chunks.join("\n")}\n${reported[0]?.message}`).not.toContain(
+      secret,
+    );
   });
 
   it("turns malformed plugin Results into opaque internal contract failures", async () => {
     const secret = "legacy-result-secret";
     const reported: Error[] = [];
     const chunks: string[] = [];
-    const tool = {
-      id: "legacy-result",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "legacy.envelope",
-            name: "Legacy envelope",
-            description: "Returns a raw wire-shaped envelope",
-            shortInput: [],
-          },
-          {
-            callableId: "legacy.empty-code",
-            name: "Empty failure code",
-            description: "Returns a malformed Result failure",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(callableId: string) {
-        if (callableId === "legacy.envelope") {
-          return { status: "ok", value: { secret } };
-        }
-        return Result.err({
-          kind: "internal",
-          code: "",
-          message: "Missing failure code",
-          retryable: false,
-          details: { secret },
-        });
-      },
-    } as unknown as ServerTool;
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const server = createToolServer({
+    const call = async (callableId: string) => {
+      if (callableId === "legacy.envelope") return { status: "ok", value: { secret } };
+      return Result.err({
+        kind: "internal",
+        code: "",
+        message: "Missing failure code",
+        retryable: false,
+        details: { secret },
+      });
+    };
+    const callableIds = ["legacy.envelope", "legacy.empty-code"];
+    const tool = serverTool(
+      "legacy-result",
+      callableIds.map((callableId) => toolEntry(callableId)),
+      call as unknown as ServerTool["call"],
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "malformed-result-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "malformed-result-test"),
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-    await server.init();
-    try {
-      for (const callableId of ["legacy.envelope", "legacy.empty-code"]) {
-        const response = await server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ callableId, input: {} }),
-          }),
-        );
-        const body = await response.json();
-
-        expect(response.status).toBe(200);
-        expect(body).toEqual({
-          status: "error",
-          error: {
-            kind: "internal",
-            code: "plugin_call_failed",
-            message: "Internal tool server failure",
-            retryable: false,
-          },
-        });
-        expect(JSON.stringify(body)).not.toContain(secret);
-      }
-      expect(reported).toEqual([]);
-      expect(chunks.join("\n")).not.toContain(secret);
-    } finally {
-      await server.stop();
+    for (const callableId of callableIds) {
+      const response = await callTool(server, callableId);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(
+        toolError("internal", "plugin_call_failed", "Internal tool server failure"),
+      );
     }
+    expect(reported).toEqual([]);
+    const logged = chunks.join("\n");
+    for (const callableId of callableIds) expect(logged).toContain(callableId);
+    expect(logged).not.toContain(secret);
   });
 
   it("redacts nested sensitive JSON fields before ordinary tool-input logging", async () => {
     const chunks: string[] = [];
     const secret = "ordinary-tool-secret";
-    const tool: ServerTool = {
-      id: "preview-redaction",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "preview.redaction",
-            name: "Preview redaction",
-            description: "Tests input logging",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
-        return Result.ok({ ok: true });
-      },
-    };
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const server = createToolServer({
+    const tool = serverTool("preview-redaction", [
+      toolEntry("preview.redaction", "Preview redaction", "Tests input logging"),
+    ]);
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "tool-preview-redaction-test",
-        logLevel: "debug",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "tool-preview-redaction-test", "debug"),
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            callableId: "preview.redaction",
-            input: { nested: { authorization: secret }, visible: "retained" },
-          }),
-        }),
-      );
-      expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
-      const logged = chunks.join("\n");
-      expect(logged).toContain("<redacted>");
-      expect(logged).toContain("retained");
-      expect(logged).not.toContain(secret);
-    } finally {
-      await server.stop();
-    }
+    const response = await callTool(server, "preview.redaction", {
+      nested: { authorization: secret },
+      visible: "retained",
+    });
+    expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
+    const logged = chunks.join("\n");
+    expect(logged).toContain("<redacted>");
+    expect(logged).toContain("retained");
+    expect(logged).not.toContain(secret);
   });
 
   it("projects opaque unhandled rejections without serializing TaggedError fields", async () => {
@@ -854,21 +635,16 @@ describe("createToolServer", () => {
       readonly message: string;
     }> {}
     const secret = "unhandled-rejection-secret";
-    const server = createToolServer({ tools: [] });
-    await server.init();
-    try {
-      server.recordUnhandledRejection(
-        new SecretUnhandledRejection({ token: secret, message: `token=${secret}` }),
-      );
-      const snapshot = await server.getHealthSnapshot();
-      expect(snapshot.info.unhandledRejection).toMatchObject({
-        count: 1,
-        lastReason: "External tagged error",
-      });
-      expect(JSON.stringify(snapshot.info.unhandledRejection)).not.toContain(secret);
-    } finally {
-      await server.stop();
-    }
+    await using server = await initToolServer({ tools: [] });
+    server.recordUnhandledRejection(
+      new SecretUnhandledRejection({ token: secret, message: `token=${secret}` }),
+    );
+    const snapshot = await server.getHealthSnapshot();
+    expect(snapshot.info.unhandledRejection).toMatchObject({
+      count: 1,
+      lastReason: "External tagged error",
+    });
+    expect(JSON.stringify(snapshot.info.unhandledRejection)).not.toContain(secret);
   });
 
   it("uses the same request capability and native profile context for direct and workflow children", async () => {
@@ -898,124 +674,94 @@ describe("createToolServer", () => {
         }),
       );
     }
-    const tool: ServerTool = {
-      id: "native-child-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "workflow.test",
-            name: "Workflow Test",
-            description: "ordinary native-profile callable",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(_callableId, _input, options) {
-        if (options?.context) contexts.push(options.context);
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool(
+      "native-child-test",
+      [toolEntry("workflow.test", "Workflow Test", "ordinary native-profile callable")],
+      recordContexts(contexts),
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      requestMessageCache: {
-        get: () => [{ role: "user", content: "cached" }],
-        getOrigin: (requestId) =>
-          requestId === "wfr:workflow"
-            ? {
-                requestId,
-                requestClient: "unknown",
-                sessionId: "workflow-child-session",
-                source: "internal-delegated",
-                authenticatedOrigin: {
-                  platform: "discord",
-                  userId: "user-1",
-                  sessionRef: { platform: "discord", channelId: "origin-session" },
-                },
-                authenticationMetadataKind: "origin",
-                verifiedIngress: false,
-              }
-            : discordRequestProjection({
-                requestId,
-                sessionId: "origin-session",
+      requestMessageCache: cachedOrigins((requestId) =>
+        requestId === "wfr:workflow"
+          ? {
+              requestId,
+              requestClient: "unknown",
+              sessionId: "workflow-child-session",
+              source: "internal-delegated",
+              authenticatedOrigin: {
+                platform: "discord",
                 userId: "user-1",
-              }),
-      },
+                sessionRef: { platform: "discord", channelId: "origin-session" },
+              },
+              authenticationMetadataKind: "origin",
+              verifiedIngress: false,
+            }
+          : discordRequestProjection({
+              requestId,
+              sessionId: "origin-session",
+              userId: "user-1",
+            }),
+      ),
       authorizeControlRequest: (input) => authority.authorize(input),
     });
-    await server.init();
-    try {
-      for (const requestId of ["sub:direct", "wfr:workflow"] as const) {
-        const capability = capabilities.get(requestId);
-        if (!capability) throw new Error(`missing test capability for ${requestId}`);
-        const workflowChild = requestId === "wfr:workflow";
-        const headers = {
-          "x-lilac-request-id": requestId,
-          "x-lilac-session-id": workflowChild ? "workflow-child-session" : "origin-session",
-          "x-lilac-request-client": workflowChild ? "unknown" : "discord",
-          "x-lilac-cwd": "/selected/child/cwd",
-          "x-lilac-control-capability": capability,
-          "x-lilac-current-turn-user-id": "user-2",
-        };
-        const list = await server.app.handle(new Request("http://localhost/list", { headers }));
-        expect(await list.json()).toMatchObject({ tools: [{ callableId: "workflow.test" }] });
-        expect(
-          (await server.app.handle(new Request("http://localhost/help/workflow.test", { headers })))
-            .status,
-        ).toBe(200);
-        const call = await server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: { ...headers, "content-type": "application/json" },
-            body: JSON.stringify({ callableId: "workflow.test", input: {} }),
-          }),
-        );
-        expect(await call.json()).toMatchObject({ status: "ok", value: { ok: true } });
-      }
-      expect(
-        contexts.map(
-          ({
-            cwd,
-            subagentProfile,
-            controlPolicy,
-            requestInitiator,
-            requestInitiatorSessionId,
-            currentTurnUserId,
-            safetyMode,
-          }) => ({
-            cwd,
-            subagentProfile,
-            controlPolicy,
-            requestInitiator,
-            requestInitiatorSessionId,
-            currentTurnUserId,
-            safetyMode,
-          }),
-        ),
-      ).toEqual([
-        {
-          cwd: "/selected/child/cwd",
-          subagentProfile: "general",
-          controlPolicy: { kind: "primary", allowedCallables: null },
-          requestInitiator: { platform: "discord", userId: "user-1" },
-          requestInitiatorSessionId: "origin-session",
-          currentTurnUserId: "user-2",
-          safetyMode: "trusted",
-        },
-        {
-          cwd: "/selected/child/cwd",
-          subagentProfile: "general",
-          controlPolicy: { kind: "primary", allowedCallables: null },
-          requestInitiator: { platform: "discord", userId: "user-1" },
-          requestInitiatorSessionId: "origin-session",
-          currentTurnUserId: "user-2",
-          safetyMode: "trusted",
-        },
-      ]);
-    } finally {
-      await server.stop();
+    for (const requestId of ["sub:direct", "wfr:workflow"] as const) {
+      const capability = capabilities.get(requestId);
+      if (!capability) throw new Error(`missing test capability for ${requestId}`);
+      const workflowChild = requestId === "wfr:workflow";
+      const headers = {
+        "x-lilac-request-id": requestId,
+        "x-lilac-session-id": workflowChild ? "workflow-child-session" : "origin-session",
+        "x-lilac-request-client": workflowChild ? "unknown" : "discord",
+        "x-lilac-cwd": "/selected/child/cwd",
+        "x-lilac-control-capability": capability,
+        "x-lilac-current-turn-user-id": "user-2",
+      };
+      const list = await getPath(server, "/list", headers);
+      expect(await list.json()).toMatchObject({ tools: [{ callableId: "workflow.test" }] });
+      expect((await getPath(server, "/help/workflow.test", headers)).status).toBe(200);
+      const call = await callTool(server, "workflow.test", {}, headers);
+      expect(await call.json()).toMatchObject({ status: "ok", value: { ok: true } });
     }
+    expect(
+      contexts.map(
+        ({
+          cwd,
+          subagentProfile,
+          controlPolicy,
+          requestInitiator,
+          requestInitiatorSessionId,
+          currentTurnUserId,
+          safetyMode,
+        }) => ({
+          cwd,
+          subagentProfile,
+          controlPolicy,
+          requestInitiator,
+          requestInitiatorSessionId,
+          currentTurnUserId,
+          safetyMode,
+        }),
+      ),
+    ).toEqual([
+      {
+        cwd: "/selected/child/cwd",
+        subagentProfile: "general",
+        controlPolicy: { kind: "primary", allowedCallables: null },
+        requestInitiator: { platform: "discord", userId: "user-1" },
+        requestInitiatorSessionId: "origin-session",
+        currentTurnUserId: "user-2",
+        safetyMode: "trusted",
+      },
+      {
+        cwd: "/selected/child/cwd",
+        subagentProfile: "general",
+        controlPolicy: { kind: "primary", allowedCallables: null },
+        requestInitiator: { platform: "discord", userId: "user-1" },
+        requestInitiatorSessionId: "origin-session",
+        currentTurnUserId: "user-2",
+        safetyMode: "trusted",
+      },
+    ]);
   });
 
   it.each(["primary", "heartbeat"] as const)(
@@ -1037,36 +783,17 @@ describe("createToolServer", () => {
         expiresAt: Date.now() + 60_000,
       });
       const calls: string[] = [];
-      const tool: ServerTool = {
-        id: "profile-plugin",
-        async init() {},
-        async destroy() {},
-        async list() {
-          return ["profile.allowed", "profile.denied"].map((callableId) => ({
-            callableId,
-            name: callableId,
-            description: callableId,
-            shortInput: [],
-          }));
-        },
-        async call(callableId) {
+      const tool = serverTool(
+        "profile-plugin",
+        [toolEntry("profile.allowed"), toolEntry("profile.denied")],
+        async (callableId) => {
           calls.push(callableId);
           return Result.ok({ callableId });
         },
-      };
+      );
       const pluginManager = {
-        async init() {
-          return Result.ok();
-        },
-        async destroy() {
-          return Result.ok();
-        },
-        async reload() {
-          return Result.ok();
-        },
-        async ensureFresh() {
-          return Result.ok();
-        },
+        ...emptyPluginManager,
+        ensureFresh: okHook,
         getLevel2Tools: () => [tool],
         getLevel2ContributionInfo: () =>
           new Map([[tool, { pluginId: "profile-plugin", source: "builtin" as const }]]),
@@ -1087,20 +814,17 @@ describe("createToolServer", () => {
         },
       });
       let configReads = 0;
-      const server = createToolServer({
+      await using server = await initToolServer({
         pluginManager,
         getConfig: async () => {
           configReads++;
           return config;
         },
-        requestMessageCache: {
-          get: () => [{ role: "user", content: "cached" }],
-          getOrigin: (requestId) =>
-            discordRequestProjection({ requestId, sessionId: "native-profile-session" }),
-        },
+        requestMessageCache: cachedOrigins((requestId) =>
+          discordRequestProjection({ requestId, sessionId: "native-profile-session" }),
+        ),
         authorizeControlRequest: (input) => authority.authorize(input),
       });
-      await server.init();
       const headers = {
         "x-lilac-request-id": "native-profile-capability",
         "x-lilac-session-id": "native-profile-session",
@@ -1108,62 +832,42 @@ describe("createToolServer", () => {
         "x-lilac-cwd": "/workspace",
         "x-lilac-control-capability": capability,
       };
-      try {
-        const list = await server.app.handle(new Request("http://localhost/list", { headers }));
-        expect(await list.json()).toMatchObject({
-          tools: [{ callableId: "profile.allowed" }],
-        });
-        expect(configReads).toBe(1);
+      const list = await getPath(server, "/list", headers);
+      expect(await list.json()).toMatchObject({
+        tools: [{ callableId: "profile.allowed" }],
+      });
+      expect(configReads).toBe(1);
 
-        const denied = await server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: {
-              ...headers,
-              "content-type": "application/json",
-              "x-lilac-subagent-profile": "self",
-            },
-            body: JSON.stringify({ callableId: "profile.denied", input: {} }),
-          }),
-        );
-        expect(await denied.json()).toEqual({
-          status: "error",
-          error: {
-            kind: "denied",
-            code: "profile_denied",
-            message: "Tool 'profile.denied' is not enabled for this subagent profile",
-            retryable: false,
-          },
-        });
-        expect(calls).toEqual([]);
-      } finally {
-        await server.stop();
-      }
+      const denied = await callTool(
+        server,
+        "profile.denied",
+        {},
+        { ...headers, "x-lilac-subagent-profile": "self" },
+      );
+      expect(await denied.json()).toEqual(
+        toolError(
+          "denied",
+          "profile_denied",
+          "Tool 'profile.denied' is not enabled for this subagent profile",
+        ),
+      );
+      expect(calls).toEqual([]);
     },
   );
 
   it("requires a request-bound control capability on list, help, and call", async () => {
     const contexts: RequestContext[] = [];
-    const tool: ServerTool = {
-      id: "control-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [{ callableId: "control.read", name: "read", description: "read", shortInput: [] }];
-      },
-      async call(_callableId, _input, options) {
-        if (options?.context) contexts.push(options.context);
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool(
+      "control-test",
+      [toolEntry("control.read", "read")],
+      recordContexts(contexts),
+    );
+    await using server = await initToolServer({
       tools: [tool],
       canonicalWorkspaceRoot: "/workspace",
-      requestMessageCache: {
-        get: () => [{ role: "user", content: "cached" }],
-        getOrigin: (requestId) =>
-          discordRequestProjection({ requestId, sessionId: "channel-1", userId: "user-1" }),
-      },
+      requestMessageCache: cachedOrigins((requestId) =>
+        discordRequestProjection({ requestId, sessionId: "channel-1", userId: "user-1" }),
+      ),
       authorizeControlRequest: (input) =>
         input.token === "unguessable-primary-token" &&
         input.requestId === "request-1" &&
@@ -1184,7 +888,6 @@ describe("createToolServer", () => {
             }
           : null,
     });
-    await server.init();
     const headers = {
       "x-lilac-request-id": "request-1",
       "x-lilac-session-id": "channel-1",
@@ -1192,64 +895,28 @@ describe("createToolServer", () => {
       "x-lilac-cwd": "/attacker-controlled",
       "x-lilac-control-capability": "unguessable-primary-token",
     };
-    try {
-      expect((await server.app.handle(new Request("http://localhost/list"))).status).toBe(403);
-      expect(
-        (await server.app.handle(new Request("http://localhost/list", { headers }))).status,
-      ).toBe(200);
-      expect(
-        (await server.app.handle(new Request("http://localhost/help/control.read", { headers })))
-          .status,
-      ).toBe(200);
-      expect(
-        await (
-          await server.app.handle(
-            new Request("http://localhost/call", {
-              method: "POST",
-              headers: { ...headers, "content-type": "application/json" },
-              body: JSON.stringify({ callableId: "control.read", input: {} }),
-            }),
-          )
-        ).json(),
-      ).toMatchObject({ status: "ok", value: { ok: true } });
-      expect(contexts).toHaveLength(1);
-      expect(contexts[0]?.cwd).toBe("/workspace");
-      expect(contexts[0] && requestInvocationCwd(contexts[0])).toBe("/attacker-controlled");
-      expect(
-        (
-          await server.app.handle(
-            new Request("http://localhost/list", {
-              headers: { ...headers, "x-lilac-session-id": "other-channel" },
-            }),
-          )
-        ).status,
-      ).toBe(403);
-    } finally {
-      await server.stop();
-    }
+    expect((await getPath(server, "/list")).status).toBe(403);
+    expect((await getPath(server, "/list", headers)).status).toBe(200);
+    expect((await getPath(server, "/help/control.read", headers)).status).toBe(200);
+    expect(await (await callTool(server, "control.read", {}, headers)).json()).toMatchObject({
+      status: "ok",
+      value: { ok: true },
+    });
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]?.cwd).toBe("/workspace");
+    expect(contexts[0] && requestInvocationCwd(contexts[0])).toBe("/attacker-controlled");
+    expect(
+      (await getPath(server, "/list", { ...headers, "x-lilac-session-id": "other-channel" }))
+        .status,
+    ).toBe(403);
   });
 
   it("rejects a control capability whose principal conflicts with the cached origin", async () => {
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
-      requestMessageCache: {
-        get: () => [{ role: "user", content: "cached" }],
-        getOrigin: (requestId) => ({
-          requestId,
-          requestClient: "discord",
-          sessionId: "channel-1",
-          source: "external",
-          platform: "discord",
-          sessionRef: { platform: "discord", channelId: "channel-1" },
-          authenticatedOrigin: {
-            platform: "discord",
-            userId: "user-1",
-            sessionRef: { platform: "discord", channelId: "channel-1" },
-          },
-          authenticationMetadataKind: "origin",
-          verifiedIngress: true,
-        }),
-      },
+      requestMessageCache: cachedOrigins((requestId) =>
+        discordRequestProjection({ requestId, sessionId: "channel-1", userId: "user-1" }),
+      ),
       authorizeControlRequest: () => ({
         kind: "primary",
         principal: { platform: "discord", userId: "user-2" },
@@ -1264,23 +931,14 @@ describe("createToolServer", () => {
         safetyMode: "trusted",
       }),
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/list", {
-          headers: {
-            "x-lilac-request-id": "request-1",
-            "x-lilac-session-id": "channel-1",
-            "x-lilac-request-client": "discord",
-            "x-lilac-cwd": "/workspace",
-            "x-lilac-control-capability": "capability",
-          },
-        }),
-      );
-      expect(response.status).toBe(403);
-    } finally {
-      await server.stop();
-    }
+    const response = await getPath(server, "/list", {
+      "x-lilac-request-id": "request-1",
+      "x-lilac-session-id": "channel-1",
+      "x-lilac-request-client": "discord",
+      "x-lilac-cwd": "/workspace",
+      "x-lilac-control-capability": "capability",
+    });
+    expect(response.status).toBe(403);
   });
 
   it("rejects primary capabilities after their cached projection is missing or expired", async () => {
@@ -1302,351 +960,216 @@ describe("createToolServer", () => {
       safetyMode: "trusted",
       expiresAt: Date.now() + 60_000,
     });
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
       requestMessageCache: { get: () => undefined, getOrigin: () => undefined },
       authorizeControlRequest: (input) => authority.authorize(input),
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/list", {
-          headers: {
-            "x-lilac-request-id": "expired-cache-request",
-            "x-lilac-session-id": "channel-1",
-            "x-lilac-request-client": "discord",
-            "x-lilac-cwd": "/workspace",
-            "x-lilac-control-capability": capability,
-          },
-        }),
-      );
-      expect(response.status).toBe(403);
-    } finally {
-      await server.stop();
-    }
+    const response = await getPath(server, "/list", {
+      "x-lilac-request-id": "expired-cache-request",
+      "x-lilac-session-id": "channel-1",
+      "x-lilac-request-client": "discord",
+      "x-lilac-cwd": "/workspace",
+      "x-lilac-control-capability": capability,
+    });
+    expect(response.status).toBe(403);
   });
 
   it("keeps standalone non-operator requests restricted", async () => {
-    const tool: ServerTool = {
-      id: "standalone-restricted",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "workflow.standalone-restricted",
-            name: "restricted",
-            description: "restricted",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServerImpl({ tools: [tool] });
-    await server.init();
-    try {
-      const listed = await server.app.handle(new Request("http://localhost/list"));
-      expect(await listed.json()).toEqual({ tools: [] });
-      const called = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "workflow.standalone-restricted", input: {} }),
-        }),
-      );
-      expect(await called.json()).toMatchObject({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "restricted_mode_denied",
-          message: expect.stringContaining("restricted public-session mode"),
-          retryable: false,
-        },
-      });
-    } finally {
-      await server.stop();
-    }
+    const tool = serverTool("standalone-restricted", [
+      toolEntry("workflow.standalone-restricted", "restricted"),
+    ]);
+    await using server = await initToolServer({ tools: [tool] }, createToolServerImpl);
+    const listed = await getPath(server, "/list");
+    expect(await listed.json()).toEqual({ tools: [] });
+    const called = await callTool(server, "workflow.standalone-restricted");
+    expect(await called.json()).toMatchObject(
+      toolError(
+        "denied",
+        "restricted_mode_denied",
+        expect.stringContaining("restricted public-session mode"),
+      ),
+    );
   });
 
   it("applies verified GitHub and validated Discord safety precedence without inventing principals", async () => {
     const contexts: RequestContext[] = [];
     let discordPolicyCalls = 0;
-    const tool: ServerTool = {
-      id: "safety-precedence",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "workflow.safety-precedence",
-            name: "safety",
-            description: "safety",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(_callableId, _input, options) {
-        if (options?.context) contexts.push(options.context);
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool(
+      "safety-precedence",
+      [toolEntry("workflow.safety-precedence", "safety")],
+      recordContexts(contexts),
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      requestMessageCache: {
-        get: () => [{ role: "user", content: "cached" }],
-        getOrigin: (requestId) => {
-          const github = requestId === "github-request";
-          if (github) {
-            return {
-              requestId,
-              requestClient: "github",
-              sessionId: "owner/repo#1",
-              source: "external",
-              platform: "github",
-              sessionRef: { platform: "github", channelId: "owner/repo#1" },
-              authenticationMetadataKind: "github-trigger",
-              verifiedIngress: true,
-            };
-          }
+      requestMessageCache: cachedOrigins((requestId) => {
+        const github = requestId === "github-request";
+        if (github) {
           return {
             requestId,
-            requestClient: "discord",
-            sessionId: "channel-1",
+            requestClient: "github",
+            sessionId: "owner/repo#1",
             source: "external",
-            platform: "discord",
-            sessionRef: { platform: "discord", channelId: "channel-1" },
-            authenticationMetadataKind: "origin",
+            platform: "github",
+            sessionRef: { platform: "github", channelId: "owner/repo#1" },
+            authenticationMetadataKind: "github-trigger",
             verifiedIngress: true,
           };
-        },
-      },
+        }
+        return {
+          requestId,
+          requestClient: "discord",
+          sessionId: "channel-1",
+          source: "external",
+          platform: "discord",
+          sessionRef: { platform: "discord", channelId: "channel-1" },
+          authenticationMetadataKind: "origin",
+          verifiedIngress: true,
+        };
+      }),
       resolveServerSafetyMode: async () => {
         discordPolicyCalls += 1;
         return "trusted";
       },
     });
-    await server.init();
-    try {
-      for (const [requestId, sessionId, requestClient] of [
-        ["github-request", "owner/repo#1", "github"],
-        ["discord-request", "channel-1", "discord"],
-      ] as const) {
-        const response = await server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-lilac-request-id": requestId,
-              "x-lilac-session-id": sessionId,
-              "x-lilac-request-client": requestClient,
-            },
-            body: JSON.stringify({ callableId: "workflow.safety-precedence", input: {} }),
-          }),
-        );
-        expect(await response.json()).toMatchObject({ status: "ok" });
-      }
-      expect(discordPolicyCalls).toBe(1);
-      expect(contexts.map((context) => context.requestInitiator)).toEqual([undefined, undefined]);
-    } finally {
-      await server.stop();
+    for (const [requestId, sessionId, requestClient] of [
+      ["github-request", "owner/repo#1", "github"],
+      ["discord-request", "channel-1", "discord"],
+    ] as const) {
+      const response = await callTool(
+        server,
+        "workflow.safety-precedence",
+        {},
+        {
+          "x-lilac-request-id": requestId,
+          "x-lilac-session-id": sessionId,
+          "x-lilac-request-client": requestClient,
+        },
+      );
+      expect(await response.json()).toMatchObject({ status: "ok" });
     }
+    expect(discordPolicyCalls).toBe(1);
+    expect(contexts.map((context) => context.requestInitiator)).toEqual([undefined, undefined]);
   });
 
   it("keeps actor-only GitHub principals restricted without verified trigger metadata", async () => {
     const contexts: RequestContext[] = [];
-    const tool: ServerTool = {
-      id: "github-actor-only",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [{ callableId: "fetch", name: "fetch", description: "fetch", shortInput: [] }];
-      },
-      async call(_callableId, _input, options) {
-        if (options?.context) contexts.push(options.context);
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool("github-actor-only", [toolEntry("fetch")], recordContexts(contexts));
+    await using server = await initToolServer({
       tools: [tool],
-      requestMessageCache: {
-        get: () => [{ role: "user", content: "cached" }],
-        getOrigin: (requestId) => ({
-          requestId,
-          requestClient: "github",
-          sessionId: "owner/repo#1",
-          source: "external",
+      requestMessageCache: cachedOrigins((requestId) => ({
+        requestId,
+        requestClient: "github",
+        sessionId: "owner/repo#1",
+        source: "external",
+        platform: "github",
+        sessionRef: { platform: "github", channelId: "owner/repo#1" },
+        authenticatedOrigin: {
           platform: "github",
+          userId: "octocat",
           sessionRef: { platform: "github", channelId: "owner/repo#1" },
-          authenticatedOrigin: {
-            platform: "github",
-            userId: "octocat",
-            sessionRef: { platform: "github", channelId: "owner/repo#1" },
-          },
-          authenticationMetadataKind: "actor",
-          verifiedIngress: false,
-        }),
-      },
+        },
+        authenticationMetadataKind: "actor",
+        verifiedIngress: false,
+      })),
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-lilac-request-id": "github-actor-only",
-            "x-lilac-session-id": "owner/repo#1",
-            "x-lilac-request-client": "github",
-          },
-          body: JSON.stringify({ callableId: "fetch", input: {} }),
-        }),
-      );
-      expect(await response.json()).toMatchObject({ status: "ok" });
-      expect(contexts[0]).toMatchObject({
-        safetyMode: "restricted",
-        serverOwnedRequest: false,
-        requestInitiator: { platform: "github", userId: "octocat" },
-        requestInitiatorSessionId: "owner/repo#1",
-      });
-    } finally {
-      await server.stop();
-    }
+    const response = await callTool(
+      server,
+      "fetch",
+      {},
+      {
+        "x-lilac-request-id": "github-actor-only",
+        "x-lilac-session-id": "owner/repo#1",
+        "x-lilac-request-client": "github",
+      },
+    );
+    expect(await response.json()).toMatchObject({ status: "ok" });
+    expect(contexts[0]).toMatchObject({
+      safetyMode: "restricted",
+      serverOwnedRequest: false,
+      requestInitiator: { platform: "github", userId: "octocat" },
+      requestInitiatorSessionId: "owner/repo#1",
+    });
   });
 
   it("grants full trusted access only to the hashed operator token", async () => {
     const token = "operator-token-for-focused-test";
     const contexts: RequestContext[] = [];
-    const tool: ServerTool = {
-      id: "operator-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "workflow.operator-test",
-            name: "operator test",
-            description: "operator test",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(_callableId, _input, options) {
-        if (options?.context) contexts.push(options.context);
-        return Result.ok({ ok: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool(
+      "operator-test",
+      [toolEntry("workflow.operator-test", "operator test")],
+      recordContexts(contexts),
+    );
+    await using server = await initToolServer({
       tools: [tool],
       canonicalWorkspaceRoot: "/canonical-workspace",
       operatorTokenSha256: createHash("sha256").update(token).digest("hex"),
       authorizeControlRequest: () => null,
       resolveServerSafetyMode: async () => "restricted",
     });
-    await server.init();
     const headers = {
       "x-lilac-operator-token": token,
       "x-lilac-request-id": "operator:request-1",
       "x-lilac-tool-call-id": "operator:request-1",
     };
-    try {
-      expect(
-        (
-          await server.app.handle(
-            new Request("http://localhost/list", {
-              headers: { "x-lilac-operator-token": "wrong-token" },
-            }),
-          )
-        ).status,
-      ).toBe(403);
-      expect(
-        await (await server.app.handle(new Request("http://localhost/list", { headers }))).json(),
-      ).toMatchObject({ tools: [{ callableId: "workflow.operator-test" }] });
-      expect(
-        (
-          await server.app.handle(
-            new Request("http://localhost/help/workflow.operator-test", { headers }),
-          )
-        ).status,
-      ).toBe(200);
-      expect(
-        await (
-          await server.app.handle(
-            new Request("http://localhost/call", {
-              method: "POST",
-              headers: { ...headers, "content-type": "application/json" },
-              body: JSON.stringify({ callableId: "workflow.operator-test", input: {} }),
-            }),
-          )
-        ).json(),
-      ).toMatchObject({ status: "ok", value: { ok: true } });
-      expect(
-        await (
-          await server.app.handle(
-            new Request("http://localhost/call", {
-              method: "POST",
-              headers: {
-                ...headers,
-                "content-type": "application/json",
-                "x-lilac-cwd": "/operator-selected-project",
-              },
-              body: JSON.stringify({ callableId: "workflow.operator-test", input: {} }),
-            }),
-          )
-        ).json(),
-      ).toMatchObject({ status: "ok", value: { ok: true } });
-      expect(contexts).toEqual([
-        {
-          requestId: "operator:request-1",
-          toolCallId: "operator:request-1",
-          cwd: "/canonical-workspace",
-          safetyMode: "trusted",
-          serverOwnedRequest: true,
-          operator: true,
-        },
-        {
-          requestId: "operator:request-1",
-          toolCallId: "operator:request-1",
-          cwd: "/canonical-workspace",
-          safetyMode: "trusted",
-          serverOwnedRequest: true,
-          operator: true,
-        },
-      ]);
-      expect(contexts.map(requestInvocationCwd)).toEqual([undefined, "/operator-selected-project"]);
-    } finally {
-      await server.stop();
-    }
+    expect(
+      (await getPath(server, "/list", { "x-lilac-operator-token": "wrong-token" })).status,
+    ).toBe(403);
+    expect(await (await getPath(server, "/list", headers)).json()).toMatchObject({
+      tools: [{ callableId: "workflow.operator-test" }],
+    });
+    expect((await getPath(server, "/help/workflow.operator-test", headers)).status).toBe(200);
+    expect(
+      await (await callTool(server, "workflow.operator-test", {}, headers)).json(),
+    ).toMatchObject({ status: "ok", value: { ok: true } });
+    expect(
+      await (
+        await callTool(
+          server,
+          "workflow.operator-test",
+          {},
+          { ...headers, "x-lilac-cwd": "/operator-selected-project" },
+        )
+      ).json(),
+    ).toMatchObject({ status: "ok", value: { ok: true } });
+    expect(contexts).toEqual([
+      {
+        requestId: "operator:request-1",
+        toolCallId: "operator:request-1",
+        cwd: "/canonical-workspace",
+        safetyMode: "trusted",
+        serverOwnedRequest: true,
+        operator: true,
+      },
+      {
+        requestId: "operator:request-1",
+        toolCallId: "operator:request-1",
+        cwd: "/canonical-workspace",
+        safetyMode: "trusted",
+        serverOwnedRequest: true,
+        operator: true,
+      },
+    ]);
+    expect(contexts.map(requestInvocationCwd)).toEqual([undefined, "/operator-selected-project"]);
   });
 
   it("limits heartbeat authority to its internal callable allowlist", async () => {
     const called: string[] = [];
-    const tool: ServerTool = {
-      id: "heartbeat-capability-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "surface.messages.send",
-            name: "send",
-            description: "send",
-            shortInput: [],
-          },
-          { callableId: "workflow.start", name: "start", description: "start", shortInput: [] },
-          { callableId: "read_file", name: "read", description: "read", shortInput: [] },
-        ];
-      },
-      async call(callableId, _input, options) {
+    const tool = serverTool(
+      "heartbeat-capability-test",
+      [
+        toolEntry("surface.messages.send", "send"),
+        toolEntry("workflow.start", "start"),
+        toolEntry("read_file", "read"),
+      ],
+      async (callableId, _input, options) => {
         called.push(callableId);
         expect(options?.context?.cwd).toBe("/canonical-workspace");
         expect(options?.context?.requestInitiator).toBeUndefined();
         return Result.ok({ ok: true });
       },
-    };
-    const server = createToolServer({
+    );
+    await using server = await initToolServer({
       tools: [tool],
       requestMessageCache: {
         get: () => undefined,
@@ -1665,7 +1188,6 @@ describe("createToolServer", () => {
             }
           : null,
     });
-    await server.init();
     const headers = {
       "x-lilac-request-id": "heartbeat:request-1",
       "x-lilac-session-id": "heartbeat:discord:channel-1",
@@ -1674,66 +1196,41 @@ describe("createToolServer", () => {
       "x-lilac-safety-mode": "restricted",
       "x-lilac-control-capability": "heartbeat-capability-token",
     };
-    try {
-      const list = await server.app.handle(new Request("http://localhost/list", { headers }));
-      expect(await list.json()).toMatchObject({
-        tools: [{ callableId: "surface.messages.send" }],
-      });
+    const list = await getPath(server, "/list", headers);
+    expect(await list.json()).toMatchObject({
+      tools: [{ callableId: "surface.messages.send" }],
+    });
 
-      const deniedHelp = await server.app.handle(
-        new Request("http://localhost/help/workflow.start", { headers }),
-      );
-      expect(deniedHelp.status).toBe(404);
+    const deniedHelp = await getPath(server, "/help/workflow.start", headers);
+    expect(deniedHelp.status).toBe(404);
 
-      const deniedCall = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "read_file", input: { path: "README.md" } }),
-        }),
-      );
-      expect(await deniedCall.json()).toMatchObject({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "capability_denied",
-          message: expect.stringContaining("outside the internal request capability"),
-          retryable: false,
-        },
-      });
+    const deniedCall = await callTool(server, "read_file", { path: "README.md" }, headers);
+    expect(await deniedCall.json()).toMatchObject(
+      toolError(
+        "denied",
+        "capability_denied",
+        expect.stringContaining("outside the internal request capability"),
+      ),
+    );
 
-      const deniedAttachment = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({
-            callableId: "surface.messages.send",
-            input: { content: "due", paths: ["secret.txt"] },
-          }),
-        }),
-      );
-      expect(await deniedAttachment.json()).toMatchObject({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "heartbeat_attachments_denied",
-          message: expect.stringContaining("text-only"),
-          retryable: false,
-        },
-      });
+    const deniedAttachment = await callTool(
+      server,
+      "surface.messages.send",
+      { content: "due", paths: ["secret.txt"] },
+      headers,
+    );
+    expect(await deniedAttachment.json()).toMatchObject(
+      toolError("denied", "heartbeat_attachments_denied", expect.stringContaining("text-only")),
+    );
 
-      const allowedCall = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "surface.messages.send", input: { content: "due" } }),
-        }),
-      );
-      expect(await allowedCall.json()).toMatchObject({ status: "ok", value: { ok: true } });
-      expect(called).toEqual(["surface.messages.send"]);
-    } finally {
-      await server.stop();
-    }
+    const allowedCall = await callTool(
+      server,
+      "surface.messages.send",
+      { content: "due" },
+      headers,
+    );
+    expect(await allowedCall.json()).toMatchObject({ status: "ok", value: { ok: true } });
+    expect(called).toEqual(["surface.messages.send"]);
   });
 
   let tmpRoot: string | null = null;
@@ -1746,146 +1243,73 @@ describe("createToolServer", () => {
   });
 
   it("passes x-lilac request context and cached messages to tool.call", async () => {
-    const seenCalls: Array<{
-      callableId: string;
-      input: Record<string, unknown>;
-      requestId?: string;
-      requestDeliveryId?: string;
-      sessionId?: string;
-      requestClient?: string;
-      cwd?: string;
-      messages?: readonly unknown[];
-      serverOwnedRequest?: boolean;
-    }> = [];
-
-    const tool: ServerTool = {
-      id: "test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "test.echo",
-            name: "Test Echo",
-            description: "echo",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call(callableId, input, opts) {
-        seenCalls.push({
-          callableId,
-          input,
-          requestId: opts?.context?.requestId,
-          requestDeliveryId: opts?.context?.requestDeliveryId,
-          sessionId: opts?.context?.sessionId,
-          requestClient: opts?.context?.requestClient,
-          cwd: opts?.context?.cwd,
-          messages: opts?.messages,
-          serverOwnedRequest: opts?.context?.serverOwnedRequest,
-        });
-        return Result.ok({ ok: true, echo: input });
-      },
-    };
-
+    const seen: Parameters<ServerTool["call"]>[] = [];
+    const tool = serverTool("test", [toolEntry("test.echo")], async (...args) => {
+      seen.push(args);
+      return Result.ok({ ok: true, echo: args[1] });
+    });
     const cachedMessages = [{ role: "user", content: "cached" }];
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [tool],
       requestMessageCache: {
-        get(requestId: string) {
-          return requestId === "req:1" ? cachedMessages : undefined;
-        },
+        get: (requestId) => (requestId === "req:1" ? cachedMessages : undefined),
         getOrigin: (requestId) =>
           requestId === "req:1"
-            ? {
-                requestId,
-                requestClient: "discord",
-                sessionId: "chan",
-                source: "external",
-                platform: "discord",
-                sessionRef: { platform: "discord", channelId: "chan" },
-                authenticatedOrigin: {
-                  platform: "discord",
-                  userId: "user-1",
-                  sessionRef: { platform: "discord", channelId: "chan" },
-                },
-                authenticationMetadataKind: "origin",
-                verifiedIngress: true,
-              }
+            ? discordRequestProjection({ requestId, sessionId: "chan", userId: "user-1" })
             : undefined,
       },
       resolveServerSafetyMode: async () => "trusted",
     });
-
-    await server.init();
-
-    const response = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-lilac-request-id": "req:1",
-          "x-lilac-request-delivery-id": "delivery-1",
-          "x-lilac-session-id": "chan",
-          "x-lilac-request-client": "discord",
-          "x-lilac-cwd": "/tmp/work",
-        },
-        body: JSON.stringify({
-          callableId: "test.echo",
-          input: { hello: "world" },
-        }),
-      }),
+    const response = await callTool(
+      server,
+      "test.echo",
+      { hello: "world" },
+      {
+        "x-lilac-request-id": "req:1",
+        "x-lilac-request-delivery-id": "delivery-1",
+        "x-lilac-session-id": "chan",
+        "x-lilac-request-client": "discord",
+        "x-lilac-cwd": "/tmp/work",
+      },
     );
-
     expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body).toEqual({ status: "ok", value: { ok: true, echo: { hello: "world" } } });
-
-    const captured = seenCalls[0]!;
-    expect(captured.callableId).toBe("test.echo");
-    expect(captured.input).toEqual({ hello: "world" });
-    expect(captured.requestId).toBe("req:1");
-    expect(captured.requestDeliveryId).toBe("delivery-1");
-    expect(captured.sessionId).toBe("chan");
-    expect(captured.requestClient).toBe("discord");
-    expect(captured.cwd).toBe("/tmp/work");
-    expect(captured.messages).toEqual(cachedMessages);
-    expect(captured.serverOwnedRequest).toBe(true);
+    expect(await response.json()).toEqual({
+      status: "ok",
+      value: { ok: true, echo: { hello: "world" } },
+    });
+    expect(seen).toHaveLength(1);
+    const [callableId, input, options] = seen[0]!;
+    expect(callableId).toBe("test.echo");
+    expect(input).toEqual({ hello: "world" });
+    expect(options?.context).toMatchObject({
+      requestId: "req:1",
+      requestDeliveryId: "delivery-1",
+      sessionId: "chan",
+      requestClient: "discord",
+      cwd: "/tmp/work",
+      serverOwnedRequest: true,
+    });
+    expect(options?.messages).toEqual(cachedMessages);
   });
 
   it("includes primary positional metadata in list and help responses", async () => {
-    const tool: ServerTool = {
-      id: "test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "fetch",
-            name: "Fetch",
-            description: "Fetch a web page",
-            shortInput: ["--url=<string>"],
-            input: ["--url=<string>"],
-            primaryPositional: {
-              field: "url",
-              variadic: true,
-            },
-          },
-        ];
+    const tool = serverTool("test", [
+      {
+        callableId: "fetch",
+        name: "Fetch",
+        description: "Fetch a web page",
+        shortInput: ["--url=<string>"],
+        input: ["--url=<string>"],
+        primaryPositional: {
+          field: "url",
+          variadic: true,
+        },
       },
-      async call() {
-        return Result.ok({ ok: true });
-      },
-    };
+    ]);
 
-    const server = createToolServer({
-      tools: [tool],
-    });
+    await using server = await initToolServer({ tools: [tool] });
 
-    await server.init();
-
-    const listRes = await server.app.handle(new Request("http://localhost/list"));
+    const listRes = await getPath(server, "/list");
     expect(listRes.status).toBe(200);
     expect(await listRes.json()).toEqual({
       tools: [
@@ -1903,7 +1327,7 @@ describe("createToolServer", () => {
       ],
     });
 
-    const helpRes = await server.app.handle(new Request("http://localhost/help/fetch"));
+    const helpRes = await getPath(server, "/help/fetch");
     expect(helpRes.status).toBe(200);
     expect(await helpRes.json()).toEqual({
       callableId: "fetch",
@@ -1916,108 +1340,32 @@ describe("createToolServer", () => {
         variadic: true,
       },
     });
-
-    await server.stop();
   });
 
   it("filters and rejects restricted public-session callables", async () => {
     const calls: string[] = [];
-    const tool: ServerTool = {
-      id: "test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "attachment.add_files",
-            name: "Attachment Add Files",
-            description: "Attachment add files",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "resource.materialize",
-            name: "Resource Materialize",
-            description: "Resource materialize",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "discovery.search",
-            name: "Discovery Search",
-            description: "Discovery search",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "fetch",
-            name: "Fetch",
-            description: "Fetch a web page",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "generate.image",
-            name: "Generate Image",
-            description: "Generate image",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "generate.video",
-            name: "Generate Video",
-            description: "Generate video",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "onboarding.restart",
-            name: "Restart",
-            description: "Restart",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "surface.messages.delete",
-            name: "Delete",
-            description: "Delete",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "surface.messages.edit",
-            name: "Edit",
-            description: "Edit",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "surface.messages.send",
-            name: "Send",
-            description: "Send",
-            shortInput: [],
-            input: [],
-          },
-          {
-            callableId: "surface.reactions.remove",
-            name: "Remove Reaction",
-            description: "Remove reaction",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call(callableId) {
+    const tool = serverTool(
+      "test",
+      [
+        toolEntry("attachment.add_files", "Attachment Add Files", "Attachment add files"),
+        toolEntry("resource.materialize", "Resource Materialize", "Resource materialize"),
+        toolEntry("discovery.search", "Discovery Search", "Discovery search"),
+        toolEntry("fetch", "Fetch", "Fetch a web page"),
+        toolEntry("generate.image", "Generate Image", "Generate image"),
+        toolEntry("generate.video", "Generate Video", "Generate video"),
+        toolEntry("onboarding.restart", "Restart"),
+        toolEntry("surface.messages.delete", "Delete"),
+        toolEntry("surface.messages.edit", "Edit"),
+        toolEntry("surface.messages.send", "Send"),
+        toolEntry("surface.reactions.remove", "Remove Reaction", "Remove reaction"),
+      ].map((entry) => ({ ...entry, input: [] })),
+      async (callableId) => {
         calls.push(callableId);
         return Result.ok({ ok: true, callableId });
       },
-    };
+    );
 
-    const server = createToolServer({
-      tools: [tool],
-    });
-
-    await server.init();
+    await using server = await initToolServer({ tools: [tool] });
 
     const restrictedHeaders = {
       "x-lilac-safety-mode": "restricted",
@@ -2026,197 +1374,71 @@ describe("createToolServer", () => {
       "x-lilac-request-client": "discord",
     };
 
-    const listRes = await server.app.handle(
-      new Request("http://localhost/list", {
-        headers: restrictedHeaders,
-      }),
-    );
+    const listRes = await getPath(server, "/list", restrictedHeaders);
     expect(listRes.status).toBe(200);
     expect(await listRes.json()).toEqual({
       tools: [
-        {
-          callableId: "attachment.add_files",
-          name: "Attachment Add Files",
-          description: "Attachment add files",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "resource.materialize",
-          name: "Resource Materialize",
-          description: "Resource materialize",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "discovery.search",
-          name: "Discovery Search",
-          description: "Discovery search",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "fetch",
-          name: "Fetch",
-          description: "Fetch a web page",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "generate.video",
-          name: "Generate Video",
-          description: "Generate video",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "surface.messages.delete",
-          name: "Delete",
-          description: "Delete",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "surface.messages.edit",
-          name: "Edit",
-          description: "Edit",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "surface.messages.send",
-          name: "Send",
-          description: "Send",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-        {
-          callableId: "surface.reactions.remove",
-          name: "Remove Reaction",
-          description: "Remove reaction",
-          shortInput: [],
-          primaryPositional: undefined,
-          hidden: undefined,
-        },
-      ],
+        toolEntry("attachment.add_files", "Attachment Add Files", "Attachment add files"),
+        toolEntry("resource.materialize", "Resource Materialize", "Resource materialize"),
+        toolEntry("discovery.search", "Discovery Search", "Discovery search"),
+        toolEntry("fetch", "Fetch", "Fetch a web page"),
+        toolEntry("generate.video", "Generate Video", "Generate video"),
+        toolEntry("surface.messages.delete", "Delete"),
+        toolEntry("surface.messages.edit", "Edit"),
+        toolEntry("surface.messages.send", "Send"),
+        toolEntry("surface.reactions.remove", "Remove Reaction", "Remove reaction"),
+      ].map((entry) => ({ ...entry, primaryPositional: undefined, hidden: undefined })),
     });
 
-    const blockedRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          ...restrictedHeaders,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "onboarding.restart", input: {} }),
-      }),
-    );
+    const blockedRes = await callTool(server, "onboarding.restart", {}, restrictedHeaders);
     expect(blockedRes.status).toBe(200);
-    expect(await blockedRes.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "denied",
-        code: "restricted_mode_denied",
-        message: "Tool 'onboarding.restart' is not allowed in restricted public-session mode",
-        retryable: false,
-      },
-    });
+    expect(await blockedRes.json()).toEqual(restrictedModeDenial("onboarding.restart"));
 
-    const imageScriptRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { ...restrictedHeaders, "content-type": "application/json" },
-        body: JSON.stringify({
-          callableId: "generate.image",
-          input: { code: "console.log('blocked')" },
-        }),
-      }),
+    const imageScriptRes = await callTool(
+      server,
+      "generate.image",
+      { code: "console.log('blocked')" },
+      restrictedHeaders,
     );
     expect(await imageScriptRes.json()).toMatchObject({
       status: "error",
       error: { kind: "denied", code: "restricted_mode_denied" },
     });
 
-    const crossSessionRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          ...restrictedHeaders,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          callableId: "surface.messages.send",
-          input: { sessionId: "other", text: "hi" },
-        }),
-      }),
+    const crossSessionRes = await callTool(
+      server,
+      "surface.messages.send",
+      { sessionId: "other", text: "hi" },
+      restrictedHeaders,
     );
     expect(crossSessionRes.status).toBe(200);
-    expect(await crossSessionRes.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "denied",
-        code: "restricted_mode_denied",
-        message: "Tool 'surface.messages.send' is not allowed in restricted public-session mode",
-        retryable: false,
-      },
-    });
+    expect(await crossSessionRes.json()).toEqual(restrictedModeDenial("surface.messages.send"));
 
-    const crossSessionEditRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          ...restrictedHeaders,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          callableId: "surface.messages.edit",
-          input: { sessionId: "other", messageId: "m1", text: "hi" },
-        }),
-      }),
+    const crossSessionEditRes = await callTool(
+      server,
+      "surface.messages.edit",
+      { sessionId: "other", messageId: "m1", text: "hi" },
+      restrictedHeaders,
     );
     expect(crossSessionEditRes.status).toBe(200);
-    expect(await crossSessionEditRes.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "denied",
-        code: "restricted_mode_denied",
-        message: "Tool 'surface.messages.edit' is not allowed in restricted public-session mode",
-        retryable: false,
-      },
-    });
+    expect(await crossSessionEditRes.json()).toEqual(restrictedModeDenial("surface.messages.edit"));
 
-    const allowedRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          ...restrictedHeaders,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "fetch", input: { url: "https://example.com" } }),
-      }),
+    const allowedRes = await callTool(
+      server,
+      "fetch",
+      { url: "https://example.com" },
+      restrictedHeaders,
     );
     expect(allowedRes.status).toBe(200);
     expect(await allowedRes.json()).toEqual({
       status: "ok",
       value: { ok: true, callableId: "fetch" },
     });
-    const discoveryRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          ...restrictedHeaders,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "discovery.search", input: { query: "context" } }),
-      }),
+    const discoveryRes = await callTool(
+      server,
+      "discovery.search",
+      { query: "context" },
+      restrictedHeaders,
     );
     expect(discoveryRes.status).toBe(200);
     expect(await discoveryRes.json()).toEqual({
@@ -2225,87 +1447,44 @@ describe("createToolServer", () => {
     });
 
     expect(calls).toEqual(["fetch", "discovery.search"]);
-
-    await server.stop();
   });
 
   it("fails closed when server-side safety lookup fails for a privileged workflow call", async () => {
     let called = false;
-    const tool: ServerTool = {
-      id: "workflow-test",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "workflow.test",
-            name: "Workflow Test",
-            description: "privileged",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "workflow-test",
+      [{ ...toolEntry("workflow.test", "Workflow Test", "privileged"), input: [] }],
+      async () => {
         called = true;
         return Result.ok({ ok: true });
       },
-    };
-    const server = createToolServer({
+    );
+    await using server = await initToolServer({
       tools: [tool],
       requestMessageCache: {
         get: (requestId) =>
           requestId === "request-1" ? [{ role: "user", content: "run workflow" }] : undefined,
         getOrigin: (requestId) =>
           requestId === "request-1"
-            ? {
-                requestId,
-                requestClient: "discord",
-                sessionId: "channel-1",
-                source: "external",
-                platform: "discord",
-                sessionRef: { platform: "discord", channelId: "channel-1" },
-                authenticatedOrigin: {
-                  platform: "discord",
-                  userId: "user-1",
-                  sessionRef: { platform: "discord", channelId: "channel-1" },
-                },
-                authenticationMetadataKind: "origin",
-                verifiedIngress: true,
-              }
+            ? discordRequestProjection({ requestId, sessionId: "channel-1", userId: "user-1" })
             : undefined,
       },
       getConfig: async () => {
         throw new Error("configuration unavailable");
       },
     });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-lilac-request-id": "request-1",
-            "x-lilac-session-id": "channel-1",
-            "x-lilac-request-client": "discord",
-          },
-          body: JSON.stringify({ callableId: "workflow.test", input: {} }),
-        }),
-      );
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "restricted_mode_denied",
-          message: "Tool 'workflow.test' is not allowed in restricted public-session mode",
-          retryable: false,
-        },
-      });
-      expect(called).toBe(false);
-    } finally {
-      await server.stop();
-    }
+    const response = await callTool(
+      server,
+      "workflow.test",
+      {},
+      {
+        "x-lilac-request-id": "request-1",
+        "x-lilac-session-id": "channel-1",
+        "x-lilac-request-client": "discord",
+      },
+    );
+    expect(await response.json()).toEqual(restrictedModeDenial("workflow.test"));
+    expect(called).toBe(false);
   });
 
   it("supports plugin-backed list/call/reload flows", async () => {
@@ -2319,46 +1498,17 @@ describe("createToolServer", () => {
       value: "one",
     });
 
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
-      dataDir,
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (tool) => tool,
-    });
+    const pluginManager = createPluginManager({ dataDir });
 
-    const server = createToolServer({
-      pluginManager,
-    });
+    await using server = await initToolServer({ pluginManager });
 
-    await server.init();
-
-    const firstList = await server.app.handle(new Request("http://localhost/list"));
+    const firstList = await getPath(server, "/list");
     expect(firstList.status).toBe(200);
     expect(await firstList.json()).toEqual({
-      tools: [
-        {
-          callableId: "echo.call",
-          name: "echo.call",
-          description: "echo.call",
-          shortInput: [],
-          hidden: undefined,
-        },
-      ],
+      tools: [{ ...toolEntry("echo.call"), hidden: undefined }],
     });
 
-    const firstCall = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "echo.call", input: {} }),
-      }),
-    );
+    const firstCall = await callTool(server, "echo.call");
     expect(await firstCall.json()).toEqual({ status: "ok", value: { value: "one" } });
 
     // test-wait-justification: advances filesystem mtime so explicit reload observes the rewritten plugin bundle
@@ -2377,31 +1527,13 @@ describe("createToolServer", () => {
     );
     expect(await reload.json()).toEqual({ ok: true });
 
-    const secondList = await server.app.handle(new Request("http://localhost/list"));
+    const secondList = await getPath(server, "/list");
     expect(await secondList.json()).toEqual({
-      tools: [
-        {
-          callableId: "echo.call.v2",
-          name: "echo.call.v2",
-          description: "echo.call.v2",
-          shortInput: [],
-          hidden: undefined,
-        },
-      ],
+      tools: [{ ...toolEntry("echo.call.v2"), hidden: undefined }],
     });
 
-    const secondCall = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "echo.call.v2", input: {} }),
-      }),
-    );
+    const secondCall = await callTool(server, "echo.call.v2");
     expect(await secondCall.json()).toEqual({ status: "ok", value: { value: "two" } });
-
-    await server.stop();
   });
 
   it("reads initialization-dependent catalogs and caches them until reload", async () => {
@@ -2417,53 +1549,33 @@ describe("createToolServer", () => {
       async list() {
         if (!initialized) throw new Error("list called before init");
         listCalls += 1;
-        return [{ callableId, name: callableId, description: callableId, shortInput: [] }];
+        return [toolEntry(callableId)];
       },
       async call(callableId) {
         return Result.ok({ callableId });
       },
     };
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
+    const pluginManager = createPluginManager({
       dataDir: "/tmp/tool-server-stateful-list-unused",
       builtinPlugins: [{ meta: { id: "stateful-list" }, create: () => ({ level2: [tool] }) }],
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (item) => item,
     });
-    const server = createToolServer({ pluginManager });
-
-    await server.init();
+    await using server = await initToolServer({ pluginManager });
     expect(listCalls).toBe(2);
     callableId = "dynamic.call.v2";
-    const cached = await server.app.handle(new Request("http://localhost/list"));
+    const cached = await getPath(server, "/list");
     expect(await cached.json()).toMatchObject({ tools: [{ callableId: "dynamic.call.v1" }] });
-    expect(
-      (await server.app.handle(new Request("http://localhost/help/dynamic.call.v2"))).status,
-    ).toBe(404);
+    expect((await getPath(server, "/help/dynamic.call.v2")).status).toBe(404);
 
     await server.reload();
-    const listed = await server.app.handle(new Request("http://localhost/list"));
+    const listed = await getPath(server, "/list");
     expect(await listed.json()).toMatchObject({ tools: [{ callableId: "dynamic.call.v2" }] });
-    expect(
-      (await server.app.handle(new Request("http://localhost/help/dynamic.call.v2"))).status,
-    ).toBe(200);
-    const called = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ callableId: "dynamic.call.v2", input: {} }),
-      }),
-    );
+    expect((await getPath(server, "/help/dynamic.call.v2")).status).toBe(200);
+    const called = await callTool(server, "dynamic.call.v2");
     expect(await called.json()).toEqual({
       status: "ok",
       value: { callableId: "dynamic.call.v2" },
     });
     expect(listCalls).toBe(4);
-    await server.stop();
   });
 
   it("drains active tool calls before swapping plugin generations", async () => {
@@ -2473,12 +1585,7 @@ describe("createToolServer", () => {
     let generation = 0;
     let firstCallActive = false;
     let destroyedWhileActive = false;
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
+    const pluginManager = createPluginManager({
       dataDir: "/tmp/tool-server-generation-lease-unused",
       builtinPlugins: [
         {
@@ -2489,51 +1596,33 @@ describe("createToolServer", () => {
             return {
               level2: [
                 {
-                  id: `generation-${current}`,
-                  async init() {},
+                  ...serverTool(
+                    `generation-${current}`,
+                    [toolEntry("generation.call")],
+                    async () => {
+                      callGenerations.push(current);
+                      if (current === 1) {
+                        firstCallActive = true;
+                        firstCallStarted.resolve();
+                        await releaseFirstCall.promise;
+                        firstCallActive = false;
+                      }
+                      return Result.ok({ generation: current });
+                    },
+                  ),
                   async destroy() {
                     if (current === 1 && firstCallActive) destroyedWhileActive = true;
                   },
-                  async list() {
-                    return [
-                      {
-                        callableId: "generation.call",
-                        name: "generation.call",
-                        description: "generation.call",
-                        shortInput: [],
-                      },
-                    ];
-                  },
-                  async call() {
-                    callGenerations.push(current);
-                    if (current === 1) {
-                      firstCallActive = true;
-                      firstCallStarted.resolve();
-                      await releaseFirstCall.promise;
-                      firstCallActive = false;
-                    }
-                    return Result.ok({ generation: current });
-                  },
-                } satisfies ServerTool,
+                },
               ],
             };
           },
         },
       ],
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (item) => item,
     });
-    const server = createToolServer({ pluginManager });
-    const call = () =>
-      server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "generation.call", input: {} }),
-        }),
-      );
+    await using server = await initToolServer({ pluginManager });
+    const call = () => callTool(server, "generation.call");
 
-    await server.init();
     const firstResponse = call();
     await firstCallStarted.promise;
 
@@ -2549,7 +1638,6 @@ describe("createToolServer", () => {
     expect(await (await secondResponse).json()).toEqual({ status: "ok", value: { generation: 2 } });
     expect(callGenerations).toEqual([1, 2]);
     expect(destroyedWhileActive).toBe(false);
-    await server.stop();
   });
 
   it("reloads onboarding tools after the initiating call releases its generation", async () => {
@@ -2558,12 +1646,7 @@ describe("createToolServer", () => {
     let generation = 0;
     let activeGeneration: number | null = null;
     let destroyedWhileActive = false;
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
+    const pluginManager = createPluginManager({
       dataDir: "/tmp/tool-server-onboarding-reload-unused",
       builtinPlugins: [
         {
@@ -2574,49 +1657,27 @@ describe("createToolServer", () => {
             return {
               level2: [
                 {
-                  id: "onboarding",
-                  async init() {},
-                  async destroy() {
-                    destroyedGenerations.push(current);
-                    if (activeGeneration === current) destroyedWhileActive = true;
-                  },
-                  async list() {
-                    return [
-                      {
-                        callableId: "onboarding.reload_tools",
-                        name: "onboarding.reload_tools",
-                        description: "onboarding.reload_tools",
-                        shortInput: [],
-                      },
-                    ];
-                  },
-                  async call() {
+                  ...serverTool("onboarding", [toolEntry("onboarding.reload_tools")], async () => {
                     activeGeneration = current;
                     callGenerations.push(current);
                     await Promise.resolve();
                     activeGeneration = null;
                     return Result.ok({ ok: true });
+                  }),
+                  async destroy() {
+                    destroyedGenerations.push(current);
+                    if (activeGeneration === current) destroyedWhileActive = true;
                   },
-                } satisfies ServerTool,
+                },
               ],
             };
           },
         },
       ],
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (item) => item,
     });
-    const server = createToolServer({ pluginManager });
-
-    await server.init();
+    await using server = await initToolServer({ pluginManager });
     const runGeneration = pluginManager.acquireGeneration();
-    const response = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ callableId: "onboarding.reload_tools", input: {} }),
-      }),
-    );
+    const response = await callTool(server, "onboarding.reload_tools");
 
     expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
     expect(callGenerations).toEqual([1]);
@@ -2625,18 +1686,12 @@ describe("createToolServer", () => {
     expect(destroyedGenerations).toEqual([]);
     expect((await runGeneration.release()).status).toBe("ok");
     expect(destroyedGenerations).toEqual([1]);
-    await server.stop();
   });
 
   it("refreshes routing after a committed reload whose previous-state cleanup fails", async () => {
     const chunks: string[] = [];
     let generation = 0;
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
+    const pluginManager = createPluginManager({
       dataDir: "/tmp/tool-server-committed-cleanup-unused",
       builtinPlugins: [
         {
@@ -2647,19 +1702,9 @@ describe("createToolServer", () => {
             const callableId = `committed.call.${current}`;
             return {
               level2: [
-                {
-                  id: `committed-${current}`,
-                  async init() {},
-                  async destroy() {},
-                  async list() {
-                    return [
-                      { callableId, name: callableId, description: callableId, shortInput: [] },
-                    ];
-                  },
-                  async call() {
-                    return Result.ok({ generation: current });
-                  },
-                },
+                serverTool(`committed-${current}`, [toolEntry(callableId)], async () =>
+                  Result.ok({ generation: current }),
+                ),
               ],
               async destroy() {
                 if (current === 1) throw new Error("previous cleanup failed");
@@ -2668,61 +1713,31 @@ describe("createToolServer", () => {
           },
         },
       ],
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (item) => item,
     });
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const server = createToolServer({
+    await using server = await initToolServer({
       pluginManager,
-      logger: createLogger({
-        module: "committed-cleanup-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "committed-cleanup-test"),
     });
-
-    await server.init();
     const reload = await server.app.handle(
       new Request("http://localhost/reload", { method: "POST" }),
     );
     expect(await reload.json()).toEqual({ ok: true });
-    const called = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ callableId: "committed.call.2", input: {} }),
-      }),
-    );
+    const called = await callTool(server, "committed.call.2");
     expect(await called.json()).toEqual({ status: "ok", value: { generation: 2 } });
     expect(chunks.join("\n")).toContain("reload committed");
-    await server.stop();
   });
 
   it("keeps plugin-backed call mapping stable until explicit reload", async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-plugin-"));
     const dataDir = path.join(tmpRoot, "data");
-
     await writePluginServerTool({
       dataDir,
       pluginId: "fresh-plugin",
       callableId: "fresh.call",
       value: "one",
     });
-
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
-      dataDir,
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (tool) => tool,
-    });
-
-    const server = createToolServer({ pluginManager });
-    await server.init();
+    const pluginManager = createPluginManager({ dataDir });
+    await using server = await initToolServer({ pluginManager });
 
     // test-wait-justification: advances filesystem mtime so explicit reload observes the rewritten plugin bundle
     await Bun.sleep(5);
@@ -2733,28 +1748,11 @@ describe("createToolServer", () => {
       value: "two",
     });
 
-    const listRes = await server.app.handle(new Request("http://localhost/list"));
-    expect(await listRes.json()).toEqual({
-      tools: [
-        {
-          callableId: "fresh.call",
-          name: "fresh.call",
-          description: "fresh.call",
-          shortInput: [],
-          hidden: undefined,
-        },
-      ],
+    const list = await getPath(server, "/list");
+    expect(await list.json()).toEqual({
+      tools: [{ ...toolEntry("fresh.call"), hidden: undefined }],
     });
-
-    const staleCall = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "fresh.call", input: {} }),
-      }),
-    );
+    const staleCall = await callTool(server, "fresh.call");
     expect(await staleCall.json()).toEqual({ status: "ok", value: { value: "one" } });
 
     const reload = await server.app.handle(
@@ -2762,21 +1760,9 @@ describe("createToolServer", () => {
     );
     expect(await reload.json()).toEqual({ ok: true });
 
-    const helpRes = await server.app.handle(new Request("http://localhost/help/fresh.call.v2"));
-    expect(helpRes.status).toBe(200);
-
-    const callRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ callableId: "fresh.call.v2", input: {} }),
-      }),
-    );
-    expect(await callRes.json()).toEqual({ status: "ok", value: { value: "two" } });
-
-    await server.stop();
+    expect((await getPath(server, "/help/fresh.call.v2")).status).toBe(200);
+    const freshCall = await callTool(server, "fresh.call.v2");
+    expect(await freshCall.json()).toEqual({ status: "ok", value: { value: "two" } });
   });
 
   it("reports build metadata and loaded external plugin count from /versionz", async () => {
@@ -2796,23 +1782,14 @@ describe("createToolServer", () => {
       value: "one",
     });
 
-    const pluginManager = new ToolPluginManager<
-      Record<string, never>,
-      Level1ToolSpec<Record<string, never>>,
-      ServerTool
-    >({
-      runtime: {},
-      dataDir,
-      adaptLevel1Item: (spec) => spec,
-      adaptLevel2Item: (tool) => tool,
-    });
+    const pluginManager = createPluginManager({ dataDir });
 
     const server = createToolServer({ pluginManager });
 
     try {
       await server.init();
 
-      const response = await server.app.handle(new Request("http://localhost/versionz"));
+      const response = await getPath(server, "/versionz");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
         ok: true,
@@ -2831,7 +1808,7 @@ describe("createToolServer", () => {
   });
 
   it("reports live and ready health separately", async () => {
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
       healthProvider: () => ({
         checks: [
@@ -2853,14 +1830,12 @@ describe("createToolServer", () => {
         maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
       },
     });
-
-    await server.init();
     await server.start(0);
     // test-wait-justification: allows the server health sampler to establish a baseline before rejection injection
     await Bun.sleep(5);
     server.recordUnhandledRejection(new Error("timer exploded"));
 
-    const healthRes = await server.app.handle(new Request("http://localhost/healthz"));
+    const healthRes = await getPath(server, "/healthz");
     const healthBody = (await healthRes.json()) as {
       live: boolean;
       ready: boolean;
@@ -2884,13 +1859,26 @@ describe("createToolServer", () => {
       lastReason: "timer exploded",
     });
 
-    const readyRes = await server.app.handle(new Request("http://localhost/readyz"));
+    class SecretUnhandledRejection extends TaggedError("SecretUnhandledRejection")<{
+      readonly token: string;
+      readonly message: string;
+    }> {}
+    const secret = "unhandled-rejection-secret";
+    server.recordUnhandledRejection(
+      new SecretUnhandledRejection({ token: secret, message: `token=${secret}` }),
+    );
+    const snapshot = await server.getHealthSnapshot();
+    expect(snapshot.info.unhandledRejection).toMatchObject({
+      count: 2,
+      lastReason: "External tagged error",
+    });
+    expect(JSON.stringify(snapshot)).not.toContain(secret);
+
+    const readyRes = await getPath(server, "/readyz");
     const readyBody = (await readyRes.json()) as {
       ready: boolean;
     };
     expect(readyBody.ready).toBe(false);
-
-    await server.stop();
   });
 
   it("reports process memory values in /healthz when main-isolate usage is within limit", async () => {
@@ -2902,18 +1890,16 @@ describe("createToolServer", () => {
       arrayBuffers: 0,
     });
 
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
       healthConfig: {
         eventLoopLagFailMs: 60_000,
         maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
       },
     });
-
-    await server.init();
     await server.start(0);
 
-    const healthRes = await server.app.handle(new Request("http://localhost/healthz"));
+    const healthRes = await getPath(server, "/healthz");
     expect(healthRes.status).toBe(200);
     const healthBody = (await healthRes.json()) as {
       checks: Array<{ name: string; ok: boolean; details?: Record<string, unknown> }>;
@@ -2925,8 +1911,6 @@ describe("createToolServer", () => {
       heapUsed: 90 * 1024 * 1024,
       heapTotal: 70 * 1024 * 1024,
     });
-
-    await server.stop();
   });
 
   it("fails health when main-isolate memory exceeds the limit", async () => {
@@ -2938,18 +1922,16 @@ describe("createToolServer", () => {
       arrayBuffers: 0,
     });
 
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
       healthConfig: {
         eventLoopLagFailMs: 60_000,
         maxMainIsolateBytes: 256 * 1024 * 1024,
       },
     });
-
-    await server.init();
     await server.start(0);
 
-    const healthRes = await server.app.handle(new Request("http://localhost/healthz"));
+    const healthRes = await getPath(server, "/healthz");
     expect(healthRes.status).toBe(503);
     const healthBody = (await healthRes.json()) as {
       checks: Array<{ name: string; ok: boolean; reason?: string }>;
@@ -2958,451 +1940,223 @@ describe("createToolServer", () => {
       ok: false,
       reason: `main isolate memory ${260 * 1024 * 1024} exceeded limit ${256 * 1024 * 1024}`,
     });
-
-    await server.stop();
   });
 
   it("times out tool calls and marks wedged calls not ready without failing liveness", async () => {
     const started = Promise.withResolvers<void>();
-    const tool: ServerTool = {
-      id: "hang",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "hang.forever",
-            name: "Hang Forever",
-            description: "never resolves",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "hang",
+      [{ ...toolEntry("hang.forever", "Hang Forever", "never resolves"), input: [] }],
+      async () => {
         started.resolve();
         return await new Promise(() => {});
       },
+    );
+
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      toolCallTimeouts: {
+        defaultTimeoutMs: 20,
+      },
+      healthConfig: {
+        eventLoopLagFailMs: 60_000,
+        maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
+        toolCallOverdueGraceMs: 10,
+      },
+    });
+    await server.start(0);
+
+    const callResponse = callTool(server, "hang.forever");
+    await started.promise;
+    jest.advanceTimersByTime(20);
+
+    const callRes = await callResponse;
+    expect(callRes.status).toBe(200);
+    expect(await callRes.json()).toEqual(
+      toolError("timeout", "tool_timeout", "Tool call timed out after 20ms", true),
+    );
+
+    jest.advanceTimersByTime(11);
+
+    const healthRes = await getPath(server, "/healthz");
+    expect(healthRes.status).toBe(200);
+    const readyRes = await getPath(server, "/readyz");
+    expect(readyRes.status).toBe(503);
+    const readyBody = (await readyRes.json()) as {
+      checks: Array<{ name: string; ok: boolean; impact?: string }>;
     };
-
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
-    try {
-      server = createToolServer({
-        tools: [tool],
-        toolCallTimeouts: {
-          defaultTimeoutMs: 20,
-        },
-        healthConfig: {
-          eventLoopLagFailMs: 60_000,
-          maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
-          toolCallOverdueGraceMs: 10,
-        },
-      });
-      await server.init();
-      await server.start(0);
-
-      const callResponse = server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            callableId: "hang.forever",
-            input: {},
-          }),
-        }),
-      );
-      await started.promise;
-      jest.advanceTimersByTime(20);
-
-      const callRes = await callResponse;
-      expect(callRes.status).toBe(200);
-      expect(await callRes.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "timeout",
-          code: "tool_timeout",
-          message: "Tool call timed out after 20ms",
-          retryable: true,
-        },
-      });
-
-      jest.advanceTimersByTime(11);
-
-      const healthRes = await server.app.handle(new Request("http://localhost/healthz"));
-      expect(healthRes.status).toBe(200);
-      const readyRes = await server.app.handle(new Request("http://localhost/readyz"));
-      expect(readyRes.status).toBe(503);
-      const readyBody = (await readyRes.json()) as {
-        checks: Array<{ name: string; ok: boolean; impact?: string }>;
-      };
-      expect(readyBody.checks.find((check) => check.name === "tool-calls.overdue")).toMatchObject({
-        ok: false,
-        impact: "ready",
-      });
-    } finally {
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
+    expect(readyBody.checks.find((check) => check.name === "tool-calls.overdue")).toMatchObject({
+      ok: false,
+      impact: "ready",
+    });
   });
 
   it("contains a browser TypeError and accepts the next tool call", async () => {
     const reported: Error[] = [];
     let calls = 0;
-    const tool: ServerTool = {
-      id: "browser-failure",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          { callableId: "browser.call", name: "Browser", description: "Browser", shortInput: [] },
-        ];
-      },
-      async call() {
-        calls += 1;
-        if (calls === 1) throw new TypeError("Attempted to assign to readonly property.");
-        return Result.ok({ recovered: true });
-      },
-    };
-    const server = createToolServer({
+    const tool = serverTool("browser-failure", [toolEntry("browser.call", "Browser")], async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("Attempted to assign to readonly property.");
+      return Result.ok({ recovered: true });
+    });
+    await using server = await initToolServer({
       tools: [tool],
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-    await server.init();
-    try {
-      const call = () =>
-        server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ callableId: "browser.call", input: {} }),
-          }),
-        );
-      expect(await (await call()).json()).toMatchObject({
-        status: "error",
-        error: { kind: "internal", code: "plugin_call_failed" },
-      });
-      expect(await (await call()).json()).toEqual({ status: "ok", value: { recovered: true } });
-      expect(reported).toEqual([]);
-    } finally {
-      await server.stop();
-    }
+    const call = () => callTool(server, "browser.call");
+    expect(await (await call()).json()).toMatchObject({
+      status: "error",
+      error: { kind: "internal", code: "plugin_call_failed" },
+    });
+    expect(await (await call()).json()).toEqual({ status: "ok", value: { recovered: true } });
+    expect(reported).toEqual([]);
   });
 
   it("contains an immediate Level 2 Panic as a tool error", async () => {
     const panic = new Panic({ message: "immediate tool invariant" });
     const reported: unknown[] = [];
     const chunks: string[] = [];
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const tool: ServerTool = {
-      id: "immediate-panic",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "immediate-panic.call",
-            name: "Immediate Panic",
-            description: "rejects immediately with Panic",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "immediate-panic",
+      [toolEntry("immediate-panic.call", "Immediate Panic", "rejects immediately with Panic")],
+      async () => {
         throw panic;
       },
-    };
-    const server = createToolServer({
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "immediate-panic-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "immediate-panic-test"),
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-
-    await server.init();
-    const response = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ callableId: "immediate-panic.call", input: {} }),
-      }),
-    );
+    const response = await callTool(server, "immediate-panic.call");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "internal",
-        code: "plugin_call_failed",
-        message: "Internal tool server failure",
-        retryable: false,
-      },
-    });
+    expect(await response.json()).toEqual(
+      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
+    );
     expect(reported).toEqual([]);
     expect(chunks.join("\n")).toContain("tool call defect contained");
-    await server.stop();
+
+    const throwingLogger = createLogger({ module: "throwing-logger-test" });
+    let defectReports = 0;
+    Object.defineProperty(throwingLogger, "error", {
+      value(message: string) {
+        if (message !== "tool call defect contained") return;
+        defectReports += 1;
+        throw new Error("logger defect");
+      },
+    });
+    await using unloggable = await initToolServer({ tools: [tool], logger: throwingLogger });
+    const unlogged = await callTool(unloggable, "immediate-panic.call");
+    expect(unlogged.status).toBe(200);
+    expect(await unlogged.json()).toEqual(
+      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
+    );
+    expect(defectReports).toBe(1);
   });
 
   it("contains a late Panic without changing the timeout response", async () => {
-    const panic = new Panic({ message: "late tool invariant" });
-    const started = Promise.withResolvers<void>();
-    const contained = Promise.withResolvers<void>();
-    let fatalReports = 0;
-    const output = {
-      write: (chunk: string) => {
-        if (chunk.includes("tool call defect contained")) contained.resolve();
-      },
-    };
-    const tool: ServerTool = {
-      id: "late-panic",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "late-panic.call",
-            name: "Late Panic",
-            description: "rejects with Panic after cancellation",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(_callableId, _input, options) {
-        return await new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(panic), { once: true });
-          started.resolve();
-        });
-      },
-    };
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
-    try {
-      server = createToolServer({
-        tools: [tool],
-        logger: createLogger({
-          module: "late-panic-test",
-          outputFormat: "jsonl",
-          stdout: output,
-          stderr: output,
-        }),
-        toolCallTimeouts: { defaultTimeoutMs: 10 },
-        reportFatalToolCallDefect: () => {
-          fatalReports += 1;
-        },
-      });
-      await server.init();
-      const responsePromise = server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "late-panic.call", input: {} }),
-        }),
-      );
-      await started.promise;
-      jest.advanceTimersByTime(10);
-
-      const response = await responsePromise;
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "timeout",
-          code: "tool_timeout",
-          message: "Tool call timed out after 10ms",
-          retryable: true,
-        },
-      });
-      await contained.promise;
-      expect(fatalReports).toBe(0);
-    } finally {
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
-  });
-
-  it("contains a late non-Panic rejection without reporting it as fatal", async () => {
-    const defect = new Error("late logging defect");
     const started = Promise.withResolvers<void>();
     const contained = Promise.withResolvers<void>();
     const reported: Error[] = [];
-    const chunks: string[] = [];
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const logger = createLogger({
-      module: "late-error-test",
-      outputFormat: "jsonl",
-      stdout: output,
-      stderr: output,
-    });
+    const logger = createLogger({ module: "late-panic-test" });
     Object.defineProperty(logger, "error", {
       value(message: string) {
-        if (message === "tool plugin operation failed") throw defect;
         if (message === "tool call defect contained") contained.resolve();
       },
     });
-    const tool: ServerTool = {
-      id: "late-error",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "late-error.call",
-            name: "Late Error",
-            description: "settles through a broken logger after cancellation",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(_callableId, _input, options) {
-        return await new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => reject(new Error("expected plugin cancellation failure")),
-            { once: true },
-          );
+    const tool = serverTool(
+      "late-panic",
+      [toolEntry("late-panic.call")],
+      (_callableId, _input, options) =>
+        new Promise((_resolve, reject) => {
+          const panic = new Panic({ message: "late tool invariant" });
+          options?.signal?.addEventListener("abort", () => reject(panic), { once: true });
           started.resolve();
-        });
-      },
-    };
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
-    try {
-      server = createToolServer({
-        tools: [tool],
-        logger,
-        toolCallTimeouts: { defaultTimeoutMs: 10 },
-        reportFatalToolCallDefect: (fatalDefect) => reported.push(fatalDefect),
-      });
-      await server.init();
-      const responsePromise = server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "late-error.call", input: {} }),
         }),
-      );
-      await started.promise;
-      jest.advanceTimersByTime(10);
+    );
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      logger,
+      toolCallTimeouts: { defaultTimeoutMs: 10 },
+      reportFatalToolCallDefect: (defect) => reported.push(defect),
+    });
+    const response = callTool(server, "late-panic.call");
+    await started.promise;
+    jest.advanceTimersByTime(10);
+    expect(await (await response).json()).toEqual(
+      toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+    );
+    await contained.promise;
+    expect(reported).toEqual([]);
+  });
 
-      const response = await responsePromise;
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "timeout",
-          code: "tool_timeout",
-          message: "Tool call timed out after 10ms",
-          retryable: true,
-        },
-      });
-      await contained.promise;
-      expect(reported).toEqual([]);
-    } finally {
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
+  it("contains a late non-Panic rejection without reporting it as fatal", async () => {
+    const started = Promise.withResolvers<void>();
+    const contained = Promise.withResolvers<void>();
+    const reported: Error[] = [];
+    const logger = createLogger({ module: "late-error-test" });
+    Object.defineProperty(logger, "error", {
+      value(message: string) {
+        if (message === "tool plugin operation failed") throw new Error("late logging defect");
+        if (message === "tool call defect contained") contained.resolve();
+      },
+    });
+    const tool = serverTool(
+      "late-error",
+      [toolEntry("late-error.call")],
+      (_callableId, _input, options) =>
+        new Promise((_resolve, reject) => {
+          const failure = new Error("expected plugin cancellation failure");
+          options?.signal?.addEventListener("abort", () => reject(failure), { once: true });
+          started.resolve();
+        }),
+    );
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      logger,
+      toolCallTimeouts: { defaultTimeoutMs: 10 },
+      reportFatalToolCallDefect: (defect) => reported.push(defect),
+    });
+    const response = callTool(server, "late-error.call");
+    await started.promise;
+    jest.advanceTimersByTime(10);
+    expect(await (await response).json()).toEqual(
+      toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+    );
+    await contained.promise;
+    expect(reported).toEqual([]);
   });
 
   it("lets reloads and later calls proceed while a timed-out call never settles", async () => {
     const started = Promise.withResolvers<void>();
-    const tool: ServerTool = {
-      id: "wedge",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          { callableId: "wedge.hang", name: "Hang", description: "never settles", shortInput: [] },
-          { callableId: "wedge.ok", name: "Ok", description: "settles", shortInput: [] },
-        ];
-      },
-      async call(callableId) {
+    const tool = serverTool(
+      "wedge",
+      [toolEntry("wedge.hang", "Hang", "never settles"), toolEntry("wedge.ok", "Ok", "settles")],
+      async (callableId) => {
         if (callableId === "wedge.ok") return Result.ok({ ok: true });
         started.resolve();
         return await new Promise(() => {});
       },
-    };
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
-    try {
-      server = createToolServer({ tools: [tool], toolCallTimeouts: { defaultTimeoutMs: 10 } });
-      await server.init();
-      const call = (callableId: string) =>
-        server!.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ callableId, input: {} }),
-          }),
-        );
-      const hung = call("wedge.hang");
-      await started.promise;
-      jest.advanceTimersByTime(10);
-      expect(await (await hung).json()).toMatchObject({
-        status: "error",
-        error: { kind: "timeout", code: "tool_timeout" },
-      });
-
-      await server.reload();
-      expect(await (await call("wedge.ok")).json()).toEqual({ status: "ok", value: { ok: true } });
-    } finally {
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
-  });
-
-  it("returns the contained tool failure when logging the defect throws", async () => {
-    const logger = createLogger({ module: "throwing-logger-test" });
-    Object.defineProperty(logger, "error", {
-      value(message: string) {
-        if (message === "tool call defect contained") throw new Error("logger defect");
-      },
+    );
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      toolCallTimeouts: { defaultTimeoutMs: 10 },
     });
-    const tool: ServerTool = {
-      id: "panic-logger",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          { callableId: "panic-logger.call", name: "Panic", description: "Panic", shortInput: [] },
-        ];
-      },
-      async call() {
-        throw new Panic({ message: "tool invariant" });
-      },
-    };
-    const server = createToolServer({ tools: [tool], logger });
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "panic-logger.call", input: {} }),
-        }),
-      );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        status: "error",
-        error: { kind: "internal", code: "plugin_call_failed" },
-      });
-    } finally {
-      await server.stop();
-    }
+    const call = (callableId: string) => callTool(server, callableId);
+    const hung = call("wedge.hang");
+    await started.promise;
+    jest.advanceTimersByTime(10);
+    expect(await (await hung).json()).toMatchObject({
+      status: "error",
+      error: { kind: "timeout", code: "tool_timeout" },
+    });
+
+    await server.reload();
+    expect(await (await call("wedge.ok")).json()).toEqual({ status: "ok", value: { ok: true } });
   });
 
   it("logs caller-caused tool failures as warnings and tool faults as errors", async () => {
@@ -3415,98 +2169,63 @@ describe("createToolServer", () => {
         },
       });
     }
-    const tool: ServerTool = {
-      id: "failing",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          { callableId: "failing.usage", name: "Usage", description: "Usage", shortInput: [] },
-          {
-            callableId: "failing.internal",
-            name: "Internal",
-            description: "Internal",
-            shortInput: [],
-          },
-        ];
-      },
-      async call(callableId) {
-        const kind = callableId === "failing.usage" ? "usage" : "internal";
-        return Result.err(
-          serverToolFailure({ kind, code: `${kind}_failure`, message: kind, retryable: false }),
-        );
-      },
+    const failureFor = (callableId: string) => {
+      const kind = callableId === "failing.usage" ? "usage" : "internal";
+      return serverToolFailure({
+        kind,
+        code: `${kind}_failure`,
+        message: kind,
+        retryable: true,
+        details: { region: "west", attempts: [1, 2] },
+      });
     };
-    const server = createToolServer({ tools: [tool], logger });
-    await server.init();
-    try {
-      for (const callableId of ["failing.usage", "failing.internal"]) {
-        await server.app.handle(
-          new Request("http://localhost/call", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ callableId, input: {} }),
-          }),
-        );
-      }
-      expect(
-        logged
-          .filter((entry) => entry.message === "tool.call.result")
-          .map((entry) => [
-            entry.level,
-            entry.fields["errorKind"],
-            entry.fields["builtinCallableId"],
-          ]),
-      ).toEqual([
-        ["warn", "usage", "failing.usage"],
-        ["error", "internal", "failing.internal"],
-      ]);
-    } finally {
-      await server.stop();
+    const tool = serverTool(
+      "failing",
+      [toolEntry("failing.usage", "Usage"), toolEntry("failing.internal", "Internal")],
+      async (callableId) => {
+        return Result.err(failureFor(callableId));
+      },
+    );
+    await using server = await initToolServer({ tools: [tool], logger });
+    for (const callableId of ["failing.usage", "failing.internal"]) {
+      const response = await callTool(server, callableId);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: "error", error: failureFor(callableId) });
     }
+    expect(
+      logged
+        .filter((entry) => entry.message === "tool.call.result")
+        .map((entry) => [
+          entry.level,
+          entry.fields["errorKind"],
+          entry.fields["builtinCallableId"],
+        ]),
+    ).toEqual([
+      ["warn", "usage", "failing.usage"],
+      ["error", "internal", "failing.internal"],
+    ]);
   });
 
   it("refreshes routing when a committed reload then panics during cleanup", async () => {
-    const toolFor = (id: string): ServerTool => ({
-      id,
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [{ callableId: `${id}.call`, name: id, description: id, shortInput: [] }];
-      },
-      async call() {
-        return Result.ok({ tool: id });
-      },
-    });
+    const toolFor = (id: string) =>
+      serverTool(id, [toolEntry(`${id}.call`, id)], async () => Result.ok({ tool: id }));
     const first = toolFor("first");
     const second = toolFor("second");
     let current = first;
     const panic = new Panic({ message: "previous generation cleanup invariant" });
     const pluginManager = {
-      init: async () => Result.ok(),
-      destroy: async () => Result.ok(),
-      ensureFresh: async () => Result.ok(),
+      ...emptyPluginManager,
+      ensureFresh: okHook,
       async reload(): Promise<Result<void, never>> {
         current = second;
         throw panic;
       },
       getLevel2Tools: () => [current],
     };
-    const server = createToolServer({ pluginManager });
-    await server.init();
-    try {
-      await expect(server.reload()).rejects.toBe(panic);
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "second.call", input: {} }),
-        }),
-      );
-      expect(await response.json()).toEqual({ status: "ok", value: { tool: "second" } });
-    } finally {
-      await server.stop();
-    }
+    await using server = await initToolServer({ pluginManager });
+    await expect(server.reload()).rejects.toBe(panic);
+    const response = await callTool(server, "second.call");
+    expect(await response.json()).toEqual({ status: "ok", value: { tool: "second" } });
   });
 
   it("keeps routing when a reload fails before installing a new generation", async () => {
@@ -3518,9 +2237,7 @@ describe("createToolServer", () => {
       async list() {
         lists += 1;
         if (lists > 1) throw new Error("transient list failure");
-        return [
-          { callableId: "stable.call", name: "Stable", description: "Stable", shortInput: [] },
-        ];
+        return [toolEntry("stable.call", "Stable")];
       },
       async call() {
         return Result.ok({ stable: true });
@@ -3528,185 +2245,101 @@ describe("createToolServer", () => {
     };
     const failure = new Error("reload failed before commit");
     const pluginManager = {
-      init: async () => Result.ok(),
-      destroy: async () => Result.ok(),
-      ensureFresh: async () => Result.ok(),
+      ...emptyPluginManager,
+      ensureFresh: okHook,
       async reload(): Promise<Result<void, never>> {
         throw failure;
       },
       getLevel2Tools: () => [tool],
     };
-    const server = createToolServer({ pluginManager });
-    await server.init();
-    try {
-      await expect(server.reload()).rejects.toBe(failure);
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "stable.call", input: {} }),
-        }),
-      );
-      expect(await response.json()).toEqual({ status: "ok", value: { stable: true } });
-    } finally {
-      await server.stop();
-    }
+    await using server = await initToolServer({ pluginManager });
+    await expect(server.reload()).rejects.toBe(failure);
+    const response = await callTool(server, "stable.call");
+    expect(await response.json()).toEqual({ status: "ok", value: { stable: true } });
   });
 
   it("does not report an ordinary Level 2 completion after timeout", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const settled = Promise.withResolvers<void>();
-    let fatalReports = 0;
-    const tool: ServerTool = {
-      id: "late-success",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "late-success.call",
-            name: "Late Success",
-            description: "resolves after the caller deadline",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
-        started.resolve();
-        await release.promise;
-        settled.resolve();
-        return Result.ok({ late: true });
-      },
-    };
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
+    const reported: Error[] = [];
+    const tool = serverTool("late-success", [toolEntry("late-success.call")], async () => {
+      started.resolve();
+      await release.promise;
+      settled.resolve();
+      return Result.ok({ late: true });
+    });
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      toolCallTimeouts: { defaultTimeoutMs: 10 },
+      reportFatalToolCallDefect: (defect) => reported.push(defect),
+    });
     try {
-      server = createToolServer({
-        tools: [tool],
-        toolCallTimeouts: { defaultTimeoutMs: 10 },
-        reportFatalToolCallDefect: () => {
-          fatalReports += 1;
-        },
-      });
-      await server.init();
-      const responsePromise = server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ callableId: "late-success.call", input: {} }),
-        }),
-      );
+      const response = callTool(server, "late-success.call");
       await started.promise;
       jest.advanceTimersByTime(10);
-
-      const response = await responsePromise;
-      expect(await response.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "timeout",
-          code: "tool_timeout",
-          message: "Tool call timed out after 10ms",
-          retryable: true,
-        },
-      });
+      expect(await (await response).json()).toEqual(
+        toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+      );
       release.resolve();
       await settled.promise;
       await Promise.resolve();
-      expect(fatalReports).toBe(0);
+      expect(reported).toEqual([]);
     } finally {
       release.resolve();
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
     }
   });
 
   it("does not leak active tool calls when tool.call throws synchronously", async () => {
     const reported: Error[] = [];
-    const tool: ServerTool = {
-      id: "sync-throw",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "sync-throw.fail",
-            name: "Sync Throw",
-            description: "throws before returning a promise",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      call() {
+    const tool = serverTool(
+      "sync-throw",
+      [
+        {
+          ...toolEntry("sync-throw.fail", "Sync Throw", "throws before returning a promise"),
+          input: [],
+        },
+      ],
+      () => {
         throw new Error("sync boom");
       },
-    };
+    );
 
-    jest.useFakeTimers({ now: 0 });
-    let server: ReturnType<typeof createToolServer> | undefined;
-    try {
-      server = createToolServer({
-        tools: [tool],
-        toolCallTimeouts: {
-          defaultTimeoutMs: 20,
-        },
-        healthConfig: {
-          eventLoopLagFailMs: 60_000,
-          maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
-          toolCallOverdueGraceMs: 10,
-        },
-        reportFatalToolCallDefect: (defect) => reported.push(defect),
-      });
-      await server.init();
-      await server.start(0);
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({
+      tools: [tool],
+      toolCallTimeouts: {
+        defaultTimeoutMs: 20,
+      },
+      healthConfig: {
+        eventLoopLagFailMs: 60_000,
+        maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
+        toolCallOverdueGraceMs: 10,
+      },
+      reportFatalToolCallDefect: (defect) => reported.push(defect),
+    });
+    await server.start(0);
 
-      const callRes = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            callableId: "sync-throw.fail",
-            input: {},
-          }),
-        }),
-      );
-      expect(await callRes.json()).toEqual({
-        status: "error",
-        error: {
-          kind: "internal",
-          code: "plugin_call_failed",
-          message: "Internal tool server failure",
-          retryable: false,
-        },
-      });
-      expect(reported).toHaveLength(0);
+    const callRes = await callTool(server, "sync-throw.fail");
+    expect(await callRes.json()).toEqual(
+      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
+    );
+    expect(reported).toHaveLength(0);
 
-      jest.advanceTimersByTime(31);
+    jest.advanceTimersByTime(31);
 
-      const healthRes = await server.app.handle(new Request("http://localhost/healthz"));
-      const healthBody = (await healthRes.json()) as {
-        checks: Array<{ name: string; ok: boolean }>;
-        info: {
-          toolServer: {
-            activeCalls: unknown[];
-          };
+    const healthRes = await getPath(server, "/healthz");
+    const healthBody = (await healthRes.json()) as {
+      checks: Array<{ name: string; ok: boolean }>;
+      info: {
+        toolServer: {
+          activeCalls: unknown[];
         };
       };
-      expect(healthBody.checks.find((check) => check.name === "tool-calls.overdue")?.ok).toBe(true);
-      expect(healthBody.info.toolServer.activeCalls).toEqual([]);
-    } finally {
-      try {
-        await server?.stop();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
+    };
+    expect(healthBody.checks.find((check) => check.name === "tool-calls.overdue")?.ok).toBe(true);
+    expect(healthBody.info.toolServer.activeCalls).toEqual([]);
   });
 
   it("wraps external TaggedErrors without returning or logging their causes or secrets", async () => {
@@ -3717,77 +2350,41 @@ describe("createToolServer", () => {
     const chunks: string[] = [];
     const reported: Error[] = [];
     const secret = "plugin-tagged-secret-value";
-    const tool: ServerTool = {
-      id: "tagged-secret",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "tagged-secret.fail",
-            name: "Tagged Secret",
-            description: "throws an external TaggedError",
-            shortInput: [],
-          },
-        ];
-      },
-      async call() {
+    const tool = serverTool(
+      "tagged-secret",
+      [toolEntry("tagged-secret.fail", "Tagged Secret", "throws an external TaggedError")],
+      async () => {
         throw new ExternalPluginSecretError({ token: secret, message: `token=${secret}` });
       },
-    };
-    const output = { write: (chunk: string) => chunks.push(chunk) };
-    const server = createToolServer({
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "tagged-plugin-error-test",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "tagged-plugin-error-test"),
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-
-    await server.init();
-    const response = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ callableId: "tagged-secret.fail", input: {} }),
-      }),
-    );
+    const response = await callTool(server, "tagged-secret.fail");
     const body = await response.json();
-    expect(body).toEqual({
-      status: "error",
-      error: {
-        kind: "internal",
-        code: "plugin_call_failed",
-        message: "Internal tool server failure",
-        retryable: false,
-      },
-    });
+    expect(body).toEqual(
+      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
+    );
     expect(reported).toHaveLength(0);
     expect(`${JSON.stringify(body)}\n${chunks.join("\n")}`).not.toContain(secret);
-    await server.stop();
   });
 
   it("returns guided validation errors for invalid tool input", async () => {
-    const tool: ServerTool = {
-      id: "validate",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "validate.input",
-            name: "Validate Input",
-            description: "validates request input",
-            shortInput: ["--paths=<string | string[]>"],
-            input: ["--paths=<string | string[]> | Local file paths"],
-          },
-        ];
-      },
-      async call(_callableId, input) {
-        return decodeToolInput({
+    const tool = serverTool(
+      "validate",
+      [
+        {
+          callableId: "validate.input",
+          name: "Validate Input",
+          description: "validates request input",
+          shortInput: ["--paths=<string | string[]>"],
+          input: ["--paths=<string | string[]> | Local file paths"],
+        },
+      ],
+      async (_callableId, input) =>
+        decodeToolInput({
           callableId: "validate.input",
           input,
           schema: z.object({
@@ -3800,74 +2397,55 @@ describe("createToolServer", () => {
             message: error.message,
             retryable: false,
           }),
-        );
-      },
-    };
-
-    const server = createToolServer({
-      tools: [tool],
-    });
-
-    await server.init();
-    await server.start(0);
-
-    const callRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          callableId: "validate.input",
-          input: {
-            files: ["/tmp/generated-image.png"],
-          },
-        }),
-      }),
+        ),
     );
 
-    expect(await callRes.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "usage",
-        code: "invalid_input",
-        message: [
+    await using server = await initToolServer({ tools: [tool] });
+    await server.start(0);
+
+    const callRes = await callTool(server, "validate.input", {
+      files: ["/tmp/generated-image.png"],
+    });
+
+    expect(await callRes.json()).toEqual(
+      toolError(
+        "usage",
+        "invalid_input",
+        [
           "validate.input has invalid input.",
           "Missing or invalid fields: paths",
           "Provided keys: files",
           "Run 'tools --help validate.input' for details.",
         ].join("\n"),
-        retryable: false,
-      },
-    });
+      ),
+    );
+  });
 
-    await server.stop();
+  it("preserves typed semantic tool failures over HTTP 200", async () => {
+    const failure = serverToolFailure({
+      kind: "unavailable",
+      code: "backend_offline",
+      message: "Backend is offline",
+      retryable: true,
+      details: { region: "west", attempts: [1, 2] },
+    });
+    const tool = serverTool("semantic-failure", [toolEntry("semantic.fail")], async () =>
+      Result.err(failure),
+    );
+    await using server = await initToolServer({ tools: [tool] });
+
+    const response = await callTool(server, "semantic.fail");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "error", error: failure });
   });
 
   it("never logs mcp.add input or retained validation secrets", async () => {
     const chunks: string[] = [];
     const reported: Error[] = [];
-    const output = {
-      write(chunk: string) {
-        chunks.push(chunk);
-      },
-    };
-    const tool: ServerTool = {
-      id: "mcp-log-redaction",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "mcp.add",
-            name: "MCP Add",
-            description: "validates sensitive MCP input",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call(callableId, input) {
+    const tool = serverTool(
+      "mcp-log-redaction",
+      [{ ...toolEntry("mcp.add", "MCP Add", "validates sensitive MCP input"), input: [] }],
+      async (callableId, input) => {
         if (input && typeof input === "object" && Reflect.get(input, "transport") === "defect") {
           throw new Error(`MCP defect: ${JSON.stringify(input)}`);
         }
@@ -3899,16 +2477,10 @@ describe("createToolServer", () => {
           }),
         );
       },
-    };
-    const server = createToolServer({
+    );
+    await using server = await initToolServer({
       tools: [tool],
-      logger: createLogger({
-        module: "mcp-log-redaction-test",
-        logLevel: "debug",
-        outputFormat: "jsonl",
-        stdout: output,
-        stderr: output,
-      }),
+      logger: createTestLogger(chunks, "mcp-log-redaction-test", "debug"),
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const secrets = {
@@ -3921,167 +2493,81 @@ describe("createToolServer", () => {
       state: "query-state-value",
     };
 
-    await server.init();
-    try {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            callableId: "mcp.add",
-            input: {
-              transport: "http",
-              url: `https://mcp.example/callback?code=${secrets.code}&state=${secrets.state}`,
-              auth: {
-                client: { clientSecret: secrets.clientSecret },
-              },
-              headers: { authorization: secrets.authorization },
-              env: { MCP_TOKEN: secrets.envToken },
-            },
-          }),
-        }),
-      );
-      const validationResult = await response.json();
-      expect(validationResult).toEqual({
-        status: "error",
-        error: {
-          kind: "usage",
-          code: "invalid_input",
-          message: "mcp.add input validation failed",
-          retryable: false,
-        },
-      });
+    const response = await callTool(server, "mcp.add", {
+      transport: "http",
+      url: `https://mcp.example/callback?code=${secrets.code}&state=${secrets.state}`,
+      auth: {
+        client: { clientSecret: secrets.clientSecret },
+      },
+      headers: { authorization: secrets.authorization },
+      env: { MCP_TOKEN: secrets.envToken },
+    });
+    const validationResult = await response.json();
+    expect(validationResult).toEqual(
+      toolError("usage", "invalid_input", "mcp.add input validation failed"),
+    );
 
-      const runtimeResponse = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            callableId: "mcp.add",
-            input: {
-              transport: "stdio",
-              command: `bun --token=${secrets.commandToken}`,
-              args: [`--api-key=${secrets.argumentToken}`],
-              url: `https://mcp.example/callback?code=${secrets.code}&state=${secrets.state}`,
-              auth: {
-                client: { clientSecret: secrets.clientSecret },
-              },
-              headers: { authorization: secrets.authorization },
-              env: { MCP_TOKEN: secrets.envToken },
-            },
-          }),
-        }),
-      );
-      const runtimeResult = await runtimeResponse.json();
-      expect(runtimeResult).toEqual({
-        status: "error",
-        error: {
-          kind: "unavailable",
-          code: "mcp_add_failed",
-          message: "mcp.add failed without exposing sensitive configuration",
-          retryable: true,
-        },
-      });
+    const runtimeResponse = await callTool(server, "mcp.add", {
+      transport: "stdio",
+      command: `bun --token=${secrets.commandToken}`,
+      args: [`--api-key=${secrets.argumentToken}`],
+      url: `https://mcp.example/callback?code=${secrets.code}&state=${secrets.state}`,
+      auth: {
+        client: { clientSecret: secrets.clientSecret },
+      },
+      headers: { authorization: secrets.authorization },
+      env: { MCP_TOKEN: secrets.envToken },
+    });
+    const runtimeResult = await runtimeResponse.json();
+    expect(runtimeResult).toEqual(
+      toolError(
+        "unavailable",
+        "mcp_add_failed",
+        "mcp.add failed without exposing sensitive configuration",
+        true,
+      ),
+    );
 
-      const defectResponse = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            callableId: "mcp.add",
-            input: {
-              transport: "defect",
-              command: `bun --token=${secrets.commandToken}`,
-              env: { MCP_TOKEN: secrets.envToken },
-            },
-          }),
-        }),
-      );
-      const defectResult = await defectResponse.json();
-      expect(defectResult).toEqual({
-        status: "error",
-        error: {
-          kind: "internal",
-          code: "mcp_add_failed",
-          message: "mcp.add failed without exposing sensitive configuration",
-          retryable: false,
-        },
-      });
+    const defectResponse = await callTool(server, "mcp.add", {
+      transport: "defect",
+      command: `bun --token=${secrets.commandToken}`,
+      env: { MCP_TOKEN: secrets.envToken },
+    });
+    const defectResult = await defectResponse.json();
+    expect(defectResult).toEqual(
+      toolError(
+        "internal",
+        "mcp_add_failed",
+        "mcp.add failed without exposing sensitive configuration",
+      ),
+    );
 
-      const logged = chunks.join("");
-      expect(logged).toContain("<redacted mcp.add input>");
-      expect(logged).toContain("mcp_add_failed");
-      expect(logged).not.toContain("MCP runtime failed");
-      expect(logged).not.toContain("mcp.add has invalid input");
-      expect(logged).not.toContain("?code=");
-      expect(reported).toHaveLength(0);
-      const observableOutput = `${logged}\n${reported[0]?.message}\n${JSON.stringify({ validationResult, runtimeResult, defectResult })}`;
-      for (const secret of Object.values(secrets)) expect(observableOutput).not.toContain(secret);
-    } finally {
-      await server.stop();
-    }
+    const logged = chunks.join("");
+    expect(logged).toContain("<redacted mcp.add input>");
+    expect(logged).toContain("mcp_add_failed");
+    expect(logged).not.toContain("MCP runtime failed");
+    expect(logged).not.toContain("mcp.add has invalid input");
+    expect(logged).not.toContain("?code=");
+    expect(reported).toHaveLength(0);
+    const observableOutput = `${logged}\n${reported[0]?.message}\n${JSON.stringify({ validationResult, runtimeResult, defectResult })}`;
+    for (const secret of Object.values(secrets)) expect(observableOutput).not.toContain(secret);
   });
 
   it("returns an opaque internal failure for runtime Zod defects", async () => {
     const reported: Error[] = [];
-    const tool: ServerTool = {
-      id: "validate-runtime",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          {
-            callableId: "validate.runtime",
-            name: "Validate Runtime",
-            description: "parses non-input runtime data",
-            shortInput: [],
-            input: [],
-          },
-        ];
-      },
-      async call() {
-        const parsed = z
-          .object({
-            tag: z.string(),
-          })
-          .parse({});
-        return Result.ok(parsed);
-      },
-    };
-
-    const server = createToolServer({
+    const tool = serverTool("validate-runtime", [toolEntry("validate.runtime")], async () =>
+      Result.ok(z.object({ tag: z.string() }).parse({})),
+    );
+    await using server = await initToolServer({
       tools: [tool],
       reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
-
-    await server.init();
     await server.start(0);
-
-    const callRes = await server.app.handle(
-      new Request("http://localhost/call", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          callableId: "validate.runtime",
-          input: {},
-        }),
-      }),
+    const response = await callTool(server, "validate.runtime");
+    expect(await response.json()).toEqual(
+      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
     );
-
-    expect(await callRes.json()).toEqual({
-      status: "error",
-      error: {
-        kind: "internal",
-        code: "plugin_call_failed",
-        message: "Internal tool server failure",
-        retryable: false,
-      },
-    });
-    expect(reported).toHaveLength(0);
-
-    await server.stop();
+    expect(reported).toEqual([]);
   });
 
   it("keeps plugin startup failure fatal without leaking TaggedError", async () => {
@@ -4093,11 +2579,9 @@ describe("createToolServer", () => {
       message: "startup boom",
     });
     const pluginManager = {
+      ...emptyPluginManager,
       init: async () => Result.err(failure),
-      destroy: async () => Result.ok(),
-      reload: async () => Result.ok(),
-      ensureFresh: async () => Result.ok(),
-      getLevel2Tools: () => [],
+      ensureFresh: okHook,
       getStatuses: () => [],
     };
     const server = createToolServer({ pluginManager });
@@ -4113,19 +2597,9 @@ describe("createToolServer", () => {
   });
 
   it("omits tools whose list hook fails while retaining healthy tools", async () => {
-    const healthy: ServerTool = {
-      id: "healthy",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [
-          { callableId: "healthy.call", name: "Healthy", description: "Healthy", shortInput: [] },
-        ];
-      },
-      async call() {
-        return Result.ok(null);
-      },
-    };
+    const healthy = serverTool("healthy", [toolEntry("healthy.call", "Healthy")], async () =>
+      Result.ok(null),
+    );
     const broken: ServerTool = {
       id: "broken",
       async init() {},
@@ -4137,44 +2611,26 @@ describe("createToolServer", () => {
         return Result.ok(null);
       },
     };
-    const server = createToolServer({ tools: [healthy, broken] });
-    await server.init();
-    const response = await server.app.handle(new Request("http://localhost/list"));
+    await using server = await initToolServer({ tools: [healthy, broken] });
+    const response = await getPath(server, "/list");
     expect(await response.json()).toEqual({
-      tools: [
-        {
-          callableId: "healthy.call",
-          name: "Healthy",
-          description: "Healthy",
-          shortInput: [],
-          hidden: undefined,
-        },
-      ],
+      tools: [{ ...toolEntry("healthy.call", "Healthy"), hidden: undefined }],
     });
-    await server.stop();
   });
 
   it("continues shutdown after aggregated plugin cleanup failure", async () => {
+    const message = "cleanup boom";
     const hookFailure = new ToolPluginHookError({
       pluginId: "cleanup",
       source: "builtin",
       hook: "instance.destroy",
-      cause: new Error("cleanup boom"),
-      message: "cleanup boom",
+      cause: new Error(message),
+      message,
     });
-    const cleanupFailure = new ToolPluginCleanupError({
-      failures: [hookFailure],
-      message: "cleanup boom",
+    const cleanupFailure = new ToolPluginCleanupError({ failures: [hookFailure], message });
+    const server = createToolServer({
+      pluginManager: { ...emptyPluginManager, destroy: async () => Result.err(cleanupFailure) },
     });
-    const pluginManager = {
-      init: async () => Result.ok(),
-      destroy: async () => Result.err(cleanupFailure),
-      reload: async () => Result.ok(),
-      ensureFresh: async () => Result.ok(),
-      getLevel2Tools: () => [],
-      getStatuses: () => [],
-    };
-    const server = createToolServer({ pluginManager });
     await server.init();
     await expect(server.stop()).resolves.toBeUndefined();
   });
@@ -4182,13 +2638,11 @@ describe("createToolServer", () => {
   it("stops the host and surfaces plugin cleanup Panic identity", async () => {
     const panic = new Panic({ message: "plugin cleanup invariant" });
     const pluginManager = {
-      init: async () => Result.ok(),
+      ...emptyPluginManager,
       destroy: async () => {
         throw panic;
       },
-      reload: async () => Result.ok(),
-      ensureFresh: async () => Result.ok(),
-      getLevel2Tools: () => [],
+      ensureFresh: okHook,
       getStatuses: () => [],
     };
     const server = createToolServer({ pluginManager });
@@ -4203,7 +2657,7 @@ describe("createToolServer", () => {
 
   it("invokes the unhealthy watchdog after repeated live failures", async () => {
     const unhealthySnapshots: ToolServerHealthSnapshot[] = [];
-    const server = createToolServer({
+    await using server = await initToolServer({
       tools: [],
       healthProvider: () => ({
         checks: [
@@ -4223,8 +2677,6 @@ describe("createToolServer", () => {
         watchdogFailureThreshold: 2,
       },
     });
-
-    await server.init();
     await server.start(0);
 
     // test-wait-justification: allows two real watchdog intervals to trigger the configured unhealthy callback
@@ -4236,57 +2688,33 @@ describe("createToolServer", () => {
         (check: ToolServerHealthSnapshot["checks"][number]) => check.name === "runtime.redis",
       )?.ok,
     ).toBe(false);
-
-    await server.stop();
   });
 });
 
 it("restricted native calls accept bare and canonical current-thread IDs only", async () => {
-  const tool: ServerTool = {
-    id: "surface",
-    init: async () => {},
-    destroy: async () => {},
-    list: async () => [
+  const tool = serverTool("surface", [
+    { ...toolEntry("surface.messages.read", "Read"), input: [] },
+  ]);
+  await using server = await initToolServer({ tools: [tool] });
+  for (const [sessionId, allowed] of [
+    ["thread", true],
+    ["native:thread", true],
+    ["other", false],
+    ["native:other", false],
+  ] as const) {
+    const response = await callTool(
+      server,
+      "surface.messages.read",
+      { sessionId, messageId: "message" },
       {
-        callableId: "surface.messages.read",
-        name: "Read",
-        description: "Read",
-        shortInput: [],
-        input: [],
+        "x-lilac-safety-mode": "restricted",
+        "x-lilac-session-id": "native:thread",
+        "x-lilac-request-id": "native:thread:message",
+        "x-lilac-request-client": "native",
       },
-    ],
-    call: async () => Result.ok({ ok: true }),
-  };
-  const server = createToolServer({ tools: [tool] });
-  await server.init();
-  try {
-    for (const [sessionId, allowed] of [
-      ["thread", true],
-      ["native:thread", true],
-      ["other", false],
-      ["native:other", false],
-    ] as const) {
-      const response = await server.app.handle(
-        new Request("http://localhost/call", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-lilac-safety-mode": "restricted",
-            "x-lilac-session-id": "native:thread",
-            "x-lilac-request-id": "native:thread:message",
-            "x-lilac-request-client": "native",
-          },
-          body: JSON.stringify({
-            callableId: "surface.messages.read",
-            input: { sessionId, messageId: "message" },
-          }),
-        }),
-      );
-      expect(await response.json()).toMatchObject(
-        allowed ? { status: "ok" } : { status: "error", error: { code: "restricted_mode_denied" } },
-      );
-    }
-  } finally {
-    await server.stop();
+    );
+    expect(await response.json()).toMatchObject(
+      allowed ? { status: "ok" } : { status: "error", error: { code: "restricted_mode_denied" } },
+    );
   }
 });

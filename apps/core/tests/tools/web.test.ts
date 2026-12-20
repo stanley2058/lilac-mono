@@ -136,27 +136,31 @@ function configuredProvider(
   return { id, isConfigured: () => true, search };
 }
 
-function mockFetch(run: () => Promise<Response>): typeof fetch {
+function mockFetch(run: (...args: Parameters<typeof fetch>) => Promise<Response>): typeof fetch {
   return Object.assign(run, { preconnect: fetch.preconnect });
 }
 
 describe("web tool direct fetch", () => {
   it("propagates abort signals through fetch mode", async () => {
-    const server = startServer(async () => {
-      // test-wait-justification: keeps the real local HTTP response pending so abort propagation wins the race
-      await Bun.sleep(200);
-      return new Response("hello", { headers: { "content-type": "text/plain; charset=utf-8" } });
+    const started = deferred();
+    const direct = createDirectHttpPageAcquisition({
+      pageContent: new PageContent(),
+      fetch: mockFetch((_url, init) => {
+        const { promise, reject } = deferred<Response>();
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        started.resolve();
+        return promise;
+      }),
     });
-    const pageContent = new PageContent();
-    const direct = createDirectHttpPageAcquisition({ pageContent });
     const tool = createTool({ mode: "fetch", direct: direct.acquire.bind(direct) });
     const controller = new AbortController();
     const pending = tool.call(
       "fetch",
-      { url: `http://127.0.0.1:${server.port}/slow`, mode: "fetch" },
+      { url: "https://example.com/slow", mode: "fetch" },
       { signal: controller.signal },
     );
-    setTimeout(() => controller.abort(), 10);
+    await started.promise;
+    controller.abort();
 
     await expect(pending).rejects.toThrow(/abort/i);
   });
@@ -915,14 +919,14 @@ describe("web search and permits", () => {
 
   it("does not invoke providers for an aborted Firecrawl search waiter", async () => {
     const pool = new FirecrawlPermitPool("search");
-    pool.configure({ maxConcurrency: 1, queueTtlMs: 3_000 });
+    pool.configure({ maxConcurrency: 1, queueTtlMs: 60_000 });
     const firstStarted = deferred();
     const releaseFirst = deferred();
     let firecrawlCalls = 0;
     let fallbackCalls = 0;
     const tool = createTool({
       searchPermits: pool,
-      firecrawlPolicy: { maxConcurrency: 1, queueTtlMs: 3_000 },
+      firecrawlPolicy: { maxConcurrency: 1, queueTtlMs: 60_000 },
       providers: [
         configuredProvider("firecrawl", async () => {
           firecrawlCalls += 1;

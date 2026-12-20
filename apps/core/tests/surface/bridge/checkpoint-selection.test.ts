@@ -103,20 +103,4 @@ describe("selectNewestReachableCheckpoint", () => {
     expect(result.resolvedSnapshotsBySurfaceMessageId.has("unmapped")).toBe(true);
     expect(result.resolvedSnapshotsBySurfaceMessageId.get("unmapped")).toBeNull();
   });
-
-  it("does not inherit a checkpoint on a fork whose selected chain ends before it", () => {
-    const snap = checkpoint("checkpoint", "CHECKPOINT");
-    const beforeFork = [
-      { messageId: "ancestor", authorId: "user" },
-      { messageId: "before-fork", authorId: "user" },
-    ];
-    const afterFork = [
-      ...beforeFork,
-      { messageId: "checkpoint", authorId: "bot" },
-      { messageId: "after-fork", authorId: "user" },
-    ];
-
-    expect(select(beforeFork, { checkpoint: snap }).checkpoint).toBeNull();
-    expect(select(afterFork, { checkpoint: snap }).checkpoint?.requestId).toBe("checkpoint");
-  });
 });

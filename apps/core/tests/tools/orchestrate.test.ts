@@ -596,6 +596,14 @@ describe("orchestrate tool", () => {
       /Only a native primary run can start a thread/u,
     );
 
+    const fromDiscord = build({
+      threadControl: { resolve: () => port },
+      requestContext: primaryContext({ requestClient: "discord", sessionId: "111" }),
+    });
+    await expect(call(fromDiscord, { action: "create", message: "Hi" })).rejects.toThrow(
+      /Only a native primary run can start a thread/u,
+    );
+
     const { create: _create, ...withoutCreate } = port;
     const unsupported = build({ threadControl: { resolve: () => withoutCreate } });
     await expect(call(unsupported, { action: "create", message: "Hi" })).rejects.toThrow(

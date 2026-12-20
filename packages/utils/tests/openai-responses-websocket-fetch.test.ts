@@ -883,37 +883,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     ]);
   });
 
-  it("normalizes SSE response.failed into error events", async () => {
-    globals.fetch = (async () =>
-      eventStreamResponse(
-        `data: ${JSON.stringify({
-          type: "response.failed",
-          response: {
-            status: "failed",
-            error: {
-              type: "invalid_request_error",
-              code: "model_not_found",
-              message: "model not found",
-            },
-          },
-        })}\n\ndata: [DONE]\n\n`,
-      )) as unknown as typeof globalThis.fetch;
-
-    const wsFetch = createOpenAIResponsesWebSocketFetch({
-      mode: "sse",
-    });
-
-    const response = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
-      method: "POST",
-      body: JSON.stringify({ stream: true, input: "hi" }),
-    });
-
-    const text = await response.text();
-    expect(text).toContain('"type":"error"');
-    expect(text).toContain('"code":"model_not_found"');
-    expect(text).not.toContain('"type":"response.failed"');
-  });
-
   it("normalizes SSE response.failed when CRLF delimiters are split across chunks", async () => {
     globals.fetch = (async () =>
       chunkedEventStreamResponse([

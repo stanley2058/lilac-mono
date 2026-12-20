@@ -350,8 +350,12 @@ describe("subagent_delegate tool", () => {
   });
 
   it("ignores legacy raw sessionId input and creates a named child session", async () => {
-    const launches: Array<{ sessionName: string; childRequestId: string; childSessionId: string }> =
-      [];
+    const launches: Array<{
+      sessionName: string;
+      childRequestId: string;
+      childSessionId: string;
+      stableNamedContinuation: boolean;
+    }> = [];
 
     const tools = subagentTools({
       runProfile: "primary",
@@ -363,6 +367,7 @@ describe("subagent_delegate tool", () => {
           sessionName: registration.sessionName,
           childRequestId: registration.childRequestId,
           childSessionId: registration.childSessionId,
+          stableNamedContinuation: registration.stableNamedContinuation,
         });
         return {
           runId: "run:legacy-session-id",
@@ -399,77 +404,23 @@ describe("subagent_delegate tool", () => {
         sessionName: res.sessionName,
         childRequestId: expect.stringMatching(/^sub:r:legacy-session-id:/u),
         childSessionId: `sub:s:legacy-session-id:named:${res.sessionName}`,
+        stableNamedContinuation: true,
       },
     ]);
   });
 
-  it("delegates to child request and returns child final text", async () => {
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
-      onDelegate: async () => ({
-        runId: "run:sync-result",
-        completion: Promise.resolve({ status: "resolved", finalText: "hello world" }),
-        cancel: async () => {},
-      }),
-    });
-
-    const res = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        {
-          permissions: "restricted",
-          task: "Map auth flow",
-          mode: "sync",
-        },
-        {
-          toolCallId: "tool-1",
-          messages: [],
-          context: {
-            requestId: "r:1",
-            sessionId: "s:1",
-            requestClient: "discord",
-            subagentDepth: 0,
-          },
-        },
-      ),
-    );
-
-    expect(res.mode).toBe("sync");
-    if (res.mode !== "sync") throw new Error("expected sync subagent result");
-    expect(res.ok).toBe(true);
-    expect(res.status).toBe("resolved");
-    expect(res.workflowRunId).toBe("run:sync-result");
-    expect(res.permissions).toBe("restricted");
-    expect(res.sessionName).toMatch(/^restricted-[0-9a-f]{8}$/u);
-    expect(res.finalText).toBe("hello world");
-    expect(res).not.toHaveProperty("childRequestId");
-    expect(res).not.toHaveProperty("childSessionId");
-    expect(res).not.toHaveProperty("timeoutMs");
-    expect(res).not.toHaveProperty("durationMs");
-  });
-
   it("times out after the configured period without child activity", async () => {
-    let cancelQueued = false;
-
+    const detail = "idle timed out after 30ms without child activity";
     const tools = subagentTools({
       runProfile: "primary",
       config: TEST_CONFIG,
       idleTimeoutMs: 30,
       maxDepth: 1,
-      onDelegate: async () => {
-        cancelQueued = true;
-        return {
-          runId: "run:sync-timeout",
-          completion: Promise.resolve({
-            status: "timeout",
-            finalText: "",
-            detail: "idle timed out after 30ms without child activity",
-          }),
-          cancel: async () => {},
-        };
-      },
+      onDelegate: async () => ({
+        runId: "run:sync-timeout",
+        completion: Promise.resolve({ status: "timeout", finalText: "", detail }),
+        cancel: async () => {},
+      }),
     });
 
     const res = await resolveExecuteResult(
@@ -488,11 +439,13 @@ describe("subagent_delegate tool", () => {
       ),
     );
 
-    expect(res.mode).toBe("sync");
-    if (res.mode !== "sync") throw new Error("expected sync subagent result");
-    expect(res.status).toBe("timeout");
-    expect(res.detail).toContain("without child activity");
-    expect(cancelQueued).toBe(true);
+    expect(res).toMatchObject({
+      ok: false,
+      mode: "sync",
+      status: "timeout",
+      detail,
+      workflowRunId: "run:sync-timeout",
+    });
   });
 
   it("supports full and restricted permission profiles", async () => {
@@ -545,6 +498,12 @@ describe("subagent_delegate tool", () => {
       expect(res.status).toBe("resolved");
       expect(res.permissions).toBe(profile);
       expect(res.finalText).toBe(`done:${profile}`);
+      expect(res.workflowRunId).toBe(`run:${profile}`);
+      expect(res.sessionName).toMatch(new RegExp(`^${profile}-[0-9a-f]{8}$`, "u"));
+      expect(res).not.toHaveProperty("childRequestId");
+      expect(res).not.toHaveProperty("childSessionId");
+      expect(res).not.toHaveProperty("timeoutMs");
+      expect(res).not.toHaveProperty("durationMs");
     }
 
     expect(seenProfiles).toEqual(["full", "restricted"]);
@@ -629,47 +588,6 @@ describe("subagent_delegate tool", () => {
       ).rejects.toThrow("subagent_delegate requires request context");
     },
   );
-
-  it("derives the child session from a generated name", async () => {
-    let seenChildSessionId: string | null = null;
-    let seenStableNamedContinuation = false;
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
-      onDelegate: async (registration) => {
-        seenChildSessionId = registration.childSessionId;
-        seenStableNamedContinuation = registration.stableNamedContinuation;
-        return {
-          runId: "run:generated-session",
-          completion: Promise.resolve({ status: "resolved", finalText: "done" }),
-          cancel: async () => {},
-        };
-      },
-    });
-
-    const res = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        { permissions: "restricted", task: "Inspect prior work", mode: "sync" },
-        {
-          toolCallId: "tool-generated-session",
-          messages: [],
-          context: {
-            requestId: "r:generated-session",
-            sessionId: "s:parent",
-            requestClient: "discord",
-            subagentDepth: 0,
-          },
-        },
-      ),
-    );
-
-    expect(res.status).toBe("resolved");
-    expect(res.sessionName).toMatch(/^restricted-[0-9a-f]{8}$/u);
-    expect(seenChildSessionId === `sub:s:parent:named:${res.sessionName}`).toBe(true);
-    expect(seenStableNamedContinuation).toBe(true);
-  });
 
   it("starts a new child session on every delegation, ignoring a supplied sessionName", async () => {
     const launches: string[] = [];

@@ -114,68 +114,24 @@ describe("AiSdkPiAgent step tool authority", () => {
   });
 
   it("uses the producing step mapping after the configured toolset changes", async () => {
-    let originalExecutions = 0;
-    let replacementExecutions = 0;
-    let modelCalls = 0;
-    const original = emptyTool(() => {
-      originalExecutions += 1;
-      return "original";
-    });
-    const replacement = emptyTool(() => {
-      replacementExecutions += 1;
-      return "replacement";
-    });
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        modelCalls += 1;
-        if (modelCalls === 1) {
-          agent.setTools({ exact_tool: replacement });
-          return toolCallStep([{ toolCallId: "exact", toolName: "exact_tool" }]);
-        }
-        return textStep("done");
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      tools: { exact_tool: original },
-    });
-
-    await agent.prompt("call it");
-
-    expect(originalExecutions).toBe(1);
-    expect(replacementExecutions).toBe(0);
-  });
-
-  it("copies and freezes definitions so in-place mutation cannot change producing-step execution", async () => {
-    let originalExecutions = 0;
-    let replacementExecutions = 0;
-    const definition = emptyTool(() => {
-      originalExecutions += 1;
-      return "original";
-    });
+    const executions: string[] = [];
+    const recordingTool = (label: string) => emptyTool(() => executions.push(label));
+    const original = recordingTool("original");
     let modelCalls = 0;
     const model = new MockLanguageModelV4({
       doStream: async () => {
         modelCalls += 1;
         if (modelCalls > 1) return textStep("done");
-        definition.execute = () => {
-          replacementExecutions += 1;
-          return "replacement";
-        };
+        agent.setTools({ exact_tool: recordingTool("replacement") });
+        original.execute = () => executions.push("mutated");
         return toolCallStep([{ toolCallId: "exact", toolName: "exact_tool" }]);
       },
     });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model,
-      tools: { exact_tool: definition },
-    });
+    const agent = new AiSdkPiAgent({ system: "test", model, tools: { exact_tool: original } });
 
     await agent.prompt("call it");
 
-    expect(originalExecutions).toBe(1);
-    expect(replacementExecutions).toBe(0);
+    expect(executions).toEqual(["original"]);
     expect(Object.isFrozen(agent.getLastStepToolSnapshot()?.tools.exact_tool)).toBe(true);
   });
 
@@ -239,5 +195,13 @@ describe("AiSdkPiAgent step tool authority", () => {
     expect(hiddenExecutions).toBe(0);
     expect(outcome.isError).toBe(true);
     expect(String(outcome.result)).toContain("was not offered on the step");
+
+    agent.setTools({ ...agent.state.tools, builtin: emptyTool(() => "replacement") });
+    const offered = await agent.executeExternalToolCall({
+      toolCallId: "external-offered",
+      toolName: "builtin",
+      input: {},
+    });
+    expect(offered).toMatchObject({ isError: false, result: "builtin" });
   });
 });

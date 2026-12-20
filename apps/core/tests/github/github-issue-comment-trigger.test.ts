@@ -22,13 +22,6 @@ describe("github issue comment trigger parsing", () => {
     expect(parsed).toBe("inspect this\nKeep the stack trace in the reply.");
   });
 
-  it("parses a leading mention command followed by punctuation", () => {
-    expect(parseIssueCommentTrigger("@catalinna-df[bot], please review", BOT_LOGINS)).toBe(
-      "please review",
-    );
-    expect(parseIssueCommentTrigger("@DF-wu: please inspect", BOT_LOGINS)).toBe("please inspect");
-  });
-
   it("ignores quoted lines before evaluating the first real trigger line", () => {
     const parsed = parseIssueCommentTrigger(
       "> @catalinna-df[bot] old trigger\n> /lilac old trigger\n\n@catalinna-df[bot] new trigger",
@@ -36,6 +29,10 @@ describe("github issue comment trigger parsing", () => {
     );
 
     expect(parsed).toBe("new trigger");
+    expect(parseIssueCommentTrigger("@catalinna-df[bot], please review", BOT_LOGINS)).toBe(
+      "please review",
+    );
+    expect(parseIssueCommentTrigger("@DF-wu: please inspect", BOT_LOGINS)).toBe("please inspect");
   });
 
   it("does not trigger on fenced code that contains bot mentions or /lilac", () => {
@@ -112,7 +109,12 @@ describe("github workflow review replies", () => {
       actions: [{ actionId: "opaque-action-token-1234", label: "Approve", style: "success" }],
     });
     const edited = markGithubAgentComment(rendered);
-    expect(edited).toContain("`lilac-workflow-action 123 opaque-action-token-1234`");
+    const command = "lilac-workflow-action 123 opaque-action-token-1234";
+    expect(edited).toContain(`\`${command}\``);
+    expect(parseGithubWorkflowActionReply(command)).toEqual({
+      messageId: "123",
+      actionId: "opaque-action-token-1234",
+    });
     expect(isMarkedGithubAgentComment(edited)).toBe(true);
   });
 });

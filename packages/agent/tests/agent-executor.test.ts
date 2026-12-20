@@ -1452,7 +1452,8 @@ describe("provider-neutral agent executor", () => {
           },
         }),
       },
-      normalizeToolResultOutput: () => ({ type: "text", value: "host normalized" }),
+      normalizeToolResultOutput: (output) =>
+        output.type === "error-text" ? output : { type: "text", value: "host normalized" },
     });
     const run = agent.prompt("question");
     const execution = await adapter.created.promise;
@@ -1501,13 +1502,19 @@ describe("provider-neutral agent executor", () => {
     const executed = await execution.host.executeTools({
       attemptId: execution.attemptId,
       scopeId: prepared.value.scopeId,
-      calls: [{ callId: "call", name: "double", inputJson: '{"value":3}' }],
+      calls: [
+        { callId: "invalid", name: "double", inputJson: "not-json" },
+        { callId: "call", name: "double", inputJson: '{"value":3}' },
+      ],
       signal: execution.abort.signal,
     });
     expect(executed.isOk()).toBe(true);
     if (executed.isErr()) throw executed.error;
     expect(calls).toEqual([3]);
-    expect(executed.value[0]?.message.content).toEqual([
+    expect(executed.value[0]?.message.content).toMatchObject([
+      { type: "tool-result", toolCallId: "invalid", output: { type: "error-text" } },
+    ]);
+    expect(executed.value[1]?.message.content).toEqual([
       {
         type: "tool-result",
         toolCallId: "call",
@@ -1522,12 +1529,75 @@ describe("provider-neutral agent executor", () => {
         {
           role: "assistant",
           content: [
+            { type: "tool-call", toolCallId: "invalid", toolName: "double", input: "not-json" },
             { type: "tool-call", toolCallId: "call", toolName: "double", input: { value: 3 } },
           ],
         },
         ...executed.value.map((entry) => entry.message),
       ],
     });
+    execution.emit({ type: "terminal", outcome: { status: "completed" } });
+    await run;
+  });
+
+  test("native calls run reads after side effects", async () => {
+    const adapter = new ControlledAdapter();
+    const bashStarted = Promise.withResolvers<void>();
+    const releaseBash = Promise.withResolvers<void>();
+    const timeline: string[] = [];
+    const agent = new AgentExecutor({
+      system: "test",
+      adapter,
+      tools: {
+        read: tool({
+          inputSchema: z.object({}),
+          execute: (_, { toolCallId }) => {
+            timeline.push(toolCallId);
+            return toolCallId;
+          },
+        }),
+        bash: tool({
+          inputSchema: z.object({}),
+          execute: async (_, { toolCallId }) => {
+            timeline.push(toolCallId);
+            bashStarted.resolve();
+            await releaseBash.promise;
+            timeline.push(`${toolCallId}:end`);
+            return toolCallId;
+          },
+        }),
+      },
+    });
+    const run = agent.prompt("question");
+    const execution = await adapter.created.promise;
+    await execution.started.promise;
+    const prepared = await execution.host.prepareContext({
+      attemptId: execution.attemptId,
+      messages: execution.initialMessages,
+      step: 1,
+      signal: execution.abort.signal,
+    });
+    if (prepared.isErr()) throw prepared.error;
+    const executing = execution.host.executeTools({
+      attemptId: execution.attemptId,
+      scopeId: prepared.value.scopeId,
+      signal: execution.abort.signal,
+      calls: [
+        { callId: "read-before", name: "read", inputJson: "{}" },
+        { callId: "effect", name: "bash", inputJson: "{}" },
+        { callId: "read-after", name: "read", inputJson: "{}" },
+      ],
+    });
+    await bashStarted.promise;
+    releaseBash.resolve();
+    const executed = await executing;
+    if (executed.isErr()) throw executed.error;
+    expect(timeline).toEqual(["read-before", "effect", "effect:end", "read-after"]);
+    expect(executed.value.map((entry) => entry.callId)).toEqual([
+      "read-before",
+      "effect",
+      "read-after",
+    ]);
     execution.emit({ type: "terminal", outcome: { status: "completed" } });
     await run;
   });

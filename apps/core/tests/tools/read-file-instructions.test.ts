@@ -109,54 +109,24 @@ describe("read auto-loads AGENTS.md instructions", () => {
     expect(instructions.loadedInstructions).toContain(path.join(baseDir, "AGENTS.md"));
     expect(instructions.instructionsText).toContain("B rules.");
     expect(instructions.instructionsText).toContain("Root rules.");
-  });
 
-  it("does not reload AGENTS.md that were already loaded in prior read tool results", async () => {
-    await mkdir(path.join(baseDir, "sub", "nested"), { recursive: true });
-    await writeFile(path.join(baseDir, "AGENTS.md"), "# Root\n\nRoot rules.");
-    await writeFile(path.join(baseDir, "sub", "AGENTS.md"), "# Sub\n\nSub rules.");
-    await writeFile(path.join(baseDir, "sub", "nested", "file.txt"), "hello\n");
-
-    const tools = fsTool(baseDir);
-    const readFile = tools.read;
-
-    const first = await resolveExecuteResult(
-      readFile.execute!({ path: path.join("sub", "nested", "file.txt") }, toolOptions("t3")),
-    );
-
-    expect(first.success).toBe(true);
-    if (!first.success) return;
-
-    const toolOutput = await readFile.toModelOutput!({
-      toolCallId: "t3",
-      input: { path: path.join("sub", "nested", "file.txt") },
-      output: first,
-    });
-
+    const input = { path: path.join(baseDir, "b", "file.txt"), cwd: path.join(baseDir, "a") };
     const prior: ModelMessage = {
       role: "tool",
       content: [
         {
           type: "tool-result",
-          toolCallId: "t3",
+          toolCallId: "t2",
           toolName: "read",
-          output: toolOutput,
+          output: await readFile.toModelOutput!({ toolCallId: "t2", input, output: out }),
         },
       ],
     };
-
-    const second = await resolveExecuteResult(
-      readFile.execute!(
-        { path: path.join("sub", "nested", "file.txt") },
-        toolOptions("t4", [prior]),
-      ),
-    );
-
+    const second = await resolveExecuteResult(readFile.execute!(input, toolOptions("t3", [prior])));
     expect(second.success).toBe(true);
-    if (!second.success) return;
-    const instructions = getInstructionFields(second);
-    expect(instructions.loadedInstructions ?? []).toEqual([]);
-    expect(instructions.instructionsText ?? "").toBe("");
+    const reloaded = getInstructionFields(second);
+    expect(reloaded.loadedInstructions ?? []).toEqual([]);
+    expect(reloaded.instructionsText ?? "").toBe("");
   });
 
   it("does not auto-load instructions when reading AGENTS.md directly", async () => {

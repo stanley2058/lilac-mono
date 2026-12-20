@@ -1,20 +1,21 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import path from "node:path";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { createLilacBus } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { jsonSchema, tool, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
-import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent, type AiSdkPiAgentOptions } from "@stanley2058/lilac-agent";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../../../src/plugins";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
 import {
-  scriptedModelConfig,
+  panicCommand,
+  fictionalModelConfig,
+  nativeRaw,
+  originCapability,
+  startScriptedRunner,
+  temporaryDirectory,
+  untilAborted,
   FICTIONAL_OPENAI_MODELS,
   startBusAgentRunner,
   transcriptResultValue,
@@ -37,57 +38,37 @@ describe("startBusAgentRunner production path", () => {
   ] as const)(
     "resumes queued cancellation %s without duplicate lifecycle effects",
     async (_, failAfter) => {
-      const config = parseCoreConfigV2ToUniversal({});
-      config.models.main = { model: "openai/queued-cancellation-retry" };
-      config.models.capability = FICTIONAL_OPENAI_MODELS;
       const rawBus = createInMemoryRawBus();
       testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
       const bus = createLilacBus(rawBus);
       const requestMessageCache = createRequestMessageCache();
-      const pluginManager = corePrimaryTestPluginManager();
       const activeStarted = deferred<void>();
       const releaseActive = deferred<void>();
-      const runner = await startBusAgentRunner({
+      await using harness = await startScriptedRunner({
         bus,
-        subscriptionId: `queued-cancellation-retry-${failAfter}`,
-        reportFatalPanic: () => undefined,
-        config,
-        pluginManager,
+        config: fictionalModelConfig("openai/queued-cancellation-retry"),
         requestMessageCache,
-        issueControlCapability: () => ({
-          capability: "cancel-capability",
-          principal: null,
-        }),
-        createAgent: (options) =>
-          new AiSdkPiAgent({
-            ...options,
-            model: new MockLanguageModelV4({
-              modelId: "queued-cancellation-retry",
-              doStream: async () => {
-                activeStarted.resolve(undefined);
-                await releaseActive.promise;
-                return level1TextStep("active complete");
-              },
-            }),
-          }),
+        doStream: async () => {
+          activeStarted.resolve(undefined);
+          await releaseActive.promise;
+          return level1TextStep("active complete");
+        },
       });
       const sessionId = `queued-cancellation-${failAfter}`;
       const targetRequestIds = [`github:${sessionId}:target-a`, `github:${sessionId}:target-b`];
       const cancellationRequestId = `github:${sessionId}:cancel`;
       const lifecycles = await Promise.all(
-        targetRequestIds.map((requestId) => observeRequestLifecycle(bus, requestId)),
+        targetRequestIds.map((requestId) => harness.observe(requestId)),
       );
       try {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId: `github:${sessionId}:active`,
           sessionId,
           text: "active",
         });
         await activeStarted.promise;
         for (const requestId of targetRequestIds) {
-          await publishRunnerRequest({
-            bus,
+          await harness.publish({
             requestId,
             sessionId,
             text: requestId,
@@ -95,8 +76,7 @@ describe("startBusAgentRunner production path", () => {
           });
         }
         rawBus.failCancelledLifecycleAfter(failAfter);
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId: cancellationRequestId,
           sessionId,
           queue: "interrupt",
@@ -120,12 +100,6 @@ describe("startBusAgentRunner production path", () => {
         ).toEqual([["cancelled"], ["cancelled"]]);
       } finally {
         releaseActive.resolve(undefined);
-        for (const lifecycle of lifecycles) await lifecycle.stop();
-        await runner.stop();
-        await requestMessageCache.stop();
-        await pluginManager.destroy();
-        await bus.close();
-        testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
       }
     },
   );
@@ -134,29 +108,18 @@ describe("startBusAgentRunner production path", () => {
     ["before the first cancellation publication", 0],
     ["after a partial cancellation publication", 1],
   ] as const)("resumes buffered absorption %s without reapplying control", async (_, failAfter) => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/buffered-absorption-retry" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const activeStarted = deferred<void>();
     const releaseActive = deferred<void>();
     let steerCalls = 0;
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: `buffered-absorption-retry-${failAfter}`,
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/buffered-absorption-retry"),
       requestMessageCache,
-      issueControlCapability: () => ({
-        capability: "absorb-capability",
-        principal: null,
-      }),
       createAgent: (options) => {
         const agent = new AiSdkPiAgent({
           ...options,
@@ -180,24 +143,23 @@ describe("startBusAgentRunner production path", () => {
         return agent;
       },
     });
+    const { runner } = harness;
     const sessionId = `buffered-absorption-${failAfter}`;
     const activeRequestId = `github:${sessionId}:active`;
     const bufferedRequestIds = [`github:${sessionId}:buffer-a`, `github:${sessionId}:buffer-b`];
-    const activeLifecycle = await observeRequestLifecycle(bus, activeRequestId);
+    const activeLifecycle = await harness.observe(activeRequestId);
     const bufferedLifecycles = await Promise.all(
-      bufferedRequestIds.map((requestId) => observeRequestLifecycle(bus, requestId)),
+      bufferedRequestIds.map((requestId) => harness.observe(requestId)),
     );
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId,
         text: "active",
       });
       await activeStarted.promise;
       for (const requestId of bufferedRequestIds) {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId,
           sessionId,
           text: requestId,
@@ -205,8 +167,7 @@ describe("startBusAgentRunner production path", () => {
         });
       }
       rawBus.failCancelledLifecycleAfter(failAfter);
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId,
         queue: "steer",
@@ -238,41 +199,23 @@ describe("startBusAgentRunner production path", () => {
       expect(requestMessageCache.get(activeRequestId)).toBeUndefined();
     } finally {
       releaseActive.resolve(undefined);
-      await activeLifecycle.stop();
-      for (const lifecycle of bufferedLifecycles) await lifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
     }
   });
 
   it("rolls back buffered reservations when control application fails before mutation", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/buffered-control-rollback" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const activeStarted = deferred<void>();
     const releaseActive = deferred<void>();
     let steerAttempts = 0;
     let appliedSteers = 0;
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "buffered-control-rollback",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/buffered-control-rollback"),
       requestMessageCache,
-      issueControlCapability: () => ({
-        capability: "rollback-capability",
-        principal: null,
-      }),
       createAgent: (options) => {
         const agent = new AiSdkPiAgent({
           ...options,
@@ -302,25 +245,22 @@ describe("startBusAgentRunner production path", () => {
     const sessionId = "buffered-control-rollback";
     const activeRequestId = `github:${sessionId}:active`;
     const bufferedRequestId = `github:${sessionId}:buffered`;
-    const activeLifecycle = await observeRequestLifecycle(bus, activeRequestId);
-    const bufferedLifecycle = await observeRequestLifecycle(bus, bufferedRequestId);
+    const activeLifecycle = await harness.observe(activeRequestId);
+    const bufferedLifecycle = await harness.observe(bufferedRequestId);
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId,
         text: "active",
       });
       await activeStarted.promise;
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: bufferedRequestId,
         sessionId,
         text: "buffered",
         raw: { bufferedForActiveRequestId: activeRequestId },
       });
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId: activeRequestId,
         sessionId,
         queue: "steer",
@@ -346,13 +286,6 @@ describe("startBusAgentRunner production path", () => {
       await expect(activeLifecycle.terminal).resolves.toBe("resolved");
     } finally {
       releaseActive.resolve(undefined);
-      await activeLifecycle.stop();
-      await bufferedLifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
     }
   });
 
@@ -360,62 +293,43 @@ describe("startBusAgentRunner production path", () => {
     ["first then second", [0, 1]],
     ["second then first", [1, 0]],
   ] as const)("retains two same-request PEL entries when recovering %s", async (_, order) => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/two-pel-recovery" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const activeStarted = deferred<void>();
     const releaseActive = deferred<void>();
     const seenEventIds = new Set<string>();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: `two-pel-recovery-${order.join("-")}`,
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
+      config: fictionalModelConfig("openai/two-pel-recovery"),
       requestMessageCache,
       beforeRequestIntake: (message) => {
         if (seenEventIds.has(message.id)) return;
         seenEventIds.add(message.id);
         throw new Error("park each initial delivery");
       },
-      issueControlCapability: () => ({
-        capability: "two-pel-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "two-pel-recovery",
-            doStream: async () => {
-              modelCalls += 1;
-              if (modelCalls === 1) {
-                activeStarted.resolve(undefined);
-                await releaseActive.promise;
-              }
-              return level1TextStep("recovered");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          activeStarted.resolve(undefined);
+          await releaseActive.promise;
+        }
+        return level1TextStep("recovered");
+      },
     });
+    const { runner } = harness;
     const sessionId = `two-pel-${order.join("-")}`;
     const requestId = `github:${sessionId}:request`;
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         text: "first",
       });
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId,
         text: "second",
@@ -447,12 +361,6 @@ describe("startBusAgentRunner production path", () => {
       expect(requestMessageCache.get(requestId)).toBeUndefined();
     } finally {
       releaseActive.resolve(undefined);
-      await lifecycle.stop();
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
     }
   });
 
@@ -463,24 +371,10 @@ describe("startBusAgentRunner production path", () => {
     "propagates custom command Panic when terminal cleanup throws %s",
     async (_, cause) => {
       const config = parseCoreConfigV2ToUniversal({});
-      const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-custom-panic-"));
-      const commandDir = path.join(dataDir, "cmds", "panic");
+      await using temporary = await temporaryDirectory();
       const commandStarted = deferred<void>();
       const releaseCommand = deferred<void>();
-      await mkdir(commandDir, { recursive: true });
-      await writeFile(
-        path.join(commandDir, "def.json"),
-        JSON.stringify({ name: "panic", description: "Raise a test Panic" }),
-        "utf8",
-      );
-      await writeFile(
-        path.join(commandDir, "index.ts"),
-        "export async function execute() { return { type: 'json', value: null }; }\n",
-        "utf8",
-      );
-      const customCommands = new CustomCommandManager(dataDir);
-      const customCommandsInit = await customCommands.init();
-      if (customCommandsInit.status === "error") throw customCommandsInit.error;
+      const customCommands = await panicCommand(temporary.dataDir);
       customCommands.execute = async (input) => {
         commandStarted.resolve(undefined);
         await releaseCommand.promise;
@@ -498,10 +392,7 @@ describe("startBusAgentRunner production path", () => {
         config,
         pluginManager,
         customCommands,
-        issueControlCapability: () => ({
-          capability: "test-capability",
-          principal: null,
-        }),
+        issueControlCapability: () => ({ capability: "test-capability", principal: null }),
         expireControlCapability: () => {
           throw cleanupFailure;
         },
@@ -590,20 +481,16 @@ describe("startBusAgentRunner production path", () => {
         });
         await pluginManager.destroy();
         await bus.close();
-        await rm(dataDir, { recursive: true, force: true });
       }
     },
   );
 
   it("latches the active model, applies an unqualified follow-up, and queues an explicit change", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/initial" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
+    const config = fictionalModelConfig("openai/initial");
     config.models.def = {
       active: { model: "openai/active", agentCanSelect: true },
       other: { model: "openai/other", agentCanSelect: true },
     };
-    const bus = createLilacBus(createInMemoryRawBus());
     const requestMessageCache = createRequestMessageCache();
     const requestContexts: Array<
       Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
@@ -618,10 +505,7 @@ describe("startBusAgentRunner production path", () => {
       >[0]
     > = [];
     let activeCalls = 0;
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "production-model-latch",
-      reportFatalPanic: () => undefined,
+    await using harness = await startScriptedRunner({
       config,
       pluginManager,
       requestMessageCache,
@@ -664,11 +548,10 @@ describe("startBusAgentRunner production path", () => {
     });
     const requestId = "github:session:model-latch";
     const changedRequestId = "github:session:changed-message";
-    const activeLifecycle = await observeRequestLifecycle(bus, requestId);
-    const changedLifecycle = await observeRequestLifecycle(bus, changedRequestId);
+    const activeLifecycle = await harness.observe(requestId);
+    const changedLifecycle = await harness.observe(changedRequestId);
 
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "session",
       text: "first",
@@ -691,15 +574,13 @@ describe("startBusAgentRunner production path", () => {
         activeLifecycle.terminal,
       ]),
     ).toBe("model-started");
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "session",
       queue: "followUp",
       text: "same model",
     });
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "session",
       queue: "followUp",
@@ -745,19 +626,10 @@ describe("startBusAgentRunner production path", () => {
       verifiedIngress: false,
     });
     expect(capabilityInputs[1]?.authenticatedOrigin?.messageRef).toBeUndefined();
-
-    await activeLifecycle.stop();
-    await changedLifecycle.stop();
-    await runner.stop();
-    await requestMessageCache.stop();
-    await pluginManager.destroy();
-    await bus.close();
   });
 
   it("rolls back a distinct model alias when queued lifecycle publication fails", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/initial" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
+    const config = fictionalModelConfig("openai/initial");
     config.models.def = {
       active: { model: "openai/active", agentCanSelect: true },
       other: { model: "openai/other", agentCanSelect: true },
@@ -766,40 +638,26 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const pluginManager = corePrimaryTestPluginManager();
     const firstStarted = deferred<void>();
     const releaseFirst = deferred<void>();
     const secondStarted = deferred<void>();
     let modelCalls = 0;
-    const runner = await startBusAgentRunner({
+    await using harness = await startScriptedRunner({
       bus,
-      subscriptionId: "model-alias-rollback",
-      reportFatalPanic: () => undefined,
       config,
-      pluginManager,
       requestMessageCache,
-      issueControlCapability: () => ({
-        capability: "alias-rollback",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: options.modelSpecifier ?? "unknown",
-            doStream: async () => {
-              modelCalls += 1;
-              if (modelCalls === 1) {
-                firstStarted.resolve(undefined);
-                await releaseFirst.promise;
-              } else {
-                secondStarted.resolve(undefined);
-              }
-              return level1TextStep("alias rollback complete");
-            },
-          }),
-        }),
+      doStream: async () => {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        } else {
+          secondStarted.resolve(undefined);
+        }
+        return level1TextStep("alias rollback complete");
+      },
     });
+    const { runner } = harness;
     const requestId = "github:rollback-session:source";
     const aliasRequestId = "github:rollback-session:changed-message";
     const raw = {
@@ -814,8 +672,7 @@ describe("startBusAgentRunner production path", () => {
       },
     };
     try {
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId: "rollback-session",
         text: "first",
@@ -824,8 +681,7 @@ describe("startBusAgentRunner production path", () => {
       });
       await firstStarted.promise;
       rawBus.failNextQueuedLifecycle();
-      await publishRunnerRequest({
-        bus,
+      await harness.publish({
         requestId,
         sessionId: "rollback-session",
         queue: "followUp",
@@ -847,11 +703,6 @@ describe("startBusAgentRunner production path", () => {
       expect(modelCalls).toBe(2);
     } finally {
       releaseFirst.resolve(undefined);
-      await runner.stop();
-      await requestMessageCache.stop();
-      await pluginManager.destroy();
-      await bus.close();
-      testDeliveriesRemainOpenOnPolicyStop.delete(rawBus);
     }
   });
 
@@ -869,14 +720,11 @@ describe("startBusAgentRunner production path", () => {
   ])(
     "retains canonical $platform self-alias ownership through the queued run",
     async (testCase) => {
-      const config = parseCoreConfigV2ToUniversal({});
-      config.models.main = { model: "openai/initial" };
-      config.models.capability = FICTIONAL_OPENAI_MODELS;
+      const config = fictionalModelConfig("openai/initial");
       config.models.def = {
         active: { model: "openai/active", agentCanSelect: true },
         other: { model: "openai/other", agentCanSelect: true },
       };
-      const bus = createLilacBus(createInMemoryRawBus());
       const requestMessageCache = createRequestMessageCache();
       const contexts: Array<
         Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
@@ -918,10 +766,7 @@ describe("startBusAgentRunner production path", () => {
                 trigger: { kind: "comment" as const, commentId: 42 },
               },
             };
-      const runner = await startBusAgentRunner({
-        bus,
-        subscriptionId: `self-alias-${testCase.platform}`,
-        reportFatalPanic: () => undefined,
+      await using harness = await startScriptedRunner({
         config,
         pluginManager,
         requestMessageCache,
@@ -929,17 +774,7 @@ describe("startBusAgentRunner production path", () => {
           parentChannelId: sessionId,
           guildId: null,
         }),
-        issueControlCapability: (input) => ({
-          capability: `self-alias-${testCase.platform}`,
-          principal: input.authenticatedOrigin
-            ? {
-                platform: input.authenticatedOrigin.platform,
-                userId: input.authenticatedOrigin.userId,
-              }
-            : null,
-          authenticatedOrigin: input.authenticatedOrigin ?? null,
-          safetyMode: input.safetyMode,
-        }),
+        issueControlCapability: originCapability,
         createAgent: (options) =>
           new AiSdkPiAgent({
             ...options,
@@ -957,9 +792,9 @@ describe("startBusAgentRunner production path", () => {
             }),
           }),
       });
+      const { runner } = harness;
       try {
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId: testCase.requestId,
           sessionId: testCase.sessionId,
           requestClient: testCase.platform,
@@ -968,8 +803,7 @@ describe("startBusAgentRunner production path", () => {
           raw,
         });
         await firstStarted.promise;
-        await publishRunnerRequest({
-          bus,
+        await harness.publish({
           requestId: testCase.requestId,
           sessionId: testCase.sessionId,
           requestClient: testCase.platform,
@@ -996,88 +830,9 @@ describe("startBusAgentRunner production path", () => {
         });
       } finally {
         releaseFirst.resolve(undefined);
-        await runner.stop();
-        await requestMessageCache.stop();
-        await pluginManager.destroy();
-        await bus.close();
       }
     },
   );
-
-  it("cancels an active model call after the running lifecycle transition", async () => {
-    const config = parseCoreConfigV2ToUniversal({});
-    config.models.main = { model: "openai/cancellable" };
-    config.models.capability = FICTIONAL_OPENAI_MODELS;
-    const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-cancel-"));
-    const pluginManager = createCoreToolPluginManager({
-      runtime: { config },
-      dataDir,
-    });
-    const bus = createLilacBus(createInMemoryRawBus());
-    const modelCallStarted = deferred<void>();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "production-cancel",
-      reportFatalPanic: () => undefined,
-      config,
-      pluginManager,
-      issueControlCapability: () => ({
-        capability: "test-capability",
-        principal: null,
-      }),
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "cancellable",
-            doStream: async ({ abortSignal }) => {
-              modelCallStarted.resolve(undefined);
-              await new Promise<void>((resolve) => {
-                abortSignal?.addEventListener("abort", () => resolve(), {
-                  once: true,
-                });
-              });
-              throw Object.assign(new Error("cancelled"), {
-                name: "AbortError",
-              });
-            },
-          }),
-        }),
-    });
-    const requestId = "github:cancel-session:request";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
-
-    await publishRunnerRequest({
-      bus,
-      requestId,
-      sessionId: "cancel-session",
-      text: "start",
-    });
-    expect(
-      await Promise.race([
-        modelCallStarted.promise.then(() => "model-started" as const),
-        lifecycle.terminal,
-      ]),
-    ).toBe("model-started");
-    await publishRunnerRequest({
-      bus,
-      requestId,
-      sessionId: "cancel-session",
-      queue: "interrupt",
-      text: "cancel",
-      raw: { cancel: true },
-    });
-
-    await expect(lifecycle.terminal).resolves.toBe("cancelled");
-    expect(lifecycle.states[0]).toBe("running");
-    expect(lifecycle.states.at(-1)).toBe("cancelled");
-
-    await lifecycle.stop();
-    await runner.stop();
-    await pluginManager.destroy();
-    await bus.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
 
   it("advances the live agent to the configured fallback transport", async () => {
     const config = parseCoreConfigV2ToUniversal({});
@@ -1086,18 +841,13 @@ describe("startBusAgentRunner production path", () => {
       fallback: ["openai/fallback"],
     };
     config.models.capability = FICTIONAL_OPENAI_MODELS;
-    config.agent.retry = {
-      enabled: false,
-      maxRetries: 0,
-      baseDelayMs: 0,
-      maxDelayMs: 0,
-    };
-    const dataDir = await mkdtemp(path.join(tmpdir(), "lilac-runner-fallback-"));
+    config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
+    await using temporary = await temporaryDirectory();
+    const { dataDir } = temporary;
     const pluginManager = createCoreToolPluginManager({
       runtime: { config },
       dataDir,
     });
-    const bus = createLilacBus(createInMemoryRawBus());
     const switchedSpecs: Array<string | undefined> = [];
     const bindingContexts: unknown[] = [];
     const toolContexts: unknown[] = [];
@@ -1129,16 +879,9 @@ describe("startBusAgentRunner production path", () => {
           : level1TextStep("fallback response");
       },
     });
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "production-fallback",
-      reportFatalPanic: () => undefined,
+    await using harness = await startScriptedRunner({
       config,
       pluginManager,
-      issueControlCapability: () => ({
-        capability: "test-capability",
-        principal: null,
-      }),
       createAgent: (options) => {
         const agent = new AiSdkPiAgent({
           ...options,
@@ -1160,10 +903,9 @@ describe("startBusAgentRunner production path", () => {
       },
     });
     const requestId = "github:fallback-session:request";
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
+    const lifecycle = await harness.observe(requestId);
 
-    await publishRunnerRequest({
-      bus,
+    await harness.publish({
       requestId,
       sessionId: "fallback-session",
       text: "start",
@@ -1186,33 +928,49 @@ describe("startBusAgentRunner production path", () => {
       safetyMode: "trusted",
       metadata: { controlCapability: "test-capability", onActivity: expect.any(Function) },
     });
+  });
 
-    await lifecycle.stop();
-    await runner.stop();
-    await pluginManager.destroy();
-    await bus.close();
-    await rm(dataDir, { recursive: true, force: true });
+  it("cancels an active model call after the running lifecycle transition", async () => {
+    const modelCallStarted = deferred<void>();
+    await using harness = await startScriptedRunner({
+      config: fictionalModelConfig("openai/cancellable"),
+      doStream: async ({ abortSignal }) => {
+        modelCallStarted.resolve(undefined);
+        await untilAborted(abortSignal);
+        throw Object.assign(new Error("cancelled"), { name: "AbortError" });
+      },
+    });
+    const requestId = "github:cancel-session:request";
+    const lifecycle = await harness.observe(requestId);
+
+    await harness.publish({ requestId, sessionId: "cancel-session", text: "start" });
+    expect(
+      await Promise.race([
+        modelCallStarted.promise.then(() => "model-started" as const),
+        lifecycle.terminal,
+      ]),
+    ).toBe("model-started");
+    await harness.publish({
+      requestId,
+      sessionId: "cancel-session",
+      queue: "interrupt",
+      text: "cancel",
+      raw: { cancel: true },
+    });
+
+    await expect(lifecycle.terminal).resolves.toBe("cancelled");
+    expect(lifecycle.states[0]).toBe("running");
+    expect(lifecycle.states.at(-1)).toBe("cancelled");
   });
 });
 
 describe("native execution runner controls", () => {
   it("cancels the native model and waits for terminal cleanup before returning", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const pluginManager = corePrimaryTestPluginManager();
     const started = deferred<void>();
     const requestId = "native:cancel:test";
     const requestDeliveryId = crypto.randomUUID();
-    const lifecycle = await observeRequestLifecycle(bus, requestId);
     const contexts: unknown[] = [];
-    const runner = await startBusAgentRunner({
-      bus,
-      blobStore: transcriptResultValue(await createMemoryBlobStore()),
-      pluginManager,
-      config: scriptedModelConfig(),
-      subscriptionId: "native-cancel-control",
-      reportFatalPanic: (panic) => {
-        throw panic;
-      },
+    await using harness = await startScriptedRunner({
       nativeExecution: {
         validate: () => Result.ok({ safetyMode: "restricted" }),
         settled: async () => Result.ok(undefined),
@@ -1221,65 +979,33 @@ describe("native execution runner controls", () => {
         contexts.push(input);
         return { capability: "native-test", principal: null };
       },
-      createAgent: (options) =>
-        new AiSdkPiAgent({
-          ...options,
-          model: new MockLanguageModelV4({
-            modelId: "cancellable-native",
-            doStream: async ({ abortSignal }) => {
-              started.resolve(undefined);
-              await new Promise<void>((resolve) => {
-                abortSignal?.addEventListener("abort", () => resolve(), { once: true });
-              });
-              throw Object.assign(new Error("cancelled"), { name: "AbortError" });
-            },
-          }),
-        }),
+      doStream: async ({ abortSignal }) => {
+        started.resolve(undefined);
+        await untilAborted(abortSignal);
+        throw Object.assign(new Error("cancelled"), { name: "AbortError" });
+      },
     });
-    try {
-      await publishRunnerRequest({
-        bus,
-        requestId,
-        requestDeliveryId,
-        sessionId: "native:cancel",
-        requestClient: "native",
-        text: "start",
-        raw: {
-          native: {
-            requestId,
-            requestDeliveryId,
-            threadId: "cancel",
-            authorUserId: "participant",
-            starterUserId: "starter",
-            turnId: "turn",
-            inputId: "input",
-            historyGeneration: 0,
-          },
-          authenticatedActor: { platform: "native", userId: "starter" },
-          authenticatedOrigin: {
-            platform: "native",
-            userId: "starter",
-            messageRef: { platform: "native", channelId: "cancel", messageId: "test" },
-          },
-        },
-      });
-      expect(await Promise.race([started.promise.then(() => "started"), lifecycle.terminal])).toBe(
-        "started",
-      );
-      transcriptResultValue(await runner.cancelNativeSession("native:cancel"));
-      expect(await lifecycle.terminal).toBe("cancelled");
-      expect(runner.getActiveLevel1Work()).toEqual([]);
-      expect(contexts).toEqual([
-        expect.objectContaining({
-          safetyMode: "restricted",
-          authenticatedOrigin: expect.objectContaining({ userId: "starter" }),
-        }),
-      ]);
-    } finally {
-      await lifecycle.stop();
-      await runner.stop();
-      await pluginManager.destroy();
-      await bus.close();
-    }
+    const { runner } = harness;
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({
+      requestId,
+      requestDeliveryId,
+      sessionId: "native:cancel",
+      requestClient: "native",
+      text: "start",
+      raw: nativeRaw(requestId, requestDeliveryId, "cancel"),
+    });
+    expect(await Promise.race([started.promise.then(() => "started"), lifecycle.terminal])).toBe(
+      "started",
+    );
+    transcriptResultValue(await runner.cancelNativeSession("native:cancel"));
+    expect(await lifecycle.terminal).toBe("cancelled");
+    expect(runner.getActiveLevel1Work()).toEqual([]);
+    expect(contexts).toEqual([
+      expect.objectContaining({
+        safetyMode: "restricted",
+        authenticatedOrigin: expect.objectContaining({ userId: "starter" }),
+      }),
+    ]);
   });
 });

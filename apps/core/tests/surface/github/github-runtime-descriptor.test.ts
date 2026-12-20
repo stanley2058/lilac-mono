@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { Panic } from "better-result";
 
 import { GithubApiError } from "../../../src/github/github-api";
@@ -72,36 +72,6 @@ describe("GitHub relay acknowledgement finalization", () => {
     }
   });
 
-  it("owns malformed fallback session parsing as cleanup failure without calling GitHub", async () => {
-    const requestId = `github-ack-malformed-session-${crypto.randomUUID()}`;
-    let deleteCalls = 0;
-    const api: GithubAcknowledgementApi = {
-      deleteIssueReactionById: async () => {
-        deleteCalls += 1;
-      },
-      deleteIssueCommentReactionById: async () => {
-        deleteCalls += 1;
-      },
-    };
-
-    try {
-      const cleaned = await acknowledgementCleanup({
-        requestId,
-        sessionId: "malformed",
-        target: { kind: "issue", issueNumber: 12 },
-        api,
-      });
-      expect(cleaned.status).toBe("error");
-      if (cleaned.status === "error") {
-        expect(cleaned.error._tag).toBe("SurfaceIngressAcknowledgementCleanupFailed");
-      }
-      expect(deleteCalls).toBe(0);
-      expect(getGithubAck(requestId)).toBeUndefined();
-    } finally {
-      clearGithubAck(requestId);
-    }
-  });
-
   it("returns a narrow failure without logging when deletion fails", async () => {
     const requestId = `github-ack-failure-${crypto.randomUUID()}`;
     const warning = spyOn(console, "warn").mockImplementation(() => {});
@@ -131,6 +101,31 @@ describe("GitHub relay acknowledgement finalization", () => {
       expect(warning).not.toHaveBeenCalled();
     } finally {
       warning.mockRestore();
+      clearGithubAck(requestId);
+    }
+  });
+
+  it("owns malformed fallback session parsing as cleanup failure without calling GitHub", async () => {
+    const requestId = `github-ack-malformed-session-${crypto.randomUUID()}`;
+    const deleteReaction = mock(async () => undefined);
+
+    try {
+      const cleaned = await acknowledgementCleanup({
+        requestId,
+        sessionId: "malformed",
+        target: { kind: "issue", issueNumber: 12 },
+        api: {
+          deleteIssueReactionById: deleteReaction,
+          deleteIssueCommentReactionById: deleteReaction,
+        },
+      });
+      expect(cleaned).toMatchObject({
+        status: "error",
+        error: { _tag: "SurfaceIngressAcknowledgementCleanupFailed" },
+      });
+      expect(deleteReaction).not.toHaveBeenCalled();
+      expect(getGithubAck(requestId)).toBeUndefined();
+    } finally {
       clearGithubAck(requestId);
     }
   });

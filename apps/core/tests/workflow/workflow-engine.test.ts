@@ -69,6 +69,7 @@ describe("WorkflowEngine", () => {
       expect(applyWorkflowEventDeliveryPolicy(error)).toBe(disposition);
     }
   });
+
   it("adapts wake subscription start failure to the engine host contract", async () => {
     const dbPath = join(tmpdir(), `workflow-start-failure-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -98,48 +99,55 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("preserves compiler Panic without terminalizing the claimed run", async () => {
-    const dbPath = join(tmpdir(), `workflow-compiler-panic-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
-    const panic = new Panic({ message: "workflow compiler defect" });
-    createApprovedRun(store);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "compiler-panic",
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: () => {
-        throw panic;
-      },
-    });
-    try {
-      await expect(engine.start()).rejects.toBe(panic);
-      expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
-        state: "running",
-        terminalAt: null,
-        terminalDetail: null,
+  it.each(["compiler", "snapshot loader"])(
+    "preserves %s Panic without terminalizing the claimed run",
+    async (source) => {
+      const dbPath = join(tmpdir(), `workflow-compiler-panic-${crypto.randomUUID()}.sqlite`);
+      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+      const raw = new CapturingRawBus();
+      const bus = createLilacBus(raw);
+      const panic = new Panic({ message: `workflow ${source} defect` });
+      createApprovedRun(store);
+      const engine = new WorkflowEngine({
+        bus,
+        store,
+        blobStore,
+        dataDir: dirname(dbPath),
+        subscriptionId: "compiler-panic",
+        loadSnapshot: async () => {
+          if (source === "snapshot loader") throw panic;
+          return agentWorkflowSource();
+        },
+        compileSource: () => {
+          throw panic;
+        },
       });
-      expect(
-        raw.messages.some(
-          (message) =>
-            message.type === lilacEventTypes.EvtWorkflowRunChanged &&
-            typeof message.data === "object" &&
-            message.data !== null &&
-            "state" in message.data &&
-            message.data.state === "failed",
-        ),
-      ).toBe(false);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
+      try {
+        await expect(engine.start()).rejects.toBe(panic);
+        expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
+          state: "running",
+          terminalAt: null,
+          terminalDetail: null,
+        });
+        expect(
+          raw.messages.some(
+            (message) =>
+              message.type === lilacEventTypes.EvtWorkflowRunChanged &&
+              typeof message.data === "object" &&
+              message.data !== null &&
+              "state" in message.data &&
+              message.data.state === "failed",
+          ),
+        ).toBe(false);
+      } finally {
+        await engine.stop();
+        await bus.close();
+        store.close();
+        rmSync(dbPath, { force: true });
+      }
+    },
+  );
+
   it("paces active run heartbeats independently of polling and event-triggered ticks", async () => {
     const dbPath = join(tmpdir(), `workflow-heartbeat-pacing-${crypto.randomUUID()}.sqlite`);
     const store = new HeartbeatTrackingWorkflowStore(migratedWorkflowDb(dbPath));
@@ -372,6 +380,7 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+
   it("uses the engine data directory while resolving cwd before dispatch", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "workflow-engine-data-dir-"));
     const workspace = join(root, "workspace");

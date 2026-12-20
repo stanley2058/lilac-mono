@@ -131,37 +131,32 @@ function seedSchemaOneJournal(
   database.close();
 }
 
+function unwrap<T, E>(result: ResultType<T, E>): T {
+  if (result.status === "error") throw result.error;
+  return result.value;
+}
+
+async function acceptedFixture() {
+  const { dbPath } = await fixture();
+  const accepted = work();
+  insertAccepted(dbPath, accepted);
+  return { dbPath, accepted };
+}
+
 describe("SqliteAgentRunJournal", () => {
   it("restores the latest checkpoint and one predecessor after reopen", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    const first = journal
-      .writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] }))
-      .match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const opened = unwrap(journal.openRun(accepted));
+    const first = unwrap(
+      journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })),
+    );
     const checkpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "continue" }],
       currentTurnUserId: "user-1",
       nativeOutput: { ordinal: 4, position: 2 },
     });
-    const second = journal.writeCheckpoint(first, checkpoint).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const second = unwrap(journal.writeCheckpoint(first, checkpoint));
     expect(second.sequence).toBe(3);
     const latestCheckpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "latest" }],
@@ -169,22 +164,12 @@ describe("SqliteAgentRunJournal", () => {
       currentTurnUserId: "user-2",
       nativeOutput: { ordinal: 9, position: 5 },
     });
-    const third = journal.writeCheckpoint(second, latestCheckpoint).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const third = unwrap(journal.writeCheckpoint(second, latestCheckpoint));
     expect(third.sequence).toBe(4);
     journal.close();
 
     const reopened = new SqliteAgentRunJournal({ dbPath });
-    const recovery = reopened.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(reopened.loadRecoveryHeads());
     expect(recovery.resets).toEqual([]);
     expect(recovery.heads).toHaveLength(1);
     expect(recovery.heads[0]?.checkpoint).toEqual(latestCheckpoint);
@@ -202,34 +187,17 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("promotes the predecessor atomically and preserves both checkpoints on mutation failure", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 20 });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
     const predecessor = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "safe" }],
     });
-    const predecessorHandle = journal.writeCheckpoint(opened, predecessor).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const predecessorHandle = unwrap(journal.writeCheckpoint(opened, predecessor));
     const latest = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "missing blob" }],
     });
-    const latestHandle = journal.writeCheckpoint(predecessorHandle, latest).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const latestHandle = unwrap(journal.writeCheckpoint(predecessorHandle, latest));
     const database = new Database(dbPath, { strict: true });
     const failureTriggers = [
       `CREATE TRIGGER reject_agent_run_checkpoint_delete
@@ -252,6 +220,14 @@ describe("SqliteAgentRunJournal", () => {
           .promotePreviousCheckpoint(latestHandle, predecessor)
           .match({ ok: () => false, err: () => true }),
       ).toBe(true);
+      expect(
+        journal
+          .writeCheckpoint(
+            latestHandle,
+            createAgentRunCheckpoint({ messages: [{ role: "user", content: "rejected" }] }),
+          )
+          .match({ ok: () => false, err: () => true }),
+      ).toBe(true);
       database.run(
         `DROP TRIGGER ${
           [
@@ -261,30 +237,15 @@ describe("SqliteAgentRunJournal", () => {
           ][index]!
         }`,
       );
-      const recovery = journal.loadRecoveryHeads().match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      const recovery = unwrap(journal.loadRecoveryHeads());
       expect(recovery.heads[0]?.handle).toEqual(latestHandle);
       expect(recovery.heads[0]?.checkpoint).toEqual(latest);
       expect(recovery.heads[0]?.previousCheckpoint).toEqual(predecessor);
     }
 
-    const promoted = journal.promotePreviousCheckpoint(latestHandle, predecessor).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const promoted = unwrap(journal.promotePreviousCheckpoint(latestHandle, predecessor));
     expect(promoted.sequence).toBe(latestHandle.sequence + 1);
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads[0]?.checkpoint).toEqual(predecessor);
     expect(recovery.heads[0]?.previousCheckpoint).toBeUndefined();
     expect(
@@ -359,22 +320,10 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("opens idempotently for the same accepted owner", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const first = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    const second = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const first = unwrap(journal.openRun(accepted));
+    const second = unwrap(journal.openRun(accepted));
     expect(second).toEqual(first);
 
     const database = new Database(dbPath, { strict: true });
@@ -388,16 +337,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("keeps the handle for an unchanged checkpoint, also after reopening", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
-    const unwrap = <T, E>(result: ResultType<T, E>): T =>
-      result.match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const { dbPath, accepted } = await acceptedFixture();
     const first = createAgentRunCheckpoint({ messages: [{ role: "user", content: "same" }] });
     const second = createAgentRunCheckpoint({ messages: [{ role: "user", content: "changed" }] });
     const journal = new SqliteAgentRunJournal({ dbPath });
@@ -471,16 +411,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("folds a long delta chain into a snapshot and drops the chain behind the predecessor", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
-    const unwrap = <T, E>(result: ResultType<T, E>): T =>
-      result.match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
     let handle = unwrap(journal.openRun(accepted));
     const history: StoredMessageV1[] = [];
@@ -489,7 +420,13 @@ describe("SqliteAgentRunJournal", () => {
     for (let step = 0; step < 67; step += 1) {
       history.push({ role: "user", content: `step ${step}` });
       previous = last;
-      last = createAgentRunCheckpoint({ messages: [...history] });
+      last = createAgentRunCheckpoint({
+        messages: [...history],
+        loadedCatalogIds: [`catalog-${step}`],
+        anthropicThinkingRepaired: true,
+        currentTurnUserId: "user-1",
+        nativeOutput: { ordinal: step, position: 0 },
+      });
       handle = unwrap(journal.writeCheckpoint(handle, last));
     }
     const database = new Database(dbPath, { strict: true });
@@ -536,9 +473,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("migrates schema 1 checkpoints in place and keeps them recoverable", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const predecessor = createAgentRunCheckpoint({ messages: [{ role: "user", content: "old" }] });
     const latest = createAgentRunCheckpoint({
       messages: [
@@ -549,13 +484,6 @@ describe("SqliteAgentRunJournal", () => {
     seedSchemaOneJournal(dbPath, accepted, predecessor, latest);
 
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const unwrap = <T, E>(result: ResultType<T, E>): T =>
-      result.match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
     const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.resets).toEqual([]);
     expect(recovery.heads[0]?.checkpoint).toEqual(latest);
@@ -583,9 +511,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("fails to open and keeps the schema 1 journal when its migration fails", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const predecessor = createAgentRunCheckpoint({ messages: [{ role: "user", content: "old" }] });
     const latest = createAgentRunCheckpoint({
       messages: [
@@ -612,12 +538,7 @@ describe("SqliteAgentRunJournal", () => {
     inspect.run("DROP TRIGGER fail_migration");
     inspect.close();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.resets).toEqual([]);
     expect(recovery.heads[0]?.checkpoint).toEqual(latest);
     expect(recovery.heads[0]?.previousCheckpoint).toEqual(predecessor);
@@ -666,16 +587,9 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("rejects stale handles", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
     journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })).match({
       ok: () => undefined,
       err: (error) => {
@@ -695,24 +609,12 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("rejects stale and identity-incompatible terminal handles", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    const checkpointed = journal
-      .writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] }))
-      .match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const opened = unwrap(journal.openRun(accepted));
+    const checkpointed = unwrap(
+      journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })),
+    );
     const handles = [
       opened,
       { ...checkpointed, requestId: "different-request" },
@@ -739,16 +641,9 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("validates terminal schemas before writing and checkpoints when recovering", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
     expect(
       journal
         .markTerminal(opened, {
@@ -776,12 +671,7 @@ describe("SqliteAgentRunJournal", () => {
       unexpected: true,
     } as unknown as AgentRunCheckpointV1;
     expect(journal.writeCheckpoint(opened, checkpoint).isOk()).toBe(true);
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       expect.objectContaining({ scope: "run", runId: accepted.requestDeliveryId }),
@@ -1012,12 +902,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads.map((head) => head.handle.runId)).toEqual([valid.requestDeliveryId]);
     expect(recovery.resets.map((reset) => reset.runId)).toEqual([
       malformed.requestDeliveryId,
@@ -1054,12 +939,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads.map((head) => head.handle.runId)).toEqual([second.requestDeliveryId]);
     expect(recovery.resets).toEqual([
       {
@@ -1082,21 +962,14 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("resets all journal tables for an incompatible schema version", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
     journal.openRun(accepted);
     const database = new Database(dbPath, { strict: true });
     database.run("UPDATE agent_run_wal_metadata SET schema_version = 99 WHERE singleton = 1");
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       {
@@ -1109,9 +982,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("recreates drifted journal tables without changing accepted work", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const database = new Database(dbPath, { strict: true });
     database.run(`
       CREATE TABLE agent_run_wal_heads (

@@ -160,6 +160,7 @@ for (const adapter of adapters) {
           retention: { kind: "durable" },
         }),
       );
+      expect(started.handle.objectId).toMatch(/^b1_[0-9a-f]{32}$/);
       expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
         BlobResolveTimeout,
       );
@@ -168,6 +169,7 @@ for (const adapter of adapters) {
       source.enqueue(bytes);
       source.close();
       const ref = success(await started.completion);
+      expect(ref.byteLength).toBe(bytes.byteLength);
       expect(success(await store.resolve(started.handle, { timeoutMs: 100 }))).toEqual(ref);
       expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
     });
