@@ -5,6 +5,7 @@ import { externalReadOptions, useNativeOnline } from "../queries";
 import { mergeExternalPage, type ExternalPage } from "../external-pages";
 import { copyReferenceLink } from "./ConversationReference";
 import { DropdownMenuItem } from "./ui/dropdown-menu";
+import { RadialMenuItem } from "./ui/radial-menu";
 import { attempt } from "./ui";
 import { toast } from "./ui/toast";
 
@@ -35,65 +36,107 @@ export function useExternalView(
   return { read, view, reference };
 }
 
-export function ExternalMenuItems({
-  threadId,
-  thread: listed,
-  Item = DropdownMenuItem,
-}: {
-  threadId: string;
-  thread?: { sourceUrl?: string; surface: "discord" | "github" };
-  Item?: typeof DropdownMenuItem;
-}) {
+function useExternalActions(
+  threadId: string,
+  listed?: { sourceUrl?: string; surface: "discord" | "github" },
+) {
   // Menus only read the cache: the open conversation owns this query, and a sidebar menu must not
   // download a conversation just because it opened.
   const { read, view, reference } = useExternalView(threadId, { enabled: false });
   const { client } = useWorkspace();
   const queries = useQueryClient();
   const thread = view?.thread ?? listed;
+  return {
+    sourceUrl: thread?.sourceUrl,
+    surfaceName: thread?.surface === "discord" ? "Discord" : "GitHub",
+    copyDisabled: !!view && !reference,
+    copyLink: () => {
+      if (reference) {
+        copyReferenceLink(reference);
+        return;
+      }
+      void attempt(
+        async () => {
+          const data = await queries.infiniteQuery(externalReadOptions(client, threadId));
+          const target = findReference(data.pages);
+          if (target) copyReferenceLink(target);
+          else toast.add({ title: "Conversation unavailable", type: "error" });
+        },
+        () => toast.add({ title: "Conversation unavailable", type: "error" }),
+      );
+    },
+    refreshing: read.isFetching,
+    refresh: () => {
+      void queries.invalidateQueries({
+        queryKey: externalReadOptions(client, threadId).queryKey,
+        exact: true,
+      });
+    },
+  };
+}
+
+export function ExternalMenuItems({
+  threadId,
+  thread,
+  Item = DropdownMenuItem,
+}: {
+  threadId: string;
+  thread?: { sourceUrl?: string; surface: "discord" | "github" };
+  Item?: typeof DropdownMenuItem;
+}) {
+  const actions = useExternalActions(threadId, thread);
   return (
     <>
-      {thread?.sourceUrl ? (
+      {actions.sourceUrl ? (
         <Item
           className="text-inherit hover:no-underline"
-          render={<a href={thread.sourceUrl} target="_blank" rel="noreferrer" />}
+          render={<a href={actions.sourceUrl} target="_blank" rel="noreferrer" />}
         >
           <ExternalLink />
-          Open in {thread.surface === "discord" ? "Discord" : "GitHub"}
+          Open in {actions.surfaceName}
         </Item>
       ) : null}
-      <Item
-        disabled={!!view && !reference}
-        onClick={() => {
-          if (reference) {
-            copyReferenceLink(reference);
-            return;
-          }
-          void attempt(
-            async () => {
-              const data = await queries.infiniteQuery(externalReadOptions(client, threadId));
-              const target = findReference(data.pages);
-              if (target) copyReferenceLink(target);
-              else toast.add({ title: "Conversation unavailable", type: "error" });
-            },
-            () => toast.add({ title: "Conversation unavailable", type: "error" }),
-          );
-        }}
-      >
+      <Item disabled={actions.copyDisabled} onClick={actions.copyLink}>
         <Link2 />
         Copy conversation link
       </Item>
-      <Item
-        disabled={read.isFetching}
-        onClick={() => {
-          void queries.invalidateQueries({
-            queryKey: externalReadOptions(client, threadId).queryKey,
-            exact: true,
-          });
-        }}
-      >
+      <Item disabled={actions.refreshing} onClick={actions.refresh}>
         <RefreshCw />
         Refresh
       </Item>
+    </>
+  );
+}
+
+/** Reuses directions from `FloatingChatMenu`: a view shows these or the Lilac conversation actions. */
+export function ExternalRadialItems({ threadId }: { threadId: string }) {
+  const actions = useExternalActions(threadId);
+  return (
+    <>
+      {actions.sourceUrl ? (
+        <RadialMenuItem
+          direction="up-right"
+          label={`Open in ${actions.surfaceName}`}
+          caption={actions.surfaceName}
+          icon={<ExternalLink />}
+          render={<a href={actions.sourceUrl} target="_blank" rel="noreferrer" />}
+        />
+      ) : null}
+      <RadialMenuItem
+        direction="down-right"
+        label="Copy conversation link"
+        caption="Copy link"
+        icon={<Link2 />}
+        disabled={actions.copyDisabled}
+        onClick={actions.copyLink}
+      />
+      <RadialMenuItem
+        direction="up-left"
+        label="Refresh"
+        icon={<RefreshCw />}
+        disabled={actions.refreshing}
+        onClick={actions.refresh}
+      />
     </>
   );
 }

@@ -4,7 +4,7 @@ import { DropdownMenuItem } from "./ui/dropdown-menu";
 import { ContextMenuItem } from "./ui/context-menu";
 import { toast } from "./ui/toast";
 
-function copySessionId(threadId: string) {
+export function copySessionId(threadId: string) {
   void attempt(
     async () => {
       await navigator.clipboard.writeText(`native:${threadId}`);

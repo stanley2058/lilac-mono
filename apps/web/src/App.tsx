@@ -102,7 +102,6 @@ import {
   openThreadAtWorkflowCard,
   type MessageLocation,
 } from "./message-target-store";
-import { ExternalMenuItems } from "./components/ExternalActions";
 import { SidebarQueue } from "./components/SidebarQueue";
 import { SidebarThread } from "./components/SidebarThread";
 import {
@@ -1139,11 +1138,10 @@ function Workspace(props: AppProps) {
                         ? () => setConfirmDelete(actionThread.id)
                         : undefined
                     }
-                  >
-                    {!reference && external && owner && externalId ? (
-                      <ExternalMenuItems threadId={externalId} />
-                    ) : null}
-                  </FloatingChatMenu>
+                    externalThreadId={
+                      !reference && external && owner && externalId ? externalId : undefined
+                    }
+                  />
                   <WorkspacePanels
                     leftOpen={sidebar}
                     rightOpen={rightOpen}

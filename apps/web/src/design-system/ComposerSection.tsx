@@ -164,6 +164,7 @@ export function ComposerSpecimen() {
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleRight={() => setRightOpen((open) => !open)}
           onNewThread={() => toast.add({ title: "New thread selected", type: "info" })}
+          threadId="demo-thread"
           onShare={() => toast.add({ title: "Share selected", type: "info" })}
           onRename={() => toast.add({ title: "Rename selected", type: "info" })}
           onArchive={() => toast.add({ title: "Archive selected", type: "info" })}
