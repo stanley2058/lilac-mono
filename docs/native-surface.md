@@ -41,6 +41,12 @@ For a remote installation, put the native listener behind HTTPS and set `publicU
 `allowedOrigins` to the externally visible origin. Auth uses the configured public URL; arbitrary
 forwarded headers cannot change it.
 
+Local login allows five failed attempts per minute for each client address. When the direct connection
+comes from a private address, Core takes the client address from the last `X-Forwarded-For` entry, so the
+reverse proxy must append it. Without that header, all clients behind the proxy share one limit. Core also
+allows at most 100 failed attempts per minute through a proxy that supplies a valid address in that header, in
+case it passes on forged addresses. Public IPv6 clients share a limit per `/64` network.
+
 For frontend development, run `bun run dev:web`. It starts the deterministic browser fixture and Vite
 on free ports and prints the web URL, login and seeded thread links. `--replace` stops the dev servers on
 ports 5173 and 8789 and starts there instead. `--clerk` uses Clerk authentication with the keys in

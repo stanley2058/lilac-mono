@@ -188,7 +188,7 @@ plugins:
   model-facing catalog, so different plugins may use the same raw name.
 - Level 2 callable ids must be globally unique.
 - Level 2 tools can opt into a single string positional shortcut via `primaryPositional`, e.g. `tools fetch <url>`.
-- Core reloads plugins after a valid `core-config.yaml` change or an explicit reload through `/reload` or `tools onboarding.reload_tools`. After rebuilding a plugin, request a reload to load its new entrypoint. `/list`, `/help/:callableId`, and `/call` use the installed catalog and do not trigger reload.
+- Core reloads plugins after a valid `core-config.yaml` change or an explicit reload through `/reload` with the operator token or `tools onboarding.reload_tools`. After rebuilding a plugin, request a reload to load its new entrypoint. `/list`, `/help/:callableId`, and `/call` use the installed catalog and do not trigger reload.
 
 ## Level 1 Output
 

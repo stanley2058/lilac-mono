@@ -101,6 +101,7 @@ const githubPullRequestSynchronizePayloadSchema = z.object({
     number: z.number().int().positive(),
     head: z.object({ sha: z.string().min(1) }),
   }),
+  sender: z.object({ login: z.string().min(1) }).optional(),
 });
 
 type ProjectedGithubWebhookEvent =
@@ -404,7 +405,7 @@ function buildPrReviewPrompt(input: {
     `Head SHA (must stay stable for this review): ${input.headSha}`,
     "",
     "Task:",
-    "- Review the PR. Use `bash` + `gh` as needed to inspect files, commits, and diff.",
+    "- Review the PR at exactly that head SHA. Use `bash` + `gh` as needed to inspect files, commits, and diff.",
     "- Decide whether the PR should be APPROVED or REQUEST_CHANGES.",
     "- Right before your final response, re-check the head SHA and then submit the review state via an explicit `bash` call using `gh pr review`.",
     "- If the head SHA changed, do not submit a review; explain it was superseded and a restart is required.",
@@ -512,7 +513,7 @@ export async function startGithubWebhookServer(options: GithubWebhookOptions): P
     return { stop: async () => undefined };
   }
 
-  const botLogins = await resolveBotMentions();
+  let botLogins = await resolveBotMentions();
   logger.debug("GitHub webhook server init", {
     port,
     path,
@@ -525,8 +526,11 @@ export async function startGithubWebhookServer(options: GithubWebhookOptions): P
     logger,
     reportFatalError: options.reportFatalError,
     hasPublishedRequest: options.hasPublishedRequest,
-    handle: (event, projected, deliveryId) =>
-      handleEvent({ bus: options.bus, logger, event, projected, botLogins, deliveryId }),
+    handle: async (event, projected, deliveryId) => {
+      if (projected.kind === "review-requested" && botLogins.length === 0)
+        botLogins = await resolveBotMentions();
+      return handleEvent({ bus: options.bus, logger, event, projected, botLogins, deliveryId });
+    },
   });
 
   const server = app.listen({ port });
@@ -1010,9 +1014,11 @@ async function onReviewRequested(input: {
     return null;
   }
   const senderLogin = input.payload.sender?.login;
+  // Review the commit the sender saw. The API head can already include someone else's push.
+  const headSha = input.payload.pull_request.head.sha;
 
-  if (input.botLogins.length > 0 && !input.botLogins.includes(requestedLogin)) {
-    // Review request is for someone else.
+  if (!input.botLogins.includes(requestedLogin)) {
+    // Review request is for someone else, or the bot's own login is unknown.
     input.logger.debug("github.webhook.ignored", {
       event: "pull_request",
       action: "review_requested",
@@ -1026,6 +1032,20 @@ async function onReviewRequested(input: {
   const prNumber = input.payload.pull_request.number;
   const [owner, repo] = input.repoFullName.split("/");
   if (!owner || !repo) return null;
+  const trusted = await isGithubCommenterTrusted({
+    login: senderLogin,
+    checkPermission: (login) => input.api.hasGithubCollaboratorPermission({ owner, repo, login }),
+  });
+  if (!trusted) {
+    input.logger.warn("github.webhook.ignored", {
+      event: "pull_request",
+      action: "review_requested",
+      repo: input.repoFullName,
+      prNumber,
+      reason: "sender_not_collaborator",
+    });
+    return null;
+  }
 
   const sessionId = `${input.repoFullName}#${prNumber}`;
   return runGithubSessionOperation(sessionId, async () => {
@@ -1046,7 +1066,7 @@ async function onReviewRequested(input: {
       trigger: { kind: "issue", issueNumber: prNumber },
       createdAtMs: Date.now(),
       actorLogin: senderLogin,
-      pr: { prNumber, headSha: input.payload.pull_request.head.sha, mode: "review" },
+      pr: { prNumber, headSha, mode: "review" },
     });
 
     return await (async () => {
@@ -1082,7 +1102,7 @@ async function onReviewRequested(input: {
         prTitle: prData.title,
         prBody: prData.body ?? null,
         prUrl: prData.html_url,
-        headSha: prData.head.sha,
+        headSha,
       });
       const messages: BusMessageV2[] = [{ role: "user", content: prompt }];
 
@@ -1094,7 +1114,7 @@ async function onReviewRequested(input: {
         trigger: { kind: "issue", issueNumber: prNumber },
         createdAtMs: Date.now(),
         actorLogin: senderLogin,
-        pr: { prNumber, headSha: prData.head.sha, mode: "review" },
+        pr: { prNumber, headSha, mode: "review" },
       });
 
       const publication = adaptEventPublishResultToHost(
@@ -1111,7 +1131,7 @@ async function onReviewRequested(input: {
               github: {
                 repoFullName: input.repoFullName,
                 prNumber,
-                headSha: prData.head.sha,
+                headSha,
                 trigger: { kind: "issue", issueNumber: prNumber },
                 mode: "review",
               },
@@ -1211,16 +1231,24 @@ async function onPullRequestSynchronize(input: {
 
     if (meta.pr.headSha === headSha) return null;
 
-    input.logger.info("github pr updated mid-review; restarting", {
-      repo: input.repoFullName,
-      prNumber,
-      prevSha: meta.pr.headSha,
-      nextSha: headSha,
-      prevRequestId: meta.requestId,
-    });
-
     const [owner, repo] = input.repoFullName.split("/");
     if (!owner || !repo) return null;
+    const senderLogin = input.payload.sender?.login;
+    const trusted = await isGithubCommenterTrusted({
+      login: senderLogin,
+      checkPermission: (login) => input.api.hasGithubCollaboratorPermission({ owner, repo, login }),
+    });
+    if (!trusted) {
+      // The running review keeps its original commit; only a collaborator can restart it.
+      input.logger.warn("github.webhook.ignored", {
+        event: "pull_request",
+        action: "synchronize",
+        repo: input.repoFullName,
+        prNumber,
+        reason: "sender_not_collaborator",
+      });
+      return null;
+    }
 
     const requestId = newGithubRequestId({
       sessionId,
@@ -1229,13 +1257,24 @@ async function onPullRequestSynchronize(input: {
     });
 
     const prData = await input.api.getPullRequest({ owner, repo, number: prNumber });
+    // A delayed event must not replace a review of a newer commit.
+    if (prData.head.sha !== headSha) return null;
+
+    input.logger.info("github pr updated mid-review; restarting", {
+      repo: input.repoFullName,
+      prNumber,
+      prevSha: meta.pr.headSha,
+      nextSha: headSha,
+      prevRequestId: meta.requestId,
+    });
+
     const prompt = buildPrReviewPrompt({
       repoFullName: input.repoFullName,
       prNumber,
       prTitle: prData.title,
       prBody: prData.body ?? null,
       prUrl: prData.html_url,
-      headSha: prData.head.sha,
+      headSha,
     });
 
     const messages: BusMessageV2[] = [{ role: "user", content: prompt }];
@@ -1255,7 +1294,7 @@ async function onPullRequestSynchronize(input: {
         trigger: { kind: "issue", issueNumber: prNumber },
         createdAtMs: Date.now(),
         actorLogin: meta.actorLogin,
-        pr: { prNumber, headSha: prData.head.sha, mode: "review" },
+        pr: { prNumber, headSha, mode: "review" },
       });
 
       const publication = adaptEventPublishResultToHost(
@@ -1270,7 +1309,7 @@ async function onPullRequestSynchronize(input: {
               github: {
                 repoFullName: input.repoFullName,
                 prNumber,
-                headSha: prData.head.sha,
+                headSha,
                 trigger: { kind: "issue", issueNumber: prNumber },
                 mode: "review",
                 restartedFrom: meta.requestId,

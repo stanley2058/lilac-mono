@@ -368,6 +368,10 @@ function authenticateRequestContext(
   return messages;
 }
 
+function projectPublicHealth({ ok, live, ready }: ToolServerHealthSnapshot) {
+  return { ok, live, ready };
+}
+
 type SafetyMode = "trusted" | "restricted";
 
 const RESTRICTED_LEVEL2_ALLOWED = new Set([
@@ -1247,22 +1251,32 @@ export function createToolServer(options: ToolServerOptions) {
     logger.error("tool-server error", { code, ...frameworkErrorLogProjection(error) });
   });
 
-  app.get("/health", async ({ set }) => {
+  async function healthResponse(
+    headers: Record<string, string | undefined>,
+  ): Promise<ToolServerHealthSnapshot | Pick<ToolServerHealthSnapshot, "ok" | "live" | "ready">> {
     const snapshot = await healthState.getSnapshot();
-    if (!snapshot.live) set.status = 503;
-    return snapshot;
-  });
+    const decodedHeaders = decodeToolRequestHeaders(headers);
+    if (decodedHeaders.isErr()) return projectPublicHealth(snapshot);
+    if (!decodedHeaders.value.operatorToken) return projectPublicHealth(snapshot);
+    const authenticated = await authenticateContext(decodedHeaders.value);
+    return authenticated.match({
+      ok: ({ context }) => (context.operator ? snapshot : projectPublicHealth(snapshot)),
+      err: () => projectPublicHealth(snapshot),
+    });
+  }
 
-  app.get("/healthz", async ({ set }) => {
-    const snapshot = await healthState.getSnapshot();
-    if (!snapshot.live) set.status = 503;
-    return snapshot;
-  });
+  for (const path of ["/health", "/healthz"]) {
+    app.get(path, async ({ set, headers }) => {
+      const health = await healthResponse(headers);
+      if (!health.live) set.status = 503;
+      return health;
+    });
+  }
 
-  app.get("/readyz", async ({ set }) => {
-    const snapshot = await healthState.getSnapshot();
-    if (!snapshot.ready) set.status = 503;
-    return snapshot;
+  app.get("/readyz", async ({ set, headers }) => {
+    const health = await healthResponse(headers);
+    if (!health.ready) set.status = 503;
+    return health;
   });
 
   app.get(
@@ -1360,7 +1374,18 @@ export function createToolServer(options: ToolServerOptions) {
     })();
   }
 
-  app.post("/reload", async () => {
+  app.post("/reload", async ({ headers }) => {
+    const decodedHeaders = adaptToolRequestHeadersResultToElysia(decodeToolRequestHeaders(headers));
+    const authenticated = await authenticateContext(decodedHeaders);
+    adaptToolAuthenticationResultToElysia(
+      authenticated.andThen((request) =>
+        request.context.operator
+          ? Result.ok(request)
+          : Result.err(
+              new ToolRequestAuthenticationError({ message: "Reload requires operator access" }),
+            ),
+      ),
+    );
     await reloadTools();
     return { ok: true as const };
   });
@@ -1775,6 +1800,8 @@ export function createToolServer(options: ToolServerOptions) {
       return { status: "ok" as const, value: outputValue };
     },
     {
+      // Elysia decodes form bodies before the handler can authenticate the caller.
+      parse: "json",
       body: BridgeFnRequest,
       response: {
         200: BridgeFnResponse,
@@ -1929,7 +1956,7 @@ export function createToolServer(options: ToolServerOptions) {
         try: () => {
           healthState.startMonitoring();
           // Elysia listen is sync-ish, but server becomes available shortly after.
-          app.listen(port);
+          app.listen({ port, hostname: "127.0.0.1" });
         },
         catch: captureError,
       })

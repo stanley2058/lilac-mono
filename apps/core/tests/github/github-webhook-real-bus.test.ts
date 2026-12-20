@@ -75,7 +75,7 @@ async function fixture() {
     }),
     listIssueComments: async () => [],
     createIssueComment: unexpected,
-    hasGithubCollaboratorPermission: async () => true,
+    hasGithubCollaboratorPermission: async ({ login }) => login === "synthetic-owner",
     deleteIssueCommentReactionById: async ({ reactionId }) => {
       deleted.push(reactionId);
     },
@@ -86,14 +86,19 @@ async function fixture() {
   const repo = `synthetic/${crypto.randomUUID()}`;
   const session = `${repo}#1`;
   const requestIds = new Set<string>();
-  const run = async (event: string, payload: unknown, deliveryId?: string) => {
+  const run = async (
+    event: string,
+    payload: unknown,
+    deliveryId?: string,
+    botLogins: readonly string[] = ["lilac"],
+  ) => {
     const result = await handleEvent({
       bus,
       api,
       logger: createLogger({ module: "github-durable-test" }),
       event,
       projected: decodeGithubWebhookEvent(event, payload),
-      botLogins: ["lilac"],
+      botLogins,
       deliveryId,
     });
     if (result.requestId) requestIds.add(result.requestId);
@@ -189,6 +194,47 @@ describe("GitHub webhook real bus contracts", () => {
     expect(getGithubAck(replacement.requestId!)?.reactionId).toBe(42);
     await f.run("pull_request", sync, "synchronize");
     expect(await f.publishedCount()).toBe(4);
+  });
+
+  it("ignores review requests from outsiders and requests when the bot login is unknown", async () => {
+    const f = await fixture();
+    const outsider = { ...f.review, sender: { login: "outsider" } };
+    expect((await f.run("pull_request", outsider, "outsider")).handled).toBe(false);
+    const unsigned = { ...f.review, sender: undefined };
+    expect((await f.run("pull_request", unsigned, "no-sender")).handled).toBe(false);
+    expect((await f.run("pull_request", f.review, "no-login", [])).handled).toBe(false);
+    expect(await f.publishedCount()).toBe(0);
+    expect(getGithubLatestRequestForSession(f.session)).toBeUndefined();
+  });
+
+  it("reviews the commit in the request and ignores a delayed push event", async () => {
+    const f = await fixture();
+    f.changeHead();
+    await f.run("pull_request", f.review, "review");
+    const sync = {
+      ...f.review,
+      action: "synchronize",
+      pull_request: { number: 1, head: { sha: "head-1b" } },
+    };
+    expect((await f.run("pull_request", sync, "synchronize")).handled).toBe(false);
+    await f.waitReceived(1);
+    expect(await f.publishedCount()).toBe(1);
+    expect(f.received[0]!.data.raw).toMatchObject({ github: { headSha: "head-1" } });
+  });
+
+  it("does not restart a review when an outsider pushes", async () => {
+    const f = await fixture();
+    const review = await f.run("pull_request", f.review, "review");
+    f.changeHead();
+    const sync = {
+      ...f.review,
+      action: "synchronize",
+      pull_request: { number: 1, head: { sha: "head-2" } },
+      sender: { login: "outsider" },
+    };
+    expect((await f.run("pull_request", sync, "synchronize")).handled).toBe(false);
+    expect(await f.publishedCount()).toBe(1);
+    expect(getGithubLatestRequestForSession(f.session)).toBe(review.requestId);
   });
 
   it("keeps missing delivery headers valid and independent", async () => {

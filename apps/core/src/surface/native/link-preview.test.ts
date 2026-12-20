@@ -1,12 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import {
   isPublicLinkAddress,
   linkPreviewUrl,
-  parseLinkPreview,
   readPublicPage,
   resolveLinkPreview,
 } from "./link-preview";
+import { parseLinkPreview } from "./link-preview-parser";
+import { createLinkPreviewParser } from "./link-preview-worker-client";
 
 describe("link previews", () => {
   test("Metascraper extracts metadata, entities, and declared PNG/SVG icons", async () => {
@@ -125,6 +126,55 @@ describe("link previews", () => {
         Result.ok({ html: "", location: "file:///etc/passwd" }),
       ),
     ).toEqual({});
+  });
+  test("drops a page that parses too slowly, stays responsive, and parses the next page", async () => {
+    const signal = new AbortController().signal;
+    const parse = createLinkPreviewParser(1500);
+    let ticks = 0;
+    const ticker = setInterval(() => ticks++, 10);
+    const [slow, next] = await Promise.all([
+      parse("<div>".repeat(200_000), "https://example.com", signal),
+      parse("<title>Next</title>", "https://example.com", signal),
+    ]);
+    clearInterval(ticker);
+    expect(slow).toEqual({});
+    expect(ticks).toBeGreaterThan(20);
+    expect(next.title).toBe("Next");
+  });
+  test("bounds how many pages wait for the worker", async () => {
+    const parse = createLinkPreviewParser();
+    const signal = new AbortController().signal;
+    const previews = await Promise.all(
+      Array.from({ length: 40 }, () => parse("<title>Page</title>", "https://example.com", signal)),
+    );
+    expect(previews.filter((preview) => preview.title === "Page")).toHaveLength(32);
+  });
+  test("an abort ends the active parse and a waiting one", async () => {
+    const parse = createLinkPreviewParser(60_000);
+    const controller = new AbortController();
+    const dispatched = Promise.withResolvers<void>();
+    const postMessage = Worker.prototype.postMessage;
+    using post = spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+      this: Worker,
+      ...args: unknown[]
+    ) {
+      Reflect.apply(postMessage, this, args);
+      dispatched.resolve();
+    });
+    using terminate = spyOn(Worker.prototype, "terminate");
+    const active = parse("<div>".repeat(200_000), "https://example.com", controller.signal);
+    const waiting = parse("<title>Late</title>", "https://example.com", controller.signal);
+    await dispatched.promise;
+    expect(post).toHaveBeenCalledTimes(1);
+    controller.abort();
+    expect(await Promise.all([active, waiting])).toEqual([{}, {}]);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    const next = await parse(
+      "<title>Next</title>",
+      "https://example.com",
+      new AbortController().signal,
+    );
+    expect(next.title).toBe("Next");
   });
   test("an aborted request settles without fetching", async () => {
     expect(await resolveLinkPreview("https://example.com", AbortSignal.abort())).toEqual({});

@@ -16,6 +16,7 @@ import { captureError } from "../../shared/error-capture";
 import { handleRemoteImage } from "./remote-image";
 import { MCP_OAUTH_NATIVE_CALLBACK_PATH } from "../../mcp/oauth-provider";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin, NativePrincipal } from "./auth";
+import { nativeLoginClient, type NativeLoginClient } from "./auth-local";
 import type { NativeWebSessions } from "./auth-session";
 import {
   createNativeRouter,
@@ -37,7 +38,10 @@ export type NativeGatewayOptions = {
     issuer?: string;
     oauthClientId?: string;
   };
-  login?: (request: Request, clientKey: string) => Promise<Result<NativeLogin, NativeAuthError>>;
+  login?: (
+    request: Request,
+    client: NativeLoginClient,
+  ) => Promise<Result<NativeLogin, NativeAuthError>>;
   webSessions?: NativeWebSessions;
   services: NativeRpcServices;
   getViewer: (userId: string) => Result<NativeUser, NativeServiceError>;
@@ -560,7 +564,10 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       return options.mcpOAuthCallback.handleRequest(request);
     if (url.pathname === "/api/auth/login" && request.method === "POST") {
       if (!options.login) return privateJson({ error: "Local login is disabled" }, 404);
-      const login = await options.login(request, running.requestIP(original)?.address ?? "unknown");
+      const login = await options.login(
+        request,
+        nativeLoginClient(original, running.requestIP(original)?.address),
+      );
       return login.match({
         ok: (value) =>
           privateJson({ token: value.token, expiresAt: value.principal.expiresAt }, 200, {

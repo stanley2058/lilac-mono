@@ -30,6 +30,23 @@ older binary to open current data.
 
 ## Configuration and caller changes
 
+### Tool server, login and review hardening
+
+- The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.
+  Clients on another machine or container must run beside Core or use an SSH tunnel.
+- `POST /reload` requires the `x-lilac-operator-token` header. `tools onboarding.reload_tools` is unchanged.
+- `/health`, `/healthz` and `/readyz` return only `ok`, `live` and `ready`, with the same status codes.
+  Send the operator token to get the previous full response.
+- Local login counts failures per client address. Behind a reverse proxy, the proxy must append the
+  client address to `X-Forwarded-For`; see [Native surface](docs/native-surface.md).
+- GitHub review requests run only when the requester has write access to the repository. A push restarts
+  a running review only when the pusher has write access. Core ignores review requests while it cannot
+  look up its own GitHub login.
+- Restricted requests can fetch only public web addresses, with `fetch` or `read`, and cannot use
+  browser mode. Core checks only the starting URL before it hands a page to an extraction provider, so a
+  self-hosted Firecrawl must block private addresses itself. A configured
+  default mode of `browser` becomes `auto` for them. Trusted requests are unchanged.
+
 ### Installed web themes
 
 Core now serves web color themes and styles from `apps/core/builtin-themes/` and

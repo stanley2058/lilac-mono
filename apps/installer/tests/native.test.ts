@@ -103,7 +103,7 @@ describe("native installer", () => {
             authorization: `Basic ${Buffer.from("owner:fixture-password").toString("base64")}`,
           },
         }),
-        "fixture",
+        { address: "127.0.0.1" },
       )
     ).unwrap();
     const principal = (

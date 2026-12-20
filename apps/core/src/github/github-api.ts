@@ -14,6 +14,7 @@ import {
 import {
   getGithubUserLoginOrNull as getGithubUserLoginFromAuth,
   getGithubViewerLoginOrNull as getGithubViewerLoginByTokenOrNull,
+  getGithubUserAuthOrNull,
   getPreferredGithubAuthOrNull,
   getPreferredGithubAuthResult,
   getGithubAppAuthOrNull,
@@ -625,7 +626,9 @@ export async function hasGithubCollaboratorPermission(input: {
   repo: string;
   login: string;
 }): Promise<boolean> {
-  const auth = await getGithubAppAuthOrNull({ dataDir: env.dataDir });
+  const auth =
+    (await getGithubAppAuthOrNull({ dataDir: env.dataDir })) ??
+    (await getGithubUserAuthOrNull({ dataDir: env.dataDir }));
   if (!auth) return false;
   const permission = await githubFetchJsonResult({
     apiBaseUrl: auth.apiBaseUrl,

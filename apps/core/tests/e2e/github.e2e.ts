@@ -231,6 +231,7 @@ test("a review request on a pull request gives the agent the PR the API returned
     author: "octo-contributor",
     pull: { head, base: { ref: "main", sha: "0123456789abcdef0123456789abcdef01234567" } },
   });
+  github.permissions.set("octo-maintainer", "write");
   const start = github.calls.length;
   const payload = github.reviewRequested({
     repo: REPO,

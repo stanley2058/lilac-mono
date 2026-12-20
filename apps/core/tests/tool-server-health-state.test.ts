@@ -341,14 +341,9 @@ describe("tool server health state", () => {
     await Bun.sleep(25);
 
     const healthResponse = await server.app.handle(new Request("http://localhost/healthz"));
-    const health = (await healthResponse.json()) as {
-      live: boolean;
-      ready: boolean;
-      checks: Array<{ name: string; ok: boolean; impact?: string }>;
-    };
     expect(healthResponse.status).toBe(200);
-    expect(health.live).toBe(true);
-    expect(health.ready).toBe(false);
+    expect(await healthResponse.json()).toEqual({ ok: true, live: true, ready: false });
+    const health = await server.getHealthSnapshot();
     expect(health.checks.find((check) => check.name === "event-loop.lag")).toMatchObject({
       ok: false,
       impact: "ready",

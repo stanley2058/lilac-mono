@@ -37,7 +37,10 @@ import {
   type RequestDeliveryPublisher,
   type CorePreparedRequestEnvelope,
 } from "../../../src/surface/bridge/request-delivery";
-import { createNativeLocalAuthenticator } from "../../../src/surface/native/auth-local";
+import {
+  createNativeLocalAuthenticator,
+  type NativeLoginClient,
+} from "../../../src/surface/native/auth-local";
 import {
   authFailure,
   sameNativePrincipal,
@@ -228,7 +231,7 @@ export async function createNativeIntegrationFixture(
     const authenticators = new Map<string, NativeAuthenticator>([["owner", originalAuth]]);
     const logins = new Map<
       string,
-      (request: Request, clientKey: string) => Promise<Result<NativeLogin, NativeAuthError>>
+      (request: Request, client: NativeLoginClient) => Promise<Result<NativeLogin, NativeAuthError>>
     >([[username, originalLogin]]);
     for (const user of options.additionalLocalUsers) {
       if (authenticators.has(user.userId) || logins.has(user.username))
@@ -280,12 +283,12 @@ export async function createNativeIntegrationFixture(
         return await authenticators.get(principal.value.userId)!.logout(request);
       },
     };
-    installation.login = (request, clientKey) => {
+    installation.login = (request, client) => {
       const header = request.headers.get("authorization") ?? "";
       const name = header.startsWith("Basic ")
         ? Buffer.from(header.slice(6), "base64").toString("utf8").split(":")[0]
         : undefined;
-      return (logins.get(name ?? "") ?? originalLogin)(request, clientKey);
+      return (logins.get(name ?? "") ?? originalLogin)(request, client);
     };
   }
 

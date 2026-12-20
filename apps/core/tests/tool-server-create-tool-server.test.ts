@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -1805,6 +1805,69 @@ describe("createToolServer", () => {
       restoreBuildEnv(originalEnv);
       await server.stop();
     }
+  });
+
+  it("keeps reload and health details behind the operator token", async () => {
+    let destroyed = 0;
+    const tool = serverTool("reloadable", [toolEntry("reloadable.call")], async () =>
+      Result.ok({}),
+    );
+    const destroy = tool.destroy.bind(tool);
+    tool.destroy = async () => {
+      destroyed += 1;
+      await destroy();
+    };
+    await using server = await initToolServer(
+      {
+        tools: [tool],
+        canonicalWorkspaceRoot: "/workspace",
+        operatorTokenSha256: createHash("sha256").update(TEST_OPERATOR_TOKEN).digest("hex"),
+      },
+      createToolServerImpl,
+    );
+    const send = (path: string, method: string, token?: string) =>
+      server.app.handle(
+        new Request(`http://localhost${path}`, {
+          method,
+          headers: token ? { "x-lilac-operator-token": token } : {},
+        }),
+      );
+
+    for (const token of [undefined, "wrong"]) {
+      expect((await send("/reload", "POST", token)).status).toBe(403);
+      for (const path of ["/health", "/healthz", "/readyz"])
+        expect(Object.keys(await (await send(path, "GET", token)).json()).sort()).toEqual([
+          "live",
+          "ok",
+          "ready",
+        ]);
+    }
+    expect(destroyed).toBe(0);
+
+    expect((await send("/reload", "POST", TEST_OPERATOR_TOKEN)).status).toBe(200);
+    expect(destroyed).toBe(1);
+    expect(await (await send("/healthz", "GET", TEST_OPERATOR_TOKEN)).json()).toHaveProperty(
+      "info",
+    );
+  });
+
+  it("listens on loopback only", async () => {
+    await using server = await initToolServer({ tools: [] });
+    await server.start(0);
+    expect(server.app.server?.hostname).toBe("127.0.0.1");
+  });
+
+  it("does not decode form bodies for tool calls", async () => {
+    await using server = await initToolServer({ tools: [] });
+    const form = new FormData();
+    form.set("callableId", "echo.call");
+    const formData = spyOn(Request.prototype, "formData");
+    const response = await server.app.handle(
+      new Request("http://localhost/call", { method: "POST", body: form }),
+    );
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(formData).not.toHaveBeenCalled();
+    formData.mockRestore();
   });
 
   it("reports live and ready health separately", async () => {

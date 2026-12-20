@@ -1,7 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
-import { createNativeLocalAuthenticator } from "./auth-local";
+import {
+  createNativeLocalAuthenticator,
+  nativeLoginClient,
+  type NativeLoginClient,
+} from "./auth-local";
 import { createNativeClerkAuthenticator, providerProfile } from "./auth-clerk";
 import {
   authFailure,
@@ -38,7 +42,10 @@ describe("native local authentication", () => {
       },
       () => clock,
     );
-    const login = (password = passwordValue, key = "client") =>
+    const login = (
+      password = passwordValue,
+      client: NativeLoginClient = { address: "203.0.113.1" },
+    ) =>
       auth.login(
         new Request(`${origin}/login`, {
           method: "POST",
@@ -47,7 +54,7 @@ describe("native local authentication", () => {
             origin,
           },
         }),
-        key,
+        client,
       );
     return {
       auth,
@@ -93,7 +100,7 @@ describe("native local authentication", () => {
       method: "POST",
       headers: { authorization: `Basic ${btoa("\xff:password")}`, origin },
     });
-    expect((await auth.login(invalid, "invalid-client")).isErr()).toBe(true);
+    expect((await auth.login(invalid, { address: "203.0.113.2" })).isErr()).toBe(true);
   });
 
   test("rejects expiry, wrong credential, foreign origin, cross-provider tokens and identity swaps", async () => {
@@ -146,6 +153,83 @@ describe("native local authentication", () => {
     expect(
       (await login()).match({ ok: () => "unexpected success", err: (error) => error.code }),
     ).toBe("rate_limited");
+  });
+
+  const outcome = (result: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["login"]>>) =>
+    result.match({ ok: () => "ok", err: (error) => error.code });
+
+  test("one client's failures behind a proxy do not lock out another client", async () => {
+    const { login } = await setup();
+    const proxy = "172.18.0.1";
+    const attacker = { address: "203.0.113.1", proxy };
+    for (let i = 0; i < 5; i++)
+      expect(outcome(await login("wrong", attacker))).toBe("unauthorized");
+    expect(outcome(await login(undefined, attacker))).toBe("rate_limited");
+    expect(outcome(await login(undefined, { address: "203.0.113.2", proxy }))).toBe("ok");
+  });
+
+  test("successful logins do not use up attempts", async () => {
+    const { login } = await setup();
+    for (let i = 0; i < 8; i++) expect(outcome(await login())).toBe("ok");
+  });
+
+  test("a login that finishes late does not forgive a newer window", async () => {
+    const { login, advance } = await setup();
+    const verify = Bun.password.verify;
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const spy = spyOn(Bun.password, "verify").mockImplementationOnce(async (password, hash) => {
+      started.resolve();
+      await gate.promise;
+      return verify(password, hash);
+    });
+    const late = login();
+    await started.promise;
+    advance();
+    for (let i = 0; i < 5; i++) expect(outcome(await login("wrong"))).toBe("unauthorized");
+    gate.resolve();
+    expect(outcome(await late)).toBe("ok");
+    expect(outcome(await login("wrong"))).toBe("rate_limited");
+    spy.mockRestore();
+  });
+
+  test("a proxy that passes on forged addresses still has a guess limit", async () => {
+    const { login } = await setup();
+    const proxy = "172.18.0.1";
+    for (let i = 0; i < 100; i++)
+      expect(outcome(await login("wrong", { address: `198.51.100.${i}`, proxy }))).toBe(
+        "unauthorized",
+      );
+    expect(outcome(await login("wrong", { address: "203.0.113.9", proxy }))).toBe("rate_limited");
+  });
+
+  test("many clients cannot exhaust login tracking", async () => {
+    const { login } = await setup();
+    for (let i = 0; i < 1030; i++) await login("wrong", { address: `client-${i}` });
+    expect(outcome(await login(undefined, { address: "203.0.113.9" }))).toBe("ok");
+  });
+
+  test("only a private peer's last forwarded address identifies a login client", () => {
+    const client = (peer: string | undefined, forwarded?: string) =>
+      nativeLoginClient(
+        new Request(origin, forwarded ? { headers: { "x-forwarded-for": forwarded } } : {}),
+        peer,
+      );
+    expect(client("8.8.8.8", "1.1.1.1")).toEqual({ address: "8.8.8.8" });
+    expect(client("::ffff:8.8.8.8", "1.1.1.1")).toEqual({ address: "8.8.8.8" });
+    expect(client("172.18.0.1", "9.9.9.9, 1.1.1.1")).toEqual({
+      address: "1.1.1.1",
+      proxy: "172.18.0.1",
+    });
+    expect(client("172.18.0.1", "not-an-address")).toEqual({ address: "172.18.0.1" });
+    expect(client("127.0.0.1")).toEqual({ address: "127.0.0.1" });
+    expect(client(undefined, "1.1.1.1")).toEqual({ address: "unknown" });
+    expect(client("172.18.0.1", "::ffff:1.1.1.1").address).toBe("1.1.1.1");
+    expect(client("172.18.0.1", "::ffff:101:101")).not.toEqual(
+      client("172.18.0.1", "::ffff:102:102"),
+    );
+    expect(client("2606:4700:1:2:3::1")).toEqual(client("2606:4700:0001:2::9"));
+    expect(client("2606:4700:1:2::1")).not.toEqual(client("2606:4700:1:3::1"));
   });
 
   test("cookie mutations require an allowed origin even when GET reads work", () => {

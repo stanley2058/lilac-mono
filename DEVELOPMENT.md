@@ -100,7 +100,8 @@ standalone Bun executable that runs the client directly. The resident Unix-socke
 When copying the build elsewhere, keep `tools`, `tools-worker`, `tools-build-id`, and
 `tools-build-info.json` in the same directory.
 
-The client defaults to `http://localhost:8080`. Set `TOOL_SERVER_BACKEND_URL` when connecting elsewhere.
+The client defaults to `http://localhost:8080`. Core listens only on
+`127.0.0.1`. Set `TOOL_SERVER_BACKEND_URL` when connecting elsewhere, for example through an SSH tunnel.
 For operator calls in the Core container, use the commands in
 [Docker deployment](docs/docker-deployment.md#operator-token).
 

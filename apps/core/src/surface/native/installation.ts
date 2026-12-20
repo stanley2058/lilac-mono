@@ -5,7 +5,7 @@ import { Result, TaggedError } from "better-result";
 import { NativeStore, type NativeStoreError } from "./store";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin } from "./auth";
 import { authFailure } from "./auth";
-import { createNativeLocalAuthenticator } from "./auth-local";
+import { createNativeLocalAuthenticator, type NativeLoginClient } from "./auth-local";
 import { createNativeSessionAuthenticator, type NativeWebSessions } from "./auth-session";
 import { createNativeClerkAuthenticator, type NativeClerkAuthenticator } from "./auth-clerk";
 
@@ -29,7 +29,10 @@ export type NativeInstallation = {
   auth: NativeAuthenticator;
   clerk?: NativeClerkAuthenticator;
   webSessions?: NativeWebSessions;
-  login?: (request: Request, clientKey: string) => Promise<Result<NativeLogin, NativeAuthError>>;
+  login?: (
+    request: Request,
+    client: NativeLoginClient,
+  ) => Promise<Result<NativeLogin, NativeAuthError>>;
 };
 
 export async function openNativeInstallation(input: {
@@ -214,8 +217,8 @@ async function initializeNativeInstallation(
         database,
         store,
         auth: canonicalAuthenticator(auth, config.publicUrl),
-        login: (request: Request, clientKey: string) =>
-          auth.login(canonicalNativeAuthRequest(request, config.publicUrl), clientKey),
+        login: (request: Request, client: NativeLoginClient) =>
+          auth.login(canonicalNativeAuthRequest(request, config.publicUrl), client),
       });
     }
     if (!secrets.clerkSecretKey || !secrets.clerkPublishableKey || !config.auth.clerkIssuer) {

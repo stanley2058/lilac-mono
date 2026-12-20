@@ -8,8 +8,11 @@ import {
   type PageContentResult,
 } from "./page-content";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { fetchPublicUrl } from "../../../surface/native/public-resource";
 import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
 
+const PUBLIC_PAGE_UNAVAILABLE =
+  "The page is unreachable, or it redirects to an address that restricted requests cannot fetch";
 const MAX_FETCH_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_ERROR_RESPONSE_BYTES = 64 * 1024;
 const MAX_FULL_DOM_PARSE_BYTES = 750 * 1024;
@@ -40,7 +43,10 @@ function signalDirectHttpPageFailure(message: string): never {
 }
 
 export interface DirectHttpPageAcquisition {
-  acquire(input: PageAcquisitionInput, opts?: { signal?: AbortSignal }): Promise<PageContentResult>;
+  acquire(
+    input: PageAcquisitionInput,
+    opts?: { signal?: AbortSignal; publicOnly?: boolean },
+  ): Promise<PageContentResult>;
 }
 
 function parseMediaType(contentType: string | null): string | null {
@@ -227,29 +233,42 @@ async function readResponseTextWithLimit(params: {
 export function createDirectHttpPageAcquisition(params: {
   pageContent: PageContent;
   fetch?: typeof fetch;
+  fetchPublic?: typeof fetchPublicUrl;
 }): DirectHttpPageAcquisition {
   const fetchPage = params.fetch ?? fetch;
+  const fetchPublic = params.fetchPublic ?? fetchPublicUrl;
   return {
     async acquire({ url, format = "markdown", timeout = 10_000, preprocessor = "none" }, opts) {
       const requestSignal = opts?.signal;
       const timeoutSignal = AbortSignal.timeout(timeout);
       const signal = AbortSignal.any([timeoutSignal, ...(requestSignal ? [requestSignal] : [])]);
-      const res = await fetchPage(url, {
-        headers: { Accept: acceptHeader(format) },
-        signal,
-      });
+      const fetched = opts?.publicOnly
+        ? await fetchPublic(url, { accept: acceptHeader(format), signal })
+        : Result.ok(await fetchPage(url, { headers: { Accept: acceptHeader(format) }, signal }));
 
       if (timeoutSignal.aborted && !requestSignal?.aborted) {
         return { isError: true, error: "timeout fetching page" };
       }
       checkPageSignal(requestSignal);
+      if (fetched.isErr()) return { isError: true, error: PUBLIC_PAGE_UNAVAILABLE };
+      const res = fetched.value;
+      const readBody = async (maxBytes: number): Promise<BoundedResponseText> => {
+        const read = await Result.tryPromise({
+          try: () => readResponseTextWithLimit({ res, maxBytes, signal: requestSignal }),
+          catch: captureDirectHttpCleanupFailure,
+        });
+        // The pinned transport reports an expired deadline as a plain abort.
+        const timedOut = opts?.publicOnly && timeoutSignal.aborted && !requestSignal?.aborted;
+        if (timedOut)
+          return read.match<BoundedResponseText>({
+            ok: (text) => text,
+            err: () => ({ isError: true, error: "timeout fetching page" }),
+          });
+        return adaptToolResultToHost(read);
+      };
 
       if (!res.ok) {
-        const errorBody = await readResponseTextWithLimit({
-          res,
-          maxBytes: MAX_ERROR_RESPONSE_BYTES,
-          signal: requestSignal,
-        });
+        const errorBody = await readBody(MAX_ERROR_RESPONSE_BYTES);
         if (errorBody.isError) return errorBody;
         return {
           isError: true,
@@ -262,6 +281,9 @@ export function createDirectHttpPageAcquisition(params: {
 
       const mediaType = parseMediaType(res.headers.get("content-type"));
       if (!isTextMediaType(mediaType)) {
+        const cancelled = await cancelResponseBody(res.body, new Error("unsupported content-type"));
+        const cancellationFailure = directHttpCleanupFailure(cancelled);
+        if (cancellationFailure) signalDirectHttpCleanupFailure(cancellationFailure);
         return {
           isError: true,
           error: `Unsupported content-type for text extraction: ${mediaType ?? "unknown"}`,
@@ -270,11 +292,7 @@ export function createDirectHttpPageAcquisition(params: {
         };
       }
 
-      const body = await readResponseTextWithLimit({
-        res,
-        maxBytes: MAX_FETCH_RESPONSE_BYTES,
-        signal: requestSignal,
-      });
+      const body = await readBody(MAX_FETCH_RESPONSE_BYTES);
       if (body.isError) return body;
 
       if (mediaType === "text/markdown" || mediaType === "text/plain") {

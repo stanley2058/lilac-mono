@@ -57,6 +57,7 @@ import {
   type ProviderPageExtractor,
   type WebProviderEnvironment,
 } from "./web/provider-page-extraction";
+import { linkPreviewUrl, resolvePublicAddress } from "../../surface/native/public-resource";
 import { preserveToolPanic } from "../../tools/tool-result-adapters";
 
 export {
@@ -115,6 +116,7 @@ class WebProviderOperationFailed extends TaggedError("WebProviderOperationFailed
 type WebPageContentError = PageContentError & { failure?: ServerToolFailure };
 type WebPageContentResult = Exclude<PageContentResult, PageContentError> | WebPageContentError;
 type WebFetchResult = ReturnType<typeof slicePageContent> | WebPageContentError;
+type WebFetchOptions = { signal?: AbortSignal; publicOnly?: boolean };
 type WebToolConfig = {
   extractProviders: readonly WebSearchProviderId[];
   fetchMode: GetPageMode;
@@ -186,6 +188,7 @@ export type WebDependencies = {
   }) => ProviderPageExtractor;
   firecrawlFetchPermits: FirecrawlPermitPool;
   firecrawlSearchPermits: FirecrawlPermitPool;
+  resolvePublicAddress: typeof resolvePublicAddress;
 };
 
 const defaultWebDependencies: WebDependencies = {
@@ -199,6 +202,7 @@ const defaultWebDependencies: WebDependencies = {
   createProviderPageExtractor,
   firecrawlFetchPermits: sharedFirecrawlFetchPermits,
   firecrawlSearchPermits: sharedFirecrawlSearchPermits,
+  resolvePublicAddress,
 };
 
 function captureWebFailure(error: unknown): { readonly cause: Error | Panic } {
@@ -564,28 +568,71 @@ export class Web implements ServerTool {
     opts?: { signal?: AbortSignal; context?: RequestContext },
   ): Promise<ServerToolResult> {
     await this.refreshWebConfig();
-    const mode = input.mode ?? this.webFetchDefaultMode;
+    const publicOnly = opts?.context?.safetyMode === "restricted";
+    const mode = input.mode ?? this.defaultFetchMode(publicOnly);
+    if (publicOnly) {
+      const denied = await this.denyRestrictedFetch(input, mode, opts?.signal);
+      if (denied) return Result.err(denied);
+    }
+    const fetchOpts: WebFetchOptions = { signal: opts?.signal, publicOnly };
     let result: WebFetchResult;
     switch (mode) {
       case "auto":
-        result = await this.getPageAuto(input, opts);
+        result = await this.getPageAuto(input, fetchOpts);
         break;
       case "fetch":
-        result = await this.getPageFetch(input, opts);
+        result = await this.getPageFetch(input, fetchOpts);
         break;
       case "browser":
-        result = await this.getPageBrowser(input, opts);
+        result = await this.getPageBrowser(input, fetchOpts);
         break;
       case "extract":
-        result = await this.getPageExtract(input, opts);
+        result = await this.getPageExtract(input, fetchOpts);
         break;
       case "provider-only":
-        result = await this.getPageProviderOnly(input, opts);
+        result = await this.getPageProviderOnly(input, fetchOpts);
         break;
     }
     return result.isError
       ? Result.err(webPageContentFailure(result, opts?.signal))
       : Result.ok(result);
+  }
+
+  private defaultFetchMode(publicOnly: boolean): GetPageMode {
+    if (publicOnly && this.webFetchDefaultMode === "browser") return "auto";
+    return this.webFetchDefaultMode;
+  }
+
+  private async denyRestrictedFetch(
+    input: GetPageInput,
+    mode: GetPageMode,
+    signal?: AbortSignal,
+  ): Promise<ServerToolFailure | undefined> {
+    // Chromium resolves names itself, so redirects and page scripts could reach private hosts.
+    if (mode === "browser") {
+      return serverToolFailure({
+        kind: "denied",
+        code: "web_browser_restricted",
+        message: "Browser mode is unavailable to restricted requests. Use mode 'auto' instead.",
+        retryable: false,
+      });
+    }
+    const url = linkPreviewUrl(input.url);
+    const timeout = AbortSignal.timeout(input.timeout ?? 10_000);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const resolved = url ? await this.dependencies.resolvePublicAddress(url, deadline) : undefined;
+    if (resolved?.match({ ok: () => true, err: () => false })) return undefined;
+    if (deadline.aborted) {
+      const reason = signal?.aborted ? "Web fetch was aborted." : "Web fetch timed out.";
+      return webFailure(new Error(reason), signal);
+    }
+    return serverToolFailure({
+      kind: "denied",
+      code: "web_address_restricted",
+      message:
+        "Restricted requests can fetch only public web addresses. This host is private or did not resolve.",
+      retryable: false,
+    });
   }
 
   private async callSearch(
@@ -771,10 +818,7 @@ export class Web implements ServerTool {
     return { isError: true, error: failure.message, failure };
   }
 
-  private async getPageFetch(
-    input: GetPageInput,
-    opts?: { signal?: AbortSignal },
-  ): Promise<WebFetchResult> {
+  private async getPageFetch(input: GetPageInput, opts?: WebFetchOptions): Promise<WebFetchResult> {
     const { format = "markdown", startOffset = 0, maxCharacters = 200_000 } = input;
     const result = await this.directPageAcquisition.acquire(input, opts);
     return this.formatPageResult(result, format, startOffset, maxCharacters);
@@ -782,7 +826,7 @@ export class Web implements ServerTool {
 
   private async getPageBrowser(
     input: GetPageInput,
-    opts?: { signal?: AbortSignal },
+    opts?: WebFetchOptions,
   ): Promise<WebFetchResult> {
     const { format = "markdown", startOffset = 0, maxCharacters = 200_000 } = input;
     const result = await this.browserPageAcquisition.acquire(input, opts);
@@ -791,12 +835,12 @@ export class Web implements ServerTool {
 
   private async getPageExtract(
     input: GetPageInput,
-    opts?: { signal?: AbortSignal },
+    opts?: WebFetchOptions,
   ): Promise<WebFetchResult> {
     const { format = "markdown", startOffset = 0, maxCharacters = 200_000 } = input;
     const result = await this.extractPageContent(input, opts);
     if (result.isError) {
-      if (result.aborted) return result;
+      if (result.aborted || opts?.publicOnly) return result;
       this.logger.logError(`${result.error} Falling back to browser mode.`);
       return this.getPageBrowser({ ...input, format, mode: "browser" }, opts);
     }
@@ -811,7 +855,7 @@ export class Web implements ServerTool {
 
   private async getPageProviderOnly(
     input: GetPageInput,
-    opts?: { signal?: AbortSignal },
+    opts?: WebFetchOptions,
   ): Promise<WebFetchResult> {
     const { format = "markdown", startOffset = 0, maxCharacters = 200_000 } = input;
     const result = await this.extractPageContent(input, opts);
@@ -834,10 +878,7 @@ export class Web implements ServerTool {
     });
   }
 
-  private async getPageAuto(
-    input: GetPageInput,
-    opts?: { signal?: AbortSignal },
-  ): Promise<WebFetchResult> {
+  private async getPageAuto(input: GetPageInput, opts?: WebFetchOptions): Promise<WebFetchResult> {
     const { url, format = "markdown", startOffset = 0, maxCharacters = 200_000, timeout } = input;
     const acquisitionInput = {
       url,
@@ -864,7 +905,9 @@ export class Web implements ServerTool {
       );
     }
 
-    const browserResult = await this.browserPageAcquisition.acquire(acquisitionInput, opts);
+    const browserResult: PageContentResult = opts?.publicOnly
+      ? { isError: true, error: "Browser mode is unavailable to restricted requests" }
+      : await this.browserPageAcquisition.acquire(acquisitionInput, opts);
     let browserParsedFallbackContent: ParsedPageContent | null = null;
     let browserWholePageFallbackContent: ParsedPageContent | null = null;
     let browserRawFallbackContent: ParsedPageContent | null = null;
@@ -954,6 +997,6 @@ export class Web implements ServerTool {
         sourceTruncated: fetchResult.sourceTruncated,
       });
     }
-    return browserResult.isError ? browserResult : fetchResult;
+    return browserResult.isError && !opts?.publicOnly ? browserResult : fetchResult;
   }
 }
