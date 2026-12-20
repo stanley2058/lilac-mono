@@ -7,10 +7,12 @@ import path from "node:path";
 
 import {
   createMCPClient,
+  MCPClientError,
   UnauthorizedError,
   type ListToolsResult,
   type MCPClientConfig,
   type MCPTransport,
+  type OAuthClientProvider,
 } from "@ai-sdk/mcp";
 import { Experimental_StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -20,7 +22,11 @@ import { catalogToolStableId, type CatalogToolIdentity } from "./catalog-identit
 import type { McpServerDefinition } from "./config-types";
 import { McpConfigError, readMcpConfigFile } from "./config-file";
 import { rethrowPanic, safeMcpErrorText } from "./error-format";
-import { enforceModernMcpResultContract, retainTransportPanic } from "./modern-result-validation";
+import {
+  BLOCKED_INITIALIZATION_MESSAGE,
+  enforceModernMcpResultContract,
+  retainTransportPanic,
+} from "./modern-result-validation";
 import { wrapMcpToolWithOutputValidation } from "./output-validation";
 import type {
   McpCatalogTool,
@@ -1080,10 +1086,12 @@ export class McpRegistry implements McpRegistryApi {
     let phase: McpRegistryPhase = "configuration";
     let sensitiveValues: readonly string[] = [];
     let client: McpRegistryClient | undefined;
+    let authProvider: OAuthClientProvider | undefined;
     const holder: {
       client?: McpRegistryClient;
       panic?: Panic;
       terminalFailure?: McpRegistryTerminalFailure;
+      authenticationFailure?: McpRegistryTerminalFailure;
       sessionExpired?: boolean;
     } = {};
 
@@ -1104,6 +1112,7 @@ export class McpRegistry implements McpRegistryApi {
             ok: (resolved) => async () => {
               cancellation?.throwIfAborted();
               sensitiveValues = resolved.sensitiveValues;
+              if (resolved.input.transport === "http") authProvider = resolved.input.authProvider;
               const transport = enforceModernMcpResultContract(
                 observeHttpSessionExpiration(
                   withMcpSessionHeaders(this.createTransport(resolved.input)),
@@ -1141,6 +1150,8 @@ export class McpRegistry implements McpRegistryApi {
                         message: safeErrorText(error, sensitiveValues),
                       });
                       holder.terminalFailure = failure;
+                      if (failure.status === "authentication_required")
+                        holder.authenticationFailure ??= failure;
                       if (holder.client)
                         this.handleTerminalFailure(definition.id, holder.client, failure);
                     },
@@ -1200,6 +1211,21 @@ export class McpRegistry implements McpRegistryApi {
           this.closeClientInBackground(client);
         }
         rethrowPanic(error);
+        // The AI SDK swallows the UnauthorizedError from discovery and falls back to initialize, which
+        // enforceModernMcpResultContract blocks with an error that hides the rejected session.
+        if (
+          holder.authenticationFailure &&
+          MCPClientError.isInstance(error) &&
+          error.message === BLOCKED_INITIALIZATION_MESSAGE &&
+          !(await this.mayStillRefresh(authProvider))
+        ) {
+          return {
+            ok: false,
+            status: holder.authenticationFailure.status,
+            phase,
+            error: holder.authenticationFailure.message,
+          };
+        }
         return {
           ok: false,
           status: this.failureStatus(definition, error),
@@ -1588,6 +1614,19 @@ export class McpRegistry implements McpRegistryApi {
       cancelDeadline();
       cancellation?.removeEventListener("abort", abort);
     });
+  }
+
+  /** A refresh token that survives a failed refresh may still work, so recovery should retry. */
+  private async mayStillRefresh(provider: OAuthClientProvider | undefined): Promise<boolean> {
+    const tokens = await Result.tryPromise({
+      try: async () => await provider?.tokens(),
+      catch: captureError,
+    });
+    if (tokens.isErr()) {
+      rethrowPanic(tokens.error.cause);
+      return true;
+    }
+    return Boolean(tokens.value?.refresh_token);
   }
 
   private failureStatus(

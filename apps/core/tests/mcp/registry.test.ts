@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import {
   createMCPClient,
@@ -13,10 +16,12 @@ import { z } from "zod";
 
 import {
   McpConfigError,
+  McpOAuthProviderService,
   McpRegistry,
   type McpRegistryClient,
   type McpRegistryTransportInput,
   type UniversalMcpConfig,
+  writeMcpOAuthCredentialFileAtomic,
 } from "../../src/mcp";
 import {
   configSnapshot,
@@ -1971,6 +1976,130 @@ describe("McpRegistry reload and terminal failures", () => {
     expect(registry.getTools()).toHaveLength(1);
     expect(client.closeCount).toBe(1);
     await registry.shutdown();
+  });
+
+  it.each([
+    {
+      name: "requires sign-in when discovery rejects a session that cannot refresh",
+      refreshToken: undefined,
+      eventStream: "reset",
+      expected: {
+        status: "authentication_required",
+        error: "Interactive MCP authorization requires explicit mcp.auth",
+      },
+    },
+    {
+      name: "requires sign-in when the stored refresh token is empty",
+      refreshToken: "",
+      eventStream: "unsupported",
+      expected: {
+        status: "authentication_required",
+        error: "Interactive MCP authorization requires explicit mcp.auth",
+      },
+    },
+    {
+      name: "stays unavailable when a token endpoint outage blocks the refresh",
+      refreshToken: "refresh-token",
+      eventStream: "unsupported",
+      expected: {
+        status: "unavailable",
+        error: "Legacy initialization lacks valid discovery evidence",
+      },
+    },
+  ])("$name", async ({ refreshToken, eventStream, expected }) => {
+    const origin = "https://mcp.example.test";
+    const serverUrl = `${origin}/mcp`;
+    const tokenEndpoint = `${origin}/token`;
+    const fetchFn = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const request = new Request(input, init);
+        const { pathname } = new URL(request.url);
+        if (pathname === "/.well-known/oauth-protected-resource/mcp")
+          return Response.json({ resource: serverUrl, authorization_servers: [origin] });
+        if (pathname === "/.well-known/oauth-authorization-server")
+          return Response.json({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: tokenEndpoint,
+            response_types_supported: ["code"],
+            grant_types_supported: ["authorization_code", "refresh_token"],
+            code_challenge_methods_supported: ["S256"],
+            token_endpoint_auth_methods_supported: ["none"],
+          });
+        if (pathname === "/token") return new Response(null, { status: 503 });
+        if (request.method === "GET") {
+          // A failure of the optional event stream must not replace the rejected session.
+          if (eventStream === "reset") throw new TypeError("connection reset");
+          return new Response(null, { status: 405 });
+        }
+        return Response.json({ error: "invalid_credential" }, { status: 401 });
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const config = mcpConfig([
+      {
+        id: "auth",
+        allowSubagents: false,
+        transportConfig: {
+          transport: "http",
+          url: serverUrl,
+          headers: {},
+          auth: { type: "oauth", grant: "authorization_code", client: { type: "dynamic" } },
+        },
+      },
+    ]);
+    await using directory = await mkdtempDisposable(path.join(tmpdir(), "lilac-mcp-registry-"));
+    const dataDir = directory.path;
+    const providers = new McpOAuthProviderService({ dataDir });
+    providers.reconcile(config);
+    const binding = {
+      issuer: origin,
+      authorization_server: `${origin}/`,
+      token_endpoint: tokenEndpoint,
+    };
+    await writeMcpOAuthCredentialFileAtomic({
+      dataDir,
+      serverId: "auth",
+      credential: {
+        version: 1,
+        serverUrl,
+        clientInformation: { client_id: "registered-client", ...binding },
+        tokens: {
+          access_token: "expired-access-token",
+          token_type: "Bearer",
+          ...(refreshToken === undefined ? {} : { refresh_token: refreshToken }),
+          ...binding,
+        },
+      },
+    });
+    const registry = new McpRegistry({
+      configPath: "/data/mcp-config.yaml",
+      reportFatalError: reportUnexpectedFatalError,
+      dependencies: {
+        readConfig: async () => configSnapshot(config),
+        createAuthProvider: ({ server }) => providers.getProviderForDefinition(server),
+        createTransport: (input) => {
+          if (input.transport !== "http") throw new Error("Expected HTTP transport");
+          return {
+            type: "http",
+            url: input.url,
+            ...(input.authProvider ? { authProvider: input.authProvider } : {}),
+            fetch: fetchFn,
+          };
+        },
+      },
+    });
+
+    try {
+      await registry.init();
+      expect(registry.list()[0]).toMatchObject({
+        serverId: "auth",
+        phase: "connection",
+        ...expected,
+      });
+    } finally {
+      await registry.shutdown();
+    }
   });
 
   it("reports authentication required when runtime OAuth refresh cannot authorize", async () => {

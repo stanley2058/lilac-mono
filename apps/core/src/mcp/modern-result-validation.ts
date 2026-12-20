@@ -15,6 +15,8 @@ const MODERN_MCP_PROTOCOL_VERSION = "2026-07-28";
 // This local response normalization never goes on the wire. The AI SDK suppresses legacy fallback
 // only for errors carrying a recognized modern protocol code.
 const INVALID_MODERN_RESULT_ERROR_CODE = -32022;
+export const BLOCKED_INITIALIZATION_MESSAGE =
+  "Legacy initialization lacks valid discovery evidence";
 const MODERN_PROTOCOL_ERROR_CODES = [-32020, -32021, INVALID_MODERN_RESULT_ERROR_CODE] as const;
 const AI_SDK_SUPPORTED_LEGACY_PROTOCOL_VERSIONS = [
   "2025-11-25",
@@ -581,9 +583,7 @@ function requestContextFromBody(
 
 function blockedInitializeResponse(requestId: string | number): Response {
   return new Response(
-    JSON.stringify(
-      invalidModernResultMessage(requestId, "Legacy initialization lacks valid discovery evidence"),
-    ),
+    JSON.stringify(invalidModernResultMessage(requestId, BLOCKED_INITIALIZATION_MESSAGE)),
     { status: 200, headers: { "content-type": "application/json" } },
   );
 }
@@ -682,12 +682,7 @@ function wrapCustomTransport(transport: MCPTransport): MCPTransport {
       ) {
         requestMethods.delete(message.id);
         preserveTransportPanic(discoveryPanic.panic);
-        wrapped.onmessage?.(
-          invalidModernResultMessage(
-            message.id,
-            "Legacy initialization lacks valid discovery evidence",
-          ),
-        );
+        wrapped.onmessage?.(invalidModernResultMessage(message.id, BLOCKED_INITIALIZATION_MESSAGE));
         return;
       }
       const isModernDiscovery =
