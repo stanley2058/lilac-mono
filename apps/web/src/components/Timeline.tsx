@@ -135,7 +135,8 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     if (headerRef.current) observer.observe(headerRef.current);
     if (footerRef.current) observer.observe(footerRef.current);
     return () => observer.disconnect();
-  }, []);
+    // A draft has no header, so the old insets would misplace the thread opened after it.
+  }, [props.threadId]);
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const getItemKey = useCallback(
     (index: number) => {

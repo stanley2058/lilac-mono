@@ -95,6 +95,8 @@ export function useTimelineScroll({
 }) {
   const [positioned, setPositioned] = useState<string>();
   const positioning = positioned !== threadId;
+  // A draft never becomes ready, so the thread shown before it must position again on return.
+  if (positioned !== undefined && positioning) setPositioned(undefined);
   const [settledMode, setSettledMode] = useState<"follow" | "read">("follow");
   const modeRef = useRef<"follow" | "read">("follow");
   const pinnedTop = useRef(0);
