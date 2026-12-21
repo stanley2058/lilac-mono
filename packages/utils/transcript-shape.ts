@@ -78,6 +78,7 @@ const BUILTIN_TOOL_ARG_KEYS = new Map<string, ReadonlySet<string>>([
     new Set([
       "action",
       "query",
+      "about",
       "in",
       "since",
       "until",

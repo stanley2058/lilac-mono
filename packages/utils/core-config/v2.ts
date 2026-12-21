@@ -1116,7 +1116,7 @@ const conversationSchemaV2 = z
               .meta(configUi({ kind: "model" }))
               .optional()
               .describe(
-                "Search-planning model: main, fast, a models.def alias, or provider/model. Omit to inherit conversation.thread.summarization.model.",
+                "Model that plans auto-inject searches and interprets conversation searches: main, fast, a models.def alias, or provider/model. Omit to inherit conversation.thread.summarization.model.",
               ),
             textPlannerModel: z
               .string()
@@ -1125,7 +1125,7 @@ const conversationSchemaV2 = z
               .meta(configUi({ kind: "model" }))
               .optional()
               .describe(
-                "Optional planner override for composed input containing only text. Accepts the same values as plannerModel; omit to use plannerModel.",
+                "Optional planner override for text-only input, which includes conversation searches. Accepts the same values as plannerModel; omit to use plannerModel.",
               ),
             gate: z
               .object({

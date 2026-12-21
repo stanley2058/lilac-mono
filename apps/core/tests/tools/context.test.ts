@@ -921,10 +921,71 @@ describe("context tool", () => {
         // A title match is one place, however many messages its thread has.
         expect.objectContaining({ ref: "native:t2", snippet: "All about jwt" }),
       ]);
-      expect(calls.map((entry) => entry.source)).toEqual(["topics", "memory", "discord"]);
+      expect(calls.map((entry) => entry.source).sort()).toEqual(["discord", "memory", "topics"]);
 
       const limited = await call(built, { action: "search", query: "jwt", limit: 2 });
       expect(limited.items).toHaveLength(2);
+    });
+
+    it("describes the topic to the topic search only", async () => {
+      const calls: Record<string, unknown>[] = [];
+      const built = build({ config, directory: sources(calls) });
+      const about = "Moving the auth service from sessions to JWT";
+      await call(built, { action: "search", query: "jwt", about });
+      expect(calls).toHaveLength(3);
+      for (const { source, ...input } of calls) {
+        expect(input.query).toBe("jwt");
+        expect(input.about).toBe(source === "topics" ? about : undefined);
+      }
+    });
+
+    it("searches topics and Discord at the same time", async () => {
+      const topicsStarted = Promise.withResolvers<void>();
+      const discordStarted = Promise.withResolvers<void>();
+      const { native: _native, ...directory } = sources([]);
+      const built = build({
+        config,
+        directory: {
+          ...directory,
+          conversationThreads: {
+            search: async () => {
+              topicsStarted.resolve();
+              await discordStarted.promise;
+              return { meta: {}, results: [] };
+            },
+          } as never,
+          discovery: {
+            searchResult: async () => {
+              discordStarted.resolve();
+              await topicsStarted.promise;
+              return Result.ok({ meta: {}, groups: [] });
+            },
+          } as never,
+        },
+      });
+      const found = await call(built, { action: "search", query: "jwt" });
+      expect(found.items).toEqual([]);
+    });
+
+    it("reports the topic error when Discord fails too", async () => {
+      const built = build({
+        config,
+        directory: {
+          conversationThreads: {
+            search: async () => {
+              throw new Error("topic store unavailable");
+            },
+          } as never,
+          discovery: {
+            searchResult: async () => {
+              throw new Error("discord lookup failed");
+            },
+          } as never,
+        },
+      });
+      await expect(call(built, { action: "search", query: "jwt" })).rejects.toThrow(
+        /^topic store unavailable$/u,
+      );
     });
 
     it("cuts snippets around the match", async () => {

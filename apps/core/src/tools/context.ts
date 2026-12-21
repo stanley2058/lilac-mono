@@ -85,7 +85,18 @@ function createContextInputSchema(actions: readonly [ContextAction, ...ContextAc
       .min(1)
       .max(500)
       .optional()
-      .describe("search: a topic, or words that appear in a message."),
+      .describe(
+        "search: the few words to find in messages, such as a name or an error. Only messages with every word match.",
+      ),
+    about: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe(
+        "search: one sentence on what the conversation you want was about. Name the people, projects, and things meant, since the search does not see this conversation.",
+      ),
     in: ref.describe("search: only this native thread or Discord channel, as a ref."),
     since: z
       .string()
@@ -761,6 +772,7 @@ export function createContextTool(options: ContextToolOptions) {
           ports: directory,
           config: await currentConfig(),
           query: input.query,
+          ...(input.about ? { about: input.about } : {}),
           ...(await searchSources(within)),
           ...(within ? { within: { client: within.kind, id: within.id } } : {}),
           ...(input.client ? { client: input.client } : {}),
@@ -806,7 +818,7 @@ export function createContextTool(options: ContextToolOptions) {
       restricted
         ? "Search and read earlier messages of this conversation. Other conversations are not available to this run."
         : "Find and read past conversations, subagents, and workflow runs. Reading never changes the target.",
-      `- search: finds the places where something was discussed${restricted ? "" : ", across native and Discord threads, or within one with in"}. matchedBy topic matched what a conversation was about; text matched the words of a message or a thread's title. read opens a result's ref at that place. A ref without #, such as a title match, opens at the newest items.`,
+      `- search: finds the places where something was discussed${restricted ? "" : ", across native and Discord threads, or within one with in"}. Pass about with query: about finds conversations by topic, query finds messages by their words. matchedBy topic matched what a conversation was about; text matched the words of a message or a thread's title. read opens a result's ref at that place. A ref without #, such as a title match, opens at the newest items.`,
       "- read: opens a ref. Without a #position it shows the newest items. before and after page from there. after also finds items written since.",
       ...(restricted
         ? []
@@ -834,6 +846,7 @@ export function createContextTool(options: ContextToolOptions) {
         ...fields,
         ...input,
         ...(input.query ? { query: redactErrorTextForLog(redactSecrets(input.query)) } : {}),
+        ...(input.about ? { about: redactErrorTextForLog(redactSecrets(input.about)) } : {}),
       });
       const result = (await execute(input))
         .tap((page) => {

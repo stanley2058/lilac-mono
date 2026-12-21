@@ -2293,6 +2293,84 @@ describe("conversation thread store", () => {
     ).toBe(true);
   });
 
+  it("ignores the description in recall unless it was embedded", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "ab-1", userId: "u1", text: "session tokens", ts: 1 }),
+      msg({ messageId: "ab-2", userId: "u2", text: "session reply", ts: 2 }),
+    ]);
+    const embedded: string[] = [];
+    const lexical = threadService(threadStore, {
+      summarizer: async () => ({ title: "Auth", brief: "Tokens now use JWT", topics: [] }),
+    });
+    const failing = threadService(threadStore, {
+      getEmbeddingAdapter: async () => ({
+        ...equalEmbeddingAdapter,
+        embed: async () => {
+          throw new ConversationThreadOperationFailed({
+            operation: "search-embedding",
+            message: "embedding server unavailable",
+          });
+        },
+      }),
+    });
+    const semantic = threadService(threadStore, {
+      getEmbeddingAdapter: async () => ({
+        ...equalEmbeddingAdapter,
+        embed: async (input) => {
+          embedded.push(input.text);
+          return await equalEmbeddingAdapter.embed(input);
+        },
+      }),
+    });
+    await lexical.runSummarization({ now: Date.now() + 2 * HOUR });
+
+    const about = "Moving the auth service from sessions to JWT";
+    const plain = await serviceSearch(lexical, { query: "jwt", verbose: true });
+    expect(plain.results).toHaveLength(1);
+    for (const service of [lexical, failing]) {
+      const described = await serviceSearch(service, { query: "jwt", about, verbose: true });
+      expect(described.results.map(({ title, score }) => ({ title, score }))).toEqual(
+        plain.results.map(({ title, score }) => ({ title, score })),
+      );
+    }
+
+    await serviceSearch(semantic, { query: "jwt", about });
+    expect(embedded.sort()).toEqual([about, "jwt"]);
+
+    embedded.length = 0;
+    await serviceSearch(semantic, { query: "jwt", about: "JWT" });
+    expect(embedded).toEqual(["jwt"]);
+  });
+
+  it("interprets search queries with the planner model", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "pm-1", userId: "u1", text: "planner topic", ts: 1 }),
+      msg({ messageId: "pm-2", userId: "u2", text: "planner reply", ts: 2 }),
+      msg({ messageId: "pm-3", userId: "u1", text: "planner later", ts: 2 * HOUR }),
+      msg({ messageId: "pm-4", userId: "u2", text: "planner later reply", ts: 2 * HOUR + 1 }),
+    ]);
+    const cfg = testConfig();
+    cfg.conversation.thread.autoInject = {
+      ...cfg.conversation.thread.autoInject,
+      plannerModel: "unknown-planner",
+    };
+    const service = threadService(threadStore, {
+      getConfig: async () => cfg,
+      getEmbeddingAdapter: async () => equalEmbeddingAdapter,
+      summarizer: async () => ({ title: "Planner", brief: "Planner summary", topics: [] }),
+    });
+
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
+    const result = await serviceSearch(service, { query: "planner", verbose: true });
+    expect(result.meta.queryAboutnessError).toContain(
+      "conversation.thread.autoInject.plannerModel",
+    );
+  });
+
   it("clears matching summaries through the summarization runner", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;

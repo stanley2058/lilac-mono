@@ -153,6 +153,8 @@ export type ContextSearchInput = {
   readonly ports: ContextDirectoryPorts;
   readonly config: CoreConfig;
   readonly query: string;
+  /** Describes the conversation sought. Only topics use it: text matches need every word. */
+  readonly about?: string;
   readonly within?: { readonly client: DirectoryClient; readonly id: string };
   readonly client?: DirectoryClient;
   readonly topics: boolean;
@@ -219,6 +221,7 @@ async function topicMatches(
     try: () =>
       service.search({
         query: input.query,
+        ...(input.about ? { about: input.about } : {}),
         limit: TOPIC_CANDIDATES,
         verbose: true,
         ...(surface ? { surface } : {}),
@@ -381,9 +384,12 @@ export async function searchContext(
   input: ContextSearchInput,
 ): Promise<ResultType<SearchRow[], ContextDirectoryFailed>> {
   return Result.gen(async function* () {
-    const topics = yield* Result.await(topicMatches(input));
+    const topicSearch = topicMatches(input);
+    const discordSearch = discordTextMatches(input);
+    await Promise.allSettled([topicSearch, discordSearch]);
+    const topics = yield* Result.await(topicSearch);
     const native = yield* nativeTextMatches(input);
-    const discord = yield* Result.await(discordTextMatches(input));
+    const discord = yield* Result.await(discordSearch);
     const perThread = input.within ? input.limit : MATCHES_PER_THREAD;
     const seen = new Set<string>();
     const counts = new Map<string, number>();
