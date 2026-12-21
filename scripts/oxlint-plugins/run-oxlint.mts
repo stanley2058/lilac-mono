@@ -88,7 +88,7 @@ export function splitOxlintConfig(config: OxlintConfig, root: string) {
   };
 }
 
-/** Returns the plugin rules that `.oxlintrc.json` turns on for a path relative to the repository. */
+/** The path is relative to the repository. */
 export function pluginRuleSelector(config: OxlintConfig): (filePath: string) => string[] {
   assertSplittable(config);
   const layers = [{ files: ["**"], rules: config.rules }, ...config.overrides].map(
@@ -147,7 +147,6 @@ export async function readOxlintConfig(root: string): Promise<OxlintConfig> {
   return Bun.file(join(root, ".oxlintrc.json")).json();
 }
 
-/** Runs Oxlint with the rules of one side of `.oxlintrc.json`. */
 async function runSide(
   root: string,
   side: "native" | "plugin",
@@ -166,7 +165,6 @@ async function runSide(
   }
 }
 
-/** Reports violations of every rule that Oxlint implements itself. */
 export async function lintNative(
   root = REPOSITORY_ROOT,
   args: readonly string[] = [],
@@ -174,7 +172,6 @@ export async function lintNative(
   return runSide(root, "native", [...args, ...TARGETS], NATIVE_ENV);
 }
 
-/** Reports violations of the plugin's rules in `files`, with disable comments applied. */
 export async function lintWithPlugin(
   root: string,
   files: readonly string[],
@@ -183,7 +180,7 @@ export async function lintWithPlugin(
   return runSide(root, "plugin", [`--threads=${PLUGIN_THREADS}`, ...args, ...files]);
 }
 
-/** The files that Oxlint lints, relative to `root`. */
+/** Relative to `root`. */
 export async function lintedFiles(root: string): Promise<string[]> {
   const { output, exitCode } = await runSide(root, "native", ["--debug=files", ...TARGETS]);
   if (exitCode !== 0) throw new Error(`Oxlint could not list its files:\n${output}`);

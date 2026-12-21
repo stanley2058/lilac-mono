@@ -7,15 +7,13 @@ const WORKFLOW_RUN_PREFIX = "wfrun:";
 const NATIVE_PREFIX = "native:";
 const DISCORD_PREFIX = "discord:";
 
-/** What a ref names: a thread on a surface, or a workflow or subagent run. */
 export type ThreadRef = {
   readonly kind: "native" | "discord" | "run";
   /**
-   * The id without its surface prefix. A Discord reply thread keeps the full
-   * `discord:<channelId>:<messageId>` form, which Discord thread control takes.
+   * A Discord reply thread keeps the full `discord:<channelId>:<messageId>` form, which Discord
+   * thread control takes.
    */
   readonly id: string;
-  /** The message or item the ref points at inside the target. */
   readonly itemId?: string;
 };
 
@@ -69,7 +67,6 @@ export function parseThreadRef(ref: string): ResultType<ThreadRef, ThreadRefInva
   return invalidRef(`'${ref}' is not a ref; it must start with native:, discord:, or wfrun:`);
 }
 
-/** The ref of a thread, given the id its surface uses. */
 export function formatThreadRef(
   client: "native" | "discord",
   id: string,

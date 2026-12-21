@@ -815,13 +815,11 @@ function wrapText(text: string, width: number): string[] {
     out.push("");
   }
 
-  // drop trailing paragraph spacer
   if (out.length > 0 && out[out.length - 1] === "") out.pop();
   return out;
 }
 
 function termWidth() {
-  // Keep a reasonable lower bound for wrapping.
   return Math.max(60, runtimeStdoutColumns() ?? 80);
 }
 
@@ -1295,7 +1293,6 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
 
   if (firstArg === "--version") return Result.ok({ type: "version" } satisfies ParsedArgs);
 
-  // Alias / fallback: tools --help <callableId>
   if (firstArg === "--help") {
     const maybeTool = args[1];
     if (maybeTool && !maybeTool.startsWith("--")) {
@@ -1467,7 +1464,6 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
       const hasValue = eq !== -1;
       if (!k || k === "--") continue;
 
-      // Special-case: tools <tool> --help / --help=true
       if (k === "--help") {
         const value = hasValue ? parseBooleanLike(v) : true;
         if (value !== false) {
@@ -1487,7 +1483,6 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
         continue;
       }
 
-      // Whole payload JSON.
       if (k === "--stdin") {
         const value = hasValue ? parseBooleanLike(v) : true;
         if (value === false) continue;
@@ -1548,7 +1543,6 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
         continue;
       }
 
-      // Default: treat as primitive string/bool.
       const field = kebabToCamelCase(fieldRaw);
       const previous = seenCanonicalFields.get(field);
       if (previous && previous !== fieldRaw) {

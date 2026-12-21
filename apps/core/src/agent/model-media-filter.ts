@@ -27,8 +27,8 @@ type MediaPart =
 type MediaNote = (part: MediaPart, readPath: string | undefined) => string | null;
 
 /**
- * Filters media out of model-facing views for one run. Canonical history keeps every part, so the
- * persisted transcript and later models still see the original media.
+ * Canonical history keeps every part, so the persisted transcript and later models still see the
+ * original media.
  */
 export type ModelMediaFilter = {
   /**
@@ -42,7 +42,6 @@ export type ModelMediaFilter = {
     readonly details: AiErrorLogDetails | undefined;
     readonly messages: readonly ModelMessage[];
   }): boolean;
-  /** Replaces media the target cannot read, or a provider rejected in this run, with notes. */
   apply(messages: readonly ModelMessage[], target: StoredResourceProviderTarget): ModelMessage[];
 };
 
@@ -230,7 +229,7 @@ function markerValue(value: string): string {
   return value.replace(/[\n\r"\\]/gu, "_");
 }
 
-/** Identifies a media part by content, because request preparation clones messages each step. */
+/** By content, because request preparation clones messages each step. */
 function mediaFingerprint(part: MediaPart): string {
   const filename = "filename" in part ? part.filename : undefined;
   const source = mediaSource(part);

@@ -121,7 +121,6 @@ async function captureApplyPatchOperation<T>(params: {
   })();
 }
 
-/** Runs one host I/O call and reports its failure as an apply_patch failure. */
 async function runHostOperation<T>(params: {
   readonly operation: string;
   readonly signal?: AbortSignal;
@@ -441,7 +440,6 @@ async function assertAllowed(
 export type ApplyHunksOptions = {
   denyPaths?: readonly string[];
   signal?: AbortSignal;
-  /** Where the files live; defaults to this machine. */
   host?: FileSystemHost;
 };
 

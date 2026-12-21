@@ -51,7 +51,6 @@ const callbackUrlOf = (reply: StatusReply) => reply.oauthCallbackUrl;
 
 type ReloadReply = NativeRpcOutputs["config"]["reloadMcp"];
 
-/** Names the servers that failed to load, with the first error. */
 function reloadFailure(reply: ReloadReply): string | undefined {
   const failed = reply.servers.filter((server) => server.error !== undefined);
   const [first] = failed;
@@ -60,10 +59,7 @@ function reloadFailure(reply: ReloadReply): string | undefined {
   return `${names} did not load: ${first.error}`;
 }
 
-/**
- * Reloads MCP servers and refreshes their status. Returns an error message when the reload
- * fails or a server does not load.
- */
+/** Returns an error message when the reload fails or a server does not load. */
 export function useMcpReload(): () => Promise<string | undefined> {
   const { client } = useWorkspace();
   const queries = useQueryClient();
@@ -172,7 +168,6 @@ function serverState(reply: StatusReply, serverId: string): McpServerState {
   };
 }
 
-/** Keeps unsaved form edits after the dialog writes a server to the file. */
 function syncDraft(store: StoreApi<ConfigDraftState>, saved: ConfigDocument) {
   const draft = store.getState().drafts.mcp;
   if (!draft || draft.text === draft.saved.text) return store.getState().replace(saved);
@@ -180,7 +175,6 @@ function syncDraft(store: StoreApi<ConfigDraftState>, saved: ConfigDocument) {
   // YAML edits cannot move to the new file; the save bar reports the conflict.
 }
 
-/** Runs one Core call, turning a rejection into its message. */
 function call<T>(operation: () => Promise<T>): Promise<Result<T, string>> {
   return Result.tryPromise({ try: operation, catch: uiError });
 }
@@ -280,7 +274,6 @@ function McpSetupLauncher({
   );
 }
 
-/** Opens the guided setup for a new MCP server. */
 export function McpAddServerButton({
   takenIds,
   disabled,

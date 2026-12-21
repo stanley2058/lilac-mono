@@ -21,7 +21,6 @@ const BINARY = path.join(TARGET, "release/lilac-architecture");
 const BUILT_FROM = `${BINARY}.built-from`;
 // Bun matches nothing when one brace group holds both plain names and a path with `**`.
 const CRATE_SOURCES = ["*.{toml,lock}", "src/**/*.rs"];
-/** Findings of the last `check`. */
 export const FINDINGS_CACHE = path.join(TARGET, "findings.json");
 
 export interface WorkspacePackageRoot {
@@ -40,7 +39,6 @@ export interface ActivePersistenceInfrastructure {
   readonly scanAllProductionModules: boolean;
 }
 
-/** One workspace to judge, with the facts about other workspaces that its rules need. */
 export interface WorkspaceAnalysis {
   readonly workspace: WorkspaceArchitecture;
   readonly packageRoots: readonly WorkspacePackageRoot[];
@@ -58,14 +56,12 @@ type CoreIdentity = readonly [module: string, exportName: string, ...details: un
 export interface AnalysisOptions {
   /** Checkers per workspace, in place of the number that suits its size. */
   readonly checkers?: number;
-  /** Where the analyzer keeps findings, to reuse those whose inputs have not changed. */
   readonly cacheFile?: string;
   readonly coreSignalIdentities?: readonly CoreIdentity[];
   readonly coreReviewedPanicIdentities?: readonly CoreIdentity[];
   readonly coreFatalSignalIdentities?: readonly CoreIdentity[];
 }
 
-/** Builds the analyzer unless the binary on disk came from the current sources. */
 export function buildAnalyzer(): void {
   const sources = sourcesDigest();
   if (readIfPresent(BUILT_FROM) === buildRecord(sources)) return;
@@ -108,7 +104,7 @@ function readIfPresent(file: string): string | undefined {
   return existsSync(file) ? readFileSync(file, "utf8") : undefined;
 }
 
-/** Judges the workspaces in one process and answers in their order. Uses the analyzer as built. */
+/** Answers in the order of the workspaces. Uses the analyzer as built. */
 export async function analyzeWorkspaces(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
@@ -128,7 +124,7 @@ export async function analyzeWorkspaces(
   return decodeOutcomes(output, analyses.length);
 }
 
-/** Like `analyzeWorkspaces`, but does not wait while the analyzer saves its findings and exits. */
+/** Does not wait while the analyzer saves its findings and exits. */
 export async function analyzeWorkspacesUntilOutput(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],

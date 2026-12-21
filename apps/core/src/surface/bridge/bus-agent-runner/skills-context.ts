@@ -35,7 +35,7 @@ export async function maybeBuildSkillsSectionForPrimary(
   if (attempt.isErr()) {
     const cause = attempt.error.cause;
     if (isPanic(cause)) throw cause;
-    // Skill discovery is best-effort and must not prevent the agent from running.
+    // Skill discovery must not prevent the agent from running.
     return null;
   }
   return attempt.value;

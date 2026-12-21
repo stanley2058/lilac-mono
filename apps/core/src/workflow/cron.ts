@@ -9,7 +9,6 @@ export type CronScheduleInput = {
   expr: string;
   tz?: string;
   startAtMs?: number;
-  /** If true, compute next run strictly after now/start. Default: true. */
   skipMissed?: boolean;
 };
 
@@ -32,7 +31,6 @@ function ensureFiveFieldCron(expr: string): ResultType<string, WorkflowCronInval
   return Result.ok(trimmed);
 }
 
-/** Compute the next cron run timestamp (ms since epoch). */
 export function computeNextCronAtMsResult(
   input: CronScheduleInput,
   nowMs: number,

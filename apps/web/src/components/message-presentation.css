@@ -188,7 +188,6 @@
   opacity: 0;
   pointer-events: none;
 }
-/* With a pointer, controls float in the gap below the message instead of reserving a row. */
 @media (hover: hover) {
   .timeline .native-message > .message-controls {
     position: absolute;
@@ -307,7 +306,6 @@
   display: none;
 }
 
-/* Assistant replies read as a document; only people's messages use bubbles. */
 .native-message.message-assistant .message-bubble > [data-slot="bubble-content"] {
   background: transparent;
   box-shadow: none;
@@ -355,7 +353,6 @@
 .timeline[data-messaging] .agent-response > .native-message.message-assistant {
   padding-block: 0;
 }
-/* A run of bubbles keeps tight corners where they meet, so it reads as one block. */
 .timeline[data-messaging]
   .agent-response
   > .native-message.message-assistant:has(~ .native-message.message-assistant)
@@ -488,7 +485,6 @@
   pointer-events: none;
 }
 
-/* An empty conversation centers its greeting and composer, then settles at the bottom. */
 .timeline-centered {
   display: flex;
   flex-direction: column;

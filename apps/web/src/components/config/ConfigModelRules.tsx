@@ -35,7 +35,6 @@ function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** Short notes on a collapsed rule's details. */
 function ruleSummary(rule: Rule): string {
   const parts: string[] = [];
   if (isConfigObject(rule.options)) parts.push(plural(Object.keys(rule.options).length, "option"));
@@ -52,13 +51,11 @@ function matchProblem(text: string): string | undefined {
   return text.length > MAX_MATCH ? `Use at most ${MAX_MATCH} characters` : undefined;
 }
 
-/** Pads or trims row keys to `count`, so new rows get fresh keys. */
 function fitKeys(keys: readonly string[], count: number): string[] {
   if (keys.length >= count) return keys.slice(0, count);
   return [...keys, ...Array.from({ length: count - keys.length }, () => crypto.randomUUID())];
 }
 
-/** Ordered `models.rules` entries: a glob, a reasoning level, and optional details. */
 export function ModelRulesControl(props: ControlProps) {
   const { field, entry } = props;
   const { kind } = useConfigScope();
@@ -172,7 +169,7 @@ function RuleRow({
   onMove,
   onRemove,
 }: {
-  /** Place among the shown rules, for labels. */
+  /** Place among the shown rules. */
   position: number;
   first: boolean;
   last: boolean;

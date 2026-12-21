@@ -145,10 +145,7 @@ export async function startEmbedPusher(params: {
   streamDone: Promise<void>;
   useSmartSplitting: boolean;
   editMessage: EditEmbedMessage;
-  /**
-   * Optional additional edit options for the FIRST message in the chain.
-   * Used for surface controls (e.g. Cancel buttons) that must persist across edits.
-   */
+  /** Used for surface controls (e.g. Cancel buttons) that must persist across edits. */
   getFirstMessageEditExtras?: (isStreaming: boolean) => Partial<MessageEditOptions>;
 }): Promise<
   ResultType<

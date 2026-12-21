@@ -1,5 +1,3 @@
-//! Finds the declarations that registrations name.
-
 use crate::cx::{Cx, Fallible};
 use crate::model::{PackageSymbolIdentity, SymbolIdentity};
 use crate::paths::{ProductionFiles, module_path};
@@ -41,7 +39,6 @@ fn is_registered_declaration_candidate(node: Node) -> bool {
         || is_method_signature_declaration(node)
 }
 
-/// Production files of any package in the program, by module path.
 pub fn production_modules(
     program: &'static tsrs_compiler::Program,
     production: &ProductionFiles,
@@ -75,7 +72,7 @@ impl Cx<'_> {
         self.shared.modules.get(module).copied()
     }
 
-    /// Declarations in a module by symbol path, in source order.
+    /// By symbol path, in source order.
     pub fn registered_declarations(
         &mut self,
         root: &'static str,
@@ -130,7 +127,7 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// The single declaration a registration names. `package` is `None` for this workspace.
+    /// `package` is `None` for this workspace.
     pub fn require_registered_node(
         &mut self,
         description: &str,
@@ -164,7 +161,6 @@ impl Cx<'_> {
         crate::identity::identity_matches(&target.identity, self.identity_in(declaration, root))
     }
 
-    /// The symbols a file exports, with aliases resolved.
     pub fn exported_symbols(&mut self, file: SourceFile) -> Set<Symbol> {
         let Some(module) = self.symbol_at(file) else {
             return Set::default();
@@ -177,7 +173,6 @@ impl Cx<'_> {
     }
 }
 
-/// Expressions a function can return, without those of functions nested in it.
 pub fn function_return_expressions(function: Node) -> Vec<Node> {
     let body = function_has_implementation(function)
         .then(|| function.body())

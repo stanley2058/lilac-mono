@@ -189,7 +189,6 @@ test("restarts only the slot that trips its memory watchdog and keeps other slot
   expect(transports[2]!.stopped).toBe(false);
   expect(transports[3]!.stopped).toBe(false);
 
-  // In-flight requests on unaffected slots still complete cleanly.
   transports[1]!.respond({
     id: transports[1]!.requests[0]!.id,
     type: "strings",
@@ -203,7 +202,6 @@ test("restarts only the slot that trips its memory watchdog and keeps other slot
   expect(await second).toEqual(["slot-1-ok"]);
   expect(await third).toEqual(["slot-2-ok"]);
 
-  // A new request routes cleanly to the restarted replacement slot.
   const next = pool.strings({ type: "prepare" });
   const replacementReq = transports[3]!.requests[0]!;
   expect(replacementReq).toBeDefined();
@@ -343,7 +341,6 @@ test("retires only the failing replacement slot on ordinary async startup error 
     },
   });
 
-  // Replacement fails with an ordinary startup error before serving its first search response.
   transports[3]!.error(new Error("replacement sqlite open failed"));
   expect(transports[3]!.stopped).toBe(true);
   expect(transports[1]!.stopped).toBe(false);
@@ -431,7 +428,6 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
     // Remove the symlinked directory so a freshly spawned replacement hits SQLITE_CANTOPEN.
     unlinkSync(aliasDir);
 
-    // Trip the watchdog on slot 0 so the pool spawns real replacement worker #4.
     messageListeners[0]!(
       new MessageEvent("message", {
         data: {
@@ -452,7 +448,6 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
     );
     expect(messageListeners).toHaveLength(4);
 
-    // Next search lands on replacement slot 0, fails with SQLITE_CANTOPEN, and retires only slot 0.
     await expect(pool.strings({ type: "prepare" })).rejects.toThrow("SQLITE_CANTOPEN");
     expect(pool.getMemoryDiagnostics().map((entry) => entry.status)).toEqual([
       "stopped",
@@ -460,7 +455,6 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
       "running",
     ]);
 
-    // Healthy warmed slots 1 and 2 continue serving searches.
     const followUp = await Promise.all([
       pool.strings({ type: "prepare" }),
       pool.strings({ type: "prepare" }),

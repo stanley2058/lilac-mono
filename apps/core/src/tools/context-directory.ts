@@ -33,10 +33,8 @@ class ContextDirectoryFailed extends TaggedError("ContextDirectoryFailed")<{
   readonly message: string;
 }> {}
 
-/** The surfaces whose threads `context` can list and search. */
 export type DirectoryClient = "native" | "discord";
 
-/** What `context` uses to find threads and messages. */
 export type ContextDirectoryPorts = {
   readonly native?: Pick<
     NativeSearchService,
@@ -57,7 +55,6 @@ export type ThreadRow = {
   readonly active?: boolean;
 };
 
-/** One place that matched a search. `context` opens `ref` around it. */
 type SearchRow = {
   readonly ref: string;
   readonly title: string;
@@ -102,7 +99,6 @@ function newerIdFirst(left: string, right: string): number {
   return left < right ? 1 : -1;
 }
 
-/** Lists the allowlisted Discord channels and threads, most recently active first. */
 export async function listDiscordThreads(input: {
   readonly adapter: SurfaceAdapter;
   readonly config: CoreConfig;
@@ -157,11 +153,8 @@ export type ContextSearchInput = {
   readonly ports: ContextDirectoryPorts;
   readonly config: CoreConfig;
   readonly query: string;
-  /** Search only this thread or channel, by its surface id. */
   readonly within?: { readonly client: DirectoryClient; readonly id: string };
-  /** Search only this surface. */
   readonly client?: DirectoryClient;
-  /** Include matches on what conversations were about, from the memory index. */
   readonly topics: boolean;
   readonly native: NativeReader | null;
   readonly discord: boolean;
@@ -194,7 +187,6 @@ function match(place: Place): Match {
   };
 }
 
-/** Where the first query word appears in the text, or -1. */
 function firstMatchIndex(text: string, query: string): number {
   const lower = text.toLowerCase();
   const found = query
@@ -205,7 +197,6 @@ function firstMatchIndex(text: string, query: string): number {
   return found.length > 0 ? Math.min(...found) : -1;
 }
 
-/** The part of a text around its first query word, with `…` where text was left out. */
 function snippetAround(text: string, query: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const lead = Math.max(0, firstMatchIndex(text, query) - Math.floor(maxChars / 3));
@@ -299,7 +290,7 @@ function nativeTextMatches(input: ContextSearchInput): ResultType<Match[], Conte
     );
 }
 
-/** Whether a channel is allowlisted. Discovery records no server or parent, so those are looked up. */
+/** Discovery records no server or parent, so those are looked up. */
 async function isAllowedChannel(input: ContextSearchInput, channelId: string): Promise<boolean> {
   if (allowedDiscordChannel(input.config, { channelId })) return true;
   const adapter = input.ports.discordAdapter?.();
@@ -377,7 +368,7 @@ async function discordTextMatches(
   });
 }
 
-/** Takes one match from each source in turn, so no source fills the results on its own. */
+/** Takes turns so no source fills the results on its own. */
 function interleave(sources: readonly (readonly Match[])[]): Match[] {
   const longest = Math.max(...sources.map((source) => source.length));
   const matches: Match[] = [];
@@ -386,10 +377,6 @@ function interleave(sources: readonly (readonly Match[])[]): Match[] {
   return matches;
 }
 
-/**
- * Searches conversation topics and message text. Each row is one matching place. A search of
- * several threads returns at most a few places from each.
- */
 export async function searchContext(
   input: ContextSearchInput,
 ): Promise<ResultType<SearchRow[], ContextDirectoryFailed>> {

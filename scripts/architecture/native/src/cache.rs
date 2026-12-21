@@ -1,5 +1,3 @@
-//! Findings of the last run, reused for a workspace while nothing that decided them has changed.
-
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -12,7 +10,6 @@ use crate::ts::Map;
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct Cache {
-    /// The analyzer that found them.
     analyzer: String,
     paths: Vec<String>,
     entries: Vec<Entry>,
@@ -20,7 +17,6 @@ pub struct Cache {
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
-    /// What the runner asked.
     request: String,
     /// Positions in `paths`.
     inputs: Inputs<usize>,
@@ -28,7 +24,6 @@ struct Entry {
     findings: Vec<Finding>,
 }
 
-/// A workspace that this run judged.
 pub struct Fresh<'a> {
     pub request: &'a str,
     pub disk: &'a WorkspaceDisk,
@@ -71,7 +66,6 @@ impl Cache {
         Some(entry.inputs.map(|&path| self.paths[path].as_str()))
     }
 
-    /// Replaces the file with the reused entries and those of the workspaces judged now.
     pub fn write(
         &self,
         file: &Path,

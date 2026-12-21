@@ -9,7 +9,6 @@ export function currentGeneration(): number {
   return reconnects.getState().generation;
 }
 
-/** Clears image failures each time the client reconnects, so failed images request again. */
 export function watchImageRetries(
   client: Pick<NativeClient, "subscribe" | "connectionState">,
 ): () => void {
@@ -23,10 +22,7 @@ export function watchImageRetries(
   });
 }
 
-/**
- * Remembers which image source failed until the next reconnect. A failed `<img>` never requests
- * again by itself, so the component must render it anew.
- */
+/** A failed `<img>` never requests again by itself, so the component must render it anew. */
 export function useImageFailure<T>(): [failed: T | undefined, fail: (value: T) => void] {
   const [failure, setFailure] = useState<{ value: T; generation: number }>();
   // Images without a current failure select undefined, so a reconnect does not rerender them.

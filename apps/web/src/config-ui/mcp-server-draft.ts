@@ -1,6 +1,5 @@
 import type { ConfigValue } from "@stanley2058/lilac-utils/config-document";
 
-/** Where a secret comes from: typed into the config file, an environment variable, or a file. */
 export type SecretSource = "text" | "env" | "file";
 
 export type SecretDraft = { readonly source: SecretSource; readonly value: string };
@@ -45,7 +44,6 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 export type McpDraftErrors = Partial<Record<string, string>>;
 
-/** Splits a command line into words, honoring quotes and backslash escapes. */
 export function splitCommandLine(line: string): string[] | undefined {
   const words: string[] = [];
   let word = "";
@@ -122,7 +120,6 @@ function commandError(command: string): string | undefined {
   return undefined;
 }
 
-/** Problems with the server name and connection, keyed by field. */
 export function connectionErrors(
   draft: McpServerDraft,
   takenIds: readonly string[],
@@ -162,7 +159,6 @@ function staticClientErrors(draft: McpServerDraft): McpDraftErrors {
   });
 }
 
-/** Problems with the credentials, keyed by field. */
 export function accessErrors(draft: McpServerDraft): McpDraftErrors {
   if (draft.transport === "stdio") return envErrors(draft.env);
   if (draft.access === "token") return tokenErrors(draft);
@@ -179,7 +175,6 @@ function secretValue(secret: SecretDraft, prefix = ""): ConfigValue {
   return source;
 }
 
-/** The `servers.<id>` entry the draft describes. */
 export function mcpServerConfig(draft: McpServerDraft): Record<string, ConfigValue> {
   if (draft.transport === "stdio") {
     const [command = "", ...args] = splitCommandLine(draft.command) ?? [];

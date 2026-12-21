@@ -278,7 +278,7 @@ export type ConversationThreadSearchResult = {
   results: Array<{
     surface: "discord" | "native";
     threadId: string;
-    /** Identifies one entry of the thread. The first entry's id is the thread id. */
+    /** The first entry's id is the thread id. */
     entryId?: string;
     /** The `conversation.thread.read` offset where this entry's subject starts. */
     offset?: number;
@@ -314,7 +314,6 @@ export type ConversationThreadSearchResult = {
     anchors?: {
       startMessageId: string;
       endMessageId: string;
-      /** The message where this entry's subject starts. */
       subjectMessageId?: string;
     };
     derivedState?: {
@@ -374,7 +373,7 @@ export type ConversationThreadReadOutput = {
     };
     importance?: "low" | "medium" | "high";
     importanceReasons?: string[];
-    /** Every subject of a thread that covers several. The fields above describe the first. */
+    /** The fields above describe the first subject. */
     entries?: Array<{ title: string; brief: string; offset?: number }>;
     session: {
       platform: "discord" | "native";
@@ -468,12 +467,11 @@ function conversationThreadOperationFailed(
   });
 }
 
-/** A generated entry. `startOrdinal` is the transcript ordinal where its subject starts. */
+/** `startOrdinal` is the transcript ordinal where its subject starts. */
 export type ConversationThreadGeneratedEntry = ConversationThreadSummaryInput & {
   startOrdinal?: number;
 };
 
-/** One summary for the whole thread, or one entry per subject. */
 export type ConversationThreadSummarizerOutput =
   | ConversationThreadSummaryInput
   | readonly ConversationThreadGeneratedEntry[];
@@ -906,8 +904,8 @@ function captureConversationThreadSqliteOperation(
 }
 
 /**
- * Identifies one written generation of an entry. A re-summary during a search can return two
- * generations of the same entry, which must stay apart until the stale one is filtered out.
+ * A re-summary during a search can return two generations of the same entry, which must stay apart
+ * until the stale one is filtered out.
  */
 function searchHitRevision(hit: ConversationThreadSearchHit): string {
   return [
@@ -1676,7 +1674,6 @@ function formatPreviousEntryForSummary(entry: ConversationThreadSummary, index: 
   ].join("\n");
 }
 
-/** Caps the entries and turns each transcript ordinal into the message id the store anchors on. */
 function resolveGeneratedEntries(
   generated: ConversationThreadSummarizerOutput,
   messages: readonly ConversationThreadSummaryMessage[],

@@ -409,7 +409,6 @@ describe("auto-compaction internals", () => {
   });
 
   it("summarizes a below-threshold transcript in one call without pre-splitting", async () => {
-    // Exceeds the old 35% split while remaining below the context limit.
     const messages: ModelMessage[] = Array.from({ length: 300 }, (_, index) => ({
       role: index % 2 === 0 ? "user" : "assistant",
       content: `msg ${index} ${"x".repeat(2_930)}`,
@@ -1749,7 +1748,6 @@ describe("auto-compaction internals", () => {
     expect(JSON.stringify(shrunk.messages)).not.toContain(
       "tool output omitted by emergency compaction",
     );
-    // The reported summary is the truncated one the model will actually see.
     expect(shrunk.summary.length).toBeLessThan(summary.length);
     const first = shrunk.messages[0];
     expect(typeof first?.content === "string" && first.content.includes(shrunk.summary)).toBe(true);

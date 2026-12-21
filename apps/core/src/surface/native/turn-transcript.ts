@@ -6,7 +6,6 @@ type TranscriptMessage = {
   readonly content: string | readonly { readonly type: string; readonly text?: string }[];
 };
 
-/** Whether `message` is the user message that opens the native turn for `requestId`. */
 export function opensNativeTurn(
   message: TranscriptMessage | undefined,
   requestId: string,
@@ -27,9 +26,9 @@ export function opensNativeTurn(
 }
 
 /**
- * Keeps a native run's own turn, starting at its opening message, or every message when that
- * opening is absent. Native history is rebuilt from these per-turn rows. Rows written before this,
- * and compaction checkpoints, start with earlier history instead.
+ * Keeps every message when the turn's opening message is absent. Native history is rebuilt from
+ * these per-turn rows. Rows written before this, and compaction checkpoints, start with earlier
+ * history instead.
  */
 export function selectNativeTurnMessages<T extends TranscriptMessage>(
   messages: readonly T[],
@@ -54,9 +53,9 @@ function compactionSummaries(messages: readonly TranscriptMessage[]): string[] {
 }
 
 /**
- * Selects what a native primary run persists. A run whose context holds a compaction summary that
- * its request did not carry in replaced history that earlier rows hold, so it keeps the full
- * context. That includes a compaction a recovered run inherited from its checkpoint.
+ * A run whose context holds a compaction summary that its request did not carry in replaced history
+ * that earlier rows hold, so it keeps the full context. That includes a compaction a recovered run
+ * inherited from its checkpoint.
  */
 export function selectNativeRunMessages<T extends TranscriptMessage>(
   messages: readonly T[],

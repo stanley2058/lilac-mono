@@ -20,8 +20,8 @@ export type RemoteRunnerHosts = {
 };
 
 /**
- * Installs the fake `ssh` for the calling test file. Each file passes its own host prefix, because
- * the runner caches deployments by host name and test files can share a process.
+ * Each file passes its own host prefix, because the runner caches deployments by host name and test
+ * files can share a process.
  */
 export function useRemoteRunnerHosts(prefix: string): RemoteRunnerHosts {
   let callsPath = "";

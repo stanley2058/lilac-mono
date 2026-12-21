@@ -311,7 +311,6 @@ function requestPublishRoutingError(
 
 type ActiveSessionState = {
   requestId: string;
-  /** IDs of bot output messages in the current active output chain. */
   activeOutputMessageIds: Set<string>;
 };
 
@@ -378,11 +377,10 @@ export type DiscordRequestRouter = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
   stop(): Promise<void>;
   publishJobWake(input: DiscordJobWakeInput): Promise<ResultType<JobWakeDelivery, Error>>;
-  /** The request running in a channel and its current output messages, oldest first. */
+  /** Output messages are oldest first. */
   activeRequest(
     sessionId: string,
   ): { readonly requestId: string; readonly outputMessageIds: readonly string[] } | undefined;
-  /** How a relay replying to a message, or to nothing, would be admitted now. */
   relayAdmission(input: {
     readonly sessionId: string;
     readonly replyToMessageId?: string;
@@ -885,21 +883,15 @@ export type StartDiscordRequestRouterInput = {
   subscriptionId: string;
   customCommands?: CustomCommandManager;
   contextReport?: DiscordContextReportProvider;
-  /** Optionally inject config; defaults to getCoreConfig(). */
+  /** Defaults to getCoreConfig(). */
   config?: CoreConfig;
   transcriptStore?: TranscriptStore;
-  /**
-   * Optionally suppress routing for specific adapter events.
-   * Used to prevent workflow-resume replies from also being treated as normal prompts.
-   */
+  /** Prevents workflow-resume replies from also being treated as normal prompts. */
   shouldSuppressAdapterEvent?: (input: {
     evt: EvtAdapterMessageCreatedData;
   }) => Promise<{ suppress: boolean; reason?: string }>;
-  /** Optional injection for unit tests (bypasses real model call). */
   routerGate?: (input: RouterGateInput) => Promise<RouterGateDecision>;
-  /** Optional structured logger injection for embedding and tests. */
   logger?: Logger;
-  /** Records the output messages of requests that consumed a relay message. */
   relayOutputs?: DiscordRelayOutputRecorder;
 };
 
@@ -999,7 +991,6 @@ export async function startDiscordRequestRouter(
       ? { kind: "joins", requestId: active.requestId }
       : { kind: "starts", queued: true };
   }
-  /** Notes which request a relay message joined or started, so its output links back to it. */
   function rememberRelayRequest(input: {
     sessionId: string;
     messageId: string;
@@ -1523,8 +1514,7 @@ export async function startDiscordRequestRouter(
             return;
           }
 
-          // reload config opportunistically (mtime cached in getCoreConfig).
-          // If reload fails, keep using the last known good config.
+          // mtime cached in getCoreConfig. If reload fails, keep using the last known good config.
           await reloadCoreConfigIfNeeded();
 
           const sessionId = msg.data.channelId;
@@ -1948,9 +1938,9 @@ export async function startDiscordRequestRouter(
   }
 
   /**
-   * Starts a run without posting anything to the channel. Its history is the session's latest
-   * transcript, and its request ID binds it to the job's origin message, so the run keeps that
-   * person's authority and any reply it chooses to send threads under that message.
+   * The run's history is the session's latest transcript, and its request ID binds it to the job's
+   * origin message, so the run keeps that person's authority and any reply it chooses to send
+   * threads under that message.
    */
   async function publishJobWake(
     input: DiscordJobWakeInput,
@@ -2407,12 +2397,6 @@ export async function startDiscordRequestRouter(
     }
 
     if (active) {
-      // While a request is running:
-      // - Replies to the active output message chain stay in the active request.
-      //   - reply + mention => steer (plus output reanchor)
-      //   - reply only => followUp
-      // - Replies to other bot messages fork into a queued-behind prompt.
-      // - Everything else becomes a follow-up into the running request.
       const isReplyToActiveOutput =
         replyToBot &&
         typeof input.replyToMessageId === "string" &&
@@ -2531,7 +2515,6 @@ export async function startDiscordRequestRouter(
 
     const triggerType = resolveTriggerType({ replyToBot, mentionsBot });
 
-    // DMs are ungated: start a new request immediately.
     return publishActiveChannelPrompt({
       adapter,
       bus,
@@ -2647,13 +2630,6 @@ export async function startDiscordRequestRouter(
     }
 
     if (active) {
-      // Active channels behave like group chats while a request is running.
-      // - Replies to the active output message chain stay in the active request.
-      //   - reply + mention => steer (plus output reanchor)
-      //   - reply only => followUp
-      // - Mentions (not replies) can steer the active request (plus output reanchor).
-      // - Replies to other bot messages fork into a queued-behind prompt.
-      // - Everything else becomes a follow-up into the running request.
       const routeDecision = decideActiveRequestRoute({
         activeOutputMessageIds: active.activeOutputMessageIds,
         replyToBot,
@@ -2778,7 +2754,6 @@ export async function startDiscordRequestRouter(
       }
     }
 
-    // No active request.
     if (continueCount !== undefined && !mentionsBot && !replyToBot && !hasReplyTarget) {
       supersedeDebounceBuffer(sessionId);
 
@@ -2806,7 +2781,6 @@ export async function startDiscordRequestRouter(
     }
 
     if (mentionsBot || replyToBot) {
-      // Mention/reply is a bypass trigger.
       // Discard any pending buffer to avoid a second gated request for the same context.
       supersedeDebounceBuffer(sessionId);
 
@@ -2922,7 +2896,6 @@ export async function startDiscordRequestRouter(
     const epoch = debounceEpochs.get(sessionId);
     const superseded = () => debounceEpochs.get(sessionId) !== epoch;
 
-    // Gate is only for active channels with no running request.
     const gateEnabled = resolveSessionGateEnabled(cfg, b.sessionId, b.parentChannelId, b.guildId);
     const previousMessageText = gateEnabled
       ? await resolvePreviousBatchMessageText(b.messages)
@@ -3031,8 +3004,6 @@ export async function startDiscordRequestRouter(
     const previousActive = activeBySession.get(sessionId);
     activeBySession.set(sessionId, { requestId, activeOutputMessageIds: new Set() });
 
-    // Gate-forwarded prompt: do NOT reply-to a message.
-    // Use newest message as the context anchor.
     const published: ResultType<void, BusRequestRouterRoutingError> =
       await publishActiveChannelPrompt({
         adapter,
@@ -3042,7 +3013,7 @@ export async function startDiscordRequestRouter(
         sessionId,
         sessionConfigId: b.sessionConfigId,
         parentChannelId: b.parentChannelId,
-        // Use newest message as the context anchor (not a reply trigger).
+        // Context anchor, not a reply trigger.
         triggerMsgRef: newestBufferedMessage?.msgRef,
         ingressMessages: b.messages.flatMap((message) =>
           message.ingressMessage ? [message.ingressMessage] : [],
@@ -3142,7 +3113,6 @@ export async function startDiscordRequestRouter(
     const triggerType = resolveTriggerType({ replyToBot, mentionsBot }) ?? null;
 
     if (!triggerType) {
-      // Mention-only channels: ignore non-triggers (even if a request is active).
       logger.debug("router.route.decision", {
         sessionId,
         mode: input.sessionMode,
@@ -3182,9 +3152,6 @@ export async function startDiscordRequestRouter(
       });
     }
 
-    // Special case: if the user is replying to the currently active output message chain,
-    // treat mention replies as steer/interrupt into the running request, and
-    // queue plain replies into a deferred prompt batch.
     if (
       active &&
       replyToBot &&
@@ -3265,7 +3232,7 @@ export async function startDiscordRequestRouter(
       });
     }
 
-    // Triggers always start a new request. If a request is running, the runner will queue it.
+    // If a request is running, the runner will queue it.
     return publishComposedRequest({
       adapter,
       bus,
@@ -3436,7 +3403,6 @@ export async function startDiscordRequestRouter(
     await publishSurfaceOutputReanchorImpl(input);
   }
 
-  /** Steers a relay into the running request and moves its output under the relay. */
   async function steerRelayIntoActiveRequest(input: {
     active: ActiveSessionState;
     sessionId: string;

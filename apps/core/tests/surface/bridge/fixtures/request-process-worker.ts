@@ -146,7 +146,7 @@ const manager: CoreToolPluginManager = {
 };
 const config = parseCoreConfigV2ToUniversal({ agent: { retry: { enabled: false } } });
 config.models.main = { model: "openai/process-crash-test" };
-// The catalog has no such model. Saying so up front keeps each new process from seeding a catalog store.
+// Keeps each new process from seeding a catalog store.
 config.models.capability = { forceUnknownProviders: ["openai"], overrides: {} };
 
 if (!options.recover) {

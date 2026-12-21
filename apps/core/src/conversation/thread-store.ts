@@ -156,7 +156,7 @@ export type ConversationThreadSummaryInput = {
   aboutness?: ConversationThreadAboutnessInput;
   importance?: ConversationThreadImportance;
   importanceReasons?: string[];
-  /** The message where this entry's subject starts. Unknown ids are dropped. */
+  /** Unknown ids are dropped. */
   anchorMessageId?: string;
 };
 
@@ -170,7 +170,6 @@ export type ConversationThreadSummary = {
   importanceReasons: string[];
 };
 
-/** One retrieval record of a thread. A thread that covers several subjects has several. */
 export type ConversationThreadSummaryEntry = ConversationThreadSummary & {
   entryOrdinal: number;
   anchorOrdinal?: number;
@@ -188,9 +187,9 @@ export type ConversationThreadSearchHit = {
   threadId: string;
   entryOrdinal: number;
   anchorOrdinal?: number;
-  /** The message where the entry's subject starts, while the thread still has it. */
+  /** Set only while the thread still has the message. */
   anchorMessageId?: string;
-  /** When the entry was written. A re-summary replaces every entry, so it detects stale hits. */
+  /** A re-summary replaces every entry, so this detects stale hits. */
   summaryUpdatedAt: number;
   channelId: string;
   guildId?: string;
@@ -278,9 +277,7 @@ type ThreadSemanticSearchRow = ThreadEntryRow & {
 type NativeDmState = { changeKey: string; windows: string };
 type NativeThreadState = { changeKey: string; hash: string };
 type NativeRefresh = {
-  /** States of the non-DM threads the scan checked. */
   threadStates: Map<string, NativeThreadState>;
-  /** States of the DMs the scan rebuilt. */
   dmStates: Map<string, NativeDmState>;
 };
 
@@ -484,8 +481,8 @@ type NativeTurnTiming = {
 };
 
 /**
- * Splits a DM into context windows with the gap rule the agent uses. Turns without messages
- * still carry timing, so they can bridge a gap between two visible turns.
+ * Uses the agent's gap rule. Turns without messages still carry timing, so they can bridge a gap
+ * between two visible turns.
  */
 function splitNativeDmWindows<T extends { turn_position: number }>(
   messages: readonly T[],
@@ -877,7 +874,7 @@ export class ConversationThreadStore {
     });
   }
 
-  /** Returns the thread and DM states it checked, to record once the transaction commits. */
+  /** Record the returned states once the transaction commits. */
   private materializeNativeThreads(): NativeRefresh {
     const threads = selectResultValue(readNativeConversationThreads(this.db));
     const gapMs = selectResultValue(readNativeDmContextGapMs(this.db));
@@ -941,8 +938,8 @@ export class ConversationThreadStore {
   }
 
   /**
-   * Indexes a DM as one thread per context window so a closed window is summarized once.
-   * Returns null when the DM is unchanged since this store last built it.
+   * One thread per context window, so a closed window is summarized once. Returns null when the DM
+   * is unchanged since this store last built it.
    */
   private materializeNativeDm(
     thread: { id: string; change_key: string; updated_at: number },
@@ -1720,7 +1717,7 @@ export class ConversationThreadStore {
       .get(threadId.slice("native:".length));
   }
 
-  /** The thread's first entry. Use `listSummaryEntries` for every subject it covers. */
+  /** First entry only. Use `listSummaryEntries` for every subject. */
   getSummary(threadId: string): ResultType<ConversationThreadSummary | null, PersistedDataError> {
     const row = this.db
       .query<ConversationThreadSummaryRow, [string]>(
@@ -2210,7 +2207,7 @@ export class ConversationThreadStore {
     );
   }
 
-  /** Replaces every entry of the thread. Pass several summaries when it covers several subjects. */
+  /** Replaces every entry of the thread. */
   upsertSummary(
     threadId: string,
     summaryInputHash: string,
@@ -2510,8 +2507,8 @@ export class ConversationThreadStore {
   }
 
   /**
-   * Ranks threads matching any term of raw user text. Unlike `search`, which ANDs a planner query,
-   * this is meant for unplanned message text where most words will not appear in any summary.
+   * Unlike `search`, which ANDs a planner query, this is meant for unplanned message text where
+   * most words will not appear in any summary.
    */
   searchAnyTerm(input: {
     text: string;

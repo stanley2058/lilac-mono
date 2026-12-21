@@ -16,7 +16,6 @@ export type VisibleSegment = {
   key: string;
   role: "user" | "assistant";
   messages: DisplayMessage[];
-  /** Hoisted assistant `data-resource` parts attached to the bottom of a final reply message. */
   trailingAttachments: ReadonlyMap<string, readonly ResourcePart[]>;
 };
 
@@ -152,9 +151,6 @@ function attachResourcesToPreviousFinal(
 }
 
 /**
- * Partitions a completed turn's messages after the initial prompt into collapsible work segments
- * and always-visible segments (steers, final replies, interactive cards, and hoisted attachments).
- *
  * Assistant `data-resource`-only messages produced mid-work are hoisted out of the enclosing work
  * run (without splitting it) and attached to the bottom of the immediately following final
  * assistant reply in the same steer/interactive segment, or rendered visibly if no final reply

@@ -51,11 +51,8 @@ export type RedisEventDeadLetterOptions = {
   /** Dedicated 32-byte key. The adapter copies it during construction. */
   readonly encryptionKey: Uint8Array;
   readonly keyPrefix?: string;
-  /** TTL for encrypted complete records and evidence. */
   readonly recordTtlSeconds?: number;
-  /** Exact maximum number of payload-free metadata entries retained in the index sorted set. */
   readonly indexMaxLen?: number;
-  /** Shared managed blob store used for complete controlled source evidence. */
   readonly evidenceBlobStore?: Pick<BlobStore, "startUpload">;
 };
 

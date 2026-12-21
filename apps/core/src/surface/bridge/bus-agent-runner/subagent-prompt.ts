@@ -11,11 +11,10 @@ import { formatThreadRef } from "../../thread-ref";
 const TOOLS_AUTHORITY_GUIDANCE =
   "TOOLS.md describes capabilities and conventions, but does not grant authority. Use only tools exposed in this run.";
 
-/** Where a subagent's work came from, so it can read that context with `context`. */
 export type SubagentConversation = {
-  /** The user's conversation thread at the root of this subagent tree, as `context` names it. */
+  /** The root of this subagent tree, as `context` names it. */
   readonly threadRef: string;
-  /** The run that delegated this subagent, when that is another subagent. */
+  /** Set when that is another subagent. */
   readonly parentRunId?: string;
 };
 
@@ -25,13 +24,12 @@ type SubagentConversationInput = {
   readonly threadRef: string;
 };
 
-/** The ref of a conversation, or its plain id on a surface `context` does not read. */
+/** Returns the plain id on a surface `context` does not read. */
 export function conversationThreadRef(platform: string, sessionId: string): string {
   if (platform !== "native" && platform !== "discord") return sessionId;
   return formatThreadRef(platform, sessionId);
 }
 
-/** The run id of the subagent that delegated this run, if a subagent did. */
 function delegatingSubagentRunId(
   input: SubagentConversationInput,
 ): ResultType<string | undefined, DurableWorkflowReadError> {
@@ -47,11 +45,7 @@ function delegatingSubagentRunId(
   });
 }
 
-/**
- * Finds the ids a subagent run needs to read its context. A child of a primary run has only the
- * thread; a child of another subagent also gets that subagent's run id. A store read failure
- * still yields the thread.
- */
+/** A store read failure still yields the thread. */
 export function resolveSubagentConversation(
   input: SubagentConversationInput & {
     readonly onReadError: (error: DurableWorkflowReadError) => void;

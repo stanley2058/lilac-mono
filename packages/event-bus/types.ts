@@ -1,20 +1,12 @@
-/** Logical channel name (backed by a Redis stream). */
 export type Topic = string;
 
-/**
- * Opaque checkpoint token.
- *
- * In the Redis Streams transport this is the stream entry id (e.g. `1736973100000-0`).
- */
+/** Opaque. In the Redis Streams transport this is the stream entry id (e.g. `1736973100000-0`). */
 export type Cursor = string;
 
-/** Where to start reading from when consuming a topic. */
 export type Offset = { type: "begin" } | { type: "now" } | { type: "cursor"; cursor: Cursor };
 
-/** Delivery model for subscriptions. */
 export type Mode = "work" | "fanout" | "tail";
 
-/** A completely decoded envelope stored in / read from the bus. */
 export type DecodedMessage<TData = unknown> = {
   topic: Topic;
   id: string;
@@ -28,13 +20,8 @@ export type DecodedMessage<TData = unknown> = {
 export type RedisWireKnownField = "type" | "ts" | "data" | "headers" | "key";
 
 /**
- * A bounded structural projection of one value from the flat Redis stream field array.
- *
- * This intentionally records no string content. Redis values can contain managed binary
- * payloads, data URLs, credentials, or other opaque application data even when the entry
- * is malformed. The path, role, known field name, broad content class, and length are
- * enough to diagnose the wire shape without copying that content into diagnostics or a
- * dead-letter preview.
+ * This intentionally records no string content. Redis values can contain managed binary payloads,
+ * data URLs, credentials, or other opaque application data even when the entry is malformed.
  */
 export type RedisWireValueEvidence =
   | {
@@ -70,7 +57,6 @@ export type RedisWireValueEvidence =
         | "undefined";
     };
 
-/** Why a Redis stream entry could not be decoded as a message envelope. */
 export type RedisMessageDecodeIssue =
   | {
       field: "entry";
@@ -82,19 +68,13 @@ export type RedisMessageDecodeIssue =
   | { field: "data"; reason: "missing" | "invalid_superjson" }
   | { field: "headers"; reason: "invalid_superjson" | "not_string_record" };
 
-/**
- * Explicit raw transport outcome for an entry that cannot form a valid message.
- *
- * Evidence is intentionally bounded and belongs in controlled recovery/dead-letter
- * handling, not ordinary logs.
- */
+/** Evidence belongs in controlled recovery/dead-letter handling, not ordinary logs. */
 export type RedisMessageDecodeFailure = {
   _tag: "RedisMessageDecodeFailure";
   topic: Topic;
   id: string;
   /** Absent; declared only so legacy raw-inspection callsites can narrow without a flag day. */
   type?: never;
-  /** Absent; declared only so legacy raw-inspection callsites can narrow without a flag day. */
   data?: never;
   error: {
     source: {
@@ -111,24 +91,17 @@ export type RedisMessageDecodeFailure = {
   };
 };
 
-/** Envelope stored in / read from the bus after successful transport decoding. */
 export type Message<TData = unknown> = DecodedMessage<TData>;
 
-/** Raw receive outcome: either an unknown-payload message or bounded decode-failure evidence. */
 export type RawMessageDecodeOutcome = Message<unknown> | RedisMessageDecodeFailure;
 
-/** Valid envelope accepted by publish; Redis assigns `id` and `ts`. */
+/** Redis assigns `id` and `ts`. */
 export type PublishMessage<TData> = Omit<DecodedMessage<TData>, "id" | "ts">;
 
-/** Low-level publish options (mostly transport-focused). */
 export type PublishOptions = {
-  /** Destination topic/stream. */
   topic: Topic;
-  /** Event type string (e.g. `cmd.request.message`). */
   type: string;
-  /** Optional correlation/partition key (e.g. request_id). */
   key?: string;
-  /** Optional metadata (string->string). */
   headers?: Record<string, string>;
 };
 
@@ -163,7 +136,6 @@ export type PublishReceipt = {
   readonly replayDeadline?: number;
 };
 
-/** Absolute Redis-owned replay expiry for one request output stream. */
 export type OutputStreamExpiry =
   | { readonly kind: "present"; readonly expiresAt: number }
   | { readonly kind: "absent" };
@@ -176,19 +148,14 @@ export type RawOutputStreamExpiry =
       readonly reason: "stream-has-no-expiry" | "invalid-transport-response";
     };
 
-/** Flow control options shared by subscription read loops. */
 export type SubscriptionWaitOptions = {
-  /** Max time to block waiting for messages. */
   maxWaitMs?: number;
 };
 
-/** Flow control options for non-durable tail reads. */
 export type BatchOptions = SubscriptionWaitOptions & {
-  /** Max messages per poll. */
   maxMessages?: number;
 };
 
-/** Durable subscription (consumer group) options. */
 export type WorkOrFanoutSubscriptionOptions = {
   /**
    * `work`: competing consumers (queue semantics).
@@ -199,24 +166,20 @@ export type WorkOrFanoutSubscriptionOptions = {
   subscriptionId: string;
   /** Replay retained history when creating a group. Existing groups keep their frontier. Defaults to latest. */
   startFrom?: "beginning" | "latest";
-  /** Optional consumer identity within the group. */
   consumerId?: string;
   /** Destroy this consumer group when the subscription stops. */
   ephemeral?: boolean;
   batch?: SubscriptionWaitOptions;
 };
 
-/** Non-durable streaming read options (no consumer group). */
 export type TailSubscriptionOptions = {
   mode: "tail";
   offset?: Offset;
   batch?: BatchOptions;
 };
 
-/** Options shared by `subscribe()` variants. */
 export type SubscriptionOptions = WorkOrFanoutSubscriptionOptions | TailSubscriptionOptions;
 
-/** Manual pull API options for `fetch()`. */
 export type FetchOptions = {
   offset: Offset;
   limit?: number;

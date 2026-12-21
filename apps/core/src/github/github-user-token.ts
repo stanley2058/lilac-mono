@@ -7,11 +7,11 @@ import { z } from "zod";
 const githubUserTokenSecretSchema = z.object({
   type: z.literal("github_user_token"),
   token: z.string().min(1),
-  /** Optional; used for gh (GH_HOST) and/or to derive apiBaseUrl. */
+  /** Used for gh (GH_HOST) and/or to derive apiBaseUrl. */
   host: z.string().min(1).optional(),
   /** Optional; used for GHES. Example: https://github.example.com/api/v3 */
   apiBaseUrl: z.url().optional(),
-  /** Optional cached login from onboarding test/configure flow. */
+  /** Cached from the onboarding test/configure flow. */
   login: z.string().min(1).optional(),
 });
 

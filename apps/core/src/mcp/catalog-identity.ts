@@ -81,7 +81,7 @@ function appendHash(base: string, identity: CatalogToolIdentity): string {
   return `${stem}${suffix}`;
 }
 
-/** Deterministic candidate before catalog-wide collision resolution. */
+/** Candidate before catalog-wide collision resolution. */
 export function baseCatalogToolName(identity: CatalogToolIdentity): string {
   const namespace = catalogToolNamespaceName(identity);
   const rawToolName = normalizeNameSegment(identity.rawToolName) || "tool";
@@ -96,9 +96,7 @@ export type CatalogToolNameCollision = {
 };
 
 export type CatalogToolNameAssignment = {
-  /** Stable catalog ID to provider-facing tool name. */
   readonly byStableId: ReadonlyMap<string, string>;
-  /** Provider-facing tool name to structured source identity. */
   readonly byModelName: ReadonlyMap<string, CatalogToolIdentity>;
   /** Normally empty; detects a reserved or hash-suffix collision without shadowing. */
   readonly collisions: readonly CatalogToolNameCollision[];

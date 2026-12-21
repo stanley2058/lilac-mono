@@ -121,7 +121,6 @@ function noInputTool(execute: ToolExecuteFunction<unknown, unknown, unknown>) {
   });
 }
 
-/** `hold()` reports arrival through `entered` and waits until `release()` is called. */
 function gate() {
   const entered = deferred();
   const released = deferred();

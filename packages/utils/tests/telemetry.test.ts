@@ -155,7 +155,6 @@ describe("TelemetryClient", () => {
       postErrorWindowMs: 0,
     });
 
-    // Free-form log message with unquoted synthetic phrase and arbitrary reason/errorCode must not survive.
     client.observeLog({
       level: "warn",
       module: "surface:bus-agent-runner",
@@ -172,7 +171,6 @@ describe("TelemetryClient", () => {
       },
     });
 
-    // Simulate a native OpenAI Responses adapter failure envelope.
     const nativeErr = new Error("No output found for tool call call_fixture_999 (Green Finch)", {
       cause: {
         code: "invalid_request_error",
@@ -292,7 +290,6 @@ describe("TelemetryClient", () => {
     await client.flush();
     expect(sentEvents).toHaveLength(0);
 
-    // Re-enable usage and errors — subsequent events must still drain!
     client.configure({ errors: true, usage: true, dataDir, postErrorWindowMs: 0 });
     client.captureAgentRun({
       status: "resolved",
@@ -342,7 +339,7 @@ describe("TelemetryClient", () => {
       maxErrorsPerMinute: 12,
     });
 
-    // Queue both categories synchronously, then disable errors before microtask flush drains.
+    // Disable errors before the microtask flush drains.
     client.captureError({
       module: "core",
       event: "agent run failed",
@@ -361,7 +358,6 @@ describe("TelemetryClient", () => {
 
     expect(sentEvents.map((e) => e.event)).toEqual(["lilac_agent_run"]);
 
-    // Burst rate limit: 25 unique errors scheduled while postErrorWindowMs > 0 must cap at 12.
     sentEvents.length = 0;
     client.configure({
       errors: true,

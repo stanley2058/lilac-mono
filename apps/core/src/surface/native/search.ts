@@ -80,7 +80,6 @@ export class NativeSearchService {
     },
   ) {}
 
-  /** The verified Discord accounts linked to a native user's Clerk profile. */
   async linkedDiscordIds(userId: string): Promise<readonly string[]> {
     const provider = this.params.profileProvider;
     if (!provider) return [];
@@ -89,7 +88,7 @@ export class NativeSearchService {
     return linkedDiscordIds(provider, user.providerId);
   }
 
-  /** A page of the threads a user can see, most recently updated first. */
+  /** Most recently updated first. */
   threads(
     userId: string,
     input: { limit: number; cursor?: string },
@@ -116,19 +115,16 @@ export class NativeSearchService {
       });
   }
 
-  /** Whether a user may read a thread through their own access. */
   canRead(userId: string, threadId: string): boolean {
     return this.params.store
       .authorizeThread(userId, threadId)
       .match({ ok: () => true, err: () => false });
   }
 
-  /** Exact-word message matches in every thread conversation memory covers, newest first. */
   memoryMessages(input: NativeSearchInput): NativeStoreResult<NativeSearchMessage[]> {
     return this.params.searchStore.searchMemoryMessages(input);
   }
 
-  /** Exact-word message matches in the threads a user may read, newest first. */
   userMessages(userId: string, input: NativeSearchInput): NativeStoreResult<NativeSearchMessage[]> {
     return this.params.searchStore.searchMessages(userId, input);
   }

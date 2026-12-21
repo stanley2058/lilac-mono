@@ -149,13 +149,11 @@ describe("thread outline", () => {
     expect(shape()).toEqual(["0-11", 11, 12, 13, 14, 15, "16-35", 35, 36, 37, 38, 39]);
     const below = client.get(client.slotIds[6]!);
     if (below?.kind !== "deferred") throw new Error("Expected the gap below the target");
-    // Reading down into the gap fills it from its top.
     const down = store
       .hydrate("owner", { ...base, slotId: below.slotId, aroundPosition: below.position })
       .unwrap();
     expect(client.hydrate(down)).toBe("applied");
     expect(shape().slice(5, 12)).toEqual([15, 16, 17, 18, 19, 20, "21-35"]);
-    // Reading up into the oldest range keeps filling from its newest end.
     const above = client.get(client.slotIds[0]!);
     if (above?.kind !== "deferred") throw new Error("Expected the range above the target");
     expect(client.hydrate(store.hydrate("owner", { ...base, slotId: above.slotId }).unwrap())).toBe(

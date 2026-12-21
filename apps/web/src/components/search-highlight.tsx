@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-/** Splits text into plain and matching parts for each whitespace-separated term in the query. */
 export function highlightParts(text: string, query: string): { text: string; match: boolean }[] {
   const terms = [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))];
   if (!terms.length || !text) return text ? [{ text, match: false }] : [];

@@ -14,7 +14,7 @@ export function deriveRequestDeliveryId(namespace: string, ...identity: readonly
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Preserves existing UUIDs while mapping a legacy stored key to its wire identity. */
+/** Maps a legacy stored key to its wire identity. */
 export function normalizeRequestDeliveryId(namespace: string, storedKey: string): string {
   if (uuidSchema.safeParse(storedKey).success) return storedKey;
   return deriveRequestDeliveryId(namespace, storedKey);

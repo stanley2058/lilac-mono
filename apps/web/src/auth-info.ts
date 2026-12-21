@@ -36,7 +36,6 @@ export function createAuthInfoLoader(read: () => Promise<AuthInfoResult> = readA
     return result;
   };
   return {
-    /** Returns the loaded settings, or reads them again after a failed read. */
     load(): Promise<AuthInfoResult> {
       request ??= read().then(settle);
       return request;

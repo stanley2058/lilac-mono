@@ -188,7 +188,6 @@ function routedVendor(transport: string, modelId: string): string | undefined {
 }
 
 /**
- * Resolves the profile for an AI SDK model. Direct providers are identified by their provider id.
  * Routers (Vercel Gateway, OpenRouter) name the upstream vendor in the model id, which covers
  * Anthropic served through Vertex or Bedrock upstreams.
  */

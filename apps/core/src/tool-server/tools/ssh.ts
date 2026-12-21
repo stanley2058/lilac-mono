@@ -11,7 +11,7 @@ import { defineServerTool, type ServerTool, type ServerToolCallOptions } from ".
 
 import { readConfiguredSshHosts, requireConfiguredSshHostResult } from "../../ssh/ssh-config";
 
-const DEFAULT_SSH_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const DEFAULT_SSH_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 200_000;
 
 function sshFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {

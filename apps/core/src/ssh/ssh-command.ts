@@ -74,7 +74,6 @@ export async function captureSshPromise<T, E extends Error>(params: {
   })();
 }
 
-/** OpenSSH options shared by every connection Core opens, followed by the remote command words. */
 export async function buildSshArgs(host: string, remoteArgs: readonly string[]): Promise<string[]> {
   sshControlDirectory ??= fs.mkdtemp(path.join(os.tmpdir(), "lilac-ssh-"));
   const controlDirectory = await sshControlDirectory;
@@ -248,8 +247,8 @@ function waitForCommandExit(exit: Promise<number>): Promise<ResultType<number, S
 }
 
 /**
- * Runs one short remote command and collects its whole output. Used for runner deployment, where
- * outputs are a few lines and no streaming, caps or activity reporting are needed.
+ * For runner deployment, where outputs are a few lines and no streaming, caps or activity reporting
+ * are needed.
  */
 export async function runSshCommand(params: {
   readonly host: string;

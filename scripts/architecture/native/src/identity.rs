@@ -1,5 +1,3 @@
-//! Names for callables and the fingerprints that findings carry.
-
 use sha2::{Digest, Sha256};
 use tsrs_scanner::Scanner;
 
@@ -135,7 +133,6 @@ fn function_value_part(node: Node) -> String {
     }
 }
 
-/// Joins the parts of every enclosing callable, outermost first.
 fn joined_path(node: Node, part: impl Fn(Node) -> Option<String>) -> Vec<String> {
     let mut parts: Vec<String> = std::iter::once(node)
         .chain(node.ancestors())
@@ -176,7 +173,6 @@ impl Cx<'_> {
         index
     }
 
-    /// Numbers the function values whose paths would otherwise be the same.
     fn disambiguated_parts(&mut self, file: SourceFile) -> &'static Map<Node, String> {
         if let Some(&known) = self.facts.callable_parts.get(&file) {
             return known;
@@ -206,7 +202,6 @@ impl Cx<'_> {
         self.identity_in(node, self.root)
     }
 
-    /// Names a node relative to another package's directory.
     pub fn identity_in(&mut self, node: impl NodeExt, root: &'static str) -> &'static NodeIdentity {
         let node = node.node();
         if let Some(&known) = self.facts.identities.get(&(root, node)) {
@@ -248,7 +243,6 @@ impl Cx<'_> {
         identity
     }
 
-    /// The contract that declares a parameter, when the parameter belongs to a bare signature.
     pub fn parameter_contract_identity(
         &mut self,
         parameter: Node,

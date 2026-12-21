@@ -552,7 +552,6 @@ it("restarts the summarization worker after a memory watchdog kill without fatal
     lastRestartReason: "thread-summarization-worker isolate memory exceeded limit",
   });
 
-  // Next job transparently boots a fresh worker.
   const second = client.runSummarization({ wait: true });
   expect(workers).toHaveLength(2);
   workers[1]!.emitMessage({ id: workers[1]!.lastRequest().id, ok: true, result: resultFixture() });
@@ -602,7 +601,6 @@ it("ignores late hydration rejection from a retired worker without killing its r
   const second = client.runSummarization({ wait: true });
   expect(workers).toHaveLength(2);
 
-  // Reject stale hydration from worker 0 after worker 1 is active.
   staleHydration.reject(new Error("adapter closed during stale hydration"));
   await new Promise<void>((resolve) => setImmediate(resolve));
 

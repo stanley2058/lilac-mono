@@ -124,7 +124,6 @@ export function FloatingChatMenu({
     setAim(next);
   }
 
-  /** Runs the highlighted item, unless the pointer left it or its action changed since. */
   function runAimedItem(current: Press, x: number, y: number) {
     const { direction, label } = current.aim;
     if (!direction || radialDirection(x - current.x, y - current.y) !== direction) return;

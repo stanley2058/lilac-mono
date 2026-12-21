@@ -1,5 +1,3 @@
-//! Maps keyed by closed literal unions must be checked as exhaustive by the compiler.
-
 use crate::cx::Cx;
 use crate::ownership::{LiteralDomain, combined_type_nodes};
 use crate::symbols::property_name_text;
@@ -12,7 +10,6 @@ struct Contracts {
     asserted: Vec<Node>,
 }
 
-/// The object literal behind an expression.
 struct MapResolution {
     object: Node,
     contracts: Contracts,
@@ -155,7 +152,6 @@ impl Cx<'_> {
         self.literal_domain(node_type, node_type, true)
     }
 
-    /// Whether a contract has an accepted property for every member of the domain.
     fn every_domain_property(
         &mut self,
         type_node: Node,
@@ -305,14 +301,13 @@ impl Cx<'_> {
             })
     }
 
-    /// Follows property names through a contract. `path` starts with the innermost name.
+    /// `path` starts with the innermost name.
     fn select_property_contract_path(&mut self, root: Node, path: &[&str]) -> Option<Node> {
         path.iter().rev().try_fold(root, |contract, name| {
             self.property_type_node_in_contract(contract, name, &mut Set::default())
         })
     }
 
-    /// What the objects around a property say about the property's own value.
     fn nested_property_contracts(&mut self, node: Node) -> Contracts {
         let mut contracts = Contracts::default();
         let mut path: Vec<&'static str> = Vec::new();
@@ -344,8 +339,7 @@ impl Cx<'_> {
         }
     }
 
-    /// Adds the contracts of the parentheses and assertions around an object, and returns the
-    /// outermost of them.
+    /// Returns the outermost of the parentheses and assertions around the object.
     fn add_wrapper_contracts(
         &mut self,
         object: Node,
@@ -370,7 +364,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Judges the map that `map[key]` reads.
     pub fn analyze_indexed_closed_union_map(&mut self, node: Node) {
         let Some(resolution) =
             self.map_resolution_from_expression(node.inner(), &mut Set::default())
@@ -382,7 +375,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Judges the map that a variable or property is declared with.
     pub fn analyze_declared_closed_union_map(&mut self, node: Node) {
         let Some(initializer) = node.initializer() else {
             return;

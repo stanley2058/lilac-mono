@@ -94,10 +94,7 @@ export const FICTIONAL_OPENAI_MODELS: CoreConfig["models"]["capability"] = {
   overrides: {},
 };
 
-/**
- * The default config with its model's capability written out, for tests that script the model's
- * replies. Reading it from the catalog would build the catalog store first.
- */
+/** Reading the capability from the catalog would build the catalog store first. */
 export function scriptedModelConfig(
   input: Parameters<typeof parseCoreConfigV2ToUniversal>[0] = {},
 ): CoreConfig {
@@ -155,10 +152,7 @@ export function scriptedAgent(
     new AiSdkPiAgent({ ...options, model: new MockLanguageModelV4({ modelId, doStream }) });
 }
 
-/**
- * Starts a runner on its own in-memory bus. `close` stops the observers, then the runner, then what
- * the runner uses.
- */
+/** `close` stops the observers, then the runner, then what the runner uses. */
 export async function startScriptedRunner({
   doStream,
   ...params
@@ -545,7 +539,6 @@ export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-/** Issues a capability to whoever the request's authenticated origin names. */
 export const originCapability: NonNullable<RunnerParams["issueControlCapability"]> = (input) => ({
   capability: "test-capability",
   principal: input.authenticatedOrigin
@@ -1301,7 +1294,6 @@ export function readGeneratedPayload(messages: readonly ModelMessage[]) {
   return JSON.parse(body.text);
 }
 
-/** Registers the shared in-memory blob store for the calling test file. */
 export function useTestBlobStore(): void {
   beforeAll(async () => {
     const created = await createMemoryBlobStore();

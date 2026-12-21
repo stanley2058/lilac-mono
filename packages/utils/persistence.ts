@@ -94,9 +94,8 @@ function classifyBunSqliteDriverFailure<TDriverError extends Error>(
 }
 
 /**
- * Runs a synchronous logical operation in one immediate Bun SQLite transaction.
- * Expected operation failures roll back through a private exception that never
- * crosses this adapter boundary.
+ * Expected operation failures roll back through a private exception that never crosses this adapter
+ * boundary.
  */
 export function runBunSqliteTransaction<T, TOperationError, TDriverError extends Error>(
   database: Database,

@@ -256,17 +256,14 @@ describe("native search authority", () => {
     }
     thread("alice", "Other Thread", "go check db");
 
-    // Multi-term across title + text
     const titleAndText = messages
       .searchMessages("alice", { query: "billing invoice", limit: 10 })
       .unwrap();
     expect(titleAndText.map((row) => row.text)).toEqual(["First invoice approved"]);
 
-    // Title-only match returns messages in that thread
     const titleOnly = messages.searchMessages("alice", { query: "billing", limit: 10 }).unwrap();
     expect(titleOnly).toHaveLength(5);
 
-    // Mid-word substring match (trigram)
     const substring = messages.searchMessages("alice", { query: "ploy_mark", limit: 10 }).unwrap();
     expect(substring).toHaveLength(4);
 
@@ -274,14 +271,12 @@ describe("native search authority", () => {
     const shortTerms = messages.searchMessages("alice", { query: "go db", limit: 10 }).unwrap();
     expect(shortTerms.map((row) => row.text)).toEqual(["go check db"]);
 
-    // Paginated readThread preserves exact ordinals and bounds
     const page = messages.readThread("alice", first.id, { offset: 2, limit: 2 }).unwrap();
     expect(page.total).toBe(5);
     expect(page.messages.map((row) => row.ordinal)).toEqual([2, 3]);
     expect(page.startMessageId).toBe(titleOnly.at(-1)?.messageId ?? null);
     expect(page.endMessageId).toBe(titleOnly[0]?.messageId ?? null);
 
-    // Discovery surrounding context uses exact ordinals and preserves start-of-thread window size
     const disc = search.discovery("alice", { query: "deploy_marker_2", surrounding: 1 }).unwrap();
     expect(disc.groups).toHaveLength(1);
     expect(disc.groups[0]!.entries[0]!.map((entry) => entry.text)).toEqual([
@@ -301,7 +296,6 @@ describe("native search authority", () => {
       "Followup note 4 with deploy_marker_4",
     ]);
 
-    // Live title rename and subsequent turn update reflect immediately after index warm-up
     store
       .updateThread("alice", {
         threadId: first.id,
@@ -396,7 +390,6 @@ describe("native search authority", () => {
         value: { turnId: "bob_bad_part", messages: [{ id: "m_bad_part", parts: ["oops"] }] },
       }),
     );
-    // Also exercise cold rebuild against nested malformed turns and orphan turns (null thread_id)
     db.query("INSERT INTO native_records VALUES ('turn', 'orphan_turn', NULL, 0, 1000, 1, ?)").run(
       JSON.stringify({
         version: 1,

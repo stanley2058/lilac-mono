@@ -107,10 +107,6 @@ export function nativeToolActivityLabel(params: {
   return `${params.toolName}${args}`;
 }
 
-/**
- * Display labels collapse whitespace and truncate paths, so expanded commands and edited-file
- * counts come from the original arguments.
- */
 const syncToolInputSchema = z.looseObject({ mode: z.literal("sync") });
 
 /** Sync subagents and questions hold the run open without doing work of their own. */
@@ -124,6 +120,10 @@ export function nativeToolOnlyWaits(params: {
   );
 }
 
+/**
+ * Display labels collapse whitespace and truncate paths, so expanded commands and edited-file
+ * counts come from the original arguments.
+ */
 export function nativeToolActivityDetail(params: {
   toolName: string;
   event: { readonly args: unknown };

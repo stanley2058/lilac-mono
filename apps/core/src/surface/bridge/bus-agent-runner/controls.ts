@@ -6,22 +6,17 @@ import { parseRequestControlFromRaw } from "./raw";
 import { degradeCorePrimaryLineageForMutation } from "./lineage";
 import { type Enqueued, type SessionQueue } from "./session-queue";
 
-/** The run a control was routed to, checked again after each await before the agent is used. */
+/** Checked again after each await before the agent is used. */
 export type RunningAgentControlTarget = {
-  /** True while the captured run still owns its session and agent. */
   readonly isCurrent: () => boolean;
-  /** True until the captured run stops reading input and starts finalizing its output. */
   readonly acceptsInput: () => boolean;
-  /** Handles a deferred control whose run ended before it could be applied. */
   readonly dropEnded: () => Promise<void>;
 };
 
 /**
- * Applies a control to the running agent. Waits for the agent or its children to settle run
- * through `settle`, which orders them per session, so the caller never blocks on them.
- * Returns `target-ended` without touching the agent when the run ended while the control's
- * messages loaded, or when it carries input the finalizing run would never read; the caller
- * then routes it as if it had arrived after the run.
+ * Waits for the agent or its children to settle run through `settle`, which orders them per
+ * session, so the caller never blocks on them. `target-ended` means the agent was not touched; the
+ * caller then routes the control as if it had arrived after the run.
  */
 export async function applyToRunningAgent(
   agent: AiSdkPiAgent<ToolSet>,
@@ -176,7 +171,7 @@ export async function applyToRunningAgent(
       return "applied";
     }
     case "prompt": {
-      // Cannot prompt while streaming; treat as followUp.
+      // Cannot prompt while streaming.
       const followUpId = agent.followUp(merged);
       retainAppliedControl({ kind: "queued", inputId: followUpId });
       notifyWaiters?.();
@@ -189,7 +184,6 @@ export async function applyToRunningAgent(
   }
 }
 
-/** The text of a request's user messages, as the native output shows a prompt or steer. */
 export function userInputText(messages: readonly ModelMessage[]): string {
   return messages
     .filter((message) => message.role === "user")
@@ -235,7 +229,6 @@ export function mergeToSingleUserMessage(messages: ModelMessage[]): ModelMessage
     };
   }
 
-  // Preserve existing behavior: merge batches into one user message separated by blank lines.
   const parts: string[] = [];
   for (const m of userMessages) {
     if (typeof m.content === "string") {

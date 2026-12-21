@@ -1,5 +1,3 @@
-//! Registered persisted codecs, their fixture catalogs, and the stores that read through them.
-
 use crate::cx::{Cx, Fallible};
 use crate::infrastructure::{
     UNDECODED, is_initialized_variable, missing_values, object_literal_initializer,
@@ -78,7 +76,6 @@ fn literal_string_values(node_type: Type) -> Option<Vec<String>> {
     (values.len() == members.len()).then_some(values)
 }
 
-/// The values in their first order, without repeats.
 fn unique(values: &[String]) -> Vec<&str> {
     let mut seen: Set<&str> = Set::default();
     values

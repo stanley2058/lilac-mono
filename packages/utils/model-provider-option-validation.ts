@@ -103,7 +103,6 @@ function arrayPath(path: readonly string[]): readonly string[] {
   return last ? [...path.slice(0, -1), `${last}[]`] : path;
 }
 
-/** Flattens `anyOf` so a value can be checked against every variant at once. */
 function schemaVariants(schemas: readonly ProviderOptionSchema[]): ProviderOptionSchema[] {
   return schemas.flatMap((schema) => (schema.anyOf ? schemaVariants(schema.anyOf) : [schema]));
 }

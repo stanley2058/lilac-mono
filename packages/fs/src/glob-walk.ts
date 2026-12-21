@@ -65,7 +65,6 @@ function isSameOrChildPath(path: string, parent: string): boolean {
   return path === parent || path.startsWith(`${parent}/`);
 }
 
-/** The shortest literal directory prefixes that contain every match of the patterns. */
 export function getGlobSearchRoots(patterns: readonly string[]): string[] {
   const roots = patterns.map(getLiteralSearchRoot).sort((a, b) => a.length - b.length);
   const deduped: string[] = [];
@@ -108,7 +107,6 @@ export function fileTypeFromStats(stats: Stats): HostFileType {
   }
 }
 
-/** Walks the tree with `opendir`, matching each entry against the glob contract. */
 export async function collectLocalGlobMatches(
   params: GlobWalkParams,
 ): Promise<ResultType<GlobWalkResult, FileSystemOperationFailed>> {

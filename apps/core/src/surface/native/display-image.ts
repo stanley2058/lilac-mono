@@ -35,10 +35,7 @@ export function isResizableImage(mediaType: string | undefined): boolean {
   return mediaType !== undefined && RESIZABLE_MEDIA_TYPES.has(mediaType);
 }
 
-/**
- * Renders web display copies on first request and keeps recent ones in memory by source digest.
- * Browsers decode large originals again on every raster once they overflow the GPU image cache.
- */
+/** Browsers decode large originals again on every raster once they overflow the GPU image cache. */
 export class NativeDisplayImages {
   readonly #cache = new Map<string, DisplayImage>();
   readonly #pending = new Map<string, Promise<DisplayImage | undefined>>();
@@ -95,7 +92,7 @@ export class NativeDisplayImages {
     return pending;
   }
 
-  /** Resolves once renders in progress, including joiner retries, have finished. */
+  /** Settles after joiner retries too. */
   async drain(): Promise<void> {
     while (this.#pending.size > 0) await Promise.allSettled(this.#pending.values());
   }

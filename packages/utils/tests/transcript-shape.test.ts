@@ -106,18 +106,15 @@ describe("buildTranscriptShapeSnapshot", () => {
     expect(serialized).not.toContain(externalToolName);
     expect(serialized).not.toContain("projectKey");
 
-    // Structured provider diagnostics identify category, failing index, param path, and local alias.
     expect(snapshot.errorCategory).toBe("orphan_tool_call");
     expect(snapshot.referencedMessageIndices).toEqual([1]);
     expect(snapshot.referencedCallIds).toEqual(["tc_2"]);
     expect(snapshot.referencedParamPath).toBe("messages.1.content.2.<field>");
 
-    // Anomalies catch both the orphaned tool call and the illegal characters in the ID.
     expect(snapshot.anomalies).toContain("tool_call_id_chars:tc_2=colon+dot+slash");
     expect(snapshot.anomalies).toContain("unmatched_tool_call_before_user:tc_2@msg=3");
     expect(snapshot.anomalies).toContain("orphan_tool_call:tc_2@msg=1");
 
-    // Built-in tool retains allowlisted argument keys with JS types and hashes unknown extra keys.
     const assistantMsg = snapshot.window[1];
     expect(assistantMsg?.parts?.[1]).toMatchObject({
       type: "tool-call",

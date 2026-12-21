@@ -166,10 +166,7 @@ function closingReplies(messages: readonly DisplayMessage[], start: number, end:
   return replies;
 }
 
-/**
- * Marks the replies that close each prompt as final and other assistant messages as commentary.
- * The last prompt's reply is final only once its run completed.
- */
+/** The last prompt's reply is final only once its run completed. */
 function withReplyPhases(messages: readonly DisplayMessage[], complete: boolean): DisplayMessage[] {
   const finals = new Set<number>();
   let start = 0;
@@ -191,10 +188,9 @@ function withReplyPhases(messages: readonly DisplayMessage[], complete: boolean)
 }
 
 /**
- * Copies earlier exchanges into a follow-up's stream under new IDs. Native message IDs carry
- * their run's output position and thinking IDs repeat between runs, so kept IDs would let the
- * follow-up's own output land among or update the copies. Tool activity IDs come from unique
- * tool calls and stay, since a delegation row finds its nested agent by that ID.
+ * Native message IDs carry their run's output position and thinking IDs repeat between runs, so
+ * kept IDs would let the follow-up's own output land among or update the copies. Tool activity IDs
+ * come from unique tool calls and stay, since a delegation row finds its nested agent by that ID.
  */
 function seededHistory(messages: readonly DisplayMessage[]): DisplayMessage[] {
   const seeded = (id: string) => `seed_${digest(id)}`;
@@ -468,7 +464,7 @@ export class NativeSubagents {
     }, this);
   }
 
-  /** The subagent run that delegated this one; null when a thread input or nothing owns it. */
+  /** Null when a thread input or nothing owns the run. */
   private parentRun(target: LiveParentTarget) {
     return Result.gen(function* () {
       const operation = yield* this.options.workflows
@@ -571,7 +567,6 @@ export class NativeSubagents {
     }, this);
   }
 
-  /** Where listed follow-up runs sit in their child sessions, by run id. */
   private followUps(threadId: string, runIds: readonly string[]) {
     return this.options.workflows
       .listSubagentFollowUps(`native:${threadId}`, runIds)
@@ -602,7 +597,6 @@ export class NativeSubagents {
     }, this);
   }
 
-  /** Settles an existing stream and fills in history it lacks before a viewer opens it. */
   private openExisting(threadId: string, run: WorkflowRun, stream: NativeAgentStreamRecord) {
     return Result.gen(function* () {
       yield* this.settle(run, stream);
@@ -616,9 +610,6 @@ export class NativeSubagents {
     }, this);
   }
 
-  /**
-   * What the child session showed before this run, from the nearest earlier run that kept it.
-   */
   private previousHistory(threadId: string, run: WorkflowRun) {
     return Result.gen(function* () {
       const visited = new Set([run.runId]);

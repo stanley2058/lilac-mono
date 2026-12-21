@@ -498,7 +498,6 @@ function completedToolActivity(position: number, id: string): NativeOutputPayloa
 }
 
 test("completion promotes trailing unlabelled text before a steer without promoting pre-tool commentary", () => {
-  // Segment 1 has commentary -> tool -> trailing answer before steer; segment 2 has tool -> final.
   let current = projectNativeOutput(
     slot(),
     event(unlabelledText(1, "c1", "Checking"), "attempt", 1),
@@ -900,7 +899,7 @@ test("checkpoint rollback trims coalesced parts, truncates overflow parts, and s
   const { initial, client, apply } = clientProjectionFixture();
 
   const first = apply(projectNativeOutput(initial, event(text(1, "a".repeat(4_000)), "a", 1)));
-  // Simulate a pre-upgrade stored provenance record that has no `segments` field.
+  // Pre-upgrade stored provenance records have no `segments` field.
   const preUpgradeProjection = nativeOutputProjectionStateSchema.parse(first.projection);
   expect(preUpgradeProjection.messages[0]?.parts[0]).toEqual({
     kind: "text",
@@ -950,7 +949,6 @@ test("checkpoint rollback trims coalesced parts, truncates overflow parts, and s
   });
   expect(client.get("slot")).toEqual(rolledToOne.slot);
 
-  // Appending again after rolling back to canonical single-segment provenance remains reversible.
   const recovered = apply(
     projectNativeOutput(
       rolledToOne.slot,

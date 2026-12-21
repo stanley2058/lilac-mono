@@ -48,7 +48,6 @@ function reopen(fixture: Fixture) {
 async function expireProducerClaim(fixture: Fixture, requestDeliveryId: string) {
   const key = `${fixture.keyPrefix}:v2:request-publication-claim:${requestDeliveryId}`;
   expect(await fixture.redis.exists(key)).toBe(1);
-  // Expire the crashed producer's lease without waiting for its production TTL.
   expect(await fixture.redis.pexpire(key, 0)).toBe(1);
   expect(await fixture.redis.exists(key)).toBe(0);
 }

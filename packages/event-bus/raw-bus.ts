@@ -24,22 +24,14 @@ import type {
   RawDeliveryHandler,
 } from "./event-delivery";
 
-/**
- * Low-level bus interface.
- *
- * This is transport-focused (topics are strings, payload is generic/unknown).
- * Most app code should prefer `LilacBus` from `lilac-bus.ts`.
- */
+/** Most app code should prefer `LilacBus` from `lilac-bus.ts`. */
 export interface RawBus {
-  /** Append a message to a topic/stream. */
   publish<TData>(msg: PublishMessage<TData>, opts: PublishOptions): Promise<PublishReceipt>;
 
-  /** Acquire a finite, transport-owned request publication fence. */
   acquireRequestPublicationClaim?(
     requestDeliveryId: string,
   ): Promise<RequestPublicationClaimAcquisition>;
 
-  /** Append or observe one request entry only while the exact claim remains live. */
   publishClaimedRequest?<TData>(
     msg: PublishMessage<TData>,
     opts: PublishOptions,
@@ -57,7 +49,6 @@ export interface RawBus {
     claim: RequestPublicationClaim,
   ): Promise<RequestPublicationClaimAbandonment>;
 
-  /** Read the Redis-owned absolute expiry for a request output stream. */
   readOutputStreamExpiry?(topic: Topic): Promise<RawOutputStreamExpiry>;
 
   /**
@@ -81,7 +72,6 @@ export interface RawBus {
     >
   >;
 
-  /** Fetch messages without creating a subscription. */
   fetch(
     topic: Topic,
     opts: FetchOptions,
@@ -89,25 +79,21 @@ export interface RawBus {
     messages: Array<{
       msg: RawMessageDecodeOutcome;
       cursor: Cursor;
-      /** Present on transports that expose controlled delivery evidence. */
       evidence?: import("./event-dead-letter").EventTransportEvidence;
     }>;
     next?: Cursor;
   }>;
 
-  /** Return the latest durable cursor currently present on a topic. */
   watermark?(topic: Topic): Promise<Cursor | null>;
 
   /** Reclaim entries older than a durable tail checkpoint and every durable group frontier. */
   trimBeforeCheckpoint?(topic: Topic, checkpoint: Cursor, safetyMargin: number): Promise<number>;
 
-  /** Destroy a retired durable group, optionally after an explicit mixed-version rollout guard. */
   retireConsumerGroup?(
     topic: Topic,
     group: string,
     confirmSingleVersionRollout: boolean,
   ): Promise<"absent" | "destroyed">;
 
-  /** Close any owned resources (connections, timers, etc). */
   close(): Promise<void>;
 }

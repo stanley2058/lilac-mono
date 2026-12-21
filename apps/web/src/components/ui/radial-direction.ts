@@ -22,7 +22,7 @@ export function radialDirection(dx: number, dy: number): RadialDirection | undef
   return radialDirections[(Math.round(turns * count) + count) % count];
 }
 
-/** Unit offset from the center, with y pointing down. */
+/** y points down. */
 export function radialOffset(direction: RadialDirection): { x: number; y: number } {
   const angle = (radialDirections.indexOf(direction) / radialDirections.length) * 2 * Math.PI;
   return { x: Math.sin(angle), y: -Math.cos(angle) };

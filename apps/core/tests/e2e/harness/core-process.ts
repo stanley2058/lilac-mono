@@ -33,11 +33,9 @@ export type ModelProvider =
 
 export type CoreConfigOptions = {
   modelUrl: string;
-  /** Wire protocol Core uses for the main and fast models. Defaults to chat completions. */
   provider?: ModelProvider;
-  /** Servers written to mcp-config.yaml, keyed by server id. */
   mcpServers?: Record<string, Record<string, unknown>>;
-  /** Extra Core config merged over the defaults at the top level. */
+  /** Merged over the defaults at the top level. */
   config?: Record<string, unknown>;
   env?: Record<string, string | undefined>;
   /** Runs after the data directory is written, to add files such as credentials under it. */
@@ -46,7 +44,6 @@ export type CoreConfigOptions = {
 
 export const OWNER = { username: "owner", password: "e2e-owner-password" };
 
-/** Writes Core's data directory and returns the environment for its process. */
 export async function prepareCore(
   directory: string,
   options: CoreConfigOptions,
@@ -132,7 +129,7 @@ async function writeToolsShim(layout: CoreLayout, root: string): Promise<void> {
   await chmod(shim, 0o755);
 }
 
-/** The child entry for a checkout. Other checkouts get a copy that imports their own runtime. */
+/** Other checkouts get a copy that imports their own runtime. */
 async function childEntry(root: string): Promise<string> {
   const current = path.join(import.meta.dir, "core-child.ts");
   if (path.resolve(root) === REPO_ROOT) return current;
@@ -153,7 +150,6 @@ export type CoreProcess = {
   kill(): Promise<void>;
 };
 
-/** Starts Core from a checkout root (this repository by default) on the given data layout. */
 export async function startCore(
   layout: CoreLayout,
   redisUrl: string,

@@ -2,7 +2,7 @@
 
 import remend from "remend";
 
-// Null character used as placeholder delimiter (won't appear in normal text)
+// Won't appear in normal text.
 const CODE_PLACEHOLDER = "\x00";
 const ZERO_WIDTH_SPACE = "\u200b";
 
@@ -110,19 +110,17 @@ function escapeCodeBlocks(text: string): {
     pos = text.length;
   }
 
-  // Then handle inline code (single backticks) - both closed and unclosed
-  // Now safe because all ``` are replaced with placeholders
+  // Safe because all ``` are already replaced with placeholders.
   result = result.replace(/`([^`\x00]+)(`|$)/g, (_match, content: string, closing: string) => {
     const idx = codeBlocks.length;
     const isClosed = closing === "`";
     codeBlocks.push({ type: "inline", content, lang: "", closed: isClosed });
 
     if (isClosed) {
-      // Closed: completely replace with placeholder
       return `${CODE_PLACEHOLDER}INLINE${idx}${CODE_PLACEHOLDER}`;
     }
 
-    // Unclosed: keep ` visible so remend can close it, hide content
+    // Keep ` visible so remend can close it.
     return `\`${CODE_PLACEHOLDER}INLINECONTENT${idx}${CODE_PLACEHOLDER}`;
   });
 

@@ -34,7 +34,7 @@ function unavailable(message: string) {
   return Result.err(new TranscriptionModelUnavailable({ message }));
 }
 
-/** Providers with their own speech-to-text API. A null client means the provider has no API key. */
+/** A null client means the provider has no API key. */
 const NATIVE_TRANSCRIPTION: Record<string, () => TranscriptionProvider | null | undefined> = {
   openai: () => providers.openai,
   groq: () => providers.groq,
@@ -99,10 +99,9 @@ function nativeHintOptions(
 }
 
 /**
- * Resolves `voice.transcription.model`. Returns null when voice input is off.
- *
- * OpenRouter and OpenAI-compatible servers implement OpenAI's multipart
- * `/audio/transcriptions` route, so they share the OpenAI client with a different base URL.
+ * Returns null when voice input is off. OpenRouter and OpenAI-compatible servers implement OpenAI's
+ * multipart `/audio/transcriptions` route, so they share the OpenAI client with a different base
+ * URL.
  */
 export function resolveTranscriptionModelResult(
   cfg: CoreConfig,

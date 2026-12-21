@@ -4,7 +4,7 @@ const STEP_DISTANCE_PX = 40;
 const STEP_COOLDOWN_MS = 200;
 const GESTURE_IDLE_MS = 150;
 
-/** Turns wheel events into single steps. A mouse notch moves once; a trackpad swipe needs distance. */
+/** A mouse notch moves once; a trackpad swipe needs distance. */
 export function createWheelStepper() {
   let distance = 0;
   let lastEventAt = Number.NEGATIVE_INFINITY;

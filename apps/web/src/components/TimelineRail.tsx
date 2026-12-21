@@ -57,7 +57,6 @@ import { readMotionDuration } from "../theme/motion";
 import { useRecentContext } from "./RecentContext";
 import { IconButton } from "./ui";
 
-/** Refetches the outline when a turn is added, finishes, or history is rewound. */
 function useOutlineRevision(store: NativeThreadStore) {
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
   const snapshot = useCallback(() => {
@@ -160,7 +159,6 @@ function previewOptions(
   });
 }
 
-/** Previews come from loaded turns first; the rest load per batch and stay cached per generation. */
 function useRailPreviews(
   source: OutlineSource | undefined,
   threadId: string,
@@ -263,7 +261,6 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
     holdRef.current = hold;
   }, [hold]);
 
-  // Changing what the window shows glides it there; reading moves it with the scroll position.
   const changeHold = useCallback((next: RailHold | undefined) => {
     glideUntil.current = performance.now() + RAIL_GLIDE_MS;
     setHold(next);
@@ -312,7 +309,6 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
       frame = requestAnimationFrame(follow);
     };
     const scrolled = () => {
-      // Reading on releases a paged window, which glides back to the reading position.
       if (holdRef.current?.paged) changeHold(undefined);
       schedule();
     };
@@ -352,7 +348,6 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
     follow();
   }, [follow, activeAnchor]);
 
-  // Reading back to the start of the outline fetches the next older page.
   useEffect(() => {
     if (rest.start === 0 && current !== null && current < 4 && hasEarlier && !loadingEarlier)
       void loadEarlier();
@@ -388,7 +383,6 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
       const wheel = (event: WheelEvent) => {
         if (!viewport || event.ctrlKey || event.deltaY === 0) return;
         event.preventDefault();
-        // Scrolling from the rail moves the conversation, and the tick window follows it.
         if (holdRef.current) changeHold(undefined);
         setActiveAnchor(undefined);
         onWheel(event);
@@ -585,7 +579,6 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
   );
 });
 
-/** How long a paged or released window takes to slide to its new range. */
 const RAIL_GLIDE_MS = 220;
 
 function trackTransform(start: number): string {
@@ -593,8 +586,8 @@ function trackTransform(start: number): string {
 }
 
 /**
- * Moves the track to `start`. A glide from farther than one window first jumps to one window away, since
- * only the ticks a window beyond the destination stay mounted.
+ * A glide from farther than one window first jumps to one window away, since only the ticks a
+ * window beyond the destination stay mounted.
  */
 function placeTrack(node: HTMLElement, start: number, reach: number, glide: boolean) {
   if (!glide) {
@@ -617,12 +610,11 @@ function jumpTrack(node: HTMLElement, start: number) {
   void node.offsetHeight;
 }
 
-/** The first shown tick as currently painted, including partway through a glide. */
+/** As currently painted, including partway through a glide. */
 function trackStart(node: HTMLElement): number {
   return -new DOMMatrixReadOnly(getComputedStyle(node).transform).m42 / RAIL_ITEM_SPACING;
 }
 
-/** Fades the window's cut edges so more ticks read as continuing past them. */
 function railFade(top: boolean, bottom: boolean): string | undefined {
   if (!top && !bottom) return undefined;
   const from = top ? "transparent 0, black 20px" : "black 0";
@@ -636,7 +628,7 @@ function wheelUnit(mode: number, viewport: HTMLElement): number {
   return 1;
 }
 
-/** Edge cards align with their strip instead of centering, so they never leave the rail. */
+/** Edge cards align with their strip, so they never leave the rail. */
 function cardOffset(index: number, count: number): string {
   if (index < 0.5) return "0%";
   if (index > count - 1.5) return "-100%";

@@ -1,5 +1,3 @@
-//! Rules about calls: decoders, `better-result` members, wire outputs and logs.
-
 use crate::cx::Cx;
 use crate::driver::ActiveRules;
 use crate::identity::{finding, identity_owns};
@@ -21,7 +19,6 @@ pub fn call_receiver(call: Node) -> Option<Node> {
         .then(|| called.inner())
 }
 
-/// A call and what it resolves to.
 struct ResolvedCall {
     node: Node,
     signature: Signature,
@@ -30,7 +27,6 @@ struct ResolvedCall {
 }
 
 impl ResolvedCall {
-    /// The called member, when this package declares it.
     fn member_of(&self, package: &str) -> Option<&'static str> {
         self.member.filter(|_| self.package == Some(package))
     }
@@ -112,7 +108,6 @@ impl Cx<'_> {
         self.type_contains_better_result_named(returned, ERR, callback)
     }
 
-    /// The first `Result.err` call in a callback, outside the functions nested in it.
     fn result_err_call(&mut self, node: Node, callback: Node) -> Option<Node> {
         if node != callback && is_function_like(node) {
             return None;

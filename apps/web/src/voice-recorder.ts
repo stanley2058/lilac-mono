@@ -4,19 +4,16 @@ import { PcmDownsampler, VOICE_MAX_SECONDS, encodeWav } from "./voice-wav";
 export type MicrophoneFailure = { readonly message: string };
 
 export type VoiceRecording = {
-  /** Stops capture and returns the WAV recording. */
   stop(): File;
-  /** Stops capture and discards the audio. */
   cancel(): void;
 };
 
 export type VoiceRecordingEvents = {
   onLevel: (level: number) => void;
-  /** Capture ended without the user stopping it: the time limit, or the microphone went away. */
   onEnded: (reason: "limit" | "disconnected") => void;
 };
 
-// Batches render quanta into roughly 40 ms messages and downmixes to mono.
+// Batches render quanta into roughly 40 ms messages.
 const CAPTURE_WORKLET = `
 class LilacVoiceCapture extends AudioWorkletProcessor {
   constructor() {
@@ -110,7 +107,6 @@ async function openCapture(stream: MediaStream): Promise<Result<Capture, Microph
   return capture;
 }
 
-/** Requests the microphone and records 16 kHz mono PCM until stopped. */
 export async function startVoiceRecording(
   events: VoiceRecordingEvents,
 ): Promise<Result<VoiceRecording, MicrophoneFailure>> {

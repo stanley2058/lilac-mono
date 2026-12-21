@@ -329,7 +329,7 @@ function collectCandidates(markdown: string): MathCandidate[] | null {
     exhausted = candidates.length >= MAX_CANDIDATES || candidateChars >= MAX_TOTAL_CANDIDATE_CHARS;
   };
 
-  /** Adds inline candidates from one text node; returns the offset that later text must skip. */
+  /** Returns the offset that later text must skip. */
   const scanInlineText = (
     text: NonNullable<ReturnType<typeof nodeRange>>,
     paragraph: ParagraphRange,

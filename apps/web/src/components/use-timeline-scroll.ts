@@ -34,14 +34,12 @@ export function distanceFromEnd(
   return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
 }
 
-/** What the timeline does after a scroll event. */
 export function scrollOutcome(input: {
   mode: "follow" | "read";
   distance: number;
   scrollTop: number;
   /** Where the timeline last placed the bottom. */
   pinnedTop: number;
-  /** The reader holds a pointer on the conversation, dragging its scrollbar or a text selection. */
   dragging: boolean;
   /** The reader started scrolling up from the bottom, and the scroll has not yet passed the slack. */
   leaving: boolean;
@@ -52,7 +50,7 @@ export function scrollOutcome(input: {
   return input.dragging && input.scrollTop < input.pinnedTop - END_SLACK ? "read" : "pin";
 }
 
-/** The saved position of the turn row at the reading line; the header and footer rows are not turns. */
+/** The header and footer rows are not turns. */
 export function readingPosition(
   ids: readonly string[],
   item: Pick<VirtualItem, "index" | "start"> | undefined,
@@ -62,13 +60,11 @@ export function readingPosition(
   return item && slotId !== undefined ? { slotId, offset: line - item.start } : undefined;
 }
 
-/** The virtual row index of a saved turn, or -1 when the turn is no longer in the thread. */
 export function savedRowIndex(ids: readonly string[], saved: SavedPosition): number {
   const index = ids.indexOf(saved.slotId);
   return index < 0 ? -1 : index + 1;
 }
 
-/** The scroll offset that puts a saved row back under the reading line. */
 export function restoredOffset(saved: SavedPosition, rowStart: number, readingInset: number) {
   return rowStart + saved.offset - readingInset;
 }

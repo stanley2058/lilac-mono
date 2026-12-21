@@ -17,7 +17,6 @@ import type { ConfigKind } from "./schemas";
 export type ConfigDocument = NativeRpcOutputs["config"]["read"];
 
 export type ConfigDraft = {
-  /** Last document read from or written to Core. */
   readonly saved: ConfigDocument;
   readonly savedValue: ConfigValue | undefined;
   readonly text: string;
@@ -33,7 +32,6 @@ export type ConfigDraft = {
   readonly status?: string;
 };
 
-/** Where "Show in YAML" or search should take the reader. */
 export type ConfigFocus = { readonly path: ConfigPath; readonly sequence: number };
 
 export type ConfigDraftState = {
@@ -42,7 +40,7 @@ export type ConfigDraftState = {
   readonly focus: Partial<Record<ConfigKind, ConfigFocus>>;
   load(document: ConfigDocument): void;
   replace(document: ConfigDocument): void;
-  /** Replays form edits on a newer file. Leaves the draft unchanged and returns the error on failure. */
+  /** Leaves the draft unchanged and returns the error on failure. */
   rebase(document: ConfigDocument, operations: readonly ConfigPatchOperation[]): string | undefined;
   setText(kind: ConfigKind, text: string): void;
   apply(kind: ConfigKind, operations: readonly ConfigPatchOperation[]): string | undefined;
@@ -199,8 +197,8 @@ export function useConfigDrafts<T>(selector: (state: ConfigDraftState) => T): T 
 }
 
 /**
- * Subscribes to one value in a draft. Lists and records keep their reference while their
- * entries are unchanged, so editing one field does not rerender the others.
+ * Lists and records keep their reference while their entries are unchanged, so editing one field
+ * does not rerender the others.
  */
 export function useConfigValue(
   kind: ConfigKind,
@@ -216,7 +214,6 @@ export function useConfigValue(
   );
 }
 
-/** Whether the draft differs from the saved file at `path`. */
 export function useConfigDirty(kind: ConfigKind, path: ConfigPath): boolean {
   return useConfigDrafts((state) => {
     const draft = state.drafts[kind];

@@ -5,8 +5,8 @@ const MAX_CONTAINERS_PER_LINE = 100;
 const MAX_INLINE_MARKERS_PER_PARAGRAPH = 2_000;
 
 /**
- * Whether parsing this Markdown could stall Core. Ordinary messages stay far below the limits, and
- * code blocks count too, because finding them takes the parse this check avoids.
+ * Ordinary messages stay far below the limits, and code blocks count too, because finding them
+ * takes the parse this check avoids.
  */
 export function isCostlyMarkdown(text: string): boolean {
   let blockMarkers = 0;

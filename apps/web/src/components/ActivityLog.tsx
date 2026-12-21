@@ -163,11 +163,7 @@ function useKindOf() {
   );
 }
 
-/**
- * A run of consecutive activities. Subagents always get their own rows so they can be opened.
- * A running turn collapses its trailing work into one live row; otherwise a single visible
- * activity renders as its own row and several share a summary row.
- */
+/** Subagents always get their own rows so they can be opened. */
 export function Activity({ parts }: { parts: ActivityPart[] }) {
   const kindOf = useKindOf();
   const arrivalRef = useMessageArrival(`activity:${parts[0]?.id}`);
@@ -341,7 +337,6 @@ function SubagentItem({
   );
 }
 
-/** The part with the text Core left out, once it loads. */
 function useActivityText(part: ActivityPart) {
   const source = useContext(ActivitySourceContext);
   const client = useOptionalWorkspace()?.client;

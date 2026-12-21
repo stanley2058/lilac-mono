@@ -38,6 +38,13 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
   per case. Name compound predicates when that keeps each case to one idea, and make each case terminal or
   delegate it.
 
+## Comments And Documentation
+
+- Do not add a comment that restates a name, type, or signature. Rename the code instead.
+- If a comment excuses a shortcut, fix the shortcut.
+- Do not document behavior in `PROJECT.md` that the owning module already shows.
+- Delete a plan or verification record when its work ships.
+
 ## Repository Information
 
 - Use `bun` in this Bun workspace. The workspace packages are in `apps/*` and `packages/*`.

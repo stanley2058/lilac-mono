@@ -3,32 +3,26 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import type { Logger } from "@stanley2058/simple-module-logger";
 
 export type RedisConnectionPoolAutoscaleOptions = {
-  /** Enable autoscaling of the pool size. Default: false. */
   enabled?: boolean;
   /** Minimum pool size (lower bound for shrink). Default: initial max. */
   min?: number;
   /** Upper bound for growth. Default: initial max. */
   cap?: number;
-  /** Multiply pool max by this factor when exhausted. Default: 2. */
   growFactor?: number;
-  /** Shrink when `inUse <= max / shrinkDivisor`. Default: 3. */
+  /** Shrink when `inUse <= max / shrinkDivisor`. */
   shrinkDivisor?: number;
-  /** Divide pool max by this factor when shrinking. Default: 2. */
   shrinkFactor?: number;
-  /** Minimum time between scale-down decisions (also prevents immediate shrink after a grow). Default: 30s. */
+  /** Prevents an immediate shrink after a grow. */
   cooldownMs?: number;
 };
 
 export type RedisConnectionPoolOptions = {
-  /** Base client used to duplicate new connections. Must remain connected. */
+  /** Must remain connected. */
   base: Redis;
-  /** Initial maximum number of pooled (duplicated) connections. */
   max: number;
-  /** Optional number of connections to pre-create in the background. */
   warm?: number;
   /** Max time to wait for a lease (not used for current policy; reserved). */
   acquireTimeoutMs?: number;
-  /** Optional autoscaling config for the pool size. */
   autoscale?: RedisConnectionPoolAutoscaleOptions;
   logger?: Logger;
   label?: string;
@@ -36,7 +30,6 @@ export type RedisConnectionPoolOptions = {
 
 export type RedisLease = {
   redis: Redis;
-  /** Release the lease back to the pool. */
   release(opts?: { unhealthy?: boolean }): Promise<void>;
 };
 
@@ -121,7 +114,6 @@ export class RedisConnectionPool {
       cooldownMs,
     };
 
-    // If the caller configured a min above the initial max, honor it.
     if (this.autoscale.enabled && this.max < this.autoscale.min) {
       this.max = this.autoscale.min;
     }
@@ -130,7 +122,6 @@ export class RedisConnectionPool {
     this.logger = opts.logger;
     this.label = opts.label ?? "redis";
 
-    // Best-effort warm-up in the background.
     if (this.warm > 0) {
       void this.warmUp();
     }
@@ -285,7 +276,6 @@ export class RedisConnectionPool {
       });
       if (TaggedError.is(created)) return Result.err(created);
       this.available.push(created);
-      // Let the connection establish asynchronously (no await).
       // The first command on this client will trigger the connect.
       await Promise.resolve();
     }
@@ -331,7 +321,6 @@ export class RedisConnectionPool {
       });
     }
 
-    // Pool exhausted; try to scale up instead of falling back to the shared client.
     if (this.maybeScaleUpOnExhausted() && this.created + this.creating < this.max) {
       const created = await this.createReservedConnection();
       const c = created.match<Redis | RedisConnectionPoolClosed | RedisConnectionCreateFailed>({
@@ -359,14 +348,12 @@ export class RedisConnectionPool {
 
   private async release(redis: Redis, opts?: { unhealthy?: boolean }): Promise<void> {
     if (!this.inUse.has(redis)) {
-      // Double-release is a no-op.
       return;
     }
 
     this.inUse.delete(redis);
 
     if (this.closed) {
-      // Pool is shutting down; close the client.
       this.created = Math.max(0, this.created - 1);
       redis.disconnect();
       return;
@@ -377,14 +364,12 @@ export class RedisConnectionPool {
       this.created = Math.max(0, this.created - 1);
       redis.disconnect();
 
-      // Best-effort autoscale decision after releasing capacity.
       this.maybeScaleDownOnRelease();
       return;
     }
 
     this.available.push(redis);
 
-    // Best-effort autoscale decision (no await).
     this.maybeScaleDownOnRelease();
   }
 

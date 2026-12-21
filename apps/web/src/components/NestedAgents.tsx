@@ -6,7 +6,6 @@ import { AvatarGroup } from "./ui/avatar";
 
 const STACK_LIMIT = 3;
 
-/** The agents a running subagent delegated to, while at least one of them still runs. */
 export function activeNestedAgents(
   agent: { id?: string; state: SubagentSummary["state"] },
   children: SubagentRelations["children"],
@@ -32,7 +31,6 @@ export function subagentTitle(title: string): string {
   return profile ? `Delegating to ${subagentProfileName(profile)}` : title;
 }
 
-/** Up to three avatars, running agents first; the label beside it carries the count. */
 export function NestedAgentStack({
   nested,
   colors,

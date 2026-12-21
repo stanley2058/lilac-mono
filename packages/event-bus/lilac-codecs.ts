@@ -72,7 +72,6 @@ type DecodedLilacMessageOf<TType extends LilacEventType> = Omit<
   };
 };
 
-/** A fully decoded event union whose type discriminant controls topic and payload. */
 export type DecodedLilacMessage<TType extends LilacEventType = LilacEventType> =
   TType extends LilacEventType ? DecodedLilacMessageOf<TType> : never;
 
@@ -283,7 +282,6 @@ function decodeKnownMessage(
   return Result.ok(decoded as DecodedLilacMessage);
 }
 
-/** Decode and validate a complete Lilac message received from a raw bus boundary. */
 export function decodeLilacMessage(
   message: Message<unknown>,
 ): ResultType<DecodedLilacMessage, LilacEventDecodeError> {
@@ -318,7 +316,6 @@ function formatUnknownEventType(eventType: string): string {
   return JSON.stringify(eventType);
 }
 
-/** Decode a message and prove that it belongs to the requested topic contract. */
 export function decodeLilacMessageForTopic<TTopic extends LilacTopic>(
   message: Message<unknown>,
   topic: TTopic,

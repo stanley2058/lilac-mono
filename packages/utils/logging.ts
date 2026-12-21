@@ -26,7 +26,6 @@ function hasTestGlobals(): boolean {
 export function isTestEnv(): boolean {
   const env = process.env;
 
-  // Common conventions across runners (Bun/Jest/Vitest).
   if (env.NODE_ENV === "test") return true;
   if (env.BUN_ENV === "test") return true;
   if (env.BUN_TEST === "1" || env.BUN_TEST === "true") return true;

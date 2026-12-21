@@ -31,7 +31,6 @@ import { Button } from "./ui/button";
 import { IconButton } from "./ui";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
-// The demo resolves attached file paths to a bundled image instead of a workspace file.
 const demoFileViewer = {
   threadId: "demo",
   openFile: () => {},
@@ -124,7 +123,6 @@ export function AgentWorkDemo() {
                 {
                   ...turn,
                   messages,
-                  // Running stages count up from when they appear instead of from the fixture date.
                   ...(turn.settledAt === undefined ? { startedAt: stageStartedAt } : {}),
                 },
                 stageStartedAt,
@@ -228,7 +226,6 @@ export function AgentWorkDemo() {
       ),
     );
   const [answering, setAnswering] = useState(true);
-  // Answering settles the card as the server's replay would; the reply text shows below the demo.
   function settleQuestion(
     reply?: string,
     summary?: Extract<typeof demoQuestion.view, { state: "answered" }>["summary"],

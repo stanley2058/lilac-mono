@@ -8,7 +8,6 @@ import {
 const SESSION_MODES = ["mention", "active"] as const;
 const CUSTOM_COMMAND_SOURCES = ["text", "discord-slash"] as const;
 
-/** Name of a configured subagent permission profile. */
 export type SubagentProfile = string;
 export type AgentRunProfile = "primary" | (SubagentProfile & {});
 export type AgentRunnerRaw = {} | null;
@@ -197,7 +196,7 @@ const jobWakeRawSchema = z
   })
   .loose();
 
-/** True for requests a background job started, which do not count as input from a person. */
+/** These do not count as input from a person. */
 export function isJobWakeRequestRaw(raw: unknown): boolean {
   const parsed = jobWakeRawSchema.safeParse(raw);
   if (!parsed.success) return false;

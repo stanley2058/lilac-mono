@@ -52,7 +52,6 @@ const bootstrap: BootstrapReply = {
 };
 const disposers: Array<() => void | Promise<void>> = [];
 
-/** Runs each first or second retry backoff at a fiftieth of its delay, keeping their order. */
 function shortenRetryDelays(): number[] {
   const delays: number[] = [];
   const originalTimeout = globalThis.setTimeout;

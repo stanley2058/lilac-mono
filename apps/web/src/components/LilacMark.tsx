@@ -8,7 +8,7 @@ const LIT = "fill-[var(--ui-brand-warm)]";
 const MID = "fill-[color-mix(in_oklab,var(--ui-primary)_50%,var(--ui-brand-warm))]";
 const SHADE = "fill-[color-mix(in_oklab,var(--ui-primary)_86%,var(--ui-background))]";
 
-/** Petal angles match the front blossom in the app icon; the upper-left petals catch the light. */
+/** Petal angles match the front blossom in the app icon. */
 const PETALS = [
   { angle: -56, tone: LIT },
   { angle: 16, tone: LIT },
@@ -17,7 +17,6 @@ const PETALS = [
   { angle: 232, tone: MID },
 ] as const;
 
-/** The "lilac" logotype, with a five-petal blossom for the dot of the i. */
 export function Wordmark({ className }: { className?: string }) {
   const petalMaskId = useId();
   return (

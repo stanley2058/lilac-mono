@@ -18,7 +18,6 @@ function range(count: number): number[] {
 // Fixed widths keep placeholders stable between renders and across server and client.
 const widths = ["w-11/12", "w-4/5", "w-2/3", "w-5/6", "w-1/2", "w-3/4", "w-3/5", "w-10/12"];
 
-/** Paragraph-shaped placeholder for text that is still loading. */
 export function SkeletonLines({
   label,
   lines = 3,
@@ -40,7 +39,6 @@ export function SkeletonLines({
   );
 }
 
-/** List-shaped placeholder: one leading mark and a label per row. */
 export function SkeletonRows({
   label,
   rows = 5,
@@ -64,7 +62,6 @@ export function SkeletonRows({
   );
 }
 
-/** Code-shaped placeholder with a line-number gutter, for files that are still loading. */
 export function SkeletonCode({
   label,
   lines = 14,
@@ -88,7 +85,6 @@ export function SkeletonCode({
   );
 }
 
-/** Conversation-shaped placeholder: a sent message, then a reply beside its avatar. */
 export function SkeletonConversation({
   label,
   exchanges = 2,

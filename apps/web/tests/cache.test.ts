@@ -644,7 +644,6 @@ test("the sidebar reads every conversation with an unsent reply in one transacti
   transactions.mockRestore();
 });
 
-/** Stands in for the page the cache listens to while `run` settles. */
 async function withPage(
   run: (page: { hide: () => void; leave: () => void }) => Promise<void>,
 ): Promise<void> {

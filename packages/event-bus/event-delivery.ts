@@ -58,7 +58,6 @@ export class EventBusCloseFailed extends TaggedError("EventBusCloseFailed")<{
   readonly message: string;
 }> {}
 
-/** Default delivery policy for package-owned delivery failures. */
 export function applyEventDeliveryPolicy(error: EventDeliveryError): DeliveryDisposition {
   switch (error._tag) {
     case "EventContractInvalid":

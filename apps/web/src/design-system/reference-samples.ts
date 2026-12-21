@@ -58,7 +58,6 @@ const turns: ReferenceTurn[] = [
 const title = "Search latency investigation";
 export const linkedConversation: ReferencePage = { title, messages, turns, messageFound: true };
 
-/** Two links into one conversation, as the gallery's cached server replies. */
 export const referenceSamples: { target: ConversationReference; snippet: string }[] = [
   {
     target: { surface: "native", sessionId, messageId: "linked-question" },

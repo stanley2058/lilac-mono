@@ -645,9 +645,7 @@ export class NativeStore {
     );
   }
 
-  /**
-   * The messages a subagent run's stream showed across its turns, or null when it has no stream.
-   */
+  /** Null when the run has no stream. */
   agentStreamMessages(runId: string): NativeStoreResult<DisplayMessage[] | null> {
     return Result.gen(function* () {
       const stream = yield* this.findAgentStream(runId);
@@ -659,9 +657,8 @@ export class NativeStore {
   }
 
   /**
-   * Rewrites a subagent run's stream messages in one transaction and splits them into exchanges
-   * again. A null rewrite leaves the messages unchanged, but still splits an ended stream that
-   * holds several exchanges in one turn.
+   * A null rewrite leaves the messages unchanged, but still splits an ended stream that holds
+   * several exchanges in one turn.
    */
   rewriteAgentStream(
     runId: string,
@@ -994,7 +991,6 @@ export class NativeStore {
     return this.waitingRuns.get(thread.id) === thread.activeRunId ? "other" : undefined;
   }
 
-  /** A question in the current history still waits for this user's answer. */
   private awaitsAnswer(userId: string, thread: NativeThreadRecord): boolean {
     return !!this.db
       .query<{ found: number }, [string, string, number]>(
@@ -2648,7 +2644,6 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () => this.readSessionWindow(threadId, options));
   }
 
-  /** A bounded page of jump targets, plus context windows for a DM. */
   outline(
     actorId: string,
     threadId: string,

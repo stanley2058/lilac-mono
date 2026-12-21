@@ -15,7 +15,6 @@ import {
 const hosts = useRemoteRunnerHosts("drain");
 const requestedDelays = useShortGracePeriods();
 
-/** Delays requested after the last timer with this delay, including that timer. */
 function delaysFrom(delayMs: number): number[] {
   return requestedDelays.slice(requestedDelays.lastIndexOf(delayMs));
 }

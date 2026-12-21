@@ -34,8 +34,8 @@ export function bufferedRange(
 }
 
 /**
- * How far a row's size change should move the scroll position so the reader's content stays put.
- * `moved` is how far the reader's content moved inside this row, or undefined when it is in another row.
+ * `moved` is how far the reader's content moved inside this row, or undefined when it is in another
+ * row.
  */
 export function resizeCorrection(input: {
   start: number;
@@ -80,7 +80,7 @@ function indexOfKey(virtual: TimelineVirtualizer, key: Key): number {
   return -1;
 }
 
-/** How far the anchored block moved inside its row, updating the anchor to match. */
+/** Updates the anchor to match. */
 function movedInsideRow(virtual: TimelineVirtualizer, anchor: ReadingAnchor): number | undefined {
   const row = virtual.elementsCache.get(anchor.key);
   if (!row || !anchor.block?.isConnected) return undefined;
@@ -93,7 +93,6 @@ function movedInsideRow(virtual: TimelineVirtualizer, anchor: ReadingAnchor): nu
 /** Part of a correction the scroll range couldn't take yet, because the list hasn't grown. */
 export type ClampedShift = { amount: number; scrollTop: number; header: Key | undefined };
 
-/** Shifts the scroll position and returns whatever the scroll range couldn't take. */
 export function shiftScroll(
   virtual: Pick<TimelineVirtualizer, "scrollOffset">,
   viewport: Pick<HTMLDivElement, "scrollTop">,

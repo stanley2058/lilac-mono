@@ -11,7 +11,6 @@ export function greeting(hour: number) {
   return "Good evening";
 }
 
-/** A new conversation opens like a chat with the agent; an existing empty one says it has no messages. */
 export function ConversationWelcome({ existing = false }: { existing?: boolean }) {
   const { agent, viewerId, users } = useContext(MessageIdentityContext);
   const [hour] = useState(() => new Date().getHours());

@@ -80,7 +80,6 @@ describe("timeline outline", () => {
       positions: [7, 8, 9, 10, 11, 12, 14, 15, 16],
       windows: [window(5, 7), window(7, 13), window(13, 17)],
     });
-    // A refresh that changed nothing but the last turn's state replaces the page in place.
     expect(spliceNewestOutlinePage(pages, { ...fresh, earlierBefore: 10 })).toEqual([
       { ...fresh, earlierBefore: 10 },
       older,
@@ -174,7 +173,6 @@ describe("timeline outline", () => {
     // A gap between turns reads as the end of the turn before it.
     expect(railFocusIndex(items, 3.5)).toBe(3);
     expect(railFocusIndex(items, 9.5)).toBe(4.5);
-    // The item being read sits in the middle until the window reaches either end.
     expect(railTrackStart(150.5, 300, 9)).toBe(146);
     expect(railTrackStart(150.75, 300, 9)).toBe(146.25);
     expect(railTrackStart(2, 300, 9)).toBe(0);

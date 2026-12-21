@@ -68,10 +68,9 @@ function useAliases(): Choice[] {
   }, [models]);
 }
 
-/** Which aliases a field accepts: every alias, only `models.def` aliases, or none. */
+/** `custom` accepts only `models.def` aliases. */
 export type AliasMode = "all" | "custom" | "none";
 
-/** How a model field at `path` may refer to other models. */
 export function modelReferenceRules(field: ControlProps["field"]): {
   aliases: AliasMode;
 } {
@@ -80,10 +79,6 @@ export function modelReferenceRules(field: ControlProps["field"]): {
   return { aliases: field.path[0] === "models" ? "custom" : "all" };
 }
 
-/**
- * Picks a model reference: an alias from this file, a catalog model, or any typed
- * `provider/model` value.
- */
 export function ModelPicker({
   id,
   label,
@@ -154,8 +149,8 @@ export function ModelPicker({
   if (settled && moved < 0 && all[active]) setActiveKey(all[active].key);
   const list = useRef<HTMLDivElement | null>(null);
   const revealed = useRef(false);
-  // Scrolls the current value into view once per opening. The list mounts after the popover
-  // opens, and catalog models can arrive later, so this runs on mount and when choices change.
+  // The list mounts after the popover opens, and catalog models can arrive later, so this runs on
+  // mount and when choices change.
   function reveal(node: HTMLDivElement | null) {
     list.current = node;
     if (!node || revealed.current) return;
@@ -333,7 +328,6 @@ function modelName(item: ConfigValue): string {
   return isConfigObject(item) && typeof item.model === "string" ? item.model : "Custom";
 }
 
-/** Ordered model references. Object entries keep their extra settings. */
 type EntrySettings = {
   readonly reasoning?: string;
   readonly options?: ConfigValue;
@@ -347,7 +341,6 @@ function entrySettings(item: ConfigValue): EntrySettings {
   };
 }
 
-/** A list entry is a bare reference until it carries its own reasoning or options. */
 function withSettings(item: ConfigValue, settings: EntrySettings): ConfigValue {
   const model = modelName(item);
   const next: Record<string, ConfigValue> = { model };
@@ -358,7 +351,6 @@ function withSettings(item: ConfigValue, settings: EntrySettings): ConfigValue {
 
 const UNSET = "__unset__";
 
-/** Reasoning and provider options for one fallback entry. */
 function EntrySettingsEditor({
   item,
   reasoning,

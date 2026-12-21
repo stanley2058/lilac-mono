@@ -7,8 +7,8 @@ import type { EditorView } from "@tiptap/pm/view";
 export const caretRefreshKey = new PluginKey("composerCaretRefresh");
 
 /**
- * Counts explicit line breaks, including newlines inside code blocks. Soft wraps are left out
- * because wrapping moves the caret to a new page position, which Safari redraws on its own.
+ * Soft wraps are left out because wrapping moves the caret to a new page position, which Safari
+ * redraws on its own.
  */
 export function composerLineCount(doc: DocumentNode): number {
   let lines = 0;

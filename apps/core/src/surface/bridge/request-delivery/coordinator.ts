@@ -381,8 +381,8 @@ export class RequestDeliveryCoordinator<
   }
 
   /**
-   * Durable delivery boundary. Accepted and terminal records return before any
-   * blob operation, so Redis redelivery cannot hydrate or apply work twice.
+   * Accepted and terminal records return before any blob operation, so Redis redelivery cannot
+   * hydrate or apply work twice.
    */
   async handleDelivery(
     requestDeliveryId: string,

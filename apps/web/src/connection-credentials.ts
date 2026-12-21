@@ -30,7 +30,7 @@ async function credentialSource(): Promise<CredentialSource | undefined> {
   });
 }
 
-/** Replaces a rejected session. Throws when the outcome is unknown, so the connection retries. */
+/** Throws when the outcome is unknown, so the connection retries. */
 export async function prepareWebConnection(request = { fresh: false }): Promise<void> {
   if (!request.fresh || !(await required())) return;
   if (await establishWebSession()) return;

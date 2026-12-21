@@ -1,8 +1,6 @@
 /**
- * Measures time to first model output and output tokens per second for one run.
- *
- * Tool time is the wall time during which at least one tool runs or the run waits on an async
- * tool result, such as a deferred subagent or a pending question.
+ * Tool time is the wall time during which at least one tool runs or the run waits on an async tool
+ * result, such as a deferred subagent or a pending question.
  */
 export function createRunSpeedTracker(now: () => number = Date.now) {
   const tools = new Set<string>();
@@ -29,7 +27,7 @@ export function createRunSpeedTracker(now: () => number = Date.now) {
   };
 
   return {
-    /** A model request left for the provider; TTFT uses the latest send before first output. */
+    /** TTFT uses the latest send before first output. */
     requestSent() {
       requestSentAt = now();
       firstRequestSentAt ??= requestSentAt;

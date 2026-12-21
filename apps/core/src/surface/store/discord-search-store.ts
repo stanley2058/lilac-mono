@@ -882,7 +882,6 @@ export class DiscordSearchService {
         if (attempt.isErr()) {
           const cause = attempt.error.cause;
           preserveSurfacePanic(cause);
-          // ignore cache invalidation errors
         }
       }
     }

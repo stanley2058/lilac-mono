@@ -146,19 +146,16 @@ export async function captureAdapterOperation<T>(input: {
   })();
 }
 
-/** Exact adapter signal captured immediately by captureAdapterOperation. */
 export function signalBlobAdapterFailure(message: string): never {
   throw new Error(message);
 }
 
-/** Exact defect-preservation signal used only after an external Result capture. */
 export function signalRetainedBlobPanic(cause: Panic): never;
 export function signalRetainedBlobPanic(cause: unknown): void;
 export function signalRetainedBlobPanic(cause: unknown): void {
   if (Panic.is(cause)) throw cause;
 }
 
-/** Exact unexpected-defect signal retained for the reviewed architecture seam. */
 export function signalBlobDefect(panic: Panic): never {
   throw panic;
 }

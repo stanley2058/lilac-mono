@@ -28,7 +28,6 @@ async function localTags(): Promise<string[]> {
   return listed ? listed.split("\n") : [];
 }
 
-/** The newest release tag that is not HEAD, fetching it shallowly when the clone lacks tags. */
 async function previousTag(): Promise<string> {
   if (process.env.LILAC_E2E_PREVIOUS_TAG) return process.env.LILAC_E2E_PREVIOUS_TAG;
   const head = await git(["rev-parse", "HEAD"]);
@@ -61,7 +60,6 @@ async function run(command: string[], cwd: string): Promise<void> {
 
 export type PreviousRelease = { tag: string; root: string };
 
-/** A ready checkout of the previous release, cached under node_modules/.cache by tag. */
 export async function previousRelease(): Promise<PreviousRelease> {
   const tag = await previousTag();
   const root = path.join(REPO_ROOT, "node_modules/.cache/lilac-e2e-previous", tag);

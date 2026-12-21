@@ -5,7 +5,6 @@ import { IconButton } from "./ui";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import { Button } from "./ui/button";
 
-/** Unconfirmed by the server, waiting in its queue, or rejected. */
 export type QueuedMessageState = "sending" | "queued" | "failed";
 
 const bubbleStates: Record<QueuedMessageState, string> = {
@@ -19,7 +18,6 @@ const bubbleStates: Record<QueuedMessageState, string> = {
 export function QueuedMessage(props: {
   text: string;
   state: QueuedMessageState;
-  /** The delivery mode, such as Steering; a plain message has none. */
   label?: string;
   error?: string;
   retryLabel?: string;
@@ -60,7 +58,6 @@ export function QueuedMessage(props: {
   );
 }
 
-/** Messages after the last turn, laid out like a turn so they line up with the conversation. */
 export function QueuedMessages({
   children,
   className,

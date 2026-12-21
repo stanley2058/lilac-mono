@@ -44,7 +44,6 @@ function splitMarkdownCodeSegments(input: string): Segment[] {
       continue;
     }
 
-    // Inline code span
     if (nextInline > pos) {
       out.push({ kind: "text", value: input.slice(pos, nextInline) });
     }
@@ -172,7 +171,6 @@ export function createDiscordEntityMapper(deps: {
 
   function rewriteOutgoingText(text: string): string {
     return mapTextSegments(text, (seg) => {
-      // Users: @username
       const withUsers = seg.replace(
         /(^|[^A-Za-z0-9_])@([A-Za-z0-9_][A-Za-z0-9_.-]*)/gu,
         (m, prefix: string, username: string) => {
@@ -182,7 +180,6 @@ export function createDiscordEntityMapper(deps: {
         },
       );
 
-      // Sessions/channels: #token (allow hyphens, dots)
       return withUsers.replace(
         /(^|[^A-Za-z0-9_])#([A-Za-z0-9_][A-Za-z0-9_.-]*)/gu,
         (m, prefix: string, token: string) => {
@@ -196,14 +193,12 @@ export function createDiscordEntityMapper(deps: {
 
   function normalizeIncomingText(text: string): string {
     return mapTextSegments(text, (seg) => {
-      // Users: <@id> / <@!id>
       const withUsers = seg.replace(/<@!?([0-9]+)>/gu, (_m, idRaw: string) => {
         const id = String(idRaw);
         const canonical = resolveCanonicalUsernameByUserId(id);
         return `@${canonical ?? `user_${id}`}`;
       });
 
-      // Channels: <#id>
       return withUsers.replace(/<#([0-9]+)>/gu, (_m, idRaw: string) => {
         const id = String(idRaw);
         const canonical = resolveCanonicalTokenByChannelId(id);

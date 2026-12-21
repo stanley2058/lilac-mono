@@ -40,7 +40,7 @@ export interface NativeWebSessions {
   /** Exchanges a provider session for a Lilac session, or extends the one in the request cookie. */
   establish(request: Request): Promise<Result<NativeWebSession, NativeAuthError>>;
   listDevices(request: Request): Promise<Result<NativeDevice[], NativeAuthError>>;
-  /** Signs out one of the user's devices. Reports false when it has no session to end. */
+  /** Reports false when the device has no session to end. */
   logoutDevice(request: Request, id: string): Promise<Result<boolean, NativeAuthError>>;
   logoutAll(
     request: Request,
@@ -263,7 +263,6 @@ export function createNativeSessionAuthenticator(
     }).map(() => ({ created: true, setCookie: sessionCookie(request, token) }));
   }
 
-  /** Extends the session, and links the provider session of a new sign-in when there is one. */
   function extend(
     request: Request,
     current: CurrentSession,
@@ -401,7 +400,7 @@ export function createNativeSessionAuthenticator(
     });
   }
 
-  /** The provider session each of the user's devices holds, by device. */
+  /** Provider session IDs by device. */
   function linkedProviderSessions(
     providerUserId: string,
   ): Result<Map<string, string>, NativeAuthError> {

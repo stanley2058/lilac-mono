@@ -58,12 +58,10 @@ export function useInstalledThemes() {
   return useStore(themeStore, (state) => state.themes);
 }
 
-/** Installed themes from Core, in the order it serves them. */
 export function useThemeEntries() {
   return useStore(themeStore, (state) => state.installed);
 }
 
-/** Rereads the theme directories, when a connection to Core can. */
 export function useThemeReload() {
   return useStore(themeStore, (state) => state.reload);
 }
@@ -89,7 +87,6 @@ function selectedPair(): ResolvedThemePair {
   return { light: pick("light"), dark: pick("dark") };
 }
 
-/** Replaces the installed themes and reapplies the selection; a missing theme falls back to Lilac. */
 export function setInstalledThemes(installed: readonly ThemeEntry[]) {
   themeStore.setState({ installed });
   installThemes(selectedPair());
@@ -97,7 +94,6 @@ export function setInstalledThemes(installed: readonly ThemeEntry[]) {
   saveCache();
 }
 
-/** The style's variables for a preview that shows a style other than the applied one. */
 export function styleVariables(id: string): CSSProperties {
   const variables: Partial<Record<string, string>> = resolveStyle(styleDefinition(id));
   // Every variable is set, so the preview never inherits the applied style's overrides.
@@ -119,13 +115,12 @@ function decodeThemeMode(value: string | null | undefined): ThemeMode {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-/** Shows a color scheme without saving it, as the design-system preview does. */
+/** Shows a color scheme without saving it. */
 export function setThemeMode(value: string) {
   themeStore.setState({ mode: decodeThemeMode(value) });
   applyTheme();
 }
 
-/** Applies the person's color scheme and remembers it in this browser. */
 export function chooseThemeMode(value: string) {
   setThemeMode(value);
   const saved = Result.try({
@@ -202,7 +197,7 @@ export function watchSystemTheme() {
   return () => media.removeEventListener("change", applyTheme);
 }
 
-/** Applies the saved selection, style and cached themes before the first render. */
+/** Applied before the first render. */
 export async function loadSavedTheme() {
   const read = (key: string) =>
     Result.try({
@@ -218,7 +213,6 @@ export async function loadSavedTheme() {
   applyStyle();
 }
 
-/** Applies a style and remembers it in this browser. */
 export function selectStyle(id: string) {
   themeStore.setState({ style: id });
   applyStyle();
@@ -258,7 +252,6 @@ export function decodeThemeCache(raw: string | null): ThemeEntry[] {
   });
 }
 
-// Keeps only the themes the selection and style use, so the cache stays small.
 function saveCache() {
   const { selection, style, installed } = themeStore.getState();
   const used = new Set([selection.light, selection.dark, style]);

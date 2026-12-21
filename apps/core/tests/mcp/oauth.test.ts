@@ -472,8 +472,6 @@ describe("Core-owned MCP OAuth", () => {
     expect(started.callbackUrl).toBe(PUBLIC_CALLBACK_URL);
     expect(authorizationUrl.searchParams.get("redirect_uri")).toBe(PUBLIC_CALLBACK_URL);
     expect(authorizationUrl.searchParams.get("client_id")).toBe("registered-client");
-    // The old refresh token is not tried with the new client, and an abandoned sign-in
-    // leaves the working credential untouched.
     expect(tokenRequests).toEqual([]);
     const pending = await readMcpOAuthCredentialFile({ dataDir, serverId: "docs" });
     expect(pending?.clientInformation).toEqual(legacy?.clientInformation);

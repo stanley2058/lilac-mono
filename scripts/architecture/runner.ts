@@ -17,7 +17,6 @@ import {
 } from "./native.ts";
 import { validateWorkspaceInventory } from "./workspace-inventory.ts";
 
-/** Derives the cross-workspace facts from the whole manifest, for each of its workspaces. */
 export function planWorkspaceAnalyses(
   repositoryRoot: string,
   manifest: ArchitectureManifest,
@@ -60,7 +59,7 @@ function formatDiagnostic(diagnostic: ArchitectureDiagnostic): string {
   return `${location} ${diagnostic.severity} ${diagnostic.rule}: ${diagnostic.message} ${diagnostic.suggestion} [${diagnostic.fingerprint}]`;
 }
 
-/** Writes every finding in manifest order, then fails if a workspace could not be judged. */
+/** Fails if a workspace could not be judged. */
 export function reportOutcomes(
   manifest: ArchitectureManifest,
   outcomes: readonly WorkspaceOutcome[],

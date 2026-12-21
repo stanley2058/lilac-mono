@@ -128,7 +128,6 @@ function isCompleteAcceptFailed(value: EventDeadLetterAcceptFailed): boolean {
   );
 }
 
-/** Validate the nominal Result and receipt returned by a dead-letter adapter. */
 export function checkedDeadLetterAcceptance(
   value: ResultType<EventDeadLetterAcceptance, EventDeadLetterAcceptFailed>,
 ): ResultType<EventDeadLetterAcceptance, EventDeadLetterAcceptFailed> {

@@ -32,7 +32,6 @@ export type NativeThreadControlDependencies = {
   readonly store: NativeStore;
   readonly surface: NativeSurfaceStore;
   readonly serviceUserId?: string;
-  /** The deployment's cross-thread setting: whether an agent's message also runs the thread. */
   readonly shouldTriggerRun: () => boolean;
   readonly resolveModel: (
     modelId?: string,
@@ -105,10 +104,7 @@ export function createNativeThreadControl(
       );
   }
 
-  /**
-   * The thread a read opens and whose access it uses. Without a caller the read is agent memory's:
-   * any retained thread, and only its messages.
-   */
+  /** Without a caller the read is agent memory's: any retained thread, and only its messages. */
   function openForRead(caller: ThreadControlCaller | null, id: string, input: ThreadReadInput) {
     return Result.gen(function* () {
       if (caller) {
@@ -158,7 +154,6 @@ export function createNativeThreadControl(
     return (message: DisplayMessage) => withReadableFiles(message, resourceUri);
   }
 
-  /** Reports a message's input outcome unless it was simply admitted. */
   function inputStateOf(message: DisplayMessage): string | undefined {
     const inputId = message.metadata?.inputId;
     if (!inputId) return undefined;
@@ -168,7 +163,6 @@ export function createNativeThreadControl(
     });
   }
 
-  /** One item of a message, from its text offset, for continuing a truncated item. */
   function readItem(
     userId: string,
     header: Pick<ThreadReadResult, "threadId" | "title" | "activeRunId">,
@@ -192,7 +186,6 @@ export function createNativeThreadControl(
       });
   }
 
-  /** A page with the named message in it, and the messages on either side. */
   function listAround(
     userId: string,
     threadId: string,

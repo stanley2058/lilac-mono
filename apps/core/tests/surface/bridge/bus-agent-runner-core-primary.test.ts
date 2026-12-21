@@ -585,7 +585,6 @@ describe("startBusAgentRunner reply-chain attachments", () => {
   );
 });
 
-/** A persistent Claude session whose native attempt always ends promotable. */
 function claudeRun(input: {
   options: Parameters<typeof materializeClaudeCodeRunResult>[0];
   start: Exclude<ClaudeNativeSessionStart, { mode: "ephemeral" }>;

@@ -1,5 +1,3 @@
-//! Where the value of a symbol comes from and whether anything changes it.
-
 use crate::cx::Cx;
 use crate::identity::identity_matches;
 use crate::model::CompatibilitySink;
@@ -23,7 +21,6 @@ pub struct SelectedProperty {
     pub name: &'static str,
 }
 
-/// The receiver and name of `receiver.name` or `receiver["name"]`.
 pub fn selected_property(expression: Node) -> Option<SelectedProperty> {
     let value = unwrap_expression(expression);
     if is_property_access_expression(value) {
@@ -50,7 +47,6 @@ pub fn root_identifier(expression: Node) -> Option<Node> {
     is_identifier(current).then_some(current)
 }
 
-/// The text of a property name that is written out rather than computed.
 pub fn property_name_text(name: Node) -> Option<&'static str> {
     (is_identifier(name) || is_string_literal_like(name) || is_numeric_literal(name))
         .then(|| name.txt())
@@ -60,7 +56,6 @@ fn literal_name(name: Node) -> Option<&'static str> {
     (is_identifier(name) || is_string_literal(name) || is_numeric_literal(name)).then(|| name.txt())
 }
 
-/// Whether the declaration belongs to a `const` statement.
 pub fn is_const_variable(declaration: Node) -> bool {
     is_variable_declaration(declaration) && declaration.is_const_declared()
 }
@@ -91,7 +86,6 @@ impl Cx<'_> {
         self.canonical_symbol_at(value)
     }
 
-    /// The symbol an identifier reads, looking through shorthand properties.
     pub fn value_symbol(&mut self, identifier: Node) -> Option<Symbol> {
         let parent = identifier.up();
         if is_shorthand_property_assignment(parent) {
@@ -100,7 +94,6 @@ impl Cx<'_> {
         self.symbol_at(identifier)
     }
 
-    /// The expression a destructured name reads, followed as far as its literals allow.
     pub fn binding_element_source(&mut self, element: Node) -> Option<Node> {
         let mut selectors: Vec<Selector> = Vec::new();
         let mut current = element;
@@ -210,7 +203,6 @@ impl Cx<'_> {
         None
     }
 
-    /// The expression assigned to the symbol last before `identifier`, in source order.
     pub fn latest_symbol_source(&mut self, symbol: Symbol, identifier: Node) -> Option<Node> {
         let used_at = identifier.start();
         let mut latest: Option<SymbolSource> = None;
@@ -240,7 +232,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The only expression the symbol can hold at `identifier`, when nothing reassigns it.
     pub fn stable_symbol_source(&mut self, symbol: Symbol, identifier: Node) -> Option<Node> {
         let file = identifier.source_file();
         if self.symbol_is_mutated(symbol, file) {
@@ -278,7 +269,6 @@ impl Cx<'_> {
         mutated
     }
 
-    /// Whether a call resolves to the declaration that a compatibility output or logger names.
     pub fn output_identity_matches(
         &mut self,
         sink: &CompatibilitySink,
@@ -339,7 +329,6 @@ impl Cx<'_> {
     }
 }
 
-/// Symbols whose binding or object something in the file writes to.
 #[derive(Default)]
 struct Mutations {
     bindings: Set<Symbol>,

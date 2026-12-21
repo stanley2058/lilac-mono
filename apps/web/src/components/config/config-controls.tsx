@@ -74,10 +74,9 @@ export function CommitInput({
   type?: "text" | "password";
   label?: string;
   disabled?: boolean;
-  /** A label inside the field, before the text. */
   lead?: ReactNode;
   addon?: ReactNode;
-  /** Whether surrounding spaces are dropped. Prefixes such as `Bearer ` keep them. */
+  /** Prefixes such as `Bearer ` keep surrounding spaces. */
   trim?: boolean;
   onCommit: (text: string) => void;
 }) {
@@ -267,7 +266,6 @@ const BYTE_UNITS: readonly (readonly [string, number])[] = [
   ["KiB", 1_024],
 ];
 
-/** Shows a stored millisecond or byte count in the largest exact unit. */
 export function formatUnitValue(value: ConfigValue | undefined, kind: "duration" | "bytes") {
   if (typeof value === "string") return value;
   if (typeof value !== "number") return "";
@@ -362,7 +360,6 @@ export function MultilineControl(props: ControlProps) {
   );
 }
 
-/** A one-line string in a textarea that wraps; Enter commits instead of adding a line break. */
 export function LongTextControl(props: ControlProps) {
   const { field, entry } = props;
   const value = typeof field.value === "string" ? field.value : "";
@@ -402,10 +399,7 @@ export function LongTextControl(props: ControlProps) {
   );
 }
 
-/**
- * Text state for editing a value as YAML. The text resets when the value changes elsewhere, and
- * `commit` parses it, treating blank text as unset.
- */
+/** The text resets when the value changes elsewhere, and `commit` treats blank text as unset. */
 export function useYamlText(
   value: ConfigValue | undefined,
   onCommit: (value: ConfigValue | undefined) => void,
@@ -436,7 +430,6 @@ export function useYamlText(
 
 type ParsedYaml = { value: ConfigValue | undefined; problem?: undefined } | { problem: string };
 
-/** Parses YAML text for a value, treating blank text as unset. */
 function parseYamlValue(text: string): ParsedYaml {
   if (text.trim() === "") return { value: undefined };
   return parseConfigYaml(text).match<ParsedYaml>({
@@ -445,7 +438,6 @@ function parseYamlValue(text: string): ParsedYaml {
   });
 }
 
-/** A YAML value previewed in place and edited in a code editor dialog. */
 export function YamlEditorField({
   id,
   label,
@@ -498,7 +490,6 @@ function aliasFor(target: ConfigValue, id: string): boolean {
   return (isConfigObject(target) ? target.discord : target) === id;
 }
 
-/** The alias name of one Discord ID, for rows that show a single ID. */
 export function useAliasLabel(kind: string | undefined, id: string): string | undefined {
   const { kind: file } = useConfigScope();
   const path = kind === undefined ? undefined : ALIAS_PATHS[kind];
@@ -533,7 +524,6 @@ export function useAliasLabels(kind: string | undefined): (id: string) => string
   return (id: string) => labels[id];
 }
 
-/** An "Add" button that lists the values still available. Renders nothing when none are left. */
 export function AddMenu({
   label,
   options,
@@ -579,10 +569,6 @@ export function AddMenu({
   );
 }
 
-/**
- * Ordered chips for a string list. Entries come from an input, or from an Add menu when the
- * list only accepts `choices`.
- */
 export function StringChips({
   id,
   values,
@@ -600,7 +586,6 @@ export function StringChips({
   id: string;
   values: readonly string[];
   suggestions?: readonly string[];
-  /** The only values the list accepts. */
   choices?: readonly string[];
   placeholder?: string;
   mono?: boolean;
@@ -609,7 +594,6 @@ export function StringChips({
   describe?: (value: string) => string | undefined;
   /** The entries are the default, not values from the file. */
   inherited?: boolean;
-  /** Entries show their position and can be reordered. */
   ordered?: boolean;
   onChange: (values: string[]) => void;
 }) {
@@ -803,7 +787,6 @@ export function StatsControl(props: ControlProps) {
   );
 }
 
-/** Field that names one union member, such as `blobStorage.kind` or `servers.*.transport`. */
 export function DiscriminatorControl(props: ControlProps) {
   const { field, entry } = props;
   const { kind } = useConfigScope();
@@ -898,7 +881,6 @@ const VALUE_SOURCE_MODES = [
   { value: "file", label: "File" },
 ] as const;
 
-/** What the value becomes once read, such as `Bearer $GITHUB_TOKEN`. */
 function valueSourcePreview(mode: ValueSourceMode, text: (name: string) => string): string {
   const pointer = text("pointer") ? `#${text("pointer")}` : "";
   const source =
@@ -906,10 +888,7 @@ function valueSourcePreview(mode: ValueSourceMode, text: (name: string) => strin
   return `${text("prefix")}${source}`;
 }
 
-/**
- * An MCP value: literal text, `{env, prefix}`, or `{file, pointer, prefix}`. The first row picks
- * the source and names it; the second holds the optional prefix and JSON pointer.
- */
+/** An MCP value: literal text, `{env, prefix}`, or `{file, pointer, prefix}`. */
 export function ValueSourceEditor({
   id,
   label,
@@ -1045,7 +1024,6 @@ export function ValueSourceControl(props: ControlProps) {
   );
 }
 
-/** Rows of key and value for a record whose values are scalars or MCP value sources. */
 export function MapControl(props: ControlProps) {
   const { field, entry } = props;
   const { kind } = useConfigScope();
@@ -1233,7 +1211,6 @@ function MapValue({
 
 const OAUTH_BASE = { type: "oauth", grant: "authorization_code" } as const;
 
-/** MCP HTTP authorization: none, a dynamically registered client, or a static client. */
 export function McpAuthControl(props: ControlProps) {
   const { field } = props;
   const auth = isConfigObject(field.value) ? field.value : undefined;

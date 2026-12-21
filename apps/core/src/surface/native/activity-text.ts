@@ -12,7 +12,7 @@ import type {
  */
 export const THINKING_PREVIEW_CHARS = 256;
 
-/** The part as clients receive it. Applying it twice gives the same part. */
+/** Applying it twice gives the same part. */
 export function wireActivityPart(part: DisplayPart): DisplayPart {
   if (part.type !== "data-activity") return part;
   const { detail, output, ...data } = part.data;

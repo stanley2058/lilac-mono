@@ -111,7 +111,7 @@ test.concurrent(
   MEDIA_TIMEOUT_MS,
 );
 
-/** RGB of the top-left pixel. PNG filters leave it unchanged because it has no left or upper neighbor. */
+/** PNG filters leave the top-left pixel unchanged because it has no left or upper neighbor. */
 async function firstPixel(image: Buffer) {
   const png = await new Bun.Image(image).png().buffer();
   const data: Buffer[] = [];

@@ -354,7 +354,6 @@ export async function readMcpConfigFile(configPath: string): Promise<McpConfigFi
   return Result.ok({ configPath, exists: true, config: parsed.config });
 }
 
-/** Write a complete validated config through a same-directory rename. */
 export async function writeMcpConfigFileAtomic(
   configPath: string,
   config: UniversalMcpConfig,
@@ -468,10 +467,7 @@ export async function writeMcpConfigFileAtomic(
   return Result.ok();
 }
 
-/**
- * Apply one add/replace/remove operation against the latest file contents.
- * Mutations to the same path are serialized within the Core process.
- */
+/** Mutations to the same path are serialized within the Core process. */
 export function mutateMcpConfigFile(options: {
   readonly configPath: string;
   readonly mutation: McpConfigMutation;

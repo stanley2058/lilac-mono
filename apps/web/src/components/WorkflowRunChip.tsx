@@ -58,7 +58,6 @@ export function WorkflowRunBadge({
   );
 }
 
-/** Shows the id itself until the run loads, and for runs the viewer cannot see or that do not exist. */
 export function WorkflowRunChip({ runId }: { runId: string }) {
   const workspace = useOptionalWorkspace();
   const [open, setOpen] = useState(false);

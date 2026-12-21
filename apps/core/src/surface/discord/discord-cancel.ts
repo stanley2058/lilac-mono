@@ -41,7 +41,6 @@ export function buildCancelCustomId(input: {
 
   const encoded = toBase64Url(input.requestId);
   const id = `${PREFIX_V1}${input.sessionId}:${encoded}`;
-  // Discord custom_id max length is 100 characters.
   if (id.length > DISCORD_CUSTOM_ID_MAX_LENGTH) return null;
   return id;
 }

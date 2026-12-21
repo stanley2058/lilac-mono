@@ -1,5 +1,3 @@
-//! A compiler host that parses a file once for every program that loads it.
-
 use std::fmt::Display;
 use std::hash::{BuildHasher, BuildHasherDefault};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,7 +18,7 @@ type Parsed = Arc<OnceLock<Option<SourceFile>>>;
 
 const SHARDS: usize = 64;
 
-/// Files by how they are parsed. Binding writes only to the file, so programs can share it.
+/// Binding writes only to the file, so programs can share it.
 pub struct ParsedFiles(Vec<Mutex<Map<SourceFileParseOptions, Parsed>>>);
 
 impl ParsedFiles {

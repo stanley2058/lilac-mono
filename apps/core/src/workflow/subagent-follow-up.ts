@@ -15,7 +15,6 @@ import {
 import type { WorkflowRevision, WorkflowRun } from "./workflow-domain";
 import type { WorkflowRequestPolicy } from "./workflow-request-authority";
 
-/** Model settings a sender may change for a subagent's next run. */
 export type SubagentRunSettings = {
   readonly model?: string;
   readonly reasoning?: ModelReasoningEffort;
@@ -23,10 +22,9 @@ export type SubagentRunSettings = {
 };
 
 /**
- * The model settings of a subagent's next run. Omitted settings carry over from its last run:
- * the model always, reasoning while the model stays the same, and provider options while the
- * provider's option namespace stays the same. Sent options replace the earlier ones; `{}` clears
- * them.
+ * Omitted settings carry over from the last run: the model always, reasoning while the model stays
+ * the same, and provider options while the provider's option namespace stays the same. Sent options
+ * replace the earlier ones; `{}` clears them.
  */
 export function followUpRunSettings(input: {
   readonly policy: WorkflowRequestPolicy | null;
@@ -70,11 +68,7 @@ export function followUpRunSettings(input: {
   };
 }
 
-/**
- * Builds a deferred follow-up for a subagent from its own durable records, keeping its profile
- * and model settings, and reporting to the request and tool call that sent the message. The
- * runner uses it to deliver an automatic steer that missed the child's run.
- */
+/** The runner uses this to deliver an automatic steer that missed the child's run. */
 export function subagentFollowUpRegistration(input: {
   readonly run: WorkflowRun;
   readonly revision: WorkflowRevision;
@@ -82,7 +76,7 @@ export function subagentFollowUpRegistration(input: {
   readonly task: string;
   readonly idleTimeoutMs: number;
   readonly config: CoreConfig;
-  /** The request and tool call that sent the message, in the same parent session. */
+  /** In the same parent session. */
   readonly sender: { readonly parentRequestId: string; readonly parentToolCallId: string };
 }): TrustedSubagentDelegationRegistration | null {
   const target = input.run.completionTarget;

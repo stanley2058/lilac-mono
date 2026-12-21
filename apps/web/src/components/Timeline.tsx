@@ -72,7 +72,6 @@ import { aroundTurnGap, isTurnLeadIn, loadTurnGap } from "../turn-gap";
 
 type JumpTarget = Pick<MessageTarget, "messageId" | "element">;
 
-/** Whether a partly loaded turn already shows a message, rather than holding it behind its gap. */
 function showsMessage(slot: ReadyTurnSlot, messageId: string) {
   return aroundTurnGap(slot.messages, isTurnLeadIn).some((message) => message.id === messageId);
 }
@@ -652,7 +651,7 @@ const SlotRow = memo(function SlotRow(props: {
   );
 });
 
-/** Loads its range on mount, and again once connected if it mounted from the cache while offline. */
+/** Loads again once connected if it mounted from the cache while offline. */
 function DeferredSlot(props: {
   store: NativeThreadStore;
   slot: Extract<TurnSlot, { kind: "deferred" }>;

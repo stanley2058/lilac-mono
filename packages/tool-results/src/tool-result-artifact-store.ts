@@ -233,7 +233,7 @@ export type ToolResultArtifactStore = {
       start: ToolResultArtifactStart;
       maxCharacters: number;
       maxLines: number;
-      /** Maximum payload bytes. Must be at least 4 when set. */
+      /** Must be at least 4 when set. */
       maxOutputBytes?: number;
     },
   ): Promise<ResultType<ToolResultArtifactReadWindow, ToolResultArtifactError>>;

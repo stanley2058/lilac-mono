@@ -95,7 +95,6 @@ export function headerKey(source: "request_id"): LilacRequestIdKey {
   return { kind: "header", source };
 }
 
-/** Define the canonical event catalog while preserving every schema and literal type. */
 export function defineLilacEvents<const TDefinitions extends LilacEventDefinitions>(
   definitions: TDefinitions &
     ValidateEventDefinitions<TDefinitions> &
@@ -128,7 +127,6 @@ export type LilacEventTypesFromCatalog<TCatalog extends LilacEventDefinitions> =
   readonly [TName in keyof TCatalog]: TCatalog[TName]["type"];
 };
 
-/** Project the ergonomic name-to-wire-type constants from the canonical catalog. */
 export function createLilacEventTypes<const TCatalog extends LilacEventDefinitions>(
   catalog: TCatalog,
 ): LilacEventTypesFromCatalog<TCatalog> {
@@ -178,7 +176,6 @@ export type LilacEventCodecRegistryFromCatalog<TCatalog extends LilacEventDefini
   >;
 };
 
-/** Derive the public wire-type keyed codec registry from the canonical catalog. */
 export function createLilacEventCodecRegistry<const TCatalog extends LilacEventDefinitions>(
   catalog: TCatalog,
 ): LilacEventCodecRegistryFromCatalog<TCatalog> {

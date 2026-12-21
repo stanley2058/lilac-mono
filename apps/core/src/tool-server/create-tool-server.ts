@@ -446,7 +446,6 @@ export type ToolServerOptions = {
   activeLevel1WorkProvider?: () => readonly ToolServerActiveLevel1Work[];
   onUnhealthy?: (snapshot: ToolServerHealthSnapshot) => void | Promise<void>;
   getConfig?: () => Promise<CoreConfig>;
-  /** Optional cache to provide request-scoped messages to tools. */
   requestMessageCache?: {
     get(requestId: string): readonly unknown[] | undefined;
     getOrigin?(requestId: string): AuthenticatedRequestOrigin | undefined;
@@ -1955,7 +1954,7 @@ export function createToolServer(options: ToolServerOptions) {
       await Result.try({
         try: () => {
           healthState.startMonitoring();
-          // Elysia listen is sync-ish, but server becomes available shortly after.
+          // The server becomes available shortly after listen.
           app.listen({ port, hostname: "127.0.0.1" });
         },
         catch: captureError,

@@ -4,7 +4,6 @@ import type {
   RouterSessionConfigScope,
 } from "./core-config/types";
 
-/** Resolve per-property session overrides from broadest to most specific scope. */
 export function resolveRouterSessionConfig(
   cfg: CoreConfig,
   scope: RouterSessionConfigScope,

@@ -68,7 +68,6 @@ export function useJoinedTurns(
 export type TurnPosts = {
   posts: readonly ReadyTurnSlot[];
   folded: boolean;
-  /** The nearest visible neighbors once folded cards are skipped. */
   previous?: string;
   next?: string;
 };
@@ -139,7 +138,6 @@ export function turnPostsKey(
     }
     return slots;
   };
-  // The turn before a run of cards, and the cards in that run it shows itself.
   const ownerBefore = (at: number) => {
     let owner = at - 1;
     while (owner >= 0 && isWorkflowPost(store.get(ids[owner]!))) owner--;

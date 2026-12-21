@@ -32,7 +32,6 @@ export type TranscriptMigrationHost = {
   ) => void;
 };
 
-/** Creates or upgrades the transcript schema to the current version in one transaction. */
 export function migrateTranscriptSchema(db: Database, host: TranscriptMigrationHost): void {
   db.run("PRAGMA foreign_keys = ON");
   const migrate = db.transaction(() => {

@@ -25,7 +25,6 @@ export type JobMode = z.output<typeof jobModeSchema>;
 export const jobPlatformSchema = z.enum(["discord", "native", "github", "unknown"]);
 export type JobPlatform = z.output<typeof jobPlatformSchema>;
 
-/** Platforms whose surface can start a turn when a job ends after its request. */
 const JOB_WAKE_PLATFORMS: ReadonlySet<JobPlatform> = new Set(["discord", "native"]);
 
 export function canWakeJobPlatform(platform: JobPlatform): boolean {

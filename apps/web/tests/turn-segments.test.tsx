@@ -79,7 +79,6 @@ describe("partitionTurnMessages", () => {
     expect(segments).toHaveLength(2);
     expect(segments[0]).toMatchObject({ kind: "work", workIndex: 0, durationMs: 10_000 });
     if (segments[0]?.kind === "work") {
-      // Adjacent activities across the hoisted resources merge cleanly into one activity message.
       expect(segments[0].messages).toHaveLength(1);
       expect(segments[0].messages[0]?.parts).toHaveLength(2);
     }

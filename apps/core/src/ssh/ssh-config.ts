@@ -6,12 +6,6 @@ import { isPanic, opaqueErrorCause, opaqueErrorMessage } from "@stanley2058/lila
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { preserveToolPanic } from "../tools/tool-result-adapters";
 
-/**
- * Shared SSH config helpers used by both:
- * - Level 2 tool server SSH tools (ssh.run/ssh.probe)
- * - Level 1 tools that route operations via SSH when cwd looks like <host>:<path>
- */
-
 function stripComment(line: string): string {
   const idx = line.indexOf("#");
   if (idx === -1) return line;
@@ -80,7 +74,6 @@ export function parseSshHostsFromConfigText(text: string): string[] {
     for (const t of tokens) {
       if (t.startsWith("!")) continue;
       if (t.includes("*") || t.includes("?")) continue;
-      // Avoid advertising the global wildcard entry.
       if (t === "*") continue;
       if (!seen.has(t)) {
         seen.add(t);

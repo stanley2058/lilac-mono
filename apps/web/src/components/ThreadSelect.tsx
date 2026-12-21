@@ -76,14 +76,13 @@ export function ThreadCard({
   starterName: string;
   starterAvatarUrl?: string;
   starterIcon?: ReactNode;
-  /** Shows the starter's avatar; a viewer's own conversations omit it. */
+  /** A viewer's own conversations omit it. */
   showStarter?: boolean;
   updatedAt?: number;
   workingSince?: number;
   now?: number;
   settleDays?: number;
   state: ThreadDisplayState;
-  /** A workflow is running independently of this conversation's own status. */
   workflowActive?: boolean;
   selected?: boolean;
   pinned?: boolean;
@@ -215,7 +214,6 @@ function ThreadStateIcon({ state }: { state: "error" | "input" | "waiting" }) {
   );
 }
 
-/** Settled rows show both parties; others show a starter only when it is someone else. */
 function ThreadCardLead({
   settled,
   starterIcon,

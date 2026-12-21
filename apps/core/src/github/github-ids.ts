@@ -4,7 +4,6 @@ export type GithubThreadRef = {
   number: number;
 };
 
-// Expected: OWNER/REPO#<number>
 const GITHUB_SESSION_ID_PATTERN = /^([^/\s#]+)\/([^/\s#]+)#(\d+)$/;
 
 export function parseGithubSessionId(sessionId: string): GithubThreadRef {
@@ -56,10 +55,7 @@ export function isGithubIssueTriggerId(input: { sessionId: string; triggerId: st
 
 export const DEFAULT_GITHUB_WEB_BASE_URL = "https://github.com";
 
-/**
- * Web origin for links into the configured GitHub host, the reverse of `deriveApiBaseUrl`: an
- * explicit host wins, then the API base URL's origin without a leading `api.`, then github.com.
- */
+/** The reverse of `deriveApiBaseUrl`. */
 export function githubWebBaseUrl(input: {
   host?: string | undefined;
   apiBaseUrl?: string | undefined;
@@ -87,10 +83,9 @@ function githubThreadMessageUrl(
 }
 
 /**
- * Permalink for a GitHub message reference. `messageId` carries the thread number for an issue or
- * pull request body and the issue-comment database id otherwise (see `isGithubIssueTriggerId`).
- * The `/issues/<number>` base also serves pull requests: GitHub redirects to `/pull/<number>` and
- * keeps the fragment. The thread URL already opens at the body, so body links carry no anchor.
+ * `messageId` carries the thread number for an issue or pull request body and the issue-comment
+ * database id otherwise (see `isGithubIssueTriggerId`). GitHub redirects `/issues/<number>` to
+ * `/pull/<number>` for pull requests and keeps the fragment.
  */
 export function githubMessageUrl(input: {
   sessionId: string;

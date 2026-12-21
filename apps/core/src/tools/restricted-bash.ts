@@ -1302,8 +1302,7 @@ export type RestrictedBackgroundLaunch =
   | { readonly kind: "ready"; readonly launch: JobInProcessLaunch };
 
 /**
- * Prepares a restricted Bash command to run as a job. It keeps the foreground sandbox and replaces
- * the 3-minute wall-clock cap with the job's time limit.
+ * Keeps the foreground sandbox and replaces the 3-minute wall-clock cap with the job's time limit.
  */
 export function prepareRestrictedBackgroundLaunch(
   { command, cwd }: Pick<BashToolInput, "command" | "cwd">,

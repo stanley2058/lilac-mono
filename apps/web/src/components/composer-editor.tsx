@@ -412,7 +412,6 @@ export type ComposerEditorProps = {
   onSubmit?: () => void;
   expanded: boolean;
   activeDescendant?: string;
-  /** Renders the formatting buttons into this element, inline with the composer's controls. */
   formattingTarget?: HTMLElement | null;
 };
 const composerClipboardType = "application/x-lilac-composer";

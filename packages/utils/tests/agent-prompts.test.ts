@@ -83,7 +83,6 @@ describe("agent prompts", () => {
         expect(ensuredNames).toContain(name);
       }
 
-      // On first run, all should be created.
       expect(result.ensured.every((e) => e.created)).toBe(true);
     });
   });

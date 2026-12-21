@@ -36,7 +36,7 @@ function code<T>(result: Result<T, NativeAuthError>): string {
   return result.match({ ok: () => "ok", err: (error) => error.code });
 }
 
-/** A provider whose tokens read `<provider user>/<session>`, with its user and session state exposed. */
+/** Provider tokens read `<provider user>/<session>`. */
 function setup() {
   let clock = START;
   const database = new Database(":memory:");

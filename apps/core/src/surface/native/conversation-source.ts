@@ -144,7 +144,7 @@ export function readNativeConversationThreads(db: Database) {
     );
   });
 }
-/** History generation and every turn's messages: the content a native summary was built from. */
+/** The content a native summary was built from. */
 export function readNativeConversationContentRevision(db: Database, threadId: string): string {
   const row = db
     .query<{ revision: string | null }, [string]>(
@@ -157,7 +157,7 @@ export function readNativeConversationContentRevision(db: Database, threadId: st
     .get(threadId);
   return row?.revision ?? "";
 }
-/** Timing of every turn, including turns without messages, for the DM context-window rule. */
+/** Includes turns without messages, for the DM context-window rule. */
 export function readNativeConversationTurnTimings(db: Database, threadId: string) {
   return decodeNativeTurnTimingProjection(
     db

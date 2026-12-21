@@ -49,17 +49,12 @@ export type AdapterReactionRemovedEvent = AdapterEventBase & {
 
 export type AdapterRequestCancelEvent = AdapterEventBase & {
   type: "adapter.request.cancel";
-  /** Target request id to cancel (as used on the bus). */
   requestId: string;
-  /** Target session id (discord channel/thread id). */
   sessionId: string;
-  /** Whether cancellation may target queued requests, not only active runs. */
   cancelScope?: "active_only" | "active_or_queued";
-  /** Surface control source; `orchestrate` is an agent on another surface. */
+  /** `orchestrate` is an agent on another surface. */
   source?: "button" | "context_menu" | "orchestrate";
-  /** Optional user who clicked the control. */
   userId?: string;
-  /** Optional surface message containing the control. */
   messageId?: string;
 };
 

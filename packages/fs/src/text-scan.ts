@@ -11,10 +11,7 @@ import { HASHLINE_MAX_LINE_CHARS } from "./hashline";
 const BUFFERED_LINE_READ_MAX_BYTES = 16 * 1024 * 1024;
 const BUFFERED_LINE_ARRAY_MAX_UTF16 = 64 * 1024;
 
-/**
- * What `readFile` asks a host to collect in one pass over a text file. Positions count Unicode code
- * points after CRLF normalization, and lines are numbered from 1.
- */
+/** Positions count Unicode code points after CRLF normalization, and lines are numbered from 1. */
 export type TextScanRequest = {
   readonly start:
     | { readonly type: "line"; readonly line: number; readonly column: number }
@@ -23,7 +20,7 @@ export type TextScanRequest = {
   readonly maxCharacters: number;
 };
 
-/** The state `readFile` needs after scanning; every host must produce identical values. */
+/** Every host must produce identical values. */
 export type TextScan = {
   readonly fileHash: string;
   readonly windowLines: readonly string[];

@@ -1,5 +1,3 @@
-//! Registered event delivery: raw message boundaries, handlers, delivery policies and consumers.
-
 use crate::cx::{Cx, Fallible};
 use crate::identity::expression_name;
 use crate::infrastructure::UNDECODED;
@@ -12,7 +10,6 @@ use crate::symbols::selected_property;
 use crate::ts::*;
 use crate::types::is_unknown;
 
-/// The first method with one of these names that the container of `declaration` still declares.
 fn sibling_method(declaration: Node, names: &[&str]) -> Option<Node> {
     let container = declaration
         .parent()
@@ -199,7 +196,6 @@ impl Cx<'_> {
         );
     }
 
-    /// Whether the type is `Promise<Result<void, E>>` with a specific error.
     fn is_typed_handler_result(&mut self, node_type: Type) -> bool {
         if node_type.display_name() != Some("Promise") {
             return false;
@@ -421,7 +417,7 @@ impl Cx<'_> {
         ))
     }
 
-    /// The delivery operations of the package that `owner` calls, in the order it first calls them.
+    /// In the order `owner` first calls them.
     fn event_delivery_operations(&mut self, owner: Node, package: &str) -> Vec<&'static str> {
         let mut operations: Vec<&'static str> = Vec::new();
         each_node(owner, &mut |node| {

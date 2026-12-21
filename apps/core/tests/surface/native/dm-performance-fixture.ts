@@ -5,9 +5,9 @@ import { NativeStore } from "../../../src/surface/native/store";
 type SeedThread = ReturnType<ReturnType<NativeStore["createThread"]>["unwrap"]>;
 
 /**
- * Replaces each thread's records with `count` completed turns. SQLite expands one JSON template per kind:
- * a quoted "$i" becomes a number and $id, inside a longer string, a zero-padded suffix. Kinds and threads
- * go in key order, so most index inserts append. Seeded turns hold no questions, so the question trigger stays out of the bulk insert.
+ * SQLite expands one JSON template per kind: a quoted "$i" becomes a number and $id, inside a
+ * longer string, a zero-padded suffix. Kinds and threads go in key order, so most index inserts
+ * append. Seeded turns hold no questions, so the question trigger stays out of the bulk insert.
  */
 function seedTurns(db: Database, store: NativeStore, threads: SeedThread[], count: number) {
   const seeds = threads.map((thread) => {
@@ -96,7 +96,6 @@ function seedTurns(db: Database, store: NativeStore, threads: SeedThread[], coun
   })();
 }
 
-/** Registers the bounded-read test for one history size. Each size runs in its own file or group. */
 export function testDmPerformance(count: number) {
   test(`DM recent-history reads stay bounded at ${count} retained turns`, () => {
     const db = new Database(":memory:");

@@ -70,7 +70,7 @@ function createSharedCompiler() {
     return split ? { $ref: intern(split) } : schema;
   }
 
-  /** Returns the schema with its subschemas shared, or undefined when it has none. */
+  /** Returns undefined when the schema has no subschemas. */
   function splitSubschemas(schema: Record<string, unknown>): object | undefined {
     const copy = { ...schema };
     let composite = false;

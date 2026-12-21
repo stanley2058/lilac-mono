@@ -1,5 +1,3 @@
-//! Registered SQLite transaction adapters and their consumers.
-
 use crate::cx::{Cx, Fallible};
 use crate::identity::identity_matches;
 use crate::infrastructure::has_export_modifier;
@@ -12,7 +10,6 @@ use crate::types::{BETTER_RESULT, MAX_VISITED_PROPERTIES, signature_name};
 
 const BUN_SQLITE: &str = "bun:sqlite";
 
-/// The raw driver transaction inside an adapter and the values that flow around it.
 struct Transaction {
     registration: &'static SqliteTransactionAdapterRegistration,
     adapter: Node,
@@ -21,7 +18,6 @@ struct Transaction {
     call: Option<Node>,
     callback: Option<Node>,
     capture: Option<Node>,
-    /// The variable that holds the captured result.
     captured: Set<Symbol>,
     causes: Set<Symbol>,
     callback_state: Set<Symbol>,
@@ -98,7 +94,6 @@ fn is_named_class(node: Node) -> bool {
     is_class_declaration(node) && node.name().is_some()
 }
 
-/// The nearest accepted syntax around a node, below `boundary`.
 fn enclosing_within(node: Node, boundary: Node, accepts: fn(Node) -> bool) -> Option<Node> {
     node.ancestors()
         .take_while(|owner| *owner != boundary)
@@ -332,7 +327,6 @@ impl Cx<'_> {
         evidence.unknown_rethrown |= self.is_captured_cause(thrown, transaction);
     }
 
-    /// The variable that receives a new sentinel when the operation answered with an error.
     fn stored_sentinel(&mut self, assignment: Node, transaction: &Transaction) -> Option<Symbol> {
         let callback = transaction.callback?;
         let stored = unwrap_expression(left(assignment));
@@ -372,8 +366,6 @@ impl Cx<'_> {
             && self.symbol_at(value.inner()) == transaction.operation
     }
 
-    /// Whether a `Panic` about unknown atomicity is thrown when the state of the callback asks for
-    /// it.
     fn escalates_unknown_atomicity(&mut self, created: Node, transaction: &Transaction) -> bool {
         let Some(class) = self.canonical_symbol_at(unwrap_expression(created.inner())) else {
             return false;
@@ -396,7 +388,6 @@ impl Cx<'_> {
             })
     }
 
-    /// Whether the expression is an unchanged variable that holds the captured cause.
     fn is_exact_captured_cause(&mut self, expression: Node, transaction: &Transaction) -> bool {
         let value = unwrap_expression(expression);
         let Some(symbol) = self.expression_symbol(value) else {
@@ -433,8 +424,6 @@ impl Cx<'_> {
         transaction.sentinel.is_some() && self.canonical_symbol_at(class) == transaction.sentinel
     }
 
-    /// Whether the statement throws the captured cause exactly when the `Panic` classifier accepts
-    /// it.
     fn is_panic_rethrow(
         &mut self,
         node: Node,
@@ -465,7 +454,6 @@ impl Cx<'_> {
         first.is_some() && first == self.expression_symbol(second)
     }
 
-    /// Whether a condition is the call itself or an unchanged variable that holds its result.
     fn is_result_of_call(&mut self, condition: Node, call: Node) -> bool {
         let value = unwrap_expression(condition);
         if value == call {
@@ -494,7 +482,6 @@ impl Cx<'_> {
             .any(|call| self.holds_classified_error(error, *call))
     }
 
-    /// Whether an identifier names the one constant that the classifier call initializes.
     fn holds_classified_error(&mut self, error: Node, call: Node) -> bool {
         let Some(symbol) = self.variable_symbol_for_expression(call) else {
             return false;

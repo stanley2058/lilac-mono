@@ -193,7 +193,7 @@ const SALT_FILENAME = "telemetry-salt";
 const SALT_HEX_RE = /^[a-f0-9]{64}$/u;
 const SAFE_MODULE_RE = /^[a-z0-9:._-]{1,64}$/u;
 
-// Closed allowlist of known static Core log messages that may appear verbatim as telemetry event IDs.
+// Static Core log messages that may appear verbatim as telemetry event IDs.
 const ALLOWED_STATIC_EVENTS: ReadonlySet<string> = new Set([
   "agent run resolved",
   "agent run failed",
@@ -232,7 +232,6 @@ const ALLOWED_STATIC_EVENTS: ReadonlySet<string> = new Set([
   "tool-server watchdog detected unhealthy runtime",
 ]);
 
-// Closed allowlist of known JS, AI SDK, and Lilac error/TaggedError identifiers.
 const ALLOWED_ERROR_IDENTIFIERS: ReadonlySet<string> = new Set([
   "Error",
   "TypeError",
@@ -287,7 +286,6 @@ const ALLOWED_ERROR_IDENTIFIERS: ReadonlySet<string> = new Set([
   "ProviderError",
 ]);
 
-// Closed allowlist of known POSIX, SQLite, network, tool, and provider error codes.
 const ALLOWED_ERROR_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "EACCES",

@@ -54,7 +54,7 @@ export async function deliverPendingInput(
   }
 }
 
-/** Returns a new map so React sees the change; `null` drops the thread's entries. */
+/** `null` drops the thread's entries. */
 export function patchPendingInputs(
   inputs: ReadonlyMap<string, PendingInput[]>,
   threadId: string,

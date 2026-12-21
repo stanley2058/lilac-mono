@@ -11,7 +11,6 @@ import {
 import { normalizeWorkflowResourcePolicy } from "../../workflow/workflow-store-test-helpers";
 import { workflowArtifactReferenceForTest } from "../../workflow/workflow-test-blob-store";
 
-/** Seeds one top-level workflow run. Pass `threadId` to bind it to a native conversation. */
 export function seedNativeWorkflowRun(
   workflows: DurableWorkflowStore,
   options: {

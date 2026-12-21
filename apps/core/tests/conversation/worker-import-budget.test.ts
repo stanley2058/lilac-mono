@@ -54,7 +54,6 @@ function resolveWorkspaceImport(specifier: string): string | null {
   return null;
 }
 
-/** Walks value imports (`import`, `require`, `import()`) from `entryPath`, recording the shortest chain. */
 function scanImportGraph(entryPath: string): {
   files: Set<string>;
   externalSpecifiers: Map<string, ImportEdge[]>;

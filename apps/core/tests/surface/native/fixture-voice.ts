@@ -1,6 +1,5 @@
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 
-/** Dictated text and its cleaned form, so the browser fixture shows both voice steps. */
 const TRANSCRIPTS = [
   {
     raw: "um so can you check the deploy logs from this morning, sorry, from last night and uh summarize the errors",
@@ -39,8 +38,8 @@ function cleanedText(body: unknown): string {
 }
 
 /**
- * A local OpenAI-compatible server with speech-to-text and a cleanup model, so dictation works in
- * the browser fixture without a provider key. Any audio returns the next sample transcript.
+ * OpenAI-compatible, so dictation works in the browser fixture without a provider key. Any audio
+ * returns the next sample transcript.
  */
 export function startFixtureVoice() {
   let next = 0;

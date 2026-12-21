@@ -5,9 +5,9 @@ import { parseSync } from "vite";
 
 export type CompilerBail = {
   file: string;
-  /** The skipped function's name, or `anonymous` when the source gives it none. */
+  /** `anonymous` when the source gives it none. */
   name: string;
-  /** Where the skipped function starts, which tells apart functions that share a name. */
+  /** Tells apart functions that share a name. */
   start: number;
   reason: string;
   line: number;
@@ -61,8 +61,8 @@ function utf16Offset(bytes: Buffer, byteOffset: number): number {
 }
 
 /**
- * One entry per skipped function and reason. A function can report the same reason more than once,
- * while each further function that bails for an already-listed reason adds an entry.
+ * A function can report the same reason more than once, while each further function that bails for
+ * an already-listed reason adds an entry.
  */
 export function bailEntries(bails: readonly CompilerBail[]): string[] {
   const entries = new Map<string, string>();
@@ -74,10 +74,6 @@ export function bailEntries(bails: readonly CompilerBail[]): string[] {
   return [...entries.values()].sort();
 }
 
-/**
- * Runs the React Compiler over `src` with the build's options and lists each function it skipped,
- * except functions that opt out explicitly.
- */
 export async function reactCompilerBails(root: string): Promise<CompilerBail[]> {
   const bails: CompilerBail[] = [];
   for await (const file of new Glob("src/**/*.{ts,tsx}").scan(root)) {

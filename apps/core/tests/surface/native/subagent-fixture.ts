@@ -19,7 +19,6 @@ export function seedNativeSubagent(
     id?: string;
     parentRequestId?: string;
     parentSessionId?: string;
-    /** Reuse a child session to seed a follow-up run. */
     childSessionId?: string;
     title?: string;
   } = {},

@@ -156,7 +156,6 @@ export async function prepareServerCompactionRequestResult(
   return Result.ok({ input, init: { ...strippedInit, body } });
 }
 
-/** Adds server compaction wire fields only to explicitly marked Responses requests. */
 export function withServerCompactionRequestFetch<T extends typeof globalThis.fetch>(fetchFn: T): T {
   const wrappedFetch = async (input: FetchInput, init?: FetchInit) => {
     const prepared = await prepareServerCompactionRequestResult(input, init);

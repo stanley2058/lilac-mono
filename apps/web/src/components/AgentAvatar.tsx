@@ -8,7 +8,7 @@ import "./agent-avatar.css";
 export type AgentProfile = SubagentSummary["profile"];
 type AgentShape = "general" | "explore" | "self";
 
-/** "self" is Lilac's own identity; read-only permission profiles share the explore shape. */
+/** "self" is Lilac's own identity. */
 function agentShape(profile: AgentProfile): AgentShape {
   if (profile === "self") return "self";
   if (profile === "restricted" || profile === "explore") return "explore";

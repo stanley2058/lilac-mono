@@ -27,8 +27,8 @@ const recoveredSchema = z.object({
 });
 
 /**
- * Kills a worker at one durable request phase and checks a fresh process recovers it. Each phase has
- * its own test file so parallel test runs spread the slow process restarts across workers.
+ * Each phase has its own test file so parallel test runs spread the slow process restarts across
+ * workers.
  */
 export function testRecoveryAfterKillAt(phase: CrashPhase): void {
   it(`recovers durable execution after SIGKILL at ${phase}`, async () => {
@@ -95,7 +95,6 @@ export function testRecoveryAfterKillAt(phase: CrashPhase): void {
       expect(first.child.signalCode).toBe("SIGKILL");
       if (phase === "published") {
         expect(await f.redis.xlen(`${f.keyPrefix}:v2:cmd.request`)).toBe(1);
-        // Advance the crashed producer's real Redis lease expiry without a fixed TTL sleep.
         expect(
           await f.redis.pexpire(`${f.keyPrefix}:v2:request-publication-claim:${deliveryId}`, 0),
         ).toBe(1);

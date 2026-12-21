@@ -319,7 +319,7 @@ export function RightPanelTabs({
   renderTab: (tab: PanelTab, active: boolean) => ReactNode;
   visible?: boolean;
   dirtyIds?: ReadonlySet<string>;
-  /** The expanded panel's sidebar for the active tab; null hides it. */
+  /** Null hides it. */
   expandedSidebar?: (tab: PanelTab) => ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);

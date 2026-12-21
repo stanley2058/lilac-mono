@@ -149,7 +149,7 @@ async function fixture(
   };
 }
 
-/** Records the timer whose delay matches, so a test can fire a session expiry without waiting for it. */
+/** Lets a test fire a session expiry without waiting for it. */
 function captureTimeout(matches: (delay: number) => boolean) {
   const originalTimeout = globalThis.setTimeout;
   let fire: (() => void) | undefined;

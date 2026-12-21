@@ -120,10 +120,7 @@ function demoAttachment(file: File): Attachment {
 
 type ReplySummary = Extract<NativeQuestion["view"], { state: "answered" }>["summary"];
 
-/**
- * Preview-only answering state for a question, mirroring Chat: one prompt at a time, options
- * move on after a short pause, and the message box holds a typed answer for the prompt on screen.
- */
+/** Preview-only answering state, mirroring Chat. */
 export function useQuestionReplyDemo(
   item: NativeQuestion,
   onSend: (text: string, summary: ReplySummary) => void,
@@ -211,7 +208,6 @@ export function useQuestionReplyDemo(
   };
 }
 
-/** The card in the conversation and the composer answering it one prompt at a time. */
 function ReplyDemo({ total }: { total: number }) {
   const [state, setState] = useState<"pending" | "regular" | "sent">("pending");
   const [regular, setRegular] = useState("");

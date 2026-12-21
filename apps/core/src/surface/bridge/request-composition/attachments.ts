@@ -44,7 +44,7 @@ const DISCORD_CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]
 type DiscordAttachmentState = {
   downloadedTotalBytes: number;
   inlineFileData: boolean;
-  // URL -> downloaded bytes + inferred mime type
+  // Keyed by URL.
   cache: Map<string, { bytes: Uint8Array; mimeType?: string }>;
   ownBlob?: (input: {
     bytes: Uint8Array;
@@ -432,10 +432,6 @@ export async function appendDiscordAttachmentsToUserContent(
     const mimeType = normalizeMimeType(att.mimeType);
 
     // If Discord provides mime type, follow policy without sniffing.
-    // - image/* => file part
-    // - application/pdf => file part
-    // - text-extractable => download + convert to text part
-    // - everything else => do not send as a file part; include URL in text
     if (mimeType) {
       if (isImageMimeType(mimeType)) {
         parts.push({
@@ -481,7 +477,6 @@ export async function appendDiscordAttachmentsToUserContent(
         continue;
       }
 
-      // Text-extractable: download and inline content.
       if (att.size !== undefined && att.size > DEFAULT_INBOUND_MAX_FILE_BYTES) {
         const header = formatAttachmentHeader({
           url,
@@ -729,8 +724,6 @@ export async function appendDiscordAttachmentsToUserContent(
       }
     }
 
-    // If we can infer a non-text, non-pdf, non-image type from filename, treat as binary and
-    // leave a URL for the agent to fetch (don't send file part upstream).
     if (inferred && inferred !== "application/octet-stream") {
       const header = formatAttachmentHeader({
         url,
@@ -745,7 +738,6 @@ export async function appendDiscordAttachmentsToUserContent(
       continue;
     }
 
-    // Unknown: download once, infer, and (only) inline if it's text-extractable.
     const cached = state.cache.get(url.toString());
 
     let bytes: Uint8Array | undefined;
@@ -755,7 +747,6 @@ export async function appendDiscordAttachmentsToUserContent(
       bytes = cached.bytes;
       resolvedMimeType = cached.mimeType;
     } else {
-      // Size pre-check if available.
       if (att.size !== undefined && att.size > DEFAULT_INBOUND_MAX_FILE_BYTES) {
         pushOversizedAttachmentFallback({
           parts,
@@ -784,7 +775,6 @@ export async function appendDiscordAttachmentsToUserContent(
               return { status: "continue" } as const;
             }
 
-            // Track only bytes we actually downloaded in this call.
             const nextTotal = state.downloadedTotalBytes + bytes.byteLength;
             if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
               pushOversizedAttachmentFallback({
@@ -828,7 +818,6 @@ export async function appendDiscordAttachmentsToUserContent(
         if (attempt.isErr()) {
           const error = attempt.error.cause;
           if (state.ownBlob) throw error;
-          // Best-effort: fall back to URL-based attachment.
           const header = formatAttachmentHeader({
             url,
             filename: att.filename,
@@ -905,7 +894,6 @@ export async function appendDiscordAttachmentsToUserContent(
       continue;
     }
 
-    // Non-text binary: do not send as file part.
     const header = formatAttachmentHeader({
       url,
       filename: att.filename,
@@ -1440,11 +1428,9 @@ async function appendKnownBlobAttachment(input: {
 }
 
 /**
- * Compose Discord attachments for the Redis request contract.
- *
- * Binary parts contain durable upload handles. This function waits only for storage reservations, not
- * for upload completion. Text extraction still waits for the bounded attachment download because the
- * extracted text itself is part of the request envelope.
+ * Binary parts contain durable upload handles. This waits only for storage reservations, not for
+ * upload completion. Text extraction still waits for the attachment download because the extracted
+ * text itself is part of the request envelope.
  */
 export async function appendDiscordAttachmentsToBusContent(
   parts: DiscordBusUserContentPart[],
@@ -1554,11 +1540,9 @@ export async function appendDiscordAttachmentsToBusContent(
 }
 
 /**
- * Compose reference-bearing attachment parts for a durable surface projection.
- *
- * Each blob is independently owned from the request upload. Unlike the bus helper, this function waits
- * for each upload to finish so the caller can commit only resolved references through
- * `putCoreOwnedBlob({ blob, mediaType, filename })`.
+ * Each blob is independently owned from the request upload. Unlike the bus helper, this waits for
+ * each upload to finish so the caller can commit only resolved references through
+ * `putCoreOwnedBlob`.
  */
 export async function appendDiscordAttachmentsToStoredContent(
   parts: DiscordStoredUserContentPart[],

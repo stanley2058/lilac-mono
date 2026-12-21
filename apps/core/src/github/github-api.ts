@@ -556,9 +556,8 @@ export async function getPreferredGithubActorLoginOrNull(): Promise<string | nul
 }
 
 /**
- * Web origin of the configured GitHub host, for links in agent replies. Reads the stored auth
- * secrets (user token first, then GitHub App) without minting a token; an unreadable secret
- * falls back to github.com.
+ * Reads the stored auth secrets without minting a token; an unreadable secret falls back to
+ * github.com.
  */
 export async function getGithubWebBaseUrl(): Promise<string> {
   const user = await readGithubUserTokenSecretResult(env.dataDir);

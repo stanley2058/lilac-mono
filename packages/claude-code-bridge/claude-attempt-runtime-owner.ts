@@ -182,7 +182,6 @@ async function rejectCandidate(
 }
 
 export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
-  /** Compatibility adapter required by the Agent `PrepareModelCall` contract. */
   readonly prepare: PrepareModelCall = async (context) => {
     const prepared = resultOutcome(await this.prepareResult(context));
     if (!prepared.ok) throw prepared.error;
@@ -281,7 +280,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     return Result.ok(floor);
   }
 
-  /** Compatibility adapter for the established synchronous estimate contract. */
   getNativeInputEstimateFloor(input: ClaudeAttemptRuntimeInputEstimate): number | null {
     const estimate = resultOutcome(this.getNativeInputEstimateFloorResult(input));
     if (!estimate.ok) throw estimate.error;
@@ -369,7 +367,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     return Result.ok();
   }
 
-  /** Compatibility adapter for existing continuation consumers. */
   async recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void> {
     const recorded = resultOutcome(await this.recordSuccessfulModelCallResult(canonicalMessages));
     if (!recorded.ok) throw recorded.error;

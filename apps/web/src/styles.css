@@ -339,7 +339,6 @@
   .markdown li {
     margin: calc(var(--ui-space-unit) * 1) 0;
   }
-  /* The checkbox takes the bullet's place. */
   .markdown li.task-list-item {
     list-style: none;
   }
@@ -763,7 +762,7 @@
   }
 }
 
-/* A faint wash of the accent at the top of the conversation; static, so it costs nothing to scroll. */
+/* Static, so it costs nothing to scroll. */
 .main-panel {
   background:
     radial-gradient(
@@ -809,7 +808,6 @@
     display: none;
   }
 }
-/* The status grows out of the cancel button, which keeps its place at the right end. */
 .composer-toolbar > [data-ui="composer-dictation-pill"][data-expanded] {
   animation: composer-dictation-expand calc(var(--ui-motion-duration) * 2) ease-out;
 }
@@ -861,7 +859,6 @@
   }
 }
 
-/* Live progress carries the same sweeping highlight as working text. */
 [data-shine] {
   position: relative;
   overflow: hidden;

@@ -47,7 +47,6 @@ export class McpOAuthCallbackService {
     readonly callbackUrl?: string;
     /** False when another server, such as the native gateway, routes callbacks to handleRequest. */
     readonly listener?: boolean;
-    /** Runs after a callback stores new tokens. */
     readonly onAuthorized?: (serverId: string) => void;
     readonly hostname?: string;
     readonly port?: number;
@@ -172,10 +171,7 @@ export type McpOAuthCallbackOutcome =
   | { readonly outcome: "failed"; readonly serverId: string }
   | { readonly outcome: "invalid" };
 
-/**
- * The page a browser lands on after the OAuth provider redirects back. Other clients, such as
- * `curl` in the copy-and-paste fallback, keep the one-line text reply.
- */
+/** Other clients, such as `curl` in the copy-and-paste fallback, keep the one-line text reply. */
 export function mcpOAuthCallbackResponse(
   request: Request,
   result: McpOAuthCallbackOutcome,

@@ -31,7 +31,7 @@ test("tps excludes overlapping tool calls and async tool waits", () => {
   clock.now += 1_000;
   tracker.toolEnded("b");
   tracker.enterIdleWait();
-  clock.now += 60_000; // deferred subagent
+  clock.now += 60_000;
   tracker.resume();
   tracker.requestSent();
   clock.now += 2_000;

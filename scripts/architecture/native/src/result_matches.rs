@@ -1,5 +1,3 @@
-//! `Result.match` calls, their handlers, and the object literals the handlers come from.
-
 use crate::calls::{call_receiver, handler_return_expressions};
 use crate::captures::implemented_declarations;
 use crate::cx::Cx;
@@ -7,7 +5,6 @@ use crate::symbols::selected_property;
 use crate::ts::*;
 use crate::types::{BETTER_RESULT, signature_name};
 
-/// Declarations that can give another name to a value.
 pub const ALIAS_DECLARATIONS: [Kind; 3] = [
     Kind::VariableDeclaration,
     Kind::Parameter,
@@ -15,7 +12,6 @@ pub const ALIAS_DECLARATIONS: [Kind; 3] = [
 ];
 
 impl Cx<'_> {
-    /// The text of a string or number that an expression spells out or that its type fixes.
     pub fn literal_property_name(&mut self, expression: Option<Node>) -> Option<String> {
         let value = unwrap_expression(expression?);
         if is_string_literal_like(value) || is_numeric_literal(value) {
@@ -35,7 +31,6 @@ impl Cx<'_> {
         !is_private_identifier(name) && name.txt() == expected
     }
 
-    /// Declarations of a symbol that `better-result` itself does not make.
     pub fn local_declarations(&mut self, symbol: Symbol) -> Vec<Node> {
         let declarations = symbol.declarations().iter().copied();
         declarations
@@ -151,7 +146,6 @@ impl Cx<'_> {
         None
     }
 
-    /// The function that handles one branch, where `expression` holds the handlers.
     pub fn result_match_handler(
         &mut self,
         expression: Node,
@@ -264,7 +258,6 @@ impl Cx<'_> {
             })
     }
 
-    /// Whether both handlers rebuild the object that a `Result` already is.
     pub fn reconstructs_result_branch_envelopes(&mut self, handlers: Node) -> bool {
         self.branch_handlers(handlers).is_some_and(|(ok, err)| {
             self.handler_reconstructs_branch_envelope(ok, "ok", "value")
@@ -281,14 +274,12 @@ impl Cx<'_> {
             })
     }
 
-    /// Whether both handlers return functions, so the match only picks what runs next.
     pub fn selects_result_continuation(&mut self, handlers: Node) -> bool {
         self.branch_handlers(handlers).is_some_and(|(ok, err)| {
             self.handler_returns_continuation(ok) && self.handler_returns_continuation(err)
         })
     }
 
-    /// The handlers of a match that selects a continuation.
     fn result_continuation_match(&mut self, call: Node) -> Option<Node> {
         let signature = self.resolved_signature(call);
         let handlers = self.result_match_handlers_argument(call, signature)?;
@@ -296,7 +287,6 @@ impl Cx<'_> {
             .then_some(handlers)
     }
 
-    /// The first match that consumes `handlers`, either inline or through a named binding.
     fn handler_object_consumer(&mut self, handlers: Node) -> Option<Node> {
         let parent = handlers.up();
         if is_call_expression(parent) {
@@ -356,7 +346,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The identifier whose `Result` a match settles.
     fn matched_result_name(&mut self, call: Node) -> Option<Node> {
         let signature = self.resolved_signature(call);
         let input = self.result_match_input_expression(call, signature)?;
@@ -375,7 +364,6 @@ fn is_static_signature(signature: Signature) -> bool {
         .is_some_and(is_call_signature_declaration)
 }
 
-/// What a property holds when its value is an expression.
 fn property_value(property: Node) -> Option<Node> {
     if is_property_assignment(property) {
         return property.initializer();

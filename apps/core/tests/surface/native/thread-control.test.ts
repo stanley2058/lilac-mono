@@ -6,7 +6,6 @@ import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./int
 
 type Fixture = Awaited<ReturnType<typeof createNativeIntegrationFixture>>;
 
-/** Resolves once the native store reaches the predicate, without polling on a timer. */
 function until(f: Fixture, predicate: () => boolean): Promise<void> {
   return new Promise((resolve) => {
     if (predicate()) return resolve();
@@ -18,10 +17,7 @@ function until(f: Fixture, predicate: () => boolean): Promise<void> {
   });
 }
 
-/**
- * A model that holds the first `holds` prompts mentioning "hold" open until released or aborted.
- * Later steps of the same conversation still mention "hold", so only the counted calls block.
- */
+/** Later steps of the same conversation still mention "hold", so only the counted calls block. */
 function gatedModel(holds: number) {
   const starts = Array.from({ length: holds }, () => Promise.withResolvers<void>());
   let held = 0;
@@ -237,7 +233,6 @@ test("thread control follows the caller's native access", async () => {
     const sent = await port.send(guest, target.id, { text: "hi", mode: "auto" });
     expect(sent.isErr()).toBe(true);
 
-    // The caller must be the starter of the thread its run belongs to.
     const borrowed = await port.read(
       { userId: "guest", sourceThreadId: target.id },
       guestThread.id,
@@ -470,14 +465,12 @@ test("a messages page is filled with messages, not the tool calls between them",
     );
     expect(calls.items.map((item) => item.id)).toEqual(["call-2:call", "call-3:call"]);
 
-    // A place inside a hidden tool call still opens the messages around it.
     const around = value(
       await port.read(caller, target.id, { ...read, limit: 1, around: "call-2:call" }),
     );
     expect(around.items.map((item) => item.id)).toEqual([reply.id]);
     expect(around.before).toBe(reply.id);
 
-    // Near either end, the side with messages left fills the page.
     const question = page.items[0]!;
     for (const place of ["call-2:call", reply.id, question.id]) {
       const filled = value(

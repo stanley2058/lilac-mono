@@ -3,9 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Returns a function that puts an empty, fully migrated database at a path, unless a file is already
- * there, and returns that path. `create` runs the production migrations once per process, because
- * running them costs many times more than opening a migrated file.
+ * Leaves a file already at the path alone. `create` runs the production migrations once per
+ * process, because running them costs many times more than opening a migrated file.
  */
 export function migratedDbTemplate(create: (path: string) => void): (path: string) => string {
   let template: Buffer | undefined;

@@ -199,8 +199,8 @@ export function createNativeExecution(options: {
   }
 
   /**
-   * Trims a full-history row to start at `first`. Rows written before native turn slices, and
-   * compaction checkpoints, hold the turn's whole canonical context.
+   * Rows written before native turn slices, and compaction checkpoints, hold the turn's whole
+   * canonical context.
    */
   function fullRowHistory(
     thread: NativeThreadRecord,
@@ -268,9 +268,9 @@ export function createNativeExecution(options: {
   }
 
   /**
-   * Rebuilds the canonical context that follows `latestRequestId`. Each native transcript row holds
-   * one turn, so the context is the turns from the selected start through the latest one. A
-   * full-history row ends the walk. Returns null when the latest turn's transcript is gone.
+   * Each native transcript row holds one turn, so the context is the turns from the selected start
+   * through the latest one. A full-history row ends the walk. Returns null when the latest turn's
+   * transcript is gone.
    */
   function selectedHistory(
     input: NativeInputRecord,

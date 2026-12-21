@@ -58,7 +58,7 @@ export function providerProfile(user: {
   };
 }
 
-/** The verified Discord accounts linked to a Clerk user, or none when the lookup fails. */
+/** Returns none when the lookup fails. */
 export async function linkedDiscordIds(
   provider: Pick<NativeClerkAuthenticator, "lookupUser">,
   providerUserId: string,

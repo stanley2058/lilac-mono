@@ -127,7 +127,6 @@ async function judgeInRepository(
   return (await outcomes)[index];
 }
 
-/** Judges one workspace on its own, with facts from its own registrations. */
 async function analyze(
   workspace: WorkspaceArchitecture,
   {
@@ -209,7 +208,6 @@ async function withProgramFixture<T>(
   }
 }
 
-/** Judges the files of a program by one rule. */
 function programFindings(
   rule: ArchitectureRule,
   files: Readonly<Record<string, string>>,
@@ -372,7 +370,6 @@ async function findingsFor(
   });
 }
 
-/** Expects each `present` text in some finding's field, and no `absent` text in any. */
 function expectMentions(
   findings: readonly ArchitectureDiagnostic[],
   field: "identity" | "message",

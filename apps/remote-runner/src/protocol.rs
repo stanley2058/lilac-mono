@@ -24,7 +24,7 @@ pub enum Request {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecRequest {
-    /// Remote working directory. `~` and `~/...` expand to `$HOME`.
+    /// `~` and `~/...` expand to `$HOME`.
     pub cwd: Option<String>,
     /// Bash script run with `bash --noprofile --norc <file>`.
     pub script: String,
@@ -33,7 +33,7 @@ pub struct ExecRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvRequest {
-    /// Deny paths as configured, possibly starting with `~`.
+    /// As configured, possibly starting with `~`.
     pub deny_paths: Vec<String>,
 }
 
@@ -63,7 +63,7 @@ pub struct ScanTextRequest {
     pub start: ScanStart,
     pub max_lines: u64,
     pub max_characters: u64,
-    /// Longest line hashline can anchor, in UTF-16 units.
+    /// In UTF-16 units.
     pub hashline_max_line_chars: u64,
 }
 

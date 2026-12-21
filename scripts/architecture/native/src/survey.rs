@@ -1,5 +1,3 @@
-//! Finds the functions that receive a captured failure, before any rule judges a file.
-
 use crate::calls::RESULT_CAPTURE_MEMBERS;
 use crate::cx::{Cx, ResultBoundaries};
 use crate::identity::expression_name;
@@ -80,7 +78,6 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// The unknown first parameter of the private function that a call passes its argument to.
     fn classifier_parameter(&mut self, call: Node) -> Option<Node> {
         let argument = call.arguments().first().copied()?;
         if is_spread_element(argument) {

@@ -1,5 +1,3 @@
-//! Registered exception and open-protocol adapters.
-
 use crate::cx::{Cx, Fallible};
 use crate::identity::{NodeIdentity, expression_name, identity_matches, identity_owns};
 use crate::model::{
@@ -16,7 +14,6 @@ pub const OBSERVE_PANIC: &str = "observe-panic";
 const PANIC_CHECK: &str = "Panic.is";
 const LANGUAGE_HOST_FAILURE_SIGNAL: &str = "language host failure signal";
 
-/// What a callable does with a defect: the checks that recognize one and the places that raise it.
 #[derive(Default)]
 struct PanicFlow {
     /// `Panic.is` calls on a value that comes from a parameter.
@@ -44,7 +41,6 @@ fn callable_body(node: Node) -> Option<Node> {
     }
 }
 
-/// Every node at or below `owner` that does not belong to a function nested in it.
 fn own_nodes(owner: Node) -> Vec<Node> {
     let mut nodes = Vec::new();
     collect_own_nodes(owner, &mut nodes);
@@ -65,7 +61,6 @@ fn first_argument(call: Node) -> Option<Node> {
     (!is_spread_element(argument)).then_some(argument)
 }
 
-/// Whether a branch does nothing but raise the signal.
 fn branch_guarantees_signal(branch: Node, signal: Node) -> bool {
     if branch == signal || signal.parent() == Some(branch) {
         return true;
@@ -163,7 +158,6 @@ impl Cx<'_> {
         ))
     }
 
-    /// Whether a registered adapter of this workspace raises host failures in the callable.
     fn is_signal_host(&self, identity: &NodeIdentity) -> bool {
         self.ws.exception_adapters.iter().any(|adapter| {
             adapter.direction == SIGNAL_HOST
@@ -172,7 +166,6 @@ impl Cx<'_> {
         })
     }
 
-    /// The callable a call runs, when the program holds its implementation.
     fn called_implementation(&mut self, call: Node) -> Option<&'static NodeIdentity> {
         let declaration = self.resolved_signature(call).declaration()?;
         is_implemented_callable(declaration).then(|| self.identity(declaration))
@@ -253,7 +246,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether the callable raises its input again exactly when a `Panic.is` check accepts it.
     fn observes_panic(&mut self, function: Node, body: Node) -> bool {
         let PanicFlow { checks, signals } = self.panic_flow(function, body);
         signals.into_iter().any(|signal| {
@@ -369,7 +361,6 @@ impl Cx<'_> {
             })
     }
 
-    /// Whether the callable shows the relationship to the external API that was approved for it.
     fn has_recognizable_external_api(
         &mut self,
         adapter: &ExceptionAdapter,
@@ -403,8 +394,8 @@ impl Cx<'_> {
         }
     }
 
-    /// The callables an adapter names. Callbacks whose numbers have shifted are matched in source
-    /// order, provided that each registration still has one candidate.
+    /// Callbacks whose numbers have shifted are matched in source order, provided that each
+    /// registration still has one candidate.
     fn exception_adapter_declarations(&mut self, adapter: &'static ExceptionAdapter) -> Vec<Node> {
         let identity = &adapter.identity;
         let direct = self.registered_nodes(None, identity, is_implemented_callable);

@@ -317,7 +317,6 @@ const baseExtensions = [
   indentation,
   horizontalRule,
 ];
-/** Lets the editor register the code block with its node view. */
 export function composerExtensionsWith(codeBlock: typeof CodeBlock) {
   return [...baseExtensions, codeBlock];
 }
@@ -507,7 +506,6 @@ function isListNode(node: DocumentNode) {
 function plateNode(node: DocumentNode): ComposerBlock[] {
   return isListNode(node) ? plateList(node, 0) : [plateBlock(node)];
 }
-/** The document as the flat block list that `writeComposerBlocks` writes in one pass. */
 export function composerDocumentBlocks(doc: DocumentNode): ComposerBlock[] {
   return plateBlocks(doc);
 }
@@ -569,7 +567,7 @@ function documentParts(doc: DocumentNode, references: boolean): ComposerMarkdown
   return parts;
 }
 
-/** Writes the draft Markdown, or with `references: false` the Markdown a send delivers. */
+/** `references: false` writes the Markdown a send delivers. */
 export function writeComposerDocument(doc: DocumentNode, references = true): string {
   return writeComposerParts(documentParts(doc, references));
 }
@@ -676,7 +674,6 @@ export function insertNewEditorAttachments(
 export function plainTextPasteSlice(text: string, schema: Schema) {
   return Slice.maxOpen(readComposerDocument(text, schema).content);
 }
-/** Serialized draft length after pasting `text` inline over the current selection. */
 export function inlinePasteLength(editor: Editor, text: string): number {
   const { state } = editor;
   const transaction =
@@ -742,7 +739,7 @@ export function completeEditor(
       .scrollIntoView(),
   );
 }
-// Drafts store skill mentions as text. Restore badges for mentions of skills the draft selected.
+// Drafts store skill mentions as text.
 export function markEditorSkills(
   editor: Editor,
   skills: readonly ComposerSkill[],

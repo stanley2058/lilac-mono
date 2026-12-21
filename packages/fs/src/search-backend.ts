@@ -472,8 +472,8 @@ export async function fzfFileSearch(params: {
 }
 
 /**
- * Ranks walked file paths with `fzf`. `sizeOf` returns the file's size, `null` to skip a path that
- * is no longer a file, or `false` to abandon the search.
+ * `sizeOf` returns the file's size, `null` to skip a path that is no longer a file, or `false` to
+ * abandon the search.
  */
 export async function rankFuzzyCandidates(params: {
   readonly files: string[];

@@ -184,7 +184,6 @@ export type ContextToolOptions = {
   readonly cwd: string;
   /** "primary" or the calling run's permission profile name. */
   readonly runProfile: string;
-  /** Whether this run may act on targets with orchestrate, which list rows report. */
   readonly canControl: boolean;
   readonly requestContext: Level1ExecutionRequestContext<RegisteredSurfacePlatform>;
   readonly workflows?: DurableWorkflowStore;
@@ -199,12 +198,12 @@ const discordTargets: SurfaceToolTargetRouting<"discord"> = discordToolTargetRou
 
 type SurfaceThreadRef = ThreadRef & { readonly kind: DirectoryClient };
 
-/** The two page shapes the tool returns, typed so the log can count their entries. */
+/** Typed so the log can count their entries. */
 type ContextPage =
   | { readonly items: readonly object[] }
   | { readonly operations: readonly object[] };
 
-/** A port to read a thread through, as whom, and whether tool calls may be shown. */
+/** `activity` is whether tool calls may be shown. */
 type ThreadReader = {
   readonly port: SurfaceThreadControlPort;
   readonly caller: ThreadControlCaller | null;
@@ -239,7 +238,6 @@ function withoutHasMore<T extends { readonly hasMore: boolean }>(page: T): Omit<
   return rest;
 }
 
-/** A time bound as a timestamp: an ISO time, or a duration before now. */
 function searchTime(
   field: "since" | "until",
   value: string | undefined,
@@ -295,12 +293,10 @@ export function createContextTool(options: ContextToolOptions) {
     return (await directory.getConfig?.()) ?? options.config;
   }
 
-  /** The surface this run works for: its own, or for a subagent the one that started it. */
   function runSurface(): string {
     return requestContext.requestInitiator?.platform ?? requestContext.requestClient;
   }
 
-  /** The thread this run belongs to, or for a subagent the one it was started from. */
   function currentThread(): SurfaceThreadRef | null {
     const id = requestContext.requestInitiatorSessionId ?? requestContext.sessionId;
     const surface = runSurface();
@@ -308,7 +304,6 @@ export function createContextTool(options: ContextToolOptions) {
     return surface === "discord" ? { kind: "discord", id } : null;
   }
 
-  /** The channel a Discord id or alias names. */
   async function discordChannelId(selector: string): Promise<ResultType<string, TargetError>> {
     const adapter = directory.discordAdapter?.();
     if (!adapter) return unavailable("Discord is unavailable in this runtime");
@@ -332,8 +327,8 @@ export function createContextTool(options: ContextToolOptions) {
   }
 
   /**
-   * A restricted run may open only its own conversation. The returned ref names it by id, so an
-   * alias that changes after this check cannot lead the read to another channel.
+   * The returned ref names the conversation by id, so an alias that changes after this check cannot
+   * lead the read to another channel.
    */
   async function authorizeRestricted(ref: ThreadRef): Promise<ResultType<ThreadRef, TargetError>> {
     if (!restricted) return Result.ok(ref);
@@ -346,7 +341,6 @@ export function createContextTool(options: ContextToolOptions) {
     );
   }
 
-  /** Reads through the native user's own access when there is one, and through memory otherwise. */
   async function nativeReader(threadId: string): Promise<ThreadReader | null> {
     const { native } = directory;
     const relayed = targets.relayedThreadAccess(threadId);
@@ -389,7 +383,6 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  /** An item read of a run's result, which `read` reports under the id `result`. */
   function resultItem(
     resultText: string | null,
     item: { readonly textOffset: number },
@@ -547,7 +540,6 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  /** A keyset page of runs: at most `limit` rows, older than `before`, filtered by state. */
   function runPage(input: ContextInput) {
     return parseTimeCursor(input.before)
       .mapError(invalidInput)
@@ -605,7 +597,7 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  /** One page of runs, given one more than the page holds so the cursor shows another page. */
+  /** Takes one more run than the page holds, so the cursor shows another page. */
   function runRows(runs: readonly WorkflowRun[], limit: number) {
     return Result.gen(function* () {
       const selfRunId = yield* targets.callerRunId();
@@ -720,7 +712,6 @@ export function createContextTool(options: ContextToolOptions) {
     return unavailable("This run has no verified surface user to list for");
   }
 
-  /** The thread or channel `in` names, with a channel alias resolved to its id. */
   async function searchScope(ref: string): Promise<ResultType<SurfaceThreadRef, TargetError>> {
     return Result.gen(async function* () {
       const parsed = yield* parseThreadRef(ref).mapError(invalidInput);
@@ -732,7 +723,6 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  /** What a search covers: all this run may read, or for a restricted run its own conversation. */
   async function searchSources(
     within: SurfaceThreadRef | null,
   ): Promise<Pick<ContextSearchInput, "topics" | "native" | "discord">> {

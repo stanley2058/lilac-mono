@@ -462,7 +462,6 @@ test("saved layouts keep the 100 most recently changed conversations", () => {
     store.getState().resize(`thread-${index}`, 300 + index);
     store.getState().openFiles(`thread-${index}`);
   }
-  // Touching an old conversation makes it recent again.
   store.getState().resize("thread-0", 290);
   const loaded = createPanelStore(scope, storage).getState();
   expect(loaded.threads.size).toBe(100);

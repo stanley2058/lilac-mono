@@ -148,7 +148,6 @@ export function VirtualList<T>({
   reveal?: { index: number };
   /** For lists that share a cursor with others, where a short list must not page for itself. */
   loadOnlyAfterScroll?: boolean;
-  /** Makes the list one tab stop that arrow keys move through. */
   roving?: { primary?: string; selected?: string; enabled?: boolean };
 }) {
   // TanStack Virtual returns a mutable virtualizer, which the compiler cannot memoize safely.

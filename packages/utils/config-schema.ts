@@ -35,7 +35,7 @@ export const CONFIG_FIELD_KINDS = [
 export type ConfigFieldKind = (typeof CONFIG_FIELD_KINDS)[number];
 
 export type ConfigFieldUi = {
-  /** Picks the editor widget. Plain types need no kind. */
+  /** Plain types need no kind. */
   readonly kind?: ConfigFieldKind;
   /** Core reads the value only at startup. */
   readonly restart?: boolean;
@@ -108,7 +108,6 @@ export class ConfigSchemaInvalid extends TaggedError("ConfigSchemaInvalid")<{
   message: string;
 }> {}
 
-/** A generated editor schema with its shared definitions. */
 export type ConfigSchema = {
   readonly root: ConfigSchemaNode;
   readonly definitions: { readonly [key: string]: ConfigSchemaNode };
@@ -132,7 +131,7 @@ export function resolveSchemaNode(schema: ConfigSchema, node: ConfigSchemaNode):
   return current;
 }
 
-/** The schema of one `configVersion`, or the root when the schema has no version union. */
+/** The root when the schema has no version union. */
 export function versionSchemaNode(schema: ConfigSchema, version?: number): ConfigSchemaNode {
   const root = resolveSchemaNode(schema, schema.root);
   const versions = (root.anyOf ?? []).map((node) => resolveSchemaNode(schema, node));
@@ -196,7 +195,6 @@ function childNode(
   return undefined;
 }
 
-/** Finds the schema for a concrete path, choosing union members from the current value. */
 export function schemaAtPath(
   schema: ConfigSchema,
   root: ConfigSchemaNode,
@@ -216,9 +214,8 @@ export function schemaAtPath(
 }
 
 /**
- * The default that applies when `path` is absent. Defaults come from the first level of the path
- * missing from `rootValue`, so a parent default such as a built-in profile wins over the plain
- * default of its child field.
+ * Defaults come from the first level of the path missing from `rootValue`, so a parent default such
+ * as a built-in profile wins over the plain default of its child field.
  */
 export function schemaDefaultAtPath(
   schema: ConfigSchema,
@@ -254,7 +251,6 @@ function defaultFromAlternatives(
   return undefined;
 }
 
-/** Editor hints on the node or on any member of its union, searched breadth-first. */
 export function configFieldUi(schema: ConfigSchema, node: ConfigSchemaNode): ConfigFieldUi {
   const queue = [node];
   for (let index = 0; index < queue.length && index < 64; index += 1) {
@@ -275,7 +271,7 @@ export type ConfigSchemaField = {
   readonly node: ConfigSchemaNode;
 };
 
-/** Lists every editable position in the schema. Lists are leaves; removed fields are skipped. */
+/** Lists are leaves; removed fields are skipped. */
 export function enumerateConfigFields(
   schema: ConfigSchema,
   root: ConfigSchemaNode,
@@ -309,7 +305,6 @@ export function enumerateConfigFields(
   return fields;
 }
 
-/** Converts a concrete path to its field pattern, given which segments are record keys. */
 export function matchesConfigPattern(pattern: string, path: ConfigPath): boolean {
   const parts = pattern.split(".");
   if (parts.length !== path.length) return false;

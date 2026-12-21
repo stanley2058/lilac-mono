@@ -37,7 +37,6 @@ export function occurrenceKeys(names: readonly string[]): string[] {
   });
 }
 
-/** Where `dragged` lands relative to `over`, judged by the dragged chip's center in a wrapping row. */
 function placeNear(
   order: readonly string[],
   dragged: string,
@@ -71,10 +70,7 @@ const ChipOrder = createContext<{
   move: () => {},
 });
 
-/**
- * A wrapping row of chips that reorder by drag or by the arrow keys on a chip's position number.
- * `keys` is the committed order; `onReorder` runs once per drop or key press.
- */
+/** `keys` is the committed order; `onReorder` runs once per drop or key press. */
 export function SortableChips({
   keys,
   className,
@@ -86,11 +82,8 @@ export function SortableChips({
   keys: readonly string[];
   className?: string;
   onReorder: (order: readonly string[]) => void;
-  /** Renders a `SortableChip` for `key` at `position` in the shown order. */
   renderChip: (key: string, position: number) => ReactNode;
-  /** The label shown on the chip that follows the pointer. */
   renderPreview: (key: string) => ReactNode;
-  /** Controls after the chips, such as an add button. */
   children?: ReactNode;
 }) {
   // While dragging, chips follow this preview order; the list commits once on drop.
@@ -210,7 +203,6 @@ function ownListeners(listeners: DragListeners): DragListeners {
   );
 }
 
-/** One chip in `SortableChips`. Its position number is the keyboard handle. */
 export function SortableChip({
   id,
   position,
@@ -221,7 +213,6 @@ export function SortableChip({
 }: {
   id: string;
   position: number;
-  /** Names the entry in the reorder handle's label. */
   label: string;
   disabled: boolean;
   className?: string;

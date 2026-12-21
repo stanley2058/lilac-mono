@@ -833,8 +833,8 @@ export class McpOAuthProviderService {
   }
 
   /**
-   * The provider for exactly this server definition. A provider reconciled from another read of
-   * the file may hold tokens for a different URL, so a mismatch returns none.
+   * A provider reconciled from another read of the file may hold tokens for a different URL, so a
+   * mismatch returns none.
    */
   getProviderForDefinition(definition: McpServerDefinition): McpOAuthProvider | undefined {
     const oauth = authorizationCodeOAuthOptions(definition);

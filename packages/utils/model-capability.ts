@@ -18,27 +18,17 @@ export type ModelSpecifier = string;
 export type ModelModality = "text" | "image" | "audio" | "video" | "pdf";
 
 export type ModelCost = {
-  /** USD per 1M input tokens. */
+  /** USD per 1M tokens. */
   input: number;
-  /** USD per 1M output tokens. */
   output: number;
-  /** USD per 1M cache read tokens (optional). */
   cache_read?: number;
-  /** USD per 1M cache write tokens (optional). */
   cache_write?: number;
-  /** USD per 1M input audio. */
   input_audio?: number;
-  /** USD per 1M output audio. */
   output_audio?: number;
-  /** Optional over-200k context pricing tier from models.dev. */
   context_over_200k?: {
-    /** USD per 1M input tokens. */
     input: number;
-    /** USD per 1M output tokens. */
     output: number;
-    /** USD per 1M cache read tokens (optional). */
     cache_read?: number;
-    /** USD per 1M cache write tokens (optional). */
     cache_write?: number;
   };
 };
@@ -66,20 +56,15 @@ export type ModelCapabilityInfo = {
 };
 
 export type ModelCapabilityOverride = {
-  /** Optional base model capability to inherit from (provider/model). */
   inherit?: ModelSpecifier;
-  /** Optional partial cost patch merged onto inherited/base cost. */
   cost?: Omit<Partial<ModelCost>, "context_over_200k"> & {
     context_over_200k?: Partial<NonNullable<ModelCost["context_over_200k"]>>;
   };
-  /** Optional partial limit patch merged onto inherited/base limits. */
   limit?: {
     context?: number;
     output?: number;
   };
-  /** Whether the model accepts file/image attachments as input. */
   attachment?: boolean;
-  /** Optional partial modalities patch merged onto inherited/base modalities. */
   modalities?: {
     input?: ModelModality[];
     output?: ModelModality[];
@@ -89,15 +74,10 @@ export type ModelCapabilityOverride = {
 export type ModelCapabilityOverrides = Record<ModelSpecifier, ModelCapabilityOverride>;
 
 export type ModelCapabilityOptions = {
-  /** Optional overrides that take priority over models.dev. */
   overrides?: ModelCapabilityOverrides;
-  /** Optional provider alias mapping merged with defaults. */
   providerAliases?: Record<string, string>;
-  /** Providers to always treat as unknown/unresolved capability. */
   forceUnknownProviders?: readonly string[];
-  /** Override models.dev URL for testing. */
   apiUrl?: string;
-  /** Inject custom fetch implementation (defaults to global fetch). */
   fetch?: typeof fetch;
 };
 

@@ -721,7 +721,6 @@ export class NativeSearchStore {
     );
   }
 
-  /** Searches every thread conversation memory covers, without a user's access. */
   searchMemoryMessages(input: NativeSearchInput): NativeStoreResult<NativeSearchHitRow[]> {
     return nativeStoreTransaction(this.params.db, () => this.searchAs({ kind: "memory" }, input));
   }

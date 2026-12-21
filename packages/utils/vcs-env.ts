@@ -1,8 +1,6 @@
 import path from "node:path";
 
 function normalizeDataDir(dataDir: string): string {
-  // Keep relative paths stable by resolving against CWD.
-  // In Docker, this is typically /app.
   return path.resolve(process.cwd(), dataDir);
 }
 

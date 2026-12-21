@@ -15,7 +15,7 @@ import { cacheScopeKey, type CacheScope } from "@stanley2058/lilac-client";
 import type { AppProps } from "./types";
 import type { Draft } from "./components/Chat";
 
-/** Core's voice input availability. Saving Core settings invalidates it. */
+/** Saving Core settings invalidates it. */
 export const voiceStatusKey = ["voice-status"] as const;
 
 export function composerDraftOptions(
@@ -40,7 +40,7 @@ export function composerDraftOptions(
   });
 }
 
-/** Conversations with a saved reply draft. Rows prefer a live composer draft once one is loaded. */
+/** Rows prefer a live composer draft once one is loaded. */
 export function draftedThreadsOptions(scope: CacheScope, cache: AppProps["draftCache"]) {
   return queryOptions({
     queryKey: ["drafted-threads", cacheScopeKey(scope)],
@@ -57,10 +57,7 @@ export function updateComposerDraft(queries: QueryClient, threadId: string, draf
   queries.setQueryData(queryKey, draft);
 }
 
-/**
- * Waits for a draft's saved copy to load, then returns the cached draft. Edits made while it loaded
- * cancel the read, so the cache holds them instead.
- */
+/** Edits made while the saved copy loads cancel the read, so the cache holds them instead. */
 export async function loadComposerDraft(
   queries: QueryClient,
   options: ReturnType<typeof composerDraftOptions>,
@@ -279,8 +276,8 @@ export function profileOptions(client: NativeClient) {
 }
 
 /**
- * The full text of an activity part Core sent without it. The part's state and left-out lengths are
- * part of the key, so an activity that grows or settles loads again.
+ * The part's state and left-out lengths are part of the key, so an activity that grows or settles
+ * loads again.
  */
 export function activityTextOptions(
   client: NativeClient | undefined,
@@ -320,7 +317,7 @@ export function isSavedThread(threadId: string): boolean {
   return !!threadId && !threadId.startsWith("draft:");
 }
 
-/** Names the conversation whose file access applies. Drafts use the viewer's own access. */
+/** Drafts use the viewer's own access. */
 export function fileAccessInput(threadId: string): { threadId?: string } {
   return isSavedThread(threadId) ? { threadId } : {};
 }

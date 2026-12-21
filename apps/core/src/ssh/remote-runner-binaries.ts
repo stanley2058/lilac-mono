@@ -34,7 +34,6 @@ const MACHINE_ARCHITECTURES = new Map<string, "x86_64" | "aarch64">([
   ["arm64", "aarch64"],
 ]);
 
-/** Maps `uname -s` and `uname -m` output to the bundled target for that host. */
 export function remoteRunnerTargetFor(os: string, machine: string): RemoteRunnerTarget | undefined {
   const cpu = MACHINE_ARCHITECTURES.get(machine);
   if (!cpu) return undefined;

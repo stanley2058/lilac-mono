@@ -29,7 +29,6 @@ const toolKinds: Record<string, ActivityRowKind> = {
   subagent_delegate: "agent",
 };
 
-/** Splits a core tool display label (`<toolName><formatted args>`) into its tool name and arguments. */
 export function parseToolLabel(label: string): { name: string; args: string } {
   const match = /^(\S+)\s*([\s\S]*)$/.exec(label.trim());
   return { name: match?.[1] ?? "", args: match?.[2]?.trim() ?? "" };
@@ -74,7 +73,6 @@ function unquote(token: string): string {
   );
 }
 
-/** The query or URL the first `tools web.*` call receives, positionally or as `--query=`/`--url=`. */
 function webTarget(rest: string): string | undefined {
   // Sticky matching stops at the first `;`, `&`, or `|` outside quotes.
   const tokens = /\s*((?:[^\s;&|'"]|'[^']*'|"(?:[^"\\]|\\.)*")+)/y;
@@ -100,7 +98,6 @@ export function activityRowKind(part: ActivityPart): ActivityRowKind {
   return /(^|[._])(web|fetch|browse|url)([._]|$)/i.test(name) ? "web" : "tool";
 }
 
-/** The subagent profile in a legacy progress label or a native `subagent_delegate` label. */
 /**
  * Core caps labels at 256 characters but keeps the same `<tool> <JSON args>` text in the detail
  * up to 8192, so long arguments only decode from the detail.
@@ -119,7 +116,6 @@ export function subagentLabelProfile(part: ActivityPart): string | undefined {
   return toolLabelSubagentProfile(part.data.label, part.data.detail);
 }
 
-/** The same lookup for a bare label, such as a subagent title Core copied from its active tool. */
 export function toolLabelSubagentProfile(label: string, detail?: string): string | undefined {
   const labeled = /^subagent(?:_delegate)? \(([a-z][a-z0-9_-]*)(?:[;,]|\))/.exec(label)?.[1];
   if (labeled) return labeled;
@@ -129,7 +125,6 @@ export function toolLabelSubagentProfile(label: string, detail?: string): string
   return args?.permissions ?? args?.profile;
 }
 
-/** Thinking only has something to show once its reasoning text arrives. */
 export function activityVisible(part: ActivityPart): boolean {
   return part.data.kind !== "thinking" || !!part.data.detail?.trim();
 }
@@ -149,7 +144,6 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Unwraps `bash -lc '<script>'` style invocations to the script they run. */
 export function unwrapShellCommand(command: string): string {
   // Only a single quoted script argument unwraps; `sh -c 'a' && b` keeps its outer command.
   const match =
@@ -159,7 +153,6 @@ export function unwrapShellCommand(command: string): string {
   return (match?.[1] ?? match?.[2])?.trim() || command.trim();
 }
 
-/** The full command a bash activity ran, with its original whitespace, for the expanded view. */
 export function activityCommand(part: ActivityPart): string {
   return unwrapShellCommand(parseToolLabel(part.data.detail ?? part.data.label).args);
 }
@@ -253,9 +246,9 @@ export function activityRowTitle(part: ActivityPart): string {
 }
 
 /**
- * The work part a live turn's status line names. A finished part keeps the line until the next
- * activity starts, so a tool that completes within a few frames does not flash back to Thinking.
- * Subagents have their own rows, so one that comes last hands the line back to Thinking.
+ * A finished part keeps the line until the next activity starts, so a tool that completes within a
+ * few frames does not flash back to Thinking. Subagents have their own rows, so one that comes last
+ * hands the line back to Thinking.
  */
 export function liveActivityPart(
   parts: readonly ActivityPart[],
@@ -346,10 +339,6 @@ function joinClauses(clauses: string[]): string {
   return `${lowered.slice(0, -1).join(", ")}, and ${lowered.at(-1)}`;
 }
 
-/**
- * Summarizes a group by its two most significant action categories, in their original order.
- * Reasoning never counts as an action.
- */
 export function activityGroupSummary(
   parts: readonly ActivityPart[],
   kindOf: (part: ActivityPart) => ActivityRowKind = activityRowKind,

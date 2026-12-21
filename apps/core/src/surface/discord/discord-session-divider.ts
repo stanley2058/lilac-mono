@@ -20,7 +20,7 @@ export function buildDiscordSessionDividerText(params?: {
       typeof params?.createdByUserName === "string" && params.createdByUserName
         ? params.createdByUserName
         : null;
-    // Keep divider messages lightweight and avoid exposing extra identifiers.
+    // Avoid exposing extra identifiers.
     if (id && name) return `by ${name}`;
     if (name) return `by ${name}`;
     if (id) return `by ${id}`;

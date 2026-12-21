@@ -15,9 +15,8 @@ export type ArgumentSuggestion = {
 export type ArgumentError = { index?: number; message: string };
 
 export type ArgumentStep = {
-  /** Argument the token at the cursor fills. Undefined once the cursor is in prompt text. */
+  /** Undefined once the cursor is in prompt text. */
   active?: number;
-  /** Raw value of each argument parsed before the cursor. */
   values: (string | undefined)[];
   token: string;
   suggestions: ArgumentSuggestion[];
@@ -133,7 +132,6 @@ function encodeValue(value: string): string | undefined {
   });
 }
 
-/** Counts the characters after the cursor that belong to the token under the cursor. */
 export function tokenRemainder(before: string, after: string): number {
   const cursor = before.length;
   for (const match of `${before}${after}`.matchAll(tokenPattern)) {
@@ -211,7 +209,7 @@ function keySuggestions(
   );
 }
 
-/** Describes the argument at the end of `text`, the argument text before the cursor. */
+/** `text` is the argument text before the cursor. */
 export function commandArgumentStep(args: readonly CommandArgument[], text: string): ArgumentStep {
   const { tokens, trailing } = tokenize(text);
   const token = trailing ? "" : (tokens.pop() ?? "");

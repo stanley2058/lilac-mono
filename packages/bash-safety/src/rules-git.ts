@@ -333,7 +333,6 @@ function analyzeGitRestore(tokens: readonly string[]): string | null {
     }
   }
 
-  // Only safe if --staged is present (and --worktree is not).
   return hasStaged ? null : REASON_RESTORE;
 }
 

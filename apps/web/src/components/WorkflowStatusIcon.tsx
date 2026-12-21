@@ -46,7 +46,7 @@ export function WorkflowStatusIcon({
   return <Icon aria-hidden="true" className={`${className} ${tone}`} />;
 }
 
-/** Segments in display order. Finished work fills from the left; queued work stays empty. */
+/** In display order. Queued work stays empty. */
 export const workflowSegments = [
   { key: "completed", label: "complete", className: "bg-success" },
   { key: "failed", label: "failed", className: "bg-danger" },

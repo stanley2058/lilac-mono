@@ -91,10 +91,10 @@ function timelineItem(
 }
 
 /**
- * Thread control for Discord. Reads use the same channel allowlist as the surface message tools,
- * because Lilac has no per-user Discord read access to check. A send from a native run posts a
- * relay message that mentions the bot, so the channel's router steers its running request or
- * starts one, as it would for that user's own mention.
+ * Reads use the same channel allowlist as the surface message tools, because Lilac has no per-user
+ * Discord read access to check. A send from a native run posts a relay message that mentions the
+ * bot, so the channel's router steers its running request or starts one, as it would for that
+ * user's own mention.
  */
 export function createDiscordThreadControl(input: {
   readonly adapter: SurfaceAdapter;
@@ -122,7 +122,6 @@ export function createDiscordThreadControl(input: {
     );
   }
 
-  /** One message from its text offset, for continuing a truncated item. */
   async function readItem(
     channelId: string,
     header: Pick<ThreadReadResult, "threadId" | "title">,
@@ -139,7 +138,7 @@ export function createDiscordThreadControl(input: {
     });
   }
 
-  /** A page with the named message in it; a deleted message still marks the place. */
+  /** A deleted message still marks the place. */
   async function listAround(sessionRef: SessionRef, messageId: string, limit: number) {
     return Result.gen(async function* () {
       if (!/^\d+$/u.test(messageId)) return invalidRead(`No Discord message ${messageId}`);
@@ -307,8 +306,6 @@ export function createDiscordThreadControl(input: {
         // latest output when there is one, so Discord shows where it landed.
         const steering = send.mode === "steer" ? input.router?.activeRequest(channelId) : undefined;
         const steerOutput = steering?.outputMessageIds.at(-1);
-        // Otherwise a message target continues the thread through that message, and a channel
-        // target starts one.
         const replyTo =
           messageTarget && !steering
             ? yield* Result.await(
@@ -378,7 +375,6 @@ export function createDiscordThreadControl(input: {
         const messageTarget = parseDiscordMessageTarget(threadId);
         const target = yield* Result.await(resolveChannel(messageTarget?.channelId ?? threadId));
         const { channelId } = target.sessionRef;
-        // A session runs one request at a time; stopping it is the channel's Cancel button.
         const active = input.router?.activeRequest(channelId);
         if (stop.runId && stop.runId !== active?.requestId) {
           const ended: ThreadInterruptResult = { status: "ended", runId: stop.runId };

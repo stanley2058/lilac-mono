@@ -56,7 +56,6 @@ type SeedRunInput = {
   createdAt?: number;
 };
 
-/** A workflow store in a temporary project, with a helper that seeds runs in it. */
 export function createTargetFixture() {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "lilac-targets-")));
   const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(dir, "workflow.sqlite")));

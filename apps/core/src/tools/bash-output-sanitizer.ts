@@ -239,8 +239,7 @@ export class StreamingSensitiveAssignmentRedactor {
   private keyTail = "";
   private sensitiveKey = false;
 
-  // No text is held back between chunks. A chunk is scanned in runs, and a chunk that needs
-  // no redaction is returned as is.
+  // No text is held back between chunks.
   write(input: string): string {
     const scan: AssignmentScan = { input, output: "", copiedFrom: 0 };
     let index = 0;
@@ -736,7 +735,7 @@ export async function readSanitizedStreamTextCappedResult(
         message: `Bash output exceeded the ${budget.maxBytes}-byte cumulative budget`,
       });
     };
-    /** Returns the failure that stops reading, or "stop" when overflow handling deferred a panic. */
+    /** Returns "stop" when overflow handling deferred a panic. */
     const processChunk = async (
       value: Uint8Array,
     ): Promise<BashOutputStreamError | Panic | "stop" | undefined> => {

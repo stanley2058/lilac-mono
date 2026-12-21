@@ -80,10 +80,6 @@ const subagentDelegateArgsSchema = z.object({
 });
 
 function parseApplyPatchPathsFromPatchText(patchText: string): string[] {
-  // Matches tool patch headers like:
-  // *** Add File: path
-  // *** Update File: path
-  // *** Delete File: path
   const re = /^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*(.+)\s*$/gm;
   const out: string[] = [];
   const seen = new Set<string>();
@@ -277,7 +273,7 @@ export const formatApplyPatchToolArgs: ToolArgsFormatter = (args) => {
   return " " + truncateDisplayPath(first) + suffix;
 };
 
-/** Every path an edit tool changes, untruncated, so summaries can count distinct files. */
+/** Untruncated, so summaries can count distinct files. */
 export function editedPathsForDisplay(toolName: string, args: unknown): string[] {
   switch (toolName) {
     case "edit":

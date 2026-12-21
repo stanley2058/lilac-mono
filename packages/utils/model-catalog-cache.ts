@@ -168,7 +168,6 @@ export class ModelCatalogCache {
     return () => this.listeners.delete(listener);
   }
 
-  /** Resolves once the refresh in progress, if any, has finished. */
   async settled(): Promise<void> {
     await this.pending;
   }

@@ -43,10 +43,9 @@ export type ComposeRecentChannelMessagesOpts = RequestCompositionDependencies & 
   currentRequestId?: string;
   currentMessageIds?: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
-  /** Optional trigger message to force-include (mention/reply). */
+  /** Force-included (mention/reply). */
   triggerMsgRef?: MsgRef;
   triggerType?: "mention" | "reply";
-  /** Optional transform applied to one selected user message id. */
   transformUserTextForMessageId?: string;
   transformUserText?: (text: string) => string;
 };
@@ -75,7 +74,6 @@ export type ComposeRequestOpts = RequestCompositionDependencies & {
     msgRef: MsgRef;
   };
   maxDepth?: number;
-  /** Optional transform applied to one selected user message id. */
   transformUserTextForMessageId?: string;
   transformUserText?: (text: string) => string;
 };

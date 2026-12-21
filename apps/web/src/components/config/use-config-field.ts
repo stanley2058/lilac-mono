@@ -49,20 +49,18 @@ export type ConfigField = {
   readonly node: ConfigSchemaNode;
   readonly info: FieldInfo;
   readonly value: ConfigValue | undefined;
-  /** The value Core uses when the field is absent. */
   readonly defaultValue: ConfigValue | undefined;
   readonly defaultText?: string;
   readonly dirty: boolean;
   readonly restart: boolean;
   readonly disabled: boolean;
-  /** Writes the value, or removes the field when it equals the default. */
+  /** Removes the field when the value equals the default. */
   commit(value: ConfigValue | undefined): string | undefined;
   apply(operations: readonly ConfigPatchOperation[]): string | undefined;
 };
 
 /**
- * The item's string value when it is shorthand for this field. Subscribing to a string keeps
- * other fields of the item from rerendering when a sibling changes.
+ * Subscribing to a string keeps other fields of the item from rerendering when a sibling changes.
  */
 function useShorthandItem(kind: ConfigKind, base: ConfigPath, active: boolean): string | undefined {
   return useConfigDrafts((state) => {
@@ -72,7 +70,7 @@ function useShorthandItem(kind: ConfigKind, base: ConfigPath, active: boolean): 
   });
 }
 
-/** Reads and edits one field relative to the current scope. Returns `undefined` when the schema has no such field for the current value. */
+/** Returns `undefined` when the schema has no such field for the current value. */
 export function useConfigField(relative: string): ConfigField | undefined {
   const scope = useConfigScope();
   const store = useConfigDraftStore();
@@ -125,7 +123,6 @@ export function useConfigField(relative: string): ConfigField | undefined {
   };
 }
 
-/** The effective value at a scope-relative path: the draft value or its default. */
 export function useEffectiveValue(relative: string): ConfigValue | undefined {
   const { kind, base, shorthand } = useConfigScope();
   const path = useMemo(() => [...base, ...splitPath(relative)], [base, relative]);
@@ -138,7 +135,6 @@ export function useEffectiveValue(relative: string): ConfigValue | undefined {
   return value ?? fallback;
 }
 
-/** The value an unset field takes from the fields named in its `inherits`. */
 export function useInheritedValue(entry: FieldEntry<string>): string | undefined {
   const [first = "", second = ""] = entry.inherits ?? [];
   const primary = useEffectiveValue(first);

@@ -670,7 +670,6 @@ export async function executeAiSdkModelCall(
   input.host.clearNormalizedToolCallIds();
   const toolCalls = extractToolCallsFromMessages(newMessages);
 
-  // Emit message_end for assistant message (first assistant in response.messages)
   const assistantMessage = newMessages.find((m) => m.role === "assistant");
   if (assistantStarted) {
     if (assistantMessage) {
@@ -687,7 +686,6 @@ export async function executeAiSdkModelCall(
   }
   input.host.setStreamMessage(null);
 
-  // If provider-executed tools produced tool messages, emit them too.
   for (const m of newMessages) {
     if (m.role === "tool") {
       input.host.emit({ type: "message_start", message: cloneMessage(m) });

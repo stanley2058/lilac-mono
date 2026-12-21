@@ -119,7 +119,6 @@ fn exit_code_for(status: std::process::ExitStatus) -> ExitCode {
     ExitCode::from((128 + signal).min(255) as u8)
 }
 
-/// Blocks until the caller closes stdin, then terminates the job if it is still running.
 fn watch_caller(group: Pid, cancelled: &AtomicBool, job_done: &AtomicBool) {
     let mut sink = [0u8; 4096];
     let mut stdin = std::io::stdin();
@@ -153,7 +152,6 @@ fn group_alive(group: Pid) -> bool {
     !matches!(killpg(group, None), Err(Errno::ESRCH))
 }
 
-/// Reaps descendants that reparented to the runner and have already exited.
 fn reap_orphans() {
     use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     loop {
@@ -229,7 +227,6 @@ fn children_from_proc_stat(parent: Pid) -> Vec<Pid> {
     children
 }
 
-/// The command text, staged in a private temporary file that is removed when dropped.
 struct ScriptFile {
     path: PathBuf,
 }

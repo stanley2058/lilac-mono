@@ -515,7 +515,6 @@ describe("orchestrate tool", () => {
       call(unverified, { action: "interrupt", ref: "native:other-thread" }),
     ).rejects.toThrow(/cannot reach native threads/u);
 
-    // A delegating subagent cannot message or stop threads outside its own children.
     const fromChild = build({
       runProfile: "full",
       threadControl: { resolve: () => port },

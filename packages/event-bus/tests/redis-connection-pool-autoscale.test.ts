@@ -84,7 +84,6 @@ describe("RedisConnectionPool autoscale", () => {
     const a = requireOk(await pool.acquire());
     const b = requireOk(await pool.acquire());
 
-    // Third acquire forces a grow (2 -> 4) and returns a dedicated client.
     requireOk(await pool.acquire());
 
     const s = pool.stats();
@@ -150,8 +149,6 @@ describe("RedisConnectionPool autoscale", () => {
     expect(pool.stats().created).toBe(16);
     expect(pool.stats().inUse).toBe(16);
 
-    // Releasing down to 0 should shrink max by halves until min=4,
-    // and disconnect idle clients to keep created <= max.
     for (const l of leases) {
       await l.release();
     }

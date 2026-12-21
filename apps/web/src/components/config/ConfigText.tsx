@@ -17,7 +17,6 @@ function Inline({ text }: { text: string }) {
   );
 }
 
-/** Schema help text with `code` spans and blank-line paragraphs. Other Markdown stays literal. */
 export function ConfigText({ text }: { text: string }) {
   const paragraphs = text.split(/\n{2,}/u);
   if (paragraphs.length === 1) return <Inline text={text} />;

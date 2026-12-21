@@ -45,12 +45,8 @@ export type FuzzySearchParams = {
 
 type HostResult<T> = Promise<ResultType<T, FileSystemOperationFailed>>;
 
-/**
- * The I/O `FileSystem` performs. The local host uses `node:fs` and local search tools; the remote
- * host forwards each call to the native runner on an SSH host. Paths are absolute host paths.
- */
+/** Paths are absolute host paths. */
 export interface FileSystemHost {
-  /** Home directory on the host, used to expand `~`. */
   readonly homeDir: string;
   /** The deny path itself plus its canonical form when that differs. */
   canonicalizeDenyPath(resolvedPath: string): readonly string[];
@@ -70,7 +66,7 @@ export interface FileSystemHost {
   writeText(path: string, content: string, options: { createParents: boolean }): HostResult<void>;
   unlink(path: string): HostResult<void>;
   searchBackend(backend: FsBackend): SearchBackend;
-  /** The fallback glob walk, used when the search backend cannot answer. */
+  /** Used when the search backend cannot answer. */
   globWalk(params: GlobWalkParams): HostResult<GlobWalkResult>;
   fffSearch(params: FuzzySearchParams): Promise<FuzzyFileSearchResult | null>;
   fzfSearch(params: FuzzySearchParams): Promise<FuzzyFileSearchResult | null>;

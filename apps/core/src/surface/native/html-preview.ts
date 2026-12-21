@@ -28,7 +28,7 @@ function fencePath(node: Root | RootContent): string | undefined {
   return htmlPreviewPath(node.value);
 }
 
-/** The pages these messages preview. Markdown that would stall Core to parse has none. */
+/** Markdown that would stall Core to parse has none. */
 export function htmlPreviewPaths(texts: readonly string[]): string[] {
   const paths = new Set<string>();
   function inspect(node: Root | RootContent): void {
@@ -158,9 +158,9 @@ export class NativeHtmlPreviews {
   ) {}
 
   /**
-   * Stores a copy of each page a turn's reply previews. Core reads only the named file, with the
-   * file access of the run that wrote the reply, and never follows the page's references. A page
-   * that cannot be read records why, and the preview route shows that reason instead.
+   * Core reads only the named file, with the file access of the run that wrote the reply, and never
+   * follows the page's references. A page that cannot be read records why, and the preview route
+   * shows that reason instead.
    */
   async snapshot(input: {
     threadId: string;

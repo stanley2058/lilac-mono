@@ -1101,8 +1101,8 @@ function resolveTranscriptSnapshot(input: {
 }
 
 function shouldIncludeInModelContext(msg: SurfaceMessage): boolean {
-  // Listing and surface tools may include platform/system messages (e.g. Discord
-  // thread-created notices). By default, do not send those to the model.
+  // Listing and surface tools may include platform/system messages (e.g. Discord thread-created
+  // notices).
   if (msg.session.platform !== "discord") return true;
 
   const isChat = normalizeDiscordRaw(msg.raw)?.isChat;
@@ -1683,12 +1683,7 @@ async function getReactionsByMessageId(input: {
   return Result.ok(out);
 }
 
-/**
- * Build request `ModelMessage[]` with reply-chain + merge-window parity.
- *
- * This intentionally uses the adapter interface so the router does not need
- * direct Discord API access.
- */
+/** Uses the adapter interface so the router does not need direct Discord API access. */
 export async function composeRequestMessages(
   adapter: SurfaceAdapter,
   opts: ComposeRequestOpts,
@@ -1766,10 +1761,9 @@ export async function composeRequestMessages(
     });
   });
 
-  // IMPORTANT: session divider cutoff intentionally does NOT apply to explicit reply/mention
-  // chains. If the user replies to (or mentions within) an assistant message after a divider,
-  // they are explicitly re-opening that thread; we keep the full linked chain.
-  // Divider markers are still always excluded from model context.
+  // The session divider cutoff intentionally does NOT apply to explicit reply/mention chains. A
+  // user who replies to (or mentions within) an assistant message after a divider explicitly
+  // re-opens that thread. Divider markers are still always excluded from model context.
 
   const checkpointSelection = selectNewestReachableCheckpoint({
     chainOldestToNewest: transformedChain,
@@ -1826,11 +1820,9 @@ export async function composeRecentChannelMessages(
     currentMessageIds:
       opts.currentMessageIds ?? (opts.triggerMsgRef ? [opts.triggerMsgRef.messageId] : []),
   });
-  // Reply precedence: a mention burst keeps its existing "any reply in the
-  // burst" behavior. An active-channel trigger only checks the ingress head.
-  //
-  // IMPORTANT: this bypasses active-burst guardrails (age/gap/transcript-age).
-  // A reply is a strong "continue" signal.
+  // A mention burst counts any reply in the burst. An active-channel trigger only checks the
+  // ingress head. This bypasses active-burst guardrails (age/gap/transcript-age): a reply is a
+  // strong "continue" signal.
   if (opts.triggerMsgRef && opts.triggerType !== "reply") {
     const triggerMsgResult = await layered
       .resolveMessagesByRefs([opts.triggerMsgRef])
@@ -1843,8 +1835,6 @@ export async function composeRecentChannelMessages(
         anchor = await findEarliestEffectiveReplyAnchor(adapter, [triggerMsg]);
       } else {
         // "Merge block" = a user's short burst of consecutive messages.
-        // Mention mode treats the entire burst as a continuation when any
-        // message in that burst is a reply.
         const blockResult = await resolveMergeBlockEndingAt(adapter, triggerMsg, {
           resolveMessagesByRefs: layered.resolveMessagesByRefs,
         });
@@ -1952,9 +1942,8 @@ export async function composeRecentChannelMessages(
   } as const;
   const continueDirectiveBotNames = opts.botMentionNames ?? [opts.botName];
 
-  // Active-burst rules are intended for "latest view" prompts, including
-  // fresh @mentions that are not replies. They prevent stale context when a
-  // channel has been idle.
+  // Fresh @mentions that are not replies count too. The rules prevent stale context when a channel
+  // has been idle.
   const shouldApplyActiveBurstRules = Boolean(opts.triggerMsgRef && opts.triggerType !== "reply");
 
   let orderedList: SurfaceMessage[];
@@ -2027,9 +2016,6 @@ export async function composeRecentChannelMessages(
     });
   }
 
-  // The surface layer can include Discord system/notification messages (e.g.
-  // thread-created). Keep them listable via surface tools, but exclude them from
-  // the default model context.
   const contextList = orderedList.filter(shouldIncludeInModelContext);
 
   const triggerMsg = opts.triggerMsgRef
@@ -2226,18 +2212,15 @@ export async function composeSingleMessageWithLineage(
   }));
 }
 
-/** One part of a Discord thread as its agent sees it, anchored at the Discord message it came from. */
 export type DiscordThreadSegment = {
   readonly anchorMessageId: string;
   readonly messages: readonly StoredMessageV1[];
 };
 
 /**
- * Expands a Discord message into the context a reply to it would give the agent, without
- * admitting projections or registering resources. It walks the same reply chain as a request,
- * starts at the newest reachable compaction checkpoint, replaces bot messages with their request
- * transcripts, and renders user messages as their stored projection or, if none was admitted
- * yet, as the attributed text a request would admit.
+ * Expands a Discord message into the context a reply to it would give the agent, without admitting
+ * projections or registering resources. A user message with no admitted projection renders as the
+ * attributed text a request would admit.
  */
 export async function composeDiscordThreadSegments(
   adapter: SurfaceAdapter,
@@ -2362,7 +2345,6 @@ function threadSegmentFor(input: {
   return { anchorMessageId, messages: linked.messages };
 }
 
-/** A user message no request has projected yet, rendered as a request would admit its text. */
 function userThreadSegment(
   message: ReplyChainMessage,
   discordUserAliasById: ReadonlyMap<string, string> | undefined,

@@ -107,7 +107,6 @@ function isOptionNamespace(namespace: string): namespace is ProviderOptionNamesp
   return Object.hasOwn(MODEL_PROVIDER_OPTION_SCHEMAS, namespace);
 }
 
-/** The provider options an agent may set for a model provider, as JSON Schema. */
 export function agentProviderOptionSchema(provider: string): AgentProviderOptionSchema | undefined {
   const namespace = providerOptionsNamespace(provider);
   if (!isOptionNamespace(namespace)) return undefined;
@@ -123,10 +122,7 @@ export function agentProviderOptionSchema(provider: string): AgentProviderOption
   };
 }
 
-/**
- * The options in effect for a model that an agent could have set: alias and requested options
- * together, without keys Core owns, which can include credentials.
- */
+/** Alias and requested options together, without keys Core owns, which can include credentials. */
 export function agentVisibleProviderOptions(
   provider: string,
   providerOptions: Readonly<Record<string, JSONObject>> | undefined,
@@ -140,13 +136,11 @@ export function agentVisibleProviderOptions(
   return Object.keys(visible).length > 0 ? visible : undefined;
 }
 
-/** The provider/model spec a model reference names now: an alias, a spec, or the main model. */
 export function modelSelectionSpec(config: CoreConfig, model?: string): string {
   const ref = model ?? config.models.main.model;
   return config.models.def[ref]?.model ?? ref;
 }
 
-/** The provider of a model reference: an alias, a provider/model spec, or the main model. */
 export function modelSelectionProvider(config: CoreConfig, model?: string): string | undefined {
   const spec = modelSelectionSpec(config, model);
   const slash = spec.indexOf("/");
@@ -224,9 +218,8 @@ function valueIssues(
 }
 
 /**
- * Validates options an agent supplied for a model and returns them under the provider's
- * namespace, for example `{ speed: "fast" }` on an Anthropic model becomes
- * `{ anthropic: { speed: "fast" } }`.
+ * For example, `{ speed: "fast" }` on an Anthropic model becomes `{ anthropic: { speed: "fast" }
+ * }`.
  */
 export function parseAgentProviderOptions(
   provider: string,

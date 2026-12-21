@@ -40,7 +40,6 @@ useTestBlobStore();
 
 type TerminalizedDelivery = { requestDeliveryId: string; kind: string; code?: string };
 
-/** Accepts the deliveries in `accepted` and records each terminal outcome. */
 function recordingDelivery(
   terminalized: TerminalizedDelivery[],
   accepted?: ReadonlyMap<string, ReturnType<typeof acceptedRunnerDelivery>>,
@@ -895,7 +894,6 @@ describe("session queue admission", () => {
       handled.set(requestDeliveryId, created);
       return created;
     };
-    // Signals when the runner finishes handling a delivery, so a test can order its next step.
     const bus: typeof baseBus = {
       ...baseBus,
       subscribeTopic: (topic, opts, handler, deliveryPolicy) =>
@@ -975,7 +973,6 @@ describe("session queue admission", () => {
         raw: input.raw,
       });
     };
-    /** Publishes a Cancel and resolves once the runner has handled it. */
     const cancel = async (): Promise<void> => {
       const requestDeliveryId = await publishRunnerRequest({
         bus,
@@ -1082,7 +1079,6 @@ describe("session queue admission", () => {
     }
   });
 
-  /** Starts the harness with a first run that answers, then holds it in cleanup. */
   async function startFinalizingRun() {
     const cleanupReached = deferred<void>();
     const releaseCleanup = deferred<void>();

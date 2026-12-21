@@ -89,7 +89,6 @@ export function WorkspaceTreeView({
 }: {
   paths: readonly string[];
   root?: string;
-  /** Workspace-relative path of the open file, revealed and highlighted in the tree. */
   selectedPath?: string;
   onOpen: (path: string) => void;
   onRefresh?: () => void;

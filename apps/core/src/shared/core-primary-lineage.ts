@@ -5,8 +5,8 @@ import {
 } from "@stanley2058/lilac-event-bus";
 
 /**
- * Lineage of a run in memory. Runner intake sets `verifiedHistory` when a surface grouping is the
- * only mismatch. The published and stored schemas reject the field.
+ * Runner intake sets `verifiedHistory` when a surface grouping is the only mismatch. The published
+ * and stored schemas reject the field.
  */
 export type RunCorePrimaryLineage =
   | CoreLineageManifestV2
@@ -19,8 +19,8 @@ export type RunCorePrimaryLineage =
     });
 
 /**
- * Builds a fresh-only lineage. Construction rejects only an empty reason or an invalid start,
- * which falls back to a fixed fresh-only lineage instead of failing the caller.
+ * An empty reason or an invalid start falls back to a fixed fresh-only lineage instead of failing
+ * the caller.
  */
 export function createFreshOnlyLineage(
   reason: string,

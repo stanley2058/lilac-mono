@@ -128,21 +128,10 @@ type BashTermination =
 export type BashToolOutput = {
   stdout: string;
   stderr: string;
-  /**
-   * Exit code of the command.
-   *
-   * Notes:
-   * - Non-zero exit codes mean the command failed.
-   * - A value of -1 means the tool failed to execute the command (see executionError).
-   */
+  /** -1 means the tool failed to execute the command (see executionError). */
   exitCode: number;
-  /**
-   * Tool-level error (timeout, spawn failure, or stream read failure).
-   *
-   * This is distinct from a command failure, which is represented by a non-zero exitCode.
-   */
+  /** Timeout, spawn failure, or stream read failure, distinct from a non-zero exitCode. */
   executionError?: BashExecutionError;
-  /** The job a background call started. */
   job?: JobSummary;
   truncation?: {
     artifactUri?: string;
@@ -886,7 +875,6 @@ export type BackgroundBashLaunch =
   | { readonly kind: "unsupported"; readonly message: string }
   | { readonly kind: "ready"; readonly launch: JobProcessLaunch };
 
-/** Applies foreground Bash's guardrails and environment to a command that runs as a job. */
 export async function prepareBackgroundBashLaunch(
   {
     command,
@@ -1091,9 +1079,8 @@ export async function executeBash(
   let child: ReturnType<typeof Bun.spawn> | null = null;
 
   const killProcessGroupBestEffort = (pid: number, signal: "SIGTERM" | "SIGKILL") => {
-    // Best-effort: kill the whole subprocess group (tools cli, ssh, etc.).
-    // Requires the child to be spawned as a new process group leader.
-    // Negative pid means "process group" on POSIX.
+    // Requires the child to be spawned as a new process group leader. Negative pid means "process
+    // group" on POSIX.
     const groupKill = Result.try({
       try: () => process.kill(-pid, signal),
       catch: captureRuntimeError,
@@ -1415,10 +1402,8 @@ export async function executeBash(
       );
     }
 
-    // Local execution path.
-    // Intentionally avoid a login shell here.
-    // Login shells source /etc/profile (and friends) which can clobber PATH
-    // and diverge from the process environment we want the tool to inherit.
+    // Avoid a login shell: it sources /etc/profile (and friends), which can clobber PATH and
+    // diverge from the process environment we want the tool to inherit.
     const toolEnv = await loadToolEnv(env.dataDir);
     const outputSecrets = [
       ...Object.values(toolEnv),
@@ -1699,7 +1684,6 @@ export async function executeBash(
       });
     }
 
-    // Always log the outcome (exitCode can be non-zero without executionError).
     const ok = exitCode === 0;
     if (ok) {
       logBashInfo("bash done", {

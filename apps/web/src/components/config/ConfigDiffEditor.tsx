@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import { useAppliedTheme } from "../../theme/theme";
 import { monaco, prepareEditor } from "../monaco-runtime";
 
-/** Read-only inline diff of the saved file against the draft. */
 export default function ConfigDiffEditor({
   original,
   modified,

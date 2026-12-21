@@ -11,7 +11,6 @@ import { SkeletonLines } from "./ui/skeleton";
 function noop() {}
 const noResource = () => "";
 
-/** The messages around a reference, scrolled to the one it points at. */
 export default function ReferencePreview({ target }: { target: ConversationReference }) {
   const workspace = useOptionalWorkspace();
   const read = useQuery(referencePreviewOptions(workspace?.client, target));

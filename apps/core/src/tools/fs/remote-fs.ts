@@ -66,10 +66,8 @@ export type RemoteEditOutput = EditFileResult;
 export type RemoteFsExecutionError = RemoteHostUnavailableError;
 
 const DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
-/** Byte reads without an explicit limit keep the bundled runner's former cap. */
 const DEFAULT_MAX_READ_BYTES = 10_000_000;
 
-/** Runs one filesystem call against an SSH host, through the same `FileSystem` Core uses locally. */
 async function withRemoteFileSystem<T>(
   params: {
     host: string;
@@ -283,7 +281,6 @@ export async function remoteEditFile(params: {
   });
 }
 
-// For unit tests and future callsites.
 export function toRemoteDebugPath(host: string, resolvedPath: string): string {
   if (resolvedPath.startsWith("ssh://")) return resolvedPath;
   const p = resolvedPath.startsWith("/") ? resolvedPath : `/${resolvedPath}`;

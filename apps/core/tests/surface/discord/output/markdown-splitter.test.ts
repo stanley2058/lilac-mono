@@ -5,8 +5,6 @@ import {
   findRawSplitPoint,
 } from "../../../../src/surface/discord/output/markdown-splitter";
 
-// Intentionally copied/adapted from ref/js-llmcord.
-
 describe("markdown-splitter", () => {
   describe("integration: findLexicalSafeSplitPoint + tokenComplete", () => {
     it("findLexicalSafeSplitPoint should prefer whitespace", () => {
@@ -16,7 +14,6 @@ describe("markdown-splitter", () => {
         newlineBacktrack: 100,
         locale: "en-US",
       });
-      // "This is a " ends at 10.
       expect(splitPos).toBe(10);
     });
 

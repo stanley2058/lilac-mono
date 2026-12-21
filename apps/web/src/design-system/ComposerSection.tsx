@@ -247,7 +247,6 @@ const voiceInputPhases: { label: string; phase: DictationPhase }[] = [
   },
 ];
 
-// A slow sine stands in for microphone levels so the meter moves without a recording.
 function demoLevels(listener: (level: number) => void) {
   const timer = setInterval(() => listener(0.04 + 0.04 * Math.sin(Date.now() / 180)), 80);
   return () => clearInterval(timer);

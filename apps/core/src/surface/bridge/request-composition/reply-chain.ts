@@ -257,7 +257,7 @@ export async function fetchReplyChainFrom(
     botName: string;
     trigger: { type: "mention" | "reply"; msgRef: MsgRef };
     startMsgRef: MsgRef;
-    /** Maximum number of merged Discord UI groups to traverse. */
+    /** Counts merged Discord UI groups. */
     maxDepth?: number;
     resolveMessagesByRefs?: ResolveDiscordMessagesByRefs;
   },

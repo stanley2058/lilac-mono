@@ -176,7 +176,6 @@ function testConfigWithSummarization(
   };
 }
 
-/** Writes prompt files and points `DATA_DIR` at them until disposed. */
 async function usePromptContext(input: {
   memory: string;
   user: string;

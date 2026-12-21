@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-/** Views other than the default conversation list, which has no value in the URL. */
+/** The default conversation list has no value in the URL. */
 export type OtherView = "workflows" | "others" | "archived";
 
 const views = [

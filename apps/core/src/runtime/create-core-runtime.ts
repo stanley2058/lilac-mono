@@ -358,18 +358,17 @@ export type CoreRuntimeStartOutcome =
   | { readonly kind: "panic"; readonly panic: Panic };
 
 export type CoreRuntimeOptions = {
-  /** Where core tools operate (fs/bash tool root). Default: $LILAC_WORKSPACE_DIR or $DATA_DIR/workspace. */
+  /** The fs/bash tool root. Default: $LILAC_WORKSPACE_DIR or $DATA_DIR/workspace. */
   cwd?: string;
   toolServerPort?: number;
   /** Prefix for Redis consumer group ids / subscription ids. Default: "core". */
   subscriptionPrefix?: string;
-  /** Override log level. Default: LOG_LEVEL env or "info". */
+  /** Default: LOG_LEVEL env or "info". */
   logLevel?: LogLevel;
   onUnhealthy?: (snapshot: ToolServerHealthSnapshot) => void | Promise<void>;
   reportFatalError: (error: Error) => void;
 };
 
-/** Rebuilds every Discord channel once after the conversation index was reset. */
 function rebuildDiscordConversationThreads(
   materializer: ConversationThreadMaterializer,
   getStore: () => ConversationThreadStore | null,
@@ -1454,7 +1453,6 @@ export async function createCoreRuntime(
     recordUnhandledRejection(reason: Error): void;
   } | null = null;
 
-  // How long shutdown waits for active runs and relays before interrupting them.
   const GRACEFUL_DRAIN_DEADLINE_MS = 3_000;
   const DEFAULT_HARD_SHUTDOWN_DEADLINE_MS = 5_000;
   const REDIS_HEALTH_TIMEOUT_MS = 1_000;
@@ -3254,7 +3252,7 @@ export async function createCoreRuntime(
     }
     const registry = surfaceRuntimeRegistry;
     if (stopPass === "full") {
-      // Stop in reverse order (best-effort).
+      // Stop in reverse order.
       await safe(
         "agentRunner.stop",
         () =>

@@ -23,7 +23,6 @@ import { OWNER } from "./core-process";
 type DisplayMessage = Extract<TurnSlot, { kind: "ready" }>["messages"][number];
 type DisplayPart = DisplayMessage["parts"][number];
 
-/** A flattened, assertion-friendly view of one rendered turn. */
 export type RenderedTurn = {
   turnId: string;
   state: string | undefined;
@@ -106,7 +105,6 @@ export type NativeSessionOptions = {
   olderServer?: boolean;
   /** Base URL for connections, such as a fault proxy in front of Core. Origin stays Core's URL. */
   via?: string;
-  /** Called for every socket the client opens; lets a test break the WebSocket lane. */
   interceptSocket?: (url: URL) => "allow" | "refuse";
 };
 
@@ -122,10 +120,6 @@ export async function login(nativeUrl: string): Promise<{ token: string; cookie:
   return { token, cookie };
 }
 
-/**
- * Drives Core with the production `NativeClient`, wired the way the web app (cookie) or the TUI
- * (bearer) wires it.
- */
 export class NativeSession {
   readonly client: NativeClient;
   readonly events: ClientEvent[] = [];
@@ -283,7 +277,6 @@ export class NativeSession {
     return input.commandId;
   }
 
-  /** The latest state the server reported for an input, if it reported one. */
   inputState(inputId: string): string | undefined {
     for (let index = this.events.length - 1; index >= 0; index--) {
       const event = this.events[index]!;
@@ -292,7 +285,6 @@ export class NativeSession {
     return undefined;
   }
 
-  /** Resolves once the rendered stream satisfies the predicate, rechecking on client events too. */
   async waitForTurns(
     store: NativeThreadStore,
     predicate: (turns: RenderedTurn[]) => boolean,
@@ -325,7 +317,6 @@ export class NativeSession {
     return renderStore(store);
   }
 
-  /** Waits until `count` turns exist and the last one has settled. */
   async settled(
     store: NativeThreadStore,
     count: number,

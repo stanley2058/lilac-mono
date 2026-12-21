@@ -198,7 +198,6 @@ function expectMarkers(payload: unknown, allowed: readonly string[]) {
     expect(json).not.toContain(marker);
 }
 
-// Collects every `namespace.key` and custom kind that reaches an AI SDK prompt.
 function collectMetadata(
   value: unknown,
   found = { keys: new Set<string>(), kinds: new Set<string>() },

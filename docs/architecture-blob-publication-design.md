@@ -70,7 +70,7 @@ There is no automatic downgrade. Rollback requires a coordinated pre-upgrade bac
 and managed blob storage, or a separately reviewed downgrade. Stop producers before rollback and restore
 the backup's databases and managed blob storage together. Before reusing current storage, resolve pending
 publications and outstanding backend writes. Elapsed time alone cannot prove that a remote write has
-stopped. See [the migration notes](../MIGRATIONS.md#workflow-schema-27-and-staged-blob-publication).
+stopped.
 
 ## Implementation and tests
 

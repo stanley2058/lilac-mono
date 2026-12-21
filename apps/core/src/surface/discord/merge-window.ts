@@ -4,10 +4,7 @@ type DiscordWindowCandidate = {
   authorId: string;
   ts: number;
   /**
-   * When true, force this message to start a new merge group.
-   *
-   * Used for Discord reply semantics where a replied message starts
-   * a distinct visual block even if author/time would otherwise merge.
+   * In Discord a reply starts a distinct visual block even if author/time would otherwise merge.
    */
   hardBreakBefore?: boolean;
 };
@@ -66,8 +63,6 @@ export function mergeByDiscordWindow(candidatesDesc: readonly MergeCandidate[]):
 } {
   if (candidatesDesc.length === 0) return { mergedText: "", mergedMessageIds: [] };
 
-  // candidates are newest -> oldest; flip so split logic can follow
-  // Discord's UI-style grouping from earliest to latest.
   const ordered = candidatesDesc.slice().reverse();
   const groups = splitByDiscordWindowOldestToNewest(ordered);
   const group = groups[groups.length - 1] ?? [];

@@ -1,7 +1,6 @@
 import type { RunCorePrimaryLineage } from "../../../shared/core-primary-lineage";
 import type { TranscriptStore } from "../../../transcript/transcript-store";
 
-/** Ordered, cumulative deferred-tool authority for one conversation prefix. */
 export class LineageToolAuthority {
   readonly #catalogIds: Set<string>;
 
@@ -19,8 +18,8 @@ export class LineageToolAuthority {
 }
 
 /**
- * Return reachable request snapshots from newest to oldest. The current input
- * segment is excluded because its terminal transcript does not exist yet.
+ * Newest to oldest. The current input segment is excluded because its terminal transcript does not
+ * exist yet.
  */
 export function historicalToolSnapshotRequestIds(
   lineage: RunCorePrimaryLineage | undefined,

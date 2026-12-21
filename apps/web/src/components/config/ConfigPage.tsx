@@ -88,7 +88,6 @@ const ConfigSection = memo(function ConfigSection({
   );
 });
 
-/** Renders one manifest page and scrolls to a field that search or a link revealed. */
 export function ConfigPage({
   page,
   yamlPage,

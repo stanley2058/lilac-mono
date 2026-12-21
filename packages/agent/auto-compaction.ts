@@ -130,7 +130,7 @@ function getToolResultToolCallIds(message: ModelMessage): string[] {
   return ids;
 }
 
-/** Returns the assistant's tool calls left without an inline result, or null for an invalid inline result. */
+/** Returns null for an invalid inline result. */
 function unresolvedInlineToolCalls(
   message: ModelMessage,
   toolCallIds: readonly string[],
@@ -652,7 +652,6 @@ const SUMMARY_OVERFLOW_RETRY_SCALE = 0.5;
 
 const SUMMARY_SEGMENT_SEPARATOR = "\n\n---\n\n";
 
-/** Pack rendered messages into bounded segments, splitting only oversized messages. */
 function renderMessagesForSummarySegments(
   messages: readonly ModelMessage[],
   options: {
@@ -752,10 +751,9 @@ function chunkMessagesByEstimatedTokens(
   return chunks;
 }
 
-/** Where a summarization request sits in the single history refinement chain. */
 export type CompactionProgress = {
   readonly stage: "history";
-  /** 1-based summarization request within the current pass. */
+  /** 1-based. */
   readonly step: number;
   /** Requests planned for this pass, known once chunking has run. */
   readonly stepCount: number;
@@ -764,12 +762,10 @@ export type CompactionProgress = {
 };
 
 export type CompactionStreamHooks = {
-  /** Fires immediately before each summarization request. */
   onProgress?: (progress: CompactionProgress) => void;
   /**
-   * Streams summary text as it generates. Each step rewrites the whole summary
-   * rather than appending, so consumers should reset their buffer on every
-   * `onProgress` and accumulate deltas until the next one.
+   * Each step rewrites the whole summary rather than appending, so consumers should reset their
+   * buffer on every `onProgress` and accumulate deltas until the next one.
    */
   onSummaryDelta?: (delta: string, progress: CompactionProgress) => void;
 };
@@ -1216,10 +1212,8 @@ export type AutoCompactionInputEstimateFloor = (input: {
 }) => number | null | Promise<number | null>;
 
 export type AutoCompactionOptions = {
-  /** Canonical fallback model identifier in `provider/modelstring` format. */
   model: ModelSpecifier;
 
-  /** Determines model context windows. */
   modelCapability: ModelCapability;
 
   /** Maximum continuable user/tool turns retained verbatim (default: 2). */
@@ -1232,44 +1226,33 @@ export type AutoCompactionOptions = {
   thresholdFraction?: number;
 
   /**
-   * Source used to measure context occupancy after a model turn.
    * Agentic providers whose usage is cumulative across internal steps must use
-   * `transcript-estimate` instead of treating billed usage as prompt size. The
-   * runtimes currently select this exception for Claude Code runs.
+   * `transcript-estimate` instead of treating billed usage as prompt size. The runtimes currently
+   * select this exception for Claude Code runs.
    */
   thresholdInputSource?: "usage" | "transcript-estimate";
 
-  /**
-   * The model used to generate summaries.
-   *
-   * - `current`: use the agent's current `state.model`.
-   * - a model instance: reuse it for summarization.
-   * - a factory: create an isolated model for every summary request.
-   */
+  /** A factory creates an isolated model for every summary request. */
   summaryModel?: CompactionSummaryModel;
 
-  /** Override summary system prompt. */
   summarySystem?: string;
 
-  /** Builds initial summary prompt from transcript text. */
   buildSummaryPrompt?: (prefix: string) => string;
 
-  /** Builds update prompt from previous summary + new transcript chunk. */
   buildSummaryUpdatePrompt?: (previousSummary: string, nextTranscript: string) => string;
 
-  /** Resolves the configured summary model's context window. */
   resolveSummaryContextLimit?: (params: {
     abortSignal?: AbortSignal;
   }) => Promise<number | undefined> | number | undefined;
 
-  /** Optional explicit current-model spec resolver (for mid-run model switches). */
+  /** For mid-run model switches. */
   resolveCurrentModelSpecifier?: () =>
     | ModelSpecifier
     | null
     | undefined
     | Promise<ModelSpecifier | null | undefined>;
 
-  /** Optional limit resolver. Numeric results use a conservative output-token fallback. */
+  /** Numeric results use a conservative output-token fallback. */
   resolveContextLimit?: (params: {
     defaultModel: ModelSpecifier;
     currentModelSpecifier?: ModelSpecifier;
@@ -1278,65 +1261,58 @@ export type AutoCompactionOptions = {
     abortSignal?: AbortSignal;
   }) => Promise<number | { readonly context: number; readonly output: number }>;
 
-  /** Builds the full provider-facing view of canonical history. */
   prepareFullModelView?: PrepareFullModelView;
 
-  /** Builds the target-protocol-safe complete view used only for estimates and compaction. */
+  /** Target-protocol-safe view used only for estimates and compaction. */
   prepareFullBudgetView?: PrepareFullBudgetView;
 
   /** Builds request-only messages included in estimates and regenerated for payloads. */
   buildEphemeralOverlay?: BuildEphemeralOverlay;
 
-  /** Optional conservative floor for provider-native input occupancy. */
   inputEstimateFloor?: AutoCompactionInputEstimateFloor;
 
-  /** Applies provider-specific metadata only to the final selected request payload. */
+  /** Applied only to the final selected request payload. */
   decorateRequestPayload?: DecorateRequestPayload;
 
-  /** Optional provider-native compaction lane; local summary remains the portable fallback. */
+  /** Local summary remains the portable fallback. */
   serverCompaction?: ServerCompactionFn;
 
-  /** Dynamic gate used when the active model may change during a run. */
+  /** The active model may change during a run. */
   serverCompactionEnabled?: () => boolean;
 
-  /** Reports native-lane failure before the local compaction result is used. */
+  /** Called before the local compaction result is used. */
   onServerCompactionError?: ServerCompactionErrorHandler;
 
-  /** Optional base turn error handler to chain before overflow recovery logic. */
+  /** Chained before overflow recovery logic. */
   baseTurnErrorHandler?: TurnErrorHandler;
 
-  /** Maximum overflow recovery attempts per active run (default: 2). */
+  /** Per active run (default: 2). */
   overflowRecoveryMaxAttempts?: number;
 
-  /** Enable/disable (default: true). */
+  /** Default: true. */
   enabled?: boolean;
   compactOnStart?: boolean;
 
-  /** Optional hook for observability when model capability is unknown. */
   onUnknownCapability?: (params: {
     spec: ModelSpecifier;
     reason: "capability_unresolved" | "invalid_context_limit";
     error?: unknown;
   }) => void;
 
-  /** Optional hook for observability when overflow recovery retries. */
   onOverflowRecoveryAttempt?: (params: {
     spec: ModelSpecifier;
     attempt: number;
     maxAttempts: number;
   }) => void;
 
-  /** Optional hook for observability when overflow recovery is exhausted. */
   onOverflowRecoveryExhausted?: (params: {
     spec: ModelSpecifier;
     attempts: number;
     maxAttempts: number;
   }) => void;
 
-  /** Optional hook for observability when compaction starts. */
   onCompactionStart?: (params: AutoCompactionStartEvent) => void;
 
-  /** Optional hook for observability when compaction completes or fails. */
   onCompactionEnd?: (params: AutoCompactionEndEvent) => void;
 } & CompactionStreamHooks;
 
@@ -1525,12 +1501,9 @@ async function compactRepairedMessages(
 }
 
 /**
- * Provider options for summarization calls.
- *
- * Summarization reads only the response text, so reasoning summaries are
- * generated and thrown away. The auto path forwards the agent's turn options
- * wholesale, which for a codex session requests `reasoningSummary: "detailed"`
- * on every summarization request; strip this unused output.
+ * Summarization reads only the response text, so reasoning summaries are generated and thrown away.
+ * The auto path forwards the agent's turn options wholesale, which for a codex session requests
+ * `reasoningSummary: "detailed"` on every summarization request; strip this unused output.
  */
 export function buildSummaryProviderOptions(
   providerOptions: { [x: string]: JSONObject } | undefined,

@@ -268,8 +268,8 @@ export class ClaudeNativeSessionPreflightError extends TaggedError(
 export type ClaudeNativeSessionLifecycle = {
   getObservation(): ClaudeNativeAttemptObservation;
   /**
-   * Wait for currently scheduled native observability work without finalizing the session.
-   * Init/result IDs and context usage are returned only when freshly observed since the previous wait.
+   * Does not finalize the session. Init/result IDs and context usage are returned only when freshly
+   * observed since the previous wait.
    */
   waitForObservation(): Promise<ClaudeNativeAttemptObservation>;
   recordWarning(warning: string): void;
@@ -290,13 +290,11 @@ export type ClaudeCodeRunControl = {
 export type MaterializedClaudeCodeRun = {
   executeCall?: typeof import("./claude-sdk-call").executeClaudeSdkCall;
   agentModel: LanguageModel;
-  /** Internal in-place candidate continuation model for persistent attempts. */
   continuationModel?: LanguageModel;
   createUtilityModelResult(): ResultType<LanguageModel, ClaudeCodeRunExternalFailure>;
-  /** Compatibility adapter for callers that consume utility-model failures as throws. */
   createUtilityModel(): LanguageModel;
   control: ClaudeCodeRunControl;
-  /** Present on bridge-created runs; optional for existing injected run implementations. */
+  /** Present on bridge-created runs. */
   nativeSession?: ClaudeNativeSessionLifecycle;
   disposeResult(): Promise<ResultType<void, ClaudeCodeRunCleanupFailed>>;
   settleExecutionResult?(): Promise<ResultType<void, ClaudeCodeRunCleanupFailed>>;
@@ -673,9 +671,8 @@ export async function materializeClaudeCodeRunResult(options: {
   catalogMetadata?: ClaudeCodeToolCatalogMetadataMap;
   execute(request: ClaudeCodeToolExecutionRequest): Promise<ExternalToolExecutionOutcome>;
   /**
-   * Claude built-in tools this run may call. Applied to the agent model only;
-   * the utility model is always tool-free so a summarization prompt cannot
-   * reach the network.
+   * Applied to the agent model only; the utility model is always tool-free so a summarization
+   * prompt cannot reach the network.
    */
   builtInTools?: readonly ClaudeCodeBuiltInTool[];
   nativeSession?: ClaudeNativeSessionStart;

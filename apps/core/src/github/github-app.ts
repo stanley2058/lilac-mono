@@ -8,11 +8,11 @@ const githubAppSecretSchema = z.object({
   type: z.literal("github_app"),
   appId: z.coerce.number().int().positive(),
   installationId: z.coerce.number().int().positive(),
-  /** Optional; used for gh (GH_HOST) and/or to derive apiBaseUrl. */
+  /** Used for gh (GH_HOST) and/or to derive apiBaseUrl. */
   host: z.string().min(1).optional(),
   /** Optional; used to mint tokens against GHES. Example: https://github.example.com/api/v3 */
   apiBaseUrl: z.url().optional(),
-  /** Absolute path to the stored private key pem file. */
+  /** Absolute path. */
   privateKeyPath: z.string().min(1),
 });
 
@@ -128,7 +128,6 @@ export async function writeGithubAppSecret(params: {
   installationId: number;
   host?: string;
   apiBaseUrl?: string;
-  /** Raw PEM content. */
   privateKeyPem: string;
 }): Promise<{ jsonPath: string; pemPath: string; overwritten: boolean }> {
   await ensureSecretDir(params.dataDir);

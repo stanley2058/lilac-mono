@@ -31,7 +31,6 @@ impl ProductionFiles {
     }
 }
 
-/// `path.resolve`.
 pub fn resolve(base: &str, path: &str) -> String {
     let joined = Path::new(base).join(path);
     let mut parts: Vec<&str> = Vec::new();
@@ -67,7 +66,7 @@ pub fn module_path(from: &str, to: &str) -> String {
         .join("/")
 }
 
-/// Matches a rule zone: `**` spans directories and `*` stays within one.
+/// `**` spans directories and `*` stays within one.
 pub fn matches_pattern(file: &str, pattern: &str) -> bool {
     if pattern == "**" {
         return true;

@@ -13,9 +13,8 @@ import { JOB_PLUGIN_ID, LOCAL_TOOLS_PLUGIN_ID } from "./plugin-ids";
 type RunContext = Parameters<CoreLevel1ToolSpec["isEnabled"]>[0];
 
 /**
- * The background modes a run's `bash` offers, or none. `service` needs a surface that can start a
- * turn after the request ends. Restricted sessions get `await` only, so they never start turns on
- * their own.
+ * `service` needs a surface that can start a turn after the request ends. Restricted sessions get
+ * `await` only, so they never start turns on their own.
  */
 export function resolveBackgroundJobModes({
   runtime,

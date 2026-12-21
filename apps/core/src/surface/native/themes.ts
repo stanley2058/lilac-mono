@@ -33,7 +33,6 @@ export type ThemeIssue = {
 };
 export type ThemeDiscovery = { readonly themes: ThemeEntry[]; readonly issues: ThemeIssue[] };
 export type ThemeManifest = z.infer<typeof manifestSchema>;
-/** A color file after projection: what Lilac reads, plus the values it had to drop. */
 export type ThemeVariantFile = ThemeVariant & {
   readonly include?: string;
   readonly dropped: readonly string[];
@@ -93,7 +92,6 @@ function parseJsonc(text: string) {
   });
 }
 
-/** Decodes theme.json. */
 export function decodeThemeManifest(text: string): DecodedThemeFile<ThemeManifest> {
   return parseJsonc(text).match<DecodedThemeFile<ThemeManifest>>({
     err: (captured) => ({
@@ -110,9 +108,8 @@ export function decodeThemeManifest(text: string): DecodedThemeFile<ThemeManifes
 }
 
 /**
- * Decodes one VS Code color file into the workbench colors and token colors Lilac reads. Like VS
- * Code, it ignores values it cannot use: unset (null) colors pass silently, and other unusable values
- * are dropped and listed so an author can fix them.
+ * Like VS Code, it ignores values it cannot use: unset (null) colors pass silently, and other
+ * unusable values are dropped and listed so an author can fix them.
  */
 export function decodeThemeVariantFile(text: string): DecodedThemeFile<ThemeVariantFile> {
   return parseJsonc(text).match<DecodedThemeFile<ThemeVariantFile>>({
@@ -176,7 +173,6 @@ export function decodeThemeVariantFile(text: string): DecodedThemeFile<ThemeVari
   });
 }
 
-/** Decodes a Lilac style file. */
 export function decodeThemeStyleFile(text: string): DecodedThemeFile<StyleDefinition> {
   return parseJsonc(text).match<DecodedThemeFile<StyleDefinition>>({
     err: (captured) => ({
@@ -193,8 +189,8 @@ export function decodeThemeStyleFile(text: string): DecodedThemeFile<StyleDefini
 }
 
 /**
- * Checks an assembled color scheme against the wire schema, so a theme that loads here can always
- * be served: one the schema would reject is left out instead of failing the whole catalog.
+ * A theme that loads here can always be served: one the schema would reject is left out instead of
+ * failing the whole catalog.
  */
 export function decodeThemeVariant(variant: ThemeVariant): DecodedThemeFile<ThemeVariant> {
   const checked = themeVariantSchema.safeParse(variant);
@@ -203,7 +199,6 @@ export function decodeThemeVariant(variant: ThemeVariant): DecodedThemeFile<Them
     : { ok: false, message: describeIssues(checked.error) };
 }
 
-/** Whether a directory name can be a theme id. */
 export function decodeThemeDirectoryName(name: string): boolean {
   return themeIdSchema.safeParse(name).success;
 }
@@ -230,7 +225,7 @@ type ReadVariant =
   | { ok: true; value: Variant; dropped: string[] }
   | { ok: false; file: string; message: string };
 
-// Follows `include` within the theme directory; included colors and rules come first.
+// Included colors and rules come first.
 async function readVariant(directory: string, file: string, depth: number): Promise<ReadVariant> {
   const text = await readText(path.join(directory, file));
   if (!text.ok) return { ok: false, file, message: text.message };
@@ -307,7 +302,7 @@ async function readTheme(directory: string, id: string): Promise<ReadTheme> {
   };
 }
 
-/** Reads every theme directory under one root; a missing root holds no themes. */
+/** A missing root holds no themes. */
 export async function readThemeRoot(root: string): Promise<ThemeDiscovery> {
   const listed = await Result.tryPromise({
     try: () => fs.readdir(root, { withFileTypes: true }),
@@ -359,7 +354,6 @@ export async function readThemeRoot(root: string): Promise<ThemeDiscovery> {
   return { themes, issues };
 }
 
-/** Built-in themes followed by DATA_DIR themes; a DATA_DIR theme replaces a built-in one by id. */
 export async function discoverThemes(options: {
   dataDir: string;
   builtinDirectory?: string;
@@ -383,7 +377,6 @@ export async function discoverThemes(options: {
 
 const logger = createLogger({ module: "surface:native:themes" });
 
-/** The themes served to clients. Invalid files are logged and left out. */
 export async function listThemes(dataDir: string): Promise<ThemeEntry[]> {
   const { themes, issues } = await discoverThemes({ dataDir });
   for (const issue of issues)

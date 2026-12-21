@@ -34,7 +34,7 @@ export class ConfigDocumentInvalid extends TaggedError("ConfigDocumentInvalid")<
 
 export type ParsedConfigDocument = {
   readonly document: Document;
-  /** Plain value of the whole document; `null` for an empty file. */
+  /** `null` for an empty file. */
   readonly value: ConfigValue;
 };
 
@@ -89,7 +89,6 @@ export function isConfigObject(
   return isRecord(value);
 }
 
-/** Structural equality for plain configuration values. */
 export function configValuesEqual(
   left: ConfigValue | undefined,
   right: ConfigValue | undefined,
@@ -136,7 +135,7 @@ function expandAliasAncestors(
   });
 }
 
-/** A path in YAML key terms; unlike config paths, a key can also be a boolean such as `true:`. */
+/** Unlike config paths, a key can also be a boolean such as `true:`. */
 type YamlKey = string | number | boolean;
 type YamlKeyPath = readonly YamlKey[];
 
@@ -167,7 +166,6 @@ function existingKeys(document: Document, path: ConfigPath): YamlKeyPath {
   return resolved;
 }
 
-/** The node at `path`, following aliases on the way. */
 function nodeAt(document: Document, path: YamlKeyPath): unknown {
   let node: unknown = document.contents;
   for (const segment of path) {
@@ -500,7 +498,6 @@ export function formatConfigPath(path: ConfigPath): string {
 // Quoted segments accept only `\"` and `\\` escapes.
 const pathToken = /\.?([A-Za-z_][A-Za-z0-9_-]*)|\[(\d+)\]|\[("(?:[^"\\]|\\["\\])*")\]/y;
 
-/** Parses the `formatConfigPath` syntax. */
 export function parseConfigPath(text: string): ResultType<ConfigPath, ConfigDocumentInvalid> {
   const segments: ConfigPathSegment[] = [];
   pathToken.lastIndex = 0;
@@ -535,7 +532,6 @@ export function configLineAtPath(text: string, path: ConfigPath): number | undef
   return undefined;
 }
 
-/** YAML text for one value, as the form shows a subtree; empty for `undefined`. */
 export function formatConfigYamlValue(value: ConfigValue | undefined): string {
   if (value === undefined) return "";
   return stringify(value, { lineWidth: 0 });

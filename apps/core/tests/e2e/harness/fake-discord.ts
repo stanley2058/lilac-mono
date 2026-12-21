@@ -27,9 +27,8 @@ import {
 import { withinRedisDeadline } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
 
 /**
- * A fake Discord API (REST v10 + gateway v10) for the real discord.js client inside Core.
- * It keeps a small message store, echoes the bot's own writes back over the gateway like Discord
- * does, and records every REST call and gateway frame so scenarios can assert request shapes.
+ * A fake Discord API (REST v10 + gateway v10) for the real discord.js client inside Core. It echoes
+ * the bot's own writes back over the gateway like Discord does.
  */
 
 export const DISCORD_TOKEN = "e2e.discord.bot-token";
@@ -54,11 +53,9 @@ export type DiscordCall = {
   path: string;
   query: Record<string, string>;
   body: unknown;
-  /** Names of uploaded files, for multipart requests. */
   files: string[];
   authorization: string | null;
   status: number;
-  /** Set when the request violated a documented Discord limit. */
   violation?: string;
 };
 
@@ -110,7 +107,6 @@ function member(account: APIUser): APIGuildMember {
   };
 }
 
-/** Returns the first documented limit the message body breaks, if any. */
 export function messageLimitViolation(body: Partial<RESTPostAPIChannelMessageJSONBody>) {
   if (typeof body.content === "string" && body.content.length > DISCORD_LIMITS.content)
     return `content length ${body.content.length} > ${DISCORD_LIMITS.content}`;
@@ -152,15 +148,12 @@ export class FakeDiscord {
   readonly human = user(snowflake(), "alice");
   /** Allowlisted in Core's config, keyed by name, so each scenario can use its own session. */
   readonly channels: Record<string, APITextChannel>;
-  /** Same guild, not allowlisted. */
   readonly blockedChannel = textChannel(snowflake(), this.guildId, "blocked");
 
   readonly calls: DiscordCall[] = [];
-  /** Gateway frames received from the client (identify, heartbeats, presence updates). */
   readonly gatewayFrames: { op: number; d: unknown }[] = [];
-  /** Routes the fake does not implement; a scenario should end with this empty. */
+  /** A scenario should end with this empty. */
   readonly unhandled: string[] = [];
-  /** Current state of every message, keyed by id. Deleted messages are removed. */
   readonly messages = new Map<string, APIMessage>();
   readonly deleted = new Set<string>();
 
@@ -177,7 +170,6 @@ export class FakeDiscord {
     );
   }
 
-  /** The id of an allowlisted channel. */
   channel(name: string): string {
     const found = this.channels[name];
     if (!found) throw new Error(`No allowlisted channel ${name}`);
@@ -198,7 +190,6 @@ export class FakeDiscord {
     return `${this.url}/api`;
   }
 
-  /** Core config enabling the Discord surface for the allowlisted channel. */
   coreConfig(discord: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       tokenEnv: "DISCORD_TOKEN",
@@ -243,14 +234,10 @@ export class FakeDiscord {
     await this.server?.stop(true);
   }
 
-  /** Resolves after the client identified with the bot token. */
   async identifiedClient(timeoutMs = 30_000): Promise<void> {
     await withinRedisDeadline(this.identified.promise, "Discord IDENTIFY", timeoutMs);
   }
 
-  // ---- Test controls ------------------------------------------------------------------------
-
-  /** Posts a message as the human user and dispatches MESSAGE_CREATE. */
   userMessage(input: {
     channelId: string;
     content: string;
@@ -286,26 +273,22 @@ export class FakeDiscord {
     return message;
   }
 
-  /** Deletes any message as a moderator would and dispatches MESSAGE_DELETE. */
   deleteMessage(id: string): void {
     const message = this.messages.get(id);
     if (!message) throw new Error(`No message ${id} to delete`);
     this.removeMessage(message);
   }
 
-  /** Messages the bot has posted to a channel that still exist, oldest first. */
   botMessages(channelId: string): APIMessage[] {
     return [...this.messages.values()]
       .filter((message) => message.channel_id === channelId && message.author.id === this.bot.id)
       .toSorted((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   }
 
-  /** Every REST call to a path matching the pattern. */
   callsTo(method: string, pattern: RegExp): DiscordCall[] {
     return this.calls.filter((call) => call.method === method && pattern.test(call.path));
   }
 
-  /** Resolves once the predicate holds for the recorded state, or fails with the call log. */
   async waitFor<T>(
     check: () => T | undefined | false,
     label: string,
@@ -334,8 +317,6 @@ export class FakeDiscord {
       })
       .join("\n");
   }
-
-  // ---- Gateway ------------------------------------------------------------------------------
 
   private send(socket: Socket, payload: { op: number; d: unknown; s?: number; t?: string }) {
     socket.send(JSON.stringify({ s: null, t: null, ...payload }));
@@ -462,8 +443,6 @@ export class FakeDiscord {
     return { ...message, guild_id: this.guildId, member: authorMember };
   }
 
-  // ---- Message store ------------------------------------------------------------------------
-
   private storeMessage(input: {
     channelId: string;
     author: APIUser;
@@ -523,8 +502,6 @@ export class FakeDiscord {
   private notify(): void {
     for (const listener of this.listeners) listener();
   }
-
-  // ---- REST ---------------------------------------------------------------------------------
 
   private async readBody(request: Request): Promise<{ body: unknown; files: string[] }> {
     const type = request.headers.get("content-type") ?? "";

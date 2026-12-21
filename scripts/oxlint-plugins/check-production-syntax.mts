@@ -55,7 +55,6 @@ export interface SyntaxFinding {
 const ACTIVE_EXTENSION = /\.(?:[cm]?[jt]sx?)$/u;
 const REPOSITORY_ROOT = join(import.meta.dir, "../..");
 
-/** What each rule of the Oxlint plugin looks for. */
 export const PLUGIN_RULE_FINDERS: Readonly<
   Record<string, (sourceText: string, filePath: string) => readonly unknown[]>
 > = {

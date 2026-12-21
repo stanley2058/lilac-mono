@@ -2077,7 +2077,6 @@ describe("startBusRequestRouter", () => {
     const evt = received[0];
     expect(evt.data.queue).toBe("prompt");
 
-    // Keep the replied-to root and historical burst, then isolate the current trigger.
     expect(evt.data.messages.length).toBe(3);
 
     const rootText = evt.data.messages[0].content;
@@ -2173,9 +2172,6 @@ describe("startBusRequestRouter", () => {
       }),
     });
 
-    // capture cmd.request.message
-
-    // Would normally trigger (mentionsBot=true), but should be suppressed.
     await publishMessage(msgId, { mentionsBot: true });
 
     expect(received.length).toBe(0);
@@ -2366,7 +2362,6 @@ describe("startBusRequestRouter", () => {
       operation: "list-messages",
       message: "unavailable",
     });
-    // Only the first composition fails; the mention afterwards composes normally.
     const listMsg = adapter.listMsg.bind(adapter);
     let listCalls = 0;
     spyOn(adapter, "listMsg").mockImplementation(async (sessionRef, opts) => {
@@ -3059,13 +3054,10 @@ describe("startBusRequestRouter", () => {
       ],
     });
 
-    // Mark request running so router treats session as active.
     await publishLifecycle(bus, "running", requestId, sessionId);
 
-    // Reply forks into a queued-behind prompt.
     await publishMessage(replyMsgId, { replyToBot: true });
 
-    // Non-reply messages remain followUps into the running request.
     await publishMessage(followMsgId, { mentionsBot: true });
 
     expect(received.length).toBe(2);
@@ -3231,13 +3223,10 @@ describe("startBusRequestRouter", () => {
       config: routingConfig({ defaultMode: "mention" }),
     });
 
-    // Mark request running.
     await publishLifecycle(bus, "running", requestId, sessionId);
 
-    // Non-trigger ignored.
     await publishMessage(msgOther);
 
-    // Trigger queues behind active request.
     await publishMessage(msgMention, { mentionsBot: true });
 
     expect(received.length).toBe(1);

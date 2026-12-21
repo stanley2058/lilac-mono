@@ -33,7 +33,7 @@ export type DiscoveredSkill = {
   baseDir: string;
   source: SkillSource;
   disableModelInvocation?: boolean;
-  /** Request clients the skill is offered to; absent means every client. */
+  /** Request clients; absent means every client. */
   surfaces?: readonly string[];
 };
 
@@ -178,7 +178,6 @@ export async function readTextPrefixResult(
 }
 
 function globBaseDir(pattern: string): string {
-  // Best-effort: take everything before the first glob token.
   const tokens = ["*", "?", "[", "]", "{"];
   const idx = tokens
     .map((t) => pattern.indexOf(t))
@@ -312,8 +311,7 @@ export function defaultSkillScanRoots(params: {
     : (process.env.XDG_CONFIG_HOME ?? path.join(home, ".config"));
   const ws = params.workspaceRoot;
 
-  // Higher precedence wins on name collisions.
-  // We return in descending precedence order so callers can keep "first seen".
+  // Descending precedence order, so callers can keep "first seen".
   return [
     {
       pattern: path.join(params.dataDir, "skills", "*", "SKILL.md"),
@@ -321,7 +319,6 @@ export function defaultSkillScanRoots(params: {
       precedence: 300,
     },
 
-    // Project-level compatibility dirs
     {
       pattern: path.join(ws, ".agents", "skills", "**", "SKILL.md"),
       source: "agent-project",
@@ -358,7 +355,6 @@ export function defaultSkillScanRoots(params: {
       precedence: 200,
     },
     {
-      // add-skill + opencode conventions
       pattern: path.join(ws, ".opencode", "skills", "*", "SKILL.md"),
       source: "opencode-project",
       precedence: 200,
@@ -379,7 +375,6 @@ export function defaultSkillScanRoots(params: {
       precedence: 200,
     },
 
-    // Global/user-level compatibility dirs
     {
       pattern: path.join(home, ".claude", "skills", "*", "SKILL.md"),
       source: "claude-user",
@@ -472,10 +467,7 @@ export function skillAvailableOn(
   return surface !== undefined && skill.surfaces.includes(surface);
 }
 
-/**
- * Build a compact skills index suitable for appending to a system prompt.
- * Returns null when no skills are provided.
- */
+/** Returns null when no skills are provided. */
 export function formatAvailableSkillsSection(
   skills: readonly Pick<DiscoveredSkill, "name" | "description" | "disableModelInvocation">[],
   options?: {
@@ -523,8 +515,6 @@ export async function discoverSkills(params: {
       homeDir: params.homeDir,
     });
 
-  // Avoid scanning identical patterns multiple times (can happen when callers
-  // provide custom roots or compose lists).
   const roots: SkillScanRoot[] = [];
   const seenRootPatterns = new Set<string>();
   for (const r of rootsInput) {
@@ -542,8 +532,7 @@ export async function discoverSkills(params: {
   scanRoots: for (const root of roots) {
     const rootBaseDir = globBaseDir(root.pattern);
 
-    // If the base directory doesn't exist, skip (Bun.Glob currently throws
-    // in some cases when scanning missing roots).
+    // Bun.Glob currently throws in some cases when scanning missing roots.
     if (!(await pathExists(rootBaseDir))) {
       continue;
     }
@@ -573,7 +562,6 @@ export async function discoverSkills(params: {
       seenSkillPaths.add(normalizedSkillPath);
       if (skillPath.includes(`${path.sep}node_modules${path.sep}`)) continue;
 
-      // Progressive disclosure: discovery loads metadata only.
       // Read a prefix large enough to include YAML frontmatter.
       const rawPrefix = await readTextPrefixResult(skillPath, 64 * 1024);
       const raw = rawPrefix.match<string | SkillFilesystemError | SkillReadAndCleanupFailed>({
@@ -585,7 +573,6 @@ export async function discoverSkills(params: {
         continue;
       }
 
-      // Discovery only needs frontmatter; the bounded prefix is sufficient.
       const parsedResult = parseSkillMarkdownResult(raw);
       const parsed = parsedResult.match<ParsedSkillFile | SkillMarkdownInvalid>({
         ok: (value) => value,
@@ -601,7 +588,6 @@ export async function discoverSkills(params: {
         warnings.push({ location: skillPath, message: err });
       }
       if (nameErrors.length > 0) {
-        // Keep discovery deterministic: skip invalid names.
         continue;
       }
 
@@ -610,7 +596,6 @@ export async function discoverSkills(params: {
         warnings.push({ location: skillPath, message: err });
       }
       if (descErrors.length > 0) {
-        // Skip overly-long descriptions to avoid prompt bloat.
         continue;
       }
 
@@ -623,7 +608,7 @@ export async function discoverSkills(params: {
         });
       }
 
-      // Precedence: since roots are ordered high-to-low, keep the first seen.
+      // Roots are ordered high-to-low, so keep the first seen.
       const existing = byName.get(parsed.name);
       if (existing) {
         warnings.push({

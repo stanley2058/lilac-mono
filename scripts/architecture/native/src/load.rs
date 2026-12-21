@@ -1,5 +1,3 @@
-//! Opens a workspace's program and refuses one that the rules could not trust.
-
 use std::sync::Arc;
 
 use tsrs_ast::Diagnostic;
@@ -111,7 +109,6 @@ fn source_size(file: &str) -> usize {
     std::fs::metadata(file).map_or(0, |metadata| metadata.len() as usize)
 }
 
-/// Problems that the program reports without a checker.
 pub fn blocking_diagnostics(
     loaded: &LoadedProgram,
     production: &ProductionFiles,
@@ -128,7 +125,6 @@ pub fn blocking_diagnostics(
     diagnostics
 }
 
-/// Reports each problem once, by file, position and code.
 pub fn fail_on_diagnostics(
     workspace: &Workspace,
     root: &str,

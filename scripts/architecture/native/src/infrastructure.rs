@@ -1,6 +1,3 @@
-//! Judges registered Result decoders and unknown-free modules, with questions that the checks of
-//! other registered infrastructure share.
-
 use crate::cx::{Cx, Fallible};
 use crate::model::{ResultDecoderRegistration, UnknownFreeModuleRegistration};
 use crate::registry::is_callable_implementation;
@@ -8,7 +5,6 @@ use crate::symbols::property_name_text;
 use crate::ts::*;
 use crate::types::MAX_VISITED_PROPERTIES;
 
-/// Flags that a decoded value or a specific error must not reach.
 pub const UNDECODED: TypeFlags = TypeFlags::Any
     .union(TypeFlags::Unknown)
     .union(TypeFlags::Never);
@@ -30,7 +26,7 @@ pub fn object_literal_initializer(declaration: Node) -> Option<Node> {
         .filter(|object| is_object_literal_expression(*object))
 }
 
-/// The values of `left` that `right` lacks, sorted and without repeats.
+/// Sorted and without repeats.
 pub fn missing_values<'a, L: AsRef<str>, R: AsRef<str>>(
     left: &'a [L],
     right: &[R],
@@ -58,7 +54,6 @@ impl Cx<'_> {
         judge(self)
     }
 
-    /// The name of an object member, when it is written out or computed from one string literal.
     pub fn property_string_value(&mut self, property: Node) -> Option<String> {
         let name = property.name()?;
         if !is_computed_property_name(name) {
@@ -68,7 +63,6 @@ impl Cx<'_> {
         string_literal_text(computed)
     }
 
-    /// The success and error types a callable declares as a direct `Result`.
     pub fn declared_result(&mut self, declaration: Node) -> Option<(Type, Type)> {
         let signature = self.declared_signature(declaration);
         signature.declaration()?;
@@ -83,7 +77,6 @@ impl Cx<'_> {
         !self.type_contains_flags_within(error, UNDECODED, location, false, MAX_VISITED_PROPERTIES)
     }
 
-    /// The type a declaration writes out, or the type the compiler infers for it.
     fn written_or_inferred_type(&mut self, node: Node) -> Type {
         match node.written_type() {
             Some(written) => self.type_from_type_node(written),

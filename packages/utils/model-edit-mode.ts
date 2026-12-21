@@ -4,15 +4,6 @@ function normalizeLower(value: string): string {
   return value.trim().toLowerCase();
 }
 
-/**
- * Returns true when a model should use OpenAI-style apply_patch editing.
- *
- * OpenAI-like model families:
- * - openai/*
- * - codex/*
- * - openrouter/openai/*
- * - vercel/openai/*
- */
 export function isOpenAiLikeModel(params: { provider: string; modelId: string }): boolean {
   const provider = normalizeLower(params.provider);
   const modelId = normalizeLower(params.modelId);

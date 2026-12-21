@@ -906,7 +906,6 @@ describe("tool-server discovery", () => {
       await fixture.discoveryService.search({ query: "deploy", sources: ["conversation"] });
       expect(listSpy).toHaveBeenCalledTimes(1);
 
-      // Unchanged Discord store skips listMessagesForDiscovery completely
       await fixture.discoveryService.search({ query: "deploy", sources: ["conversation"] });
       expect(listSpy).toHaveBeenCalledTimes(1);
 
@@ -933,7 +932,6 @@ describe("tool-server discovery", () => {
         tiedResult.groups[0]!.entries.map((window) => window.map((entry) => entry.messageId)),
       ).toEqual([["A", "B", "a"]]);
 
-      // Removing managed prompt or heartbeat WORK.md files after warm-up still recovers cleanly
       await fs.rm(path.join(fixture.dataDir, "prompts", "AGENTS.md"));
       await fs.rm(path.join(fixture.dataDir, "prompts", "heartbeat", "WORK.md"));
       await expect(fixture.discoveryService.search({ query: "deploy" })).resolves.toBeDefined();
@@ -992,7 +990,6 @@ describe("tool-server discovery", () => {
         (await fixture.discoveryService.search({ query: "retryablepromptchange" })).groups.length,
       ).toBeGreaterThan(0);
 
-      // Same-ms transcript move to a new session updates its origin cleanly
       const sameTs = fixture.now + 50_000;
       const clock = spyOn(Date, "now").mockReturnValue(sameTs);
       try {

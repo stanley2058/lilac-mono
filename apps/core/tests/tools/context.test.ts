@@ -281,7 +281,6 @@ describe("context tool", () => {
     const active = await call(build(), { action: "list", state: "active" });
     expect(active.items.map((item: { ref: string }) => item.ref)).toEqual([first.runId]);
 
-    // A subagent sees its whole conversation, itself included, but controls none of it.
     const fromChild = build({
       runProfile: "full",
       canControl: false,

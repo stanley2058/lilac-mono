@@ -110,7 +110,6 @@ function discordInputMessageId(message: ModelMessage | StoredMessageV1) {
   }
 }
 
-/** Index after the latest Discord input, where that request's own response starts. */
 export function discordResponseStart(messages: readonly (ModelMessage | StoredMessageV1)[]) {
   return messages.findLastIndex((message) => discordInputMessageId(message) !== undefined) + 1;
 }
@@ -175,8 +174,7 @@ export function discordSkippedReply(
 }
 
 /**
- * Returns the skipped request's work after its last Discord input, through the skip pair. A request
- * that kept running after the skip, or a pruned transcript, leaves only the decision row.
+ * A request that kept running after the skip, or a pruned transcript, leaves only the decision row.
  */
 function savedSkipTurn(
   store: TranscriptStore | undefined,

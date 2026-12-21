@@ -186,7 +186,6 @@ function useRevealTarget(runs: readonly WorkflowRunSummary[]) {
 export const workflowTrackListClass = "flex-1 [scrollbar-gutter:stable]";
 export const workflowTrackRowClass = "pr-2 pb-3 outline-none";
 
-/** The horizontally scrolling row of tracks. Phones snap to one track at a time. */
 export function WorkflowBoardTracks({ children }: { children: ReactNode }) {
   return (
     <div
@@ -212,7 +211,6 @@ export function WorkflowTrackFrame({
   label: string;
   count: number;
   more?: boolean;
-  /** An empty track shrinks to its label so the tracks with runs stay in view. */
   collapsed?: boolean;
   children?: ReactNode;
 }) {

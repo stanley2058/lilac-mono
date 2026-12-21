@@ -9,13 +9,11 @@ import mcpText from "../../../core/src/generated/config-schemas/mcp-config.schem
 
 export type ConfigKind = "core" | "mcp";
 
-/** The latest Core config version that form pages edit. */
 export const FORM_CORE_CONFIG_VERSION = 3;
 
 export type LoadedConfigSchema = {
   readonly schema: ConfigSchema;
   readonly root: ConfigSchemaNode;
-  /** The schema as JSON, for the YAML editor. */
   readonly text: string;
 };
 

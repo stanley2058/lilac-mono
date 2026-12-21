@@ -60,8 +60,8 @@ export function joinMessageTurns(
 }
 
 /**
- * The turn to mark read once it settles. A background job's silent wake has no messages to read, so
- * the turn before it stays the reader's latest.
+ * A background job's silent wake has no messages to read, so the turn before it stays the reader's
+ * latest.
  */
 export function latestReadableTurnId(
   slotIds: readonly string[],
@@ -84,7 +84,7 @@ export function isWorkflowPost(slot: TurnSlot | undefined): boolean {
   return message?.id === slot.turnId && message.parts.some((part) => part.type === "data-workflow");
 }
 
-/** When a turn's closing reply began; a running turn without a reply still accepts every new post. */
+/** A running turn without a reply still accepts every new post. */
 function replyStartedAt(turn: Extract<TurnSlot, { kind: "ready" }>): number {
   // Incoming messages from other agents carry an input id and start the turn; they are not the reply.
   const reply = turn.messages.findLast(
@@ -99,8 +99,8 @@ function replyStartedAt(turn: Extract<TurnSlot, { kind: "ready" }>): number {
 }
 
 /**
- * Workflow cards the agent posted during a turn, before its reply began. Posts take the next turn
- * position, so they follow the turn in the store even though they happened inside it.
+ * Posts take the next turn position, so they follow the turn in the store even though they happened
+ * inside it.
  */
 export function workflowPostsDuring(
   turn: TurnSlot | undefined,

@@ -290,7 +290,6 @@ type StoreOptions =
     ? Options
     : never;
 
-/** A transcript database in its own directory. Disposal closes what it opened, newest first. */
 async function temporaryTranscripts() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-transcripts-"));
   const dbPath = path.join(dir, "transcripts.db");
@@ -408,7 +407,6 @@ function assistantReply(content: string) {
   return [{ role: "assistant", content }] satisfies StoredMessageV1[];
 }
 
-/** Saves for the discord client unless `extra` names another one. */
 function saveTranscript(
   store: SqliteTranscriptStore,
   requestId: string,
@@ -457,7 +455,6 @@ function claudeAttempt(lilacSessionId: string, requestId: string, attemptIndex =
   return { ...claudeOwner(lilacSessionId), requestId, attemptIndex };
 }
 
-/** A reservation for a new candidate that forks no existing session. */
 function claudeReservation(lilacSessionId: string, requestId: string, attemptIndex = 0) {
   return {
     ...claudeAttempt(lilacSessionId, requestId, attemptIndex),
@@ -484,7 +481,7 @@ function namedPublication(
   };
 }
 
-/** Reserves the first attempt and saves its transcript. The caller publishes the result. */
+/** The caller publishes the result. */
 function preparePrimaryPublication(
   store: SqliteTranscriptStore,
   input: {

@@ -3,7 +3,6 @@ import { Search, X } from "lucide-react";
 import { IconButton } from "./ui";
 import { Input } from "./ui/input";
 
-/** Typing waits this long before searching; clearing the field applies at once. */
 const SEARCH_DELAY_MS = 250;
 
 export function SidebarSearch({
@@ -23,7 +22,6 @@ export function SidebarSearch({
     const timer = setTimeout(() => startTransition(() => onSearch(trimmed)), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [trimmed, onSearch]);
-  // Down moves from the field to the list's current row, so results are one key away.
   const enterList = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "ArrowDown" || event.altKey || event.ctrlKey || event.metaKey) return;
     const row = event.currentTarget

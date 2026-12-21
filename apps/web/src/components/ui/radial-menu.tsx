@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { cn } from "cn";
 import { radialDirections, radialOffset, type RadialDirection } from "./radial-direction";
 
-/** What a held pointer points at. Without a direction, it rests on the center. */
+/** Without a direction, it rests on the center. */
 export type RadialAim = { direction?: RadialDirection; label?: string };
 
 const AimContext = createContext<RadialAim | undefined>(undefined);
@@ -47,7 +47,6 @@ function roundedSlice(slice: { outer: number; inner: number; gap: number; corner
   ].join("");
 }
 
-/** The enabled item in a direction, for a held pointer that never touches it. */
 export function findRadialItem(ring: HTMLElement | null, direction: RadialDirection) {
   const element = ring?.querySelector<HTMLElement>(
     `[data-direction="${direction}"]:not([data-disabled])`,
@@ -55,7 +54,7 @@ export function findRadialItem(ring: HTMLElement | null, direction: RadialDirect
   return element ? { element, label: element.ariaLabel } : undefined;
 }
 
-/** A ring of items in the center of the screen. Use inside `DropdownMenu`. */
+/** Use inside `DropdownMenu`. */
 export function RadialMenuContent({
   ref,
   aim,

@@ -1,4 +1,3 @@
-/** Tracks whether a run has nothing to do until a subagent or a person responds. */
 export function createRunWaitTracker(report: (waiting: boolean) => void) {
   const tools = new Map<string, boolean>();
   let idle = false;

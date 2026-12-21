@@ -429,7 +429,7 @@ describe("JobService", () => {
       timers = undefined;
     });
 
-    /** For tests that only need a wake to happen later. Timers keep the order they were set in. */
+    /** Timers keep the order they were set in. */
     function shortenWakeDebounce() {
       const setTimer = globalThis.setTimeout;
       const shortened = (handler: () => void, delayMs?: number) =>

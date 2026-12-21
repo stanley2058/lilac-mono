@@ -10,10 +10,7 @@ export type WorkflowRunCancellation = {
   readonly changed: boolean;
 };
 
-/**
- * Durably cancels a non-terminal run and its children, interrupts the agent requests its operations
- * started, and announces the change. A terminal run is returned unchanged.
- */
+/** A terminal run is returned unchanged. */
 export async function cancelWorkflowRun(input: {
   readonly store: DurableWorkflowStore;
   readonly bus?: LilacBus;

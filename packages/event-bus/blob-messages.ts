@@ -28,7 +28,6 @@ const customPartSchema = z.strictObject({
   providerOptions: providerOptionsSchema.optional(),
 });
 
-/** Stable capability reference for one retained Core ingress resource. */
 export const storedResourcePartV1Schema = z.strictObject({
   type: z.literal("resource"),
   uri: resourceUriV1Schema,
@@ -39,7 +38,6 @@ export const storedResourcePartV1Schema = z.strictObject({
 
 export type StoredResourcePartV1 = z.output<typeof storedResourcePartV1Schema>;
 
-/** Byte-free resource part accepted on the current Redis request wire. */
 export const busResourcePartV1Schema = storedResourcePartV1Schema;
 export type BusResourcePartV1 = StoredResourcePartV1;
 
@@ -166,11 +164,9 @@ function createBlobMessageSchemas<TBlob>(blobSchema: z.ZodType<TBlob>) {
 
 const busSchemas = createBlobMessageSchemas<BlobHandleV1>(blobHandleV1Schema);
 
-/** Strict pending-upload file part accepted on the current Redis request wire. */
 export const busFilePartV2Schema = busSchemas.blobPartSchema;
 export type BusFilePartV2 = z.output<typeof busFilePartV2Schema>;
 
-/** Strict handle-bearing message accepted on the current Redis request wire. */
 export const busMessageV2Schema = busSchemas.messageSchema;
 export type BusMessageV2 = z.output<typeof busMessageV2Schema>;
 
@@ -178,11 +174,9 @@ export const busMessagesV2Schema = z.array(busMessageV2Schema);
 
 const storedSchemas = createBlobMessageSchemas<BlobRefV1>(blobRefV1Schema);
 
-/** Strict resolved file part used for durable canonical message identity. */
 export const storedFilePartV1Schema = storedSchemas.blobPartSchema;
 export type StoredFilePartV1 = z.output<typeof storedFilePartV1Schema>;
 
-/** Strict reference-bearing message used after request blob resolution. */
 export const storedMessageV1Schema = storedSchemas.messageSchema;
 export type StoredMessageV1 = z.output<typeof storedMessageV1Schema>;
 

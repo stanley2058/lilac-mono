@@ -91,7 +91,6 @@ export const subagentProfileSchema = z
       .describe(
         "Legacy profile model setting accepted for configuration compatibility. The current runtime ignores per-profile model selection, reasoning, options, and fallback fields. Select models per delegation or through models.main.",
       ),
-    /** Optional direct model ref (provider/model or alias from models.def). */
     model: z
       .string()
       .min(1)
@@ -99,7 +98,6 @@ export const subagentProfileSchema = z
       .describe(
         "Legacy profile model setting accepted for configuration compatibility. The current runtime ignores per-profile model selection, reasoning, options, and fallback fields. Select models per delegation or through models.main.",
       ),
-    /** Optional providerOptions override merged onto models.def.<alias>.options. */
     options: jsonObjectSchema
       .optional()
       .describe(
@@ -190,31 +188,26 @@ export const subagentsSchema = z
 
 export const routerSchema = z
   .object({
-    /** Default behavior for channels unless overridden by sessionModes. */
     defaultMode: z
       .enum(["mention", "active"])
       .default("mention")
       .describe(
         "Default channel routing. `mention` responds to mentions or replies to the bot; `active` treats a channel like a DM and considers every message. Defaults to mention.",
       ),
-    /** Per-session overrides. Discord guild keys provide fallback values for every option. */
     sessionModes: z
       .record(
         z.string().min(1),
         z.object({
-          /** Optional per-session mode override (falls back to surface.router.defaultMode). */
           mode: z
             .enum(["mention", "active"])
             .optional()
             .describe(
               "Override mention/active routing for this session. Omit to inherit the broader routing mode.",
             ),
-          /** Override activeGate.enabled for this session/channel (active mode only). */
           gate: z
             .boolean()
             .optional()
             .describe("Override activeGate.enabled for this session. Only affects active mode."),
-          /** Optional per-session model override (alias from models.def or provider/model). */
           model: z
             .string()
             .trim()
@@ -231,11 +224,6 @@ export const routerSchema = z
             .describe(
               "`trusted` uses host tools; `restricted` uses restricted Bash with an overlay filesystem. Writes outside /tmp are discarded after the request; /tmp persists under /tmp/lilac-restricted/<sessionId>. Use for public or untrusted channels.",
             ),
-          /**
-           * Optional extra session memo entries appended to the system prompt.
-           *
-           * Each entry can be literal text or a file:// URL.
-           */
           additionalPrompts: z
             .array(z.string())
             .optional()
@@ -248,7 +236,6 @@ export const routerSchema = z
       .describe(
         "Overrides keyed by session/channel ID or Discord guild ID. Each option inherits independently: thread/channel, parent channel, guild, then global default. An explicit empty `additionalPrompts: []` stops broader prompt inheritance. Reserved keys `__heartbeat__` and `heartbeat` address the internal heartbeat lane.",
       ),
-    /** Debounce window (ms) for active mode initial prompt batching. */
     activeDebounceMs: z
       .number()
       .int()
@@ -258,7 +245,6 @@ export const routerSchema = z
         "Milliseconds to batch initial prompts in active mode. Defaults to 3000; must be positive.",
       ),
 
-    /** Active channel gate to prevent replying to everything. */
     activeGate: z
       .object({
         enabled: z
@@ -379,7 +365,6 @@ const discordSurfaceSchema = z
         "Enable the Discord member-presence intent. Requires the matching privileged intent in the Discord application settings.",
       ),
 
-    /** Output rendering mode for Discord reply streams. */
     outputMode: z
       .enum(["inline", "preview"])
       .default("inline")
@@ -387,7 +372,6 @@ const discordSurfaceSchema = z
         '`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `"inline"`.',
       ),
 
-    /** Final reply style used after Discord preview mode finishes. */
     previewFinalOutputStyle: z
       .enum(["embed", "plain"])
       .default("embed")
@@ -395,10 +379,6 @@ const discordSurfaceSchema = z
         'Final answer rendering after preview mode: Discord embeds or normal text messages.\n\nDefault: `"embed"`.',
       ),
 
-    /**
-     * Optional global override for Discord output notifications.
-     * true = allow reply ping + @mentions, false = suppress by default.
-     */
     outputNotification: z
       .boolean()
       .optional()
@@ -406,7 +386,6 @@ const discordSurfaceSchema = z
         "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.",
       ),
 
-    /** Streaming embed title phrases rotated while a request is in-progress. */
     workingIndicators: z
       .array(z.string().trim().min(1))
       .min(1)
@@ -415,7 +394,6 @@ const discordSurfaceSchema = z
         "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only.",
       ),
 
-    /** Experimental Discord-only output features. */
     experimental: discordExperimentalSchema.describe(
       "Legacy Discord experimental output settings.",
     ),
@@ -600,7 +578,6 @@ export const modelCapabilityModalitiesPatchSchema = z.object({
 
 const modelCapabilityOverrideSchema = z
   .object({
-    /** Optional base model capability spec to inherit from (provider/model). */
     inherit: z
       .string()
       .trim()
@@ -609,19 +586,16 @@ const modelCapabilityOverrideSchema = z
       .describe(
         "Base capability reference in provider/model format. Omit for a manual capability definition; then limit.context is required, cost patches need input and output, and modality patches need input.",
       ),
-    /** Optional partial cost patch merged onto inherited/base cost. */
     cost: modelCapabilityCostPatchSchema
       .optional()
       .describe(
         "Partial token-price overrides merged onto inherited/base costs. Used for estimation; does not change provider billing.",
       ),
-    /** Optional partial limit patch merged onto inherited/base limits. */
     limit: modelCapabilityLimitPatchSchema
       .optional()
       .describe(
         "Token-limit overrides merged onto inherited/base limits. A manual definition without inherit must include context.",
       ),
-    /** Optional partial modalities patch merged onto inherited/base modalities. */
     modalities: modelCapabilityModalitiesPatchSchema
       .optional()
       .describe(
@@ -665,14 +639,12 @@ const modelCapabilityOverrideSchema = z
 
 export const modelCapabilitySchema = z
   .object({
-    /** Providers to always treat as unknown/unresolved capability. */
     forceUnknownProviders: z
       .array(z.string().trim().min(1))
       .default(["openai-compatible"])
       .describe(
         "Provider IDs whose models.dev capability metadata should always be treated as unresolved. Default: [openai-compatible], useful for upstreams with unstable metadata.",
       ),
-    /** Optional capability overrides keyed by provider/model spec. */
     overrides: z
       .record(z.string().trim().min(1), modelCapabilityOverrideSchema)
       .default({})
@@ -982,19 +954,16 @@ export const coreConfigInputSchemaV1 = z.object({
 
   models: z
     .object({
-      /** Optional registry of reusable model presets, referenced by alias. */
       def: z
         .record(
           z.string().min(1),
           z.object({
-            /** Canonical model spec in provider/model format. */
             model: z
               .string()
               .min(1)
               .describe(
                 "Canonical provider/model reference. An alias cannot point to another alias. Example: openai/gpt-4o.",
               ),
-            /** AI SDK providerOptions-style object (nested JSON allowed). */
             options: jsonObjectSchema
               .optional()
               .describe(
@@ -1009,11 +978,7 @@ export const coreConfigInputSchemaV1 = z.object({
 
       main: z
         .object({
-          /**
-           * Model spec in provider/model format OR an alias from models.def.
-           *
-           * If no '/' is present, the value is treated as an alias.
-           */
+          /** If no '/' is present, the value is treated as an alias. */
           model: z
             .string()
             .min(1)
@@ -1021,13 +986,6 @@ export const coreConfigInputSchemaV1 = z.object({
             .describe(
               'Model reference in `provider/model` format or an alias from `models.def`. For example, `openai/gpt-4o`.\n\nDefault: `"openrouter/openai/gpt-4o"`.',
             ),
-          /**
-           * Provider-specific model options.
-           *
-           * Supports either:
-           * - shorthand: { temperature: 0.2 }
-           * - providerOptions map: { openai: { temperature: 0.2 }, gateway: { order: [...] } }
-           */
           options: jsonObjectSchema
             .optional()
             .describe(
@@ -1041,11 +999,6 @@ export const coreConfigInputSchemaV1 = z.object({
           "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o.",
         ),
 
-      /**
-       * Fast/cheap model for lightweight features (router gate, etc.).
-       *
-       * This is intentionally separate from `models.main`.
-       */
       fast: z
         .object({
           model: z

@@ -1,5 +1,3 @@
-/** Deterministic long conversations for exercising the timeline rail against real paging. */
-
 export type ScriptTurn = { text: string; answer: string; at: number };
 
 const MINUTE_MS = 60_000;
@@ -155,7 +153,6 @@ export function novelDraft(now: number, turns = 180): ScriptTurn[] {
   });
 }
 
-/** Replies whose final height depends on content that loads after the row mounts. */
 function mediaAnswer(index: number): string {
   const nodes = 3 + (index % 5);
   const steps = Array.from(
@@ -333,10 +330,7 @@ const dmFollowUps: [string, string][] = [
   ["Give me two alternatives.", "Option one is quicker, option two is cheaper. Both work."],
 ];
 
-/**
- * DM context windows reaching back four months. Each window ends more than the default two-hour
- * context gap before the next one starts.
- */
+/** Each window ends more than the default two-hour context gap before the next one starts. */
 export function directMessageHistory(now: number, until: number, windows = 75): ScriptTurn[][] {
   const r = random(41);
   const span = until - now + 120 * DAY_MS;
@@ -359,7 +353,6 @@ export function directMessageHistory(now: number, until: number, windows = 75): 
   });
 }
 
-/** Long-form replies for checking reading comfort in normal threads and DMs. */
 export const longArticles: [string, string][] = [
   [
     "Write me a long guide to running a blameless postmortem.",

@@ -25,7 +25,6 @@ import {
 const JOURNAL_SCHEMA_VERSION = 2 as const;
 // Schema 1 stored only full checkpoints; its events read as schema 2 snapshots.
 const MIGRATABLE_JOURNAL_SCHEMA_VERSION = 1 as const;
-// A delta chain this long is folded into a fresh snapshot on the next write.
 const MAX_CHECKPOINT_DELTA_CHAIN = 64;
 
 const terminalOutcomeSchema = z.strictObject({
@@ -520,8 +519,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     `);
   }
 
-  /** Reads a head's state without its payload columns, which can hold a whole transcript. */
-  /** Upgrades schema 1 in place: its full checkpoints become snapshots and stay recoverable. */
   #migrateSchema(): void {
     const metadata = this.#database
       .query<{ schema_version: number }, []>(
@@ -553,7 +550,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     );
   }
 
-  /** Returns the run's latest checkpoint, decoding it once when this process has not written it. */
   #latestCheckpoint(
     current: JournalHeadStateRow,
   ): ResultType<LatestCheckpointState | null, AgentRunJournalCodecFailure> {
@@ -573,7 +569,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     });
   }
 
-  /** Rebuilds the latest checkpoint and its predecessor from the retained snapshot and deltas. */
   #decodeCheckpointChain(row: JournalHeadStateRow): ResultType<
     {
       readonly latest?: AgentRunCheckpointV1;
@@ -702,10 +697,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     );
   }
 
-  /**
-   * Appends the checkpoint as a delta on the latest one when they share a message prefix, or as
-   * a snapshot otherwise. An unchanged checkpoint keeps the handle.
-   */
+  /** An unchanged checkpoint keeps the handle. */
   writeCheckpoint(
     handle: AgentRunJournalHandle,
     checkpoint: AgentRunCheckpointV1,

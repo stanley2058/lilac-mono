@@ -17,7 +17,6 @@ import { LoadingSpinner } from "./ui/loading-spinner";
 import { toast } from "./ui/toast";
 import { isConnectionFailure } from "../connection-lifecycle";
 
-/** Composer header: a way into a waiting question when the user is writing a regular message. */
 export function QuestionWaiting({
   waiting,
   onReply,
@@ -49,10 +48,6 @@ export function QuestionWaiting({
   );
 }
 
-/**
- * Composer header for the question being answered: one prompt at a time with its options.
- * Choosing an option moves on; the message box below holds a typed answer instead.
- */
 export function QuestionPanel({
   question,
   step,
@@ -67,9 +62,8 @@ export function QuestionPanel({
 }: {
   question: NativeQuestion;
   step: number;
-  /** The chosen option for the prompt on screen. */
   chosen?: number;
-  /** The prompt on screen has a typed answer, which replaces any option. */
+  /** A typed answer replaces any option. */
   typed: boolean;
   answered: readonly boolean[];
   disabled?: boolean;
@@ -96,7 +90,6 @@ export function QuestionPanel({
     toast.add({ title: failure, type: "error" });
   }
 
-  // Number keys choose an option unless the user is typing, matching the numbers shown.
   useEffect(() => {
     if (!open || disabled || dismissing) return;
     const handler = (event: KeyboardEvent) => {

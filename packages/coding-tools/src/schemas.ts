@@ -335,7 +335,6 @@ export const applyPatchInputSchema = z.object({
   dangerouslyAllow: z.boolean().optional().describe("Bypass filesystem denylist guardrails."),
 });
 
-/** Name of a configured subagent permission profile. */
 export const subagentProfileSchema = z.string().min(1).max(32);
 export const subagentModeSchema = z.enum(["deferred", "sync"]);
 export const subagentSessionNameSchema = z

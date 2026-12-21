@@ -578,7 +578,6 @@ function cardResult(view: WorkflowProgressView): Pick<WorkflowCard, "result" | "
   return {};
 }
 
-/** Structured progress for surfaces that render workflow cards themselves instead of markdown. */
 export function buildWorkflowProgressCard(view: WorkflowProgressView): WorkflowCard {
   const terminal = ["succeeded", "failed", "cancelled"].includes(view.run.state);
   const counts = (value: WorkflowProgressCounts) => ({

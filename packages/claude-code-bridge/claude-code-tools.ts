@@ -146,16 +146,14 @@ export type ClaudeCodeToolCatalogMetadataMap = Readonly<
 >;
 
 /**
- * Claude built-in tools a surface may re-enable. Anything else is rejected
- * before it can reach the Agent SDK's own allowlist, so a caller cannot widen
- * the model's reach with a name that merely typechecks.
+ * Anything else is rejected before it can reach the Agent SDK's own allowlist, so a caller cannot
+ * widen the model's reach with a name that merely typechecks.
  */
 export const CLAUDE_CODE_BUILT_IN_TOOLS = ["WebSearch", "ToolSearch"] as const;
 export type ClaudeCodeBuiltInTool = (typeof CLAUDE_CODE_BUILT_IN_TOOLS)[number];
 
 const SUPPORTED_BUILT_IN_TOOLS: ReadonlySet<string> = new Set(CLAUDE_CODE_BUILT_IN_TOOLS);
 
-/** Fail closed on any built-in Lilac has not vetted, however it was supplied. */
 export function validateClaudeCodeBuiltInToolsResult(
   names: readonly string[] = [],
 ): ResultType<ClaudeCodeBuiltInTool[], ClaudeCodeBuiltInToolUnsupported> {
@@ -174,7 +172,6 @@ export function validateClaudeCodeBuiltInToolsResult(
   );
 }
 
-/** Compatibility adapter for callers that still consume configuration failures as exceptions. */
 export function validateClaudeCodeBuiltInTools(
   names: readonly string[] = [],
 ): ClaudeCodeBuiltInTool[] {
@@ -374,7 +371,6 @@ export function mapToolResultOutputToMcpResult(
   }
 }
 
-/** Compatibility adapter for the established synchronous MCP mapping API. */
 export function mapToolResultOutputToMcp(
   output: ToolResultOutput,
   isError: boolean,
@@ -408,14 +404,13 @@ function catalogSearchHint(metadata: ClaudeCodeToolCatalogMetadata): string {
 export async function createClaudeCodeToolBridgeResult(options: {
   tools: ToolSet;
   /**
-   * Deferred catalog tools keyed by model-facing name. Exposed tools absent
-   * from this map are Lilac builtins and are marked always-load.
+   * Keyed by model-facing name. Exposed tools absent from this map are Lilac builtins and are
+   * marked always-load.
    */
   catalogMetadata?: ClaudeCodeToolCatalogMetadataMap;
   execute(request: ClaudeCodeToolExecutionRequest): Promise<ExternalToolExecutionOutcome>;
   /**
-   * Claude built-in tools this run may call directly. They bypass the MCP
-   * bridge entirely, so they get no Lilac approval, execution events, output
+   * These bypass the MCP bridge entirely, so they get no Lilac approval, execution events, output
    * normalization, or artifact capture.
    */
   builtInTools?: readonly ClaudeCodeBuiltInTool[];
@@ -620,7 +615,6 @@ export async function createClaudeCodeToolBridgeResult(options: {
   });
 }
 
-/** Compatibility adapter for the established bridge construction rejection contract. */
 export async function createClaudeCodeToolBridge(
   options: Parameters<typeof createClaudeCodeToolBridgeResult>[0],
 ): Promise<ClaudeCodeToolBridge> {

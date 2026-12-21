@@ -63,7 +63,7 @@ function audioRequest(bytes: Uint8Array<ArrayBuffer>, headers: Record<string, st
   });
 }
 
-// A 44-byte WAV header followed by silence, enough for media type detection.
+// Enough for media type detection.
 function wav(): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(44 + 320);
   const view = new DataView(bytes.buffer);

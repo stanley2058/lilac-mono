@@ -21,7 +21,7 @@ export class PcmDownsampler {
     this.ratio = inputRate / this.rate;
   }
 
-  /** Adds capture samples and returns their RMS level from 0 to 1. */
+  /** Returns the samples' RMS level from 0 to 1. */
   push(input: Float32Array): number {
     const output = new Int16Array(Math.ceil((input.length + this.count) / this.ratio) + 1);
     let written = 0;
@@ -49,7 +49,6 @@ function writeAscii(view: DataView, offset: number, text: string) {
     view.setUint8(offset + index, text.charCodeAt(index));
 }
 
-/** Encodes 16-bit little-endian mono PCM as a WAV file. */
 export function encodeWav(chunks: readonly Int16Array[], rate: number): Blob {
   const samples = chunks.reduce((total, chunk) => total + chunk.length, 0);
   const header = new DataView(new ArrayBuffer(44));

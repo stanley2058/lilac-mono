@@ -92,7 +92,6 @@ import {
 } from "./timeline-context";
 
 export type TurnProps = {
-  /** Workflow cards posted during this turn, shown ahead of its reply. */
   posts?: readonly ReadyTurnSlot[];
   joinedBefore?: boolean;
   joinedAfter?: boolean;
@@ -213,7 +212,6 @@ export function AgentTurn(props: TurnProps) {
       current.has(shownSegment) ? current : new Set([...current, shownSegment]),
     );
   }, [shownMessage, shownSegment]);
-  // Live/failed/canceled turns stay unfolded in arrival order; trailing finals still drive thinkingAfter.
   const lastIntermediate = completed
     ? -1
     : remaining.findLastIndex(
@@ -428,7 +426,6 @@ export function recordActivityTimes(
   }
 }
 
-/** The last activity of a turn when nothing but activity follows it. */
 export function liveTailActivity(messages: readonly DisplayMessage[]): string | undefined {
   const last = messages.at(-1);
   if (last?.role !== "assistant") return undefined;

@@ -1,5 +1,3 @@
-//! Which closed literal unions a package of this repository owns.
-
 use crate::cx::Cx;
 use crate::registry::function_return_expressions;
 use crate::ts::*;
@@ -10,7 +8,6 @@ pub struct LiteralDomain {
 }
 
 impl LiteralDomain {
-    /// How the members without a key in `handled` are displayed.
     pub fn missing(&self, handled: &Set<String>) -> Vec<&str> {
         self.keys
             .iter()
@@ -20,7 +17,6 @@ impl LiteralDomain {
     }
 }
 
-/// The member nodes of a union or intersection type node.
 pub fn combined_type_nodes(node: Node) -> Option<&'static [Node]> {
     match node.kind() {
         Kind::UnionType => Some(node.as_union_type_node().types().nodes()),
@@ -29,7 +25,6 @@ pub fn combined_type_nodes(node: Node) -> Option<&'static [Node]> {
     }
 }
 
-/// The type a parameter, variable, or property is annotated with.
 pub fn declared_type_node(node: Node) -> Option<Node> {
     let annotates = matches!(
         node.kind(),
@@ -75,7 +70,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether there are declarations and every one belongs to a package of this repository.
     pub fn are_project_declarations(&mut self, declarations: &[Node]) -> bool {
         !declarations.is_empty()
             && declarations
@@ -175,7 +169,6 @@ impl Cx<'_> {
             })
     }
 
-    /// The key and display of a literal type.
     pub fn literal_key(&mut self, node_type: Type) -> Option<(String, String)> {
         if node_type.has(TypeFlags::StringLiteral) {
             let value = node_type.literal_text()?;
@@ -193,7 +186,6 @@ impl Cx<'_> {
         None
     }
 
-    /// The closed union a type stands for, when a package of this repository owns it.
     pub fn literal_domain(
         &mut self,
         node_type: Type,
@@ -222,7 +214,6 @@ impl Cx<'_> {
         (keys.len() >= 2).then_some(LiteralDomain { keys })
     }
 
-    /// The closed union an expression evaluates to.
     pub fn expression_domain(&mut self, expression: Node) -> Option<LiteralDomain> {
         let node_type = self.type_at(expression);
         let owned = self.expression_type_is_project_owned(expression);
@@ -353,8 +344,7 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether the called function returns only accepted expressions, when a package of this
-    /// repository declares it. A recursive call proves nothing.
+    /// A recursive call proves nothing.
     fn every_return(
         &mut self,
         call: Node,

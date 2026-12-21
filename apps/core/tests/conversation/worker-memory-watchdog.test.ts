@@ -74,11 +74,9 @@ describe("worker memory watchdog", () => {
       },
     });
 
-    // Initial sample is healthy.
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: "worker-memory", streak: 0 });
 
-    // Two breaches followed by recovery resets streak.
     current = mem(600);
     tick = 2000;
     watchdog.sampleNow();
@@ -90,7 +88,6 @@ describe("worker memory watchdog", () => {
     expect(exceededCount).toBe(0);
     expect(events.at(-1)).toMatchObject({ type: "worker-memory", streak: 0 });
 
-    // Three consecutive breaches trigger exceeded and stop further sampling.
     current = mem(512);
     tick = 5000;
     watchdog.sampleNow();
@@ -165,7 +162,6 @@ describe("worker memory watchdog", () => {
       lastRestartReason: "thread-materializer-worker isolate memory exceeded limit",
     });
 
-    // Subsequent repairs succeed on the replacement worker.
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const retryFlush = materializer.flush();
     await Promise.resolve();
@@ -267,7 +263,6 @@ describe("worker memory watchdog", () => {
     await Promise.resolve();
     expect(hosts[0]!.requests).toHaveLength(1);
 
-    // Watchdog trip triggers replacement, which fails once without throwing or leaving hosts[0] active.
     hosts[0]!.emit({
       type: "worker-watchdog-exceeded",
       at: 2000,
@@ -280,7 +275,6 @@ describe("worker memory watchdog", () => {
     expect(hosts[0]!.terminated).toBe(true);
     expect(materializer.getMemoryDiagnostics().status).toBe("stopped");
 
-    // Next repair spawns a fresh worker (attempt 3) and succeeds.
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const secondFlush = materializer.flush();
     await Promise.resolve();

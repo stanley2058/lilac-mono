@@ -50,7 +50,6 @@ function keyProblem(
   return undefined;
 }
 
-/** Status shown on a collection item header, such as an MCP server's connection state. */
 export type ItemStatus = (key: string) => ReactNode;
 
 export const ConfigCollection = memo(function ConfigCollection({

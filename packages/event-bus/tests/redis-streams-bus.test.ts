@@ -1637,7 +1637,7 @@ describe("RedisStreamsBus", () => {
     );
     const publishMs = Date.now() - startedAt;
 
-    // On the old single-connection implementation, this would be ~BLOCK ms.
+    // On a single connection, this would be ~BLOCK ms.
     expect(publishMs).toBeLessThan(600);
 
     requireOk(await sub.stop());
@@ -2633,7 +2633,6 @@ describe("RedisStreamsBus", () => {
 
     const requestId = randomId("req");
 
-    // Create complex object with URL and special types
     const complexData = {
       requestDeliveryId: crypto.randomUUID(),
       queue: "prompt" as const,

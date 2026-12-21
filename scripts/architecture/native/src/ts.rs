@@ -1,6 +1,3 @@
-//! The compiler vocabulary the rules are written in: shared handles plus the syntax questions that
-//! need more than one `tsrs_ast` call.
-
 use tsrs_ast as ast;
 pub use tsrs_ast::{
     Kind, NodeFlags, SourceFile as SourceFileData, SymbolFlags, is_array_binding_pattern,
@@ -40,7 +37,7 @@ pub trait NodeExt: Copy {
         ast::get_source_file_of_node(self.node()).expect("a parsed node belongs to a source file")
     }
 
-    /// `node.parent`, for nodes that cannot be a source file.
+    /// For nodes that cannot be a source file.
     fn up(self) -> Node {
         self.node().parent().unwrap_or(self.node())
     }
@@ -51,7 +48,6 @@ pub trait NodeExt: Copy {
         self.node().flags().intersects(NodeFlags::Reparsed)
     }
 
-    /// `node.type`, which does not include a type from JSDoc.
     fn written_type(self) -> Option<Node> {
         self.node().type_node().filter(|node| !node.is_from_jsdoc())
     }
@@ -66,12 +62,10 @@ pub trait NodeExt: Copy {
             .expect_source("parsed nodes have source positions")
     }
 
-    /// `node.getText()`.
     fn source_text(self) -> &'static str {
         &self.source_file().text()[self.start() as usize..self.stop() as usize]
     }
 
-    /// `node.text` of an identifier or literal.
     fn txt(self) -> &'static str {
         self.node().get().text()
     }
@@ -80,7 +74,6 @@ pub trait NodeExt: Copy {
         self.node().name()
     }
 
-    /// `node.expression` of a node that always has one.
     fn inner(self) -> Node {
         self.node().expression().expect("node has an expression")
     }
@@ -108,7 +101,6 @@ impl NodeExt for SourceFile {
     }
 }
 
-/// Visits children until `visit` returns true, and reports whether it did.
 pub fn any_child(node: Node, mut visit: impl FnMut(Node) -> bool) -> bool {
     let mut found = false;
     node.for_each_child(&mut |child| {
@@ -125,13 +117,12 @@ pub fn each_child(node: Node, mut visit: impl FnMut(Node)) {
     });
 }
 
-/// Visits `node` and everything below it in source order.
 pub fn each_node(node: Node, visit: &mut dyn FnMut(Node)) {
     visit(node);
     each_child(node, |child| each_node(child, visit));
 }
 
-/// Like `each_node`, without the nodes from JSDoc. A cast from JSDoc still holds written code.
+/// A cast from JSDoc still holds written code.
 pub fn each_written_node(node: Node, visit: &mut dyn FnMut(Node)) {
     let from_jsdoc = node.is_from_jsdoc();
     if from_jsdoc && is_type_node(node) {
@@ -168,7 +159,6 @@ pub fn is_function_like(node: Node) -> bool {
     ast::is_function_like(node) && node.kind() != Kind::JSDocSignature
 }
 
-/// An arrow function or function expression.
 pub fn is_function_value(node: Node) -> bool {
     is_arrow_function(node) || is_function_expression(node)
 }
@@ -221,7 +211,6 @@ pub fn right(node: Node) -> Node {
     node.as_binary_expression().right()
 }
 
-/// A plain `target = value` assignment.
 pub fn is_assignment(node: Node) -> bool {
     is_binary_expression(node) && operator(node) == Kind::EqualsToken
 }
@@ -279,7 +268,6 @@ pub trait TypeExt: Copy {
         self.has(TypeFlags::Union | TypeFlags::Intersection)
     }
 
-    /// The members of a union or intersection, and nothing for any other type.
     fn parts(self) -> &'static [Type] {
         if self.is_union_or_intersection() {
             self.ty().get().types()
@@ -288,14 +276,12 @@ pub trait TypeExt: Copy {
         }
     }
 
-    /// `type.aliasSymbol?.name ?? type.symbol?.name`.
     fn display_name(self) -> Option<&'static str> {
         self.alias_symbol()
             .or(self.ty().symbol())
             .map(|symbol| symbol.get().name())
     }
 
-    /// The text of a string or number literal type.
     fn literal_text(self) -> Option<String> {
         if !self.has(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
             return None;
@@ -353,7 +339,6 @@ fn may_be_written(access: Node) -> bool {
     }
 }
 
-/// Whether the compiler can give some symbol another type at this location than it declares.
 pub fn may_narrow_symbols(location: Node) -> bool {
     if is_identifier(location) || is_private_identifier(location) {
         return true;

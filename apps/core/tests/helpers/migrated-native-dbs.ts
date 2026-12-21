@@ -8,12 +8,10 @@ import { NativeSurfaceStore } from "../../src/surface/native/store-surface";
 import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
 import { migratedDbTemplate } from "./migrated-db-template";
 
-/** Puts an empty, fully migrated transcript database at `path` unless a file is already there. */
 export const migratedTranscriptDb = migratedDbTemplate((path) =>
   new SqliteTranscriptStore(path).close(),
 );
 
-/** A transcript store on its own migrated database, which closing removes. */
 export class TemporaryTranscriptStore extends SqliteTranscriptStore {
   private readonly path: string;
 
@@ -29,7 +27,6 @@ export class TemporaryTranscriptStore extends SqliteTranscriptStore {
   }
 }
 
-/** Puts an empty native surface database at `path` unless a file is already there. */
 export const migratedNativeDb = migratedDbTemplate((path) => {
   const database = new Database(path);
   const store = new NativeStore(database);

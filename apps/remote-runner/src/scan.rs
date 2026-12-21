@@ -175,7 +175,6 @@ impl Scanner {
         self.source_offset += 1;
     }
 
-    /// Feeds decoded text, turning each CRLF into LF across chunk boundaries.
     fn consume_text(&mut self, text: &str, last: bool) {
         let mut chars = text.chars().peekable();
         if self.pending_cr {
@@ -226,7 +225,7 @@ impl Scanner {
     }
 }
 
-/// Decodes UTF-8 incrementally, replacing invalid sequences with U+FFFD like `StringDecoder`.
+/// Replaces invalid sequences with U+FFFD like `StringDecoder`.
 struct LossyDecoder {
     pending: Vec<u8>,
 }

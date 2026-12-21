@@ -1,5 +1,5 @@
 export type CodeLanguage = {
-  /** Fence info string written to Markdown; `null` writes a bare fence. */
+  /** `null` writes a bare fence. */
   id: string | null;
   label: string;
   /** Symbol id in the Catppuccin file icon sprite. */
@@ -57,7 +57,7 @@ export const codeLanguages: readonly CodeLanguage[] = [
 
 const plainTextIds = new Set(["text", "txt", "plaintext", "plain"]);
 
-/** Resolves a fence info string, keeping unknown languages so drafts never lose them. */
+/** Keeps unknown languages so drafts never lose them. */
 export function codeLanguage(id: string | null | undefined): CodeLanguage {
   const key = id?.trim().toLowerCase();
   if (!key || plainTextIds.has(key)) return PLAIN_TEXT;
@@ -73,7 +73,6 @@ function searchNames(language: CodeLanguage): string[] {
   );
 }
 
-/** Lists `current` first when it is a language outside the built-in list. */
 export function searchCodeLanguages(query: string, current = PLAIN_TEXT): CodeLanguage[] {
   const languages = codeLanguages.includes(current) ? codeLanguages : [current, ...codeLanguages];
   const key = query.trim().toLowerCase();

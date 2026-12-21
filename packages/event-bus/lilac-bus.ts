@@ -73,11 +73,8 @@ import {
 } from "./lilac-spec";
 
 /**
- * Canonical request-scoped envelope headers.
- *
- * These are optional at the type level because adapter ingestion events may not
- * be tied to a request. For request/workflow/output events, publishers should
- * treat missing `request_id` as an error.
+ * Optional because adapter ingestion events may not be tied to a request. For
+ * request/workflow/output events, publishers should treat missing `request_id` as an error.
  */
 export type LilacEnvelopeHeaders = {
   request_id?: string;
@@ -85,7 +82,6 @@ export type LilacEnvelopeHeaders = {
   request_client?: AdapterPlatform;
 };
 
-/** Discriminated union of all events that may appear on `TTopic`. */
 export type LilacMessageForTopic<TTopic extends LilacTopic> = DecodedLilacMessage<
   LilacEventTypesForTopic<TTopic>
 >;
@@ -304,22 +300,13 @@ function checkedHandlerResult<TError extends AnyTaggedError>(
   );
 }
 
-/**
- * Typed bus API for the Lilac monorepo.
- *
- * This enforces event payload types based on `lilacEventTypes`.
- */
 export interface LilacBus {
-  /** Publish a typed event and return its id/cursor. */
   publish<TType extends LilacEventType>(
     type: TType,
     data: LilacDataForType<TType>,
     options?: {
-      /** Optional metadata (string->string). */
       headers?: Record<string, string> & Partial<LilacEnvelopeHeaders>;
-      /** Override the default routing topic (advanced). */
       topic?: LilacTopicForType<TType>;
-      /** Override the default correlation key (advanced). */
       key?: string;
     },
   ): Promise<
@@ -367,7 +354,6 @@ export interface LilacBus {
     >
   >;
 
-  /** Confirm the recorded stream id under the exact live publication claim. */
   confirmRequestPublication(
     claim: RequestPublicationClaim,
     expectedStreamId: string,
@@ -387,7 +373,6 @@ export interface LilacBus {
     >
   >;
 
-  /** Read the Redis-owned absolute replay expiry for a request output stream. */
   getOutputStreamExpiry(
     requestId: string,
   ): Promise<ResultType<OutputStreamExpiry, EventOutputStreamExpiryUnavailable>>;
@@ -410,7 +395,6 @@ export interface LilacBus {
     >
   >;
 
-  /** Fetch and decode a complete batch without exposing invalid entries as typed messages. */
   fetchTopic<TTopic extends LilacTopic>(
     topic: TTopic,
     opts: FetchOptions,
@@ -427,7 +411,6 @@ export interface LilacBus {
     >
   >;
 
-  /** Return the latest durable cursor currently present on a topic. */
   getTopicWatermark(
     topic: LilacTopic,
   ): Promise<ResultType<Cursor | null, EventTopicOperationUnsupported | EventTopicOperationFailed>>;
@@ -448,11 +431,9 @@ export interface LilacBus {
     ResultType<"absent" | "destroyed", EventTopicOperationUnsupported | EventTopicOperationFailed>
   >;
 
-  /** Close the underlying transport. */
   close(): Promise<ResultType<void, EventBusCloseFailed>>;
 }
 
-/** Wrap a `RawBus` with the Lilac typed event spec. */
 export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {}): LilacBus {
   const bus: LilacBus = {
     publish: async <TType extends LilacEventType>(

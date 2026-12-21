@@ -468,7 +468,6 @@ export class SqliteJobStore {
     });
   }
 
-  /** Spends one consecutive wake and binds the jobs to it, unless the session's budget is spent. */
   claimWake(input: {
     readonly sessionId: string;
     readonly jobIds: readonly string[];

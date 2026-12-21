@@ -47,7 +47,6 @@ export type BlobStorageSeamKind =
   | "legacy-blob-decoder-import"
   | "s3-storage-import";
 
-/** Computes a value from a source file once, however many rules need it. */
 function perSourceFile<T>(compute: (sourceFile: ts.SourceFile) => T) {
   const cache = new WeakMap<ts.SourceFile, { readonly value: T }>();
   return (sourceFile: ts.SourceFile): T => {
@@ -78,7 +77,6 @@ function propertyAccessParts(
 
 interface SyntaxCall {
   readonly node: ts.CallExpression;
-  /** The receiver and method name of a member call. */
   readonly member: readonly [ts.Expression, string] | undefined;
 }
 
@@ -839,7 +837,6 @@ type ExceptionAdapters = ArchitectureManifest["workspaces"][number]["exceptionAd
 
 const adaptersByManifest = new WeakMap<ArchitectureManifest, Map<string, ExceptionAdapters>>();
 
-/** The exception adapters that the manifest registers for the module of `filePath`. */
 function moduleExceptionAdapters(
   filePath: string,
   manifest: ArchitectureManifest,
@@ -2441,7 +2438,7 @@ export function findElseAfterTerminalViolationsInSourceFile(
 const COMMENT_START = /\/[*/]/u;
 const WHITE_SPACE = /\s+/gu;
 
-/** Token sequence of a node, so formatting and comments do not matter but literal contents do. */
+/** Formatting and comments do not matter but literal contents do. */
 function normalizedNodeText(node: ts.Node, sourceFile: ts.SourceFile): string {
   const tokens: string[] = [];
   const visit = (current: ts.Node): void => {
@@ -2456,7 +2453,7 @@ function normalizedNodeText(node: ts.Node, sourceFile: ts.SourceFile): string {
   return tokens.join("\u0000");
 }
 
-/** Compares the token sequences of two nodes, by their text alone where no comment can matter. */
+/** By their text alone where no comment can matter. */
 function hasSameTokens(left: ts.Node, right: ts.Node, sourceFile: ts.SourceFile): boolean {
   const leftText = left.getFullText(sourceFile);
   const rightText = right.getFullText(sourceFile);
@@ -2574,7 +2571,6 @@ function writtenRootNames(statement: ts.Statement): Set<string> {
   return names;
 }
 
-/** Whether `name` resolves to a `const` binding in a scope enclosing `node`. */
 function isConstBinding(name: string, node: ts.Node): boolean {
   for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
     if (ts.isFunctionLike(scope) && scope.parameters.some((p) => p.name.getText() === name)) {

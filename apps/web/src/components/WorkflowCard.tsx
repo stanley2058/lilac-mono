@@ -69,13 +69,9 @@ export function WorkflowCard({
   messageId: string;
   card: WorkflowCardData;
   actions?: ActionsPart;
-  /** Where the run came from, for views that show the card outside its conversation. */
   source?: ReactNode;
-  /** How long text fits the card: a bounded scroll area, a short preview, or in full. */
   body?: WorkflowCardBody;
-  /** Opens the card somewhere with room for its full text. */
   onOpen?: () => void;
-  /** Lets people copy the id to ask the agent about this run. Timeline cards do not receive it. */
   runId?: string;
   selected?: boolean;
 }) {

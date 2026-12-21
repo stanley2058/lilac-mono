@@ -98,7 +98,6 @@ function contextWindows(slots: readonly ReadyTurnSlot[]): ContextWindowOutline[]
   return windows;
 }
 
-/** Serves the outline from the demo's own turns, the way Core serves it over RPC. */
 function localOutline(slots: readonly ReadyTurnSlot[], dm: boolean): OutlineSource {
   return {
     online: true,

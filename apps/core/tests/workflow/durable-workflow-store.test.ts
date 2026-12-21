@@ -177,9 +177,9 @@ function operation(runId: string, operationId: string): WorkflowOperation {
 }
 const schemaSnapshots = new Map<number, Uint8Array>();
 /**
- * An empty database holding the migration prefix before `version`. Each prefix extends the one before
- * it, so the suite applies every historical migration once instead of once per later version. v26
- * starts empty, because it refuses to migrate an older database online.
+ * Each prefix extends the one before it, so the suite applies every historical migration once
+ * instead of once per later version. v26 starts empty, because it refuses to migrate an older
+ * database online.
  */
 function databaseBefore(version: number): Database {
   const previous = WORKFLOW_MIGRATION_VERSIONS.filter((candidate) => candidate < version).at(-1);

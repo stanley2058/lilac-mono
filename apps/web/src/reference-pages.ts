@@ -52,7 +52,7 @@ export function referenceMessagesOptions(client: ReferenceClient, target: Conver
   });
 }
 
-/** Loaded messages and turns from oldest to newest, without the overlap between pages. */
+/** Oldest to newest, without the overlap between pages. */
 export function referenceContent(loaded: readonly ReferencePage[] | undefined) {
   const pages = loaded?.toReversed() ?? [];
   const messages = new Map<string, DisplayMessage>();
@@ -68,7 +68,6 @@ export type ReferenceRow =
   | { kind: "message"; key: string; messages: [DisplayMessage] }
   | { kind: "turn"; key: string; messages: DisplayMessage[]; slot: ReadyTurnSlot };
 
-/** Rebuilds turns from their messages. Messages without a known turn keep a row of their own. */
 export function referenceRows(
   messages: readonly DisplayMessage[],
   turns: readonly ReferenceTurn[] = [],
@@ -97,7 +96,6 @@ export function referenceRows(
   return rows;
 }
 
-/** The rendered message that shows the one a reference points at. */
 export function linkedMessageId(rows: readonly ReferenceRow[], targetMessageId: string) {
   for (const row of rows) {
     const message = row.messages.find(

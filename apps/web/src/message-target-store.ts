@@ -3,7 +3,6 @@ import { createStore } from "zustand/vanilla";
 export type MessageLocation = { position: number; messageId: string };
 export type MessageTarget = MessageLocation & {
   threadId: string;
-  /** The element to bring to the top: the message itself or the workflow card inside it. */
   element: "message" | "workflow-card";
 };
 

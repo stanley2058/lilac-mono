@@ -71,7 +71,7 @@ export function finishedRunsHaveGap(
   return !newest.items.some((run) => known.has(run.id));
 }
 
-/** Adds runs from a fresh first page, leaving loaded history and its page cursors untouched. */
+/** Leaves loaded history and its page cursors untouched. */
 export function mergeNewestFinishedRuns<PageParam>(
   history: InfiniteData<WorkflowRunPage, PageParam>,
   newest: WorkflowRunPage,
@@ -127,7 +127,6 @@ function useWorkflowList(state: WorkflowListState, query: string) {
   return useInfiniteQuery({
     ...workflowRunsOptions(client, state, query),
     enabled: online,
-    // Typing a search keeps the board in place until the new matches arrive.
     placeholderData: online ? keepPreviousData : undefined,
   });
 }

@@ -23,20 +23,16 @@ export type E2E = {
   core: CoreProcess;
   redisUrl: string;
   session(options?: NativeSessionOptions): Promise<NativeSession>;
-  /** Stops Core gracefully (or kills it) and boots a fresh process on the same data. */
   restart(options?: { kill?: boolean; root?: string }): Promise<CoreProcess>;
   stopRedis(): Promise<void>;
   startRedis(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 };
 
-/**
- * Boots one real Core process with isolated Redis, a scripted model, and its own data directory.
- * Every scenario shares one instance per file to keep the suite fast.
- */
+/** Every scenario shares one instance per file to keep the suite fast. */
 export async function startE2E(
   options: Omit<CoreConfigOptions, "modelUrl"> & {
-    /** Checkout whose Core boots first, such as a previous release. Defaults to this one. */
+    /** Checkout whose Core boots first, such as a previous release. */
     root?: string;
   } = {},
 ): Promise<E2E> {

@@ -9,7 +9,6 @@ import { mergeSubagentToolStatus } from "../subagent-tool-status";
 import { REASONING_DETAIL_MAX_CHARS } from "./bus-agent-runner/output-publisher";
 import { isPossibleNoReplyPrefix } from "./reply-directive";
 
-/** What a surface relay has streamed so far for one request. */
 export type RelayStreamState = {
   readonly totalTextChars: number;
   readonly streamTextPrefixChars: number;
@@ -81,7 +80,6 @@ function appendReasoningDetail(base: string, delta: string): string {
   return clampReasoningDetail(merged);
 }
 
-/** Removes the recorded phase-boundary prefix from `text` when it is still at its offset. */
 export function withoutStreamPhaseBoundary(
   state: RelayStreamState,
   text: string,
@@ -110,7 +108,6 @@ export function withoutStreamPhaseBoundary(
   )}`;
 }
 
-/** Folds one streamed output event into the relay state and returns the surface part to push. */
 export function reduceRelayStreamEvent(
   current: RelayStreamState,
   outMsg: RelayStreamEvent,

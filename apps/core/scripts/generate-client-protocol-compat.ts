@@ -35,7 +35,7 @@ if (import.meta.main) {
   }
 }
 
-/** Formats every generated file like the repository so fmt:check accepts them. */
+/** So fmt:check accepts the generated files. */
 async function formatBaseline(): Promise<boolean> {
   for (const name of await readdir(baselineDirectory)) {
     if (!name.endsWith(".schema.json")) continue;
@@ -53,8 +53,8 @@ async function formatBaseline(): Promise<boolean> {
 }
 
 /**
- * Writes the schemas of the newest release older than HEAD, so the baseline is what deployed
- * clients actually parse. The registry module only uses relative imports that releases share.
+ * The baseline is what deployed clients actually parse. The registry module only uses relative
+ * imports that releases share.
  */
 async function exportPreviousRelease(): Promise<boolean> {
   const { previousRelease } = await import("../tests/e2e/harness/previous-release");

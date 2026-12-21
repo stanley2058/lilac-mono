@@ -42,7 +42,6 @@ const userText = (messages: ModelMessage[]) =>
   messages.flatMap((message) => (message.role === "user" ? [message.text] : [])).join("\n");
 const isPost = (path: string) => (call: GithubCall) => call.method === "POST" && call.path === path;
 
-/** Resolves once the run's reply is posted and its eyes acknowledgement is removed. */
 async function answered(input: {
   issue: number;
   reactionPath: string;
@@ -69,7 +68,6 @@ async function answered(input: {
   return { reaction, reply, removal };
 }
 
-/** A FIFO the agent's bash command blocks on until the test writes to it. */
 async function barrier() {
   const directory = await mkdtemp(path.join(e2e.layout.directory, "barrier-"));
   const fifo = path.join(directory, "go");
@@ -87,7 +85,6 @@ async function barrier() {
 
 const JWT = /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/u;
 
-/** Every repository call carries the installation token minted for the App. */
 function expectInstallationToken(calls: GithubCall[]) {
   const repository = calls.filter((call) => call.path.startsWith("/repos/"));
   expect(repository.length).toBeGreaterThan(0);
@@ -143,7 +140,6 @@ test("a mention on an issue runs the agent and replies once on the issue", async
   expect(traffic.indexOf(reply)).toBeLessThan(traffic.indexOf(removal));
   expectInstallationToken(traffic);
 
-  // The agent sees the issue the API returned and the trigger, and runs its tool before replying.
   const requests = e2e.model.forScenario("gh-issue");
   expect(requests.map((entry) => entry.reply?.toolCalls?.[0]?.name ?? entry.reply?.text)).toEqual([
     "bash",
@@ -211,7 +207,6 @@ test("an await job started on an issue holds the run and its result reaches the 
   expect(
     github.calls.slice(start).filter(isPost(`/repos/${REPO}/issues/11/comments`)),
   ).toHaveLength(1);
-  // The job's event reached the same request after skip_reply.
   const requests = e2e.model.forScenario("gh-await-job");
   expect(requests.map((entry) => entry.reply?.toolCalls?.[0]?.name ?? entry.reply?.text)).toEqual([
     "bash",
@@ -293,7 +288,6 @@ test("a webhook without a valid signature is rejected and starts no run", async 
   // Rejection happens before the delivery is queued, so Core never reached GitHub.
   expect(github.calls.slice(start)).toEqual([]);
 
-  // The same payload, correctly signed, runs exactly once.
   expect(
     await github.deliver({ url: webhookUrl, secret: SECRET, event: "issue_comment", payload }),
   ).toEqual({ status: 200, body: { ok: true } });

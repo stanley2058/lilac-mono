@@ -687,7 +687,7 @@ export function Chat(props: ChatProps) {
       for (const attachment of entry.submission.attachments) pool.release(threadId, attachment.key);
     void refreshQueue();
   }
-  /** Puts an accepted input without a turn in the queue right away, so it does not vanish until the refetch. */
+  /** Queues the input right away, so it does not vanish until the refetch. */
   function showQueued(input: NativeInput, receipt: NativeInputReceipt) {
     if (receipt.turnId || receipt.state === "admitted") return;
     // The server keeps a steer a steer during a run and admits other input during a run as a follow-up.

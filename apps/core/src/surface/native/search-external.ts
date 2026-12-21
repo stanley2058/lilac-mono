@@ -123,7 +123,6 @@ function retainedRuns(
   return toRetainedRuns(transcripts.listDiscoveryRecords());
 }
 
-/** Reads only the runs whose output landed in one external channel. */
 function retainedRunsInChannel(
   transcripts: Pick<ExternalTranscripts, "listDiscoveryRecordsInSurfaceChannel">,
   platform: ConversationReference["surface"],

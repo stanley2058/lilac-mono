@@ -7,11 +7,6 @@ import {
   responsesError,
 } from "./responses-protocol";
 
-/**
- * A deterministic stand-in for model providers. Core talks to it over the real provider wire
- * protocols, and each scenario decides the next model action from the conversation Core sent.
- */
-
 export type ModelToolCall = { id: string; name: string; args: unknown };
 export type ModelMessage =
   | { role: "system"; text: string }
@@ -27,7 +22,6 @@ export type ModelRequest = {
   instructions: string;
   messages: ModelMessage[];
   tools: string[];
-  /** JSON Schema of each offered tool's input, keyed by tool name. */
   toolSchemas: Record<string, unknown>;
   stream: boolean;
   raw: unknown;
@@ -36,10 +30,9 @@ export type ModelRequest = {
 export type ModelReply = {
   text?: string;
   toolCalls?: { name: string; args: unknown; id?: string }[];
-  /** Answer with a provider failure instead of a completion. */
   fault?:
     | { kind: "error"; status: number; message: string; code?: string }
-    /** WebSocket transports only: close the connection with this code before answering. */
+    /** WebSocket transports only. */
     | { kind: "close"; code: number; reason?: string };
 };
 
@@ -48,10 +41,8 @@ export type ScenarioScript = (
   model: ModelView,
 ) => ModelReply | Promise<ModelReply>;
 
-/** What a script can read about the conversation it is answering. */
 export class ModelView {
   constructor(readonly request: ModelRequest) {}
-  /** Assistant steps taken since the newest user message. */
   get step(): number {
     let step = 0;
     for (let index = this.request.messages.length - 1; index >= 0; index--) {
@@ -73,7 +64,6 @@ export class ModelView {
       message.role === "user" ? [message.text] : [],
     );
   }
-  /** Tool outputs answering the newest assistant step, keyed by tool name. */
   get lastToolResults(): { name: string; args: unknown; output: string }[] {
     const calls = new Map<string, ModelToolCall>();
     for (const message of this.request.messages)
@@ -96,7 +86,6 @@ export class ModelView {
       );
     return found.output;
   }
-  /** The newest result of a tool whose output is JSON, such as bash's {stdout, stderr, exitCode}. */
   json<T = Record<string, unknown>>(name: string): T {
     return JSON.parse(this.result(name)) as T;
   }
@@ -261,7 +250,6 @@ export type RecordedRequest = {
   reply?: ModelReply;
 };
 
-/** Requests that block until the test releases them, so a test can act while a model call is open. */
 class Gate {
   private readonly arrived = Promise.withResolvers<void>();
   private readonly released = Promise.withResolvers<void>();
@@ -294,7 +282,6 @@ export class ScriptedModel {
   private readonly responses = new ResponsesStore();
   /** When true, WebSocket upgrades get 426, like a proxy that does not pass them through. */
   refuseUpgrades = false;
-  /** Request headers of every HTTP call and WebSocket upgrade, for auth and beta-header checks. */
   readonly headers: Record<string, string>[] = [];
 
   get url(): string {
@@ -336,7 +323,6 @@ export class ScriptedModel {
     return `[scenario:${name}]`;
   }
 
-  /** The next main-model request for the scenario waits until `release()` is called. */
   hold(name: string): Gate {
     const gate = new Gate();
     const queue = this.gates.get(name) ?? [];
@@ -349,7 +335,6 @@ export class ScriptedModel {
     return this.requests.filter((entry) => entry.scenario === name);
   }
 
-  /** Resolves once a recorded request satisfies the predicate. */
   async waitFor(
     predicate: (entry: RecordedRequest) => boolean,
     label = "model request",
@@ -370,7 +355,6 @@ export class ScriptedModel {
     });
   }
 
-  /** A compact log of every request and reply, for failure messages. */
   describe(): string {
     return this.requests
       .map((entry, index) => {

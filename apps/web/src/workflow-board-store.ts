@@ -2,9 +2,9 @@ import { createStore } from "zustand/vanilla";
 
 /** Links the board to its sidebar list, which live in separate parts of the app shell. */
 export const workflowBoardStore = createStore<{
-  /** The selected run. The key lets the same run be selected twice. */
+  /** The key lets the same run be selected twice. */
   focus?: { runId: string; key: number; pending: boolean };
-  /** The run shown in the dialog. Kept here so the dialog outlives its virtualized card. */
+  /** Kept here so the dialog outlives its virtualized card. */
   openRunId?: string;
 }>(() => ({}));
 

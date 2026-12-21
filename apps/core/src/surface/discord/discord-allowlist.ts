@@ -1,6 +1,6 @@
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 
-/** Where a channel sits in Discord. A thread's parent is the channel it was opened in. */
+/** A thread's parent is the channel it was opened in. */
 export type DiscordChannelScope = {
   readonly channelId: string;
   readonly parentChannelId?: string | null;

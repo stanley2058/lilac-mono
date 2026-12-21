@@ -1143,9 +1143,8 @@ export type TranscriptStore = {
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>;
 
   /**
-   * Reads only the final text of the transcript linked to a surface message. Returns null when no
-   * transcript for that request client and session is linked; `finalText` is null when the
-   * transcript has none.
+   * Returns null when no transcript for that request client and session is linked; `finalText` is
+   * null when the transcript has none.
    */
   getSurfaceMessageFinalText?(input: {
     platform: AdapterPlatform;
@@ -1478,10 +1477,9 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (preparedLineageResult.isErr()) return Result.err(preparedLineageResult.error);
     const preparedLineage = preparedLineageResult.value;
 
-    // Persist the full transcript, but repair provider-shaped stringified assistant
-    // tool inputs into canonical object form so resumed sessions remain executable.
-    // Do not prune/compact tool outputs at persistence time; do that (if needed)
-    // only in the model-facing view right before sending.
+    // Repair provider-shaped stringified assistant tool inputs into canonical object form so
+    // resumed sessions remain executable. Do not prune/compact tool outputs here; do that (if
+    // needed) only in the model-facing view right before sending.
     const finalJson = JSON.stringify(normalizedMessages);
     const contextMetaJson = input.contextMeta ? JSON.stringify(input.contextMeta) : null;
     const providerStateJson = providerState ? JSON.stringify(providerState) : null;
@@ -3726,7 +3724,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): void {
     const now = Date.now();
     const all = [...input.created];
-    // Ensure last is included even if callers forgot.
     if (
       !all.some(
         (m) =>
@@ -4863,7 +4860,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return this.readDiscoveryRecords(batches);
   }
 
-  /** Lists records for requests with a live output message in one surface channel. */
   listDiscoveryRecordsInSurfaceChannel(input: {
     readonly platform: AdapterPlatform;
     readonly channelId: string;
@@ -5850,7 +5846,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       );
     }
 
-    // Clamp max rows by deleting oldest.
     if (retention.maxRequests.kind === "bounded") {
       this.db.run(
         "DELETE FROM discord_skipped_replies WHERE rowid IN (SELECT rowid FROM discord_skipped_replies ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?)",

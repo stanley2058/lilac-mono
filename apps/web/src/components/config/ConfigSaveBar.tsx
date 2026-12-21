@@ -22,7 +22,6 @@ import { voiceStatusKey } from "../../queries";
 
 const ConfigDiffEditor = lazy(() => import("./ConfigDiffEditor"));
 
-/** Leaf paths whose values differ between two parsed files. */
 export function changedConfigPaths(
   before: ConfigValue | undefined,
   after: ConfigValue | undefined,
@@ -94,7 +93,6 @@ function SaveStatus({
         {kind === "core" ? "Saved. Core applies changes automatically." : "Saved and reloaded."}
       </span>
     );
-  // Status other than plain progress, such as a server that did not load, needs attention.
   const progress = status === RELOADING || status === undefined;
   return <span className={progress ? "text-muted-foreground" : "text-warning"}>{status}</span>;
 }

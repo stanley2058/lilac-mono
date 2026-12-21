@@ -16,7 +16,7 @@ export type Draft = {
 };
 
 export const emptyDraft: Draft = { text: "", skillIds: [], attachments: [] };
-/** What the conversation needs from a draft. Typing changes only the text, which the composer reads. */
+/** Typing changes only the text, which the composer reads. */
 export type DraftSummary = Omit<Draft, "text"> & { hasText: boolean };
 export const summarizeDraft = ({ text, ...draft }: Draft): DraftSummary => ({
   ...draft,
@@ -27,8 +27,8 @@ export const emptySummary = summarizeDraft(emptyDraft);
 export const draftText = (draft: Draft) => draft.text;
 
 /**
- * A local conversation without its draft. Typing replaces the draft on every keystroke, so a
- * shallow-compared selector over this keeps the conversation from rerendering.
+ * Typing replaces the draft on every keystroke, so a shallow-compared selector over this keeps the
+ * conversation from rerendering.
  */
 export const localThreadSettings = (thread: DraftThread | undefined) => {
   if (!thread) return undefined;

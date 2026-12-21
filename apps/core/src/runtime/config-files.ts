@@ -100,7 +100,7 @@ export function validateConfigDocument(
 type LoadedSchema = { readonly schema: ConfigSchema };
 const loadedSchemas = new Map<ConfigFileKind, LoadedSchema>();
 
-/** The decoded editor schema for one file. The JSON is generated, so a decode failure is a build defect. */
+/** The JSON is generated, so a decode failure is a build defect. */
 export function configFileSchema(kind: ConfigFileKind): ResultType<ConfigSchema, ConfigFileError> {
   const cached = loadedSchemas.get(kind);
   if (cached) return Result.ok(cached.schema);
@@ -112,7 +112,7 @@ export function configFileSchema(kind: ConfigFileKind): ResultType<ConfigSchema,
     });
 }
 
-/** The core schema of the file's `configVersion` (an omitted version parses as 1); MCP has one. */
+/** An omitted version parses as 1; MCP has one. */
 export function configVersionOf(kind: ConfigFileKind, value: ConfigValue | undefined): number {
   if (kind === "mcp") return 1;
   const version = isConfigObject(value) ? value.configVersion : undefined;
@@ -127,7 +127,6 @@ export function configRootNode(
   return versionSchemaNode(schema, kind === "core" ? configVersionOf(kind, value) : undefined);
 }
 
-/** Keys of an object or record node: declared properties and whether arbitrary keys are allowed. */
 export function configChildKeys(
   schema: ConfigSchema,
   node: ConfigSchemaNode,
@@ -143,7 +142,6 @@ export function configChildKeys(
   return { properties, anyKey };
 }
 
-/** An error naming the longest prefix of `path` that the schema knows. */
 export function unknownConfigPathError(
   kind: ConfigFileKind,
   schema: ConfigSchema,
@@ -197,7 +195,6 @@ function patternPrefixMatches(pattern: readonly string[], configPath: ConfigPath
   return true;
 }
 
-/** Touched paths at, above, or below a field that Core reads only at startup. */
 export function restartConfigPaths(
   kind: ConfigFileKind,
   operations: readonly ConfigPatchOperation[],
@@ -233,7 +230,7 @@ export type ConfigPatchOutcome = {
   readonly restartPaths: readonly string[];
 };
 
-/** Reads, validates, and writes `DATA_DIR/{core,mcp}-config.yaml` for every editing path. */
+/** Every editing path of `DATA_DIR/{core,mcp}-config.yaml` uses this. */
 export class ConfigFiles {
   constructor(private readonly options: { readonly dataDir: string }) {}
 
@@ -260,7 +257,6 @@ export class ConfigFiles {
     });
   }
 
-  /** Replaces the whole file when `expectedRevision` still matches. */
   save(input: {
     readonly kind: ConfigFileKind;
     readonly text: string;
@@ -269,7 +265,6 @@ export class ConfigFiles {
     return this.serialized(input.kind, () => this.saveSerialized(input));
   }
 
-  /** Applies comment-preserving operations, validates the whole result, and writes it unless `dryRun`. */
   patch(input: ConfigPatchInput): Promise<ResultType<ConfigPatchOutcome, ConfigFileError>> {
     return this.serialized(input.kind, () => this.patchSerialized(input));
   }
@@ -437,7 +432,6 @@ function hunkRanges(lines: readonly DiffLine[]): readonly (readonly [number, num
   return ranges;
 }
 
-/** A unified-style line diff with two context lines, or "" when the texts are equal. */
 export function diffConfigText(before: string, after: string): string {
   if (before === after) return "";
   const lines = diffLines(splitLines(before), splitLines(after));

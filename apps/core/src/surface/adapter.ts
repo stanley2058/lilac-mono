@@ -164,9 +164,8 @@ export type SurfaceToolStatusUpdate = {
 
 export type SurfaceReasoningStatusUpdate = {
   startedAtMs: number;
-  /** Freeze timer at this timestamp once text starts streaming. */
+  /** Set once text starts streaming. */
   frozenAtMs?: number;
-  /** Collapsed provider reasoning text (optional). */
   detailText?: string;
 };
 
@@ -206,7 +205,6 @@ export interface SurfaceOutputStream {
   finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>>;
   abort(reason?: string): Promise<SurfaceOperationResult<void>>;
   /**
-   * Optional final-text policy for bridge slicing behavior.
    * - continuation: treat finalText as current-lane continuation after reanchor
    * - full: treat finalText as complete reply text for the lane
    */
@@ -217,15 +215,11 @@ export type StartOutputOpts = {
   replyTo?: MsgRef;
   /** Existing output message to edit when reconnecting a recovered stream. */
   resumeAt?: MsgRef;
-  /** Disable all Discord notifications for this output stream (mentions + reply ping). */
+  /** Disables mentions and the reply ping. */
   silent?: boolean;
-  /** Router-derived session mode. Used for surface-specific behaviors (e.g. mention pings). */
   sessionMode?: "mention" | "active";
-  /** Request id for this stream (used for surface controls like Cancel buttons). */
   requestId?: string;
-  /** Request lifetime start timestamp used by streaming progress UIs. */
   requestStartedAtMs?: number;
-  /** Optional hook invoked when the surface creates a message for this stream. */
   onMessageCreated?: (msgRef: MsgRef) => void;
 };
 
@@ -323,11 +317,10 @@ export type SurfaceBurstCacheInput = {
   msgRef?: MsgRef;
   /** Used when msgRef is unknown (e.g. listing a session). */
   sessionRef?: SessionRef;
-  /** Why the cache is being invalidated. */
   reason: "surface_tool" | "other";
 };
 
-/** Optional capability: invalidate in-memory provider caches for a "latest view" read. */
+/** Invalidates in-memory provider caches for a "latest view" read. */
 export interface SurfaceCacheBurstProvider {
   burstCache(input: SurfaceBurstCacheInput): Promise<void>;
 }
@@ -336,7 +329,7 @@ export interface SurfaceRequestReadScopeProvider {
   withRequestReadScope<T>(run: () => Promise<T>): Promise<T>;
 }
 
-/** The server a channel belongs to and, for a thread, the channel it was opened in. */
+/** For a thread, the parent is the channel it was opened in. */
 export type SurfaceChannelScope = {
   readonly guildId: string | null;
   readonly parentChannelId: string | null;

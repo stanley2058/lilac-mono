@@ -334,7 +334,6 @@ return redis.call("XGROUP", "DESTROY", KEYS[1], ARGV[1])
 `;
 
 function randomConsumerId(): string {
-  // Bun + modern Node both support this.
   return crypto.randomUUID();
 }
 
@@ -1047,36 +1046,20 @@ class RedisConsumerGroupEnsureFailed extends TaggedError("RedisConsumerGroupEnsu
   readonly message: string;
 }> {}
 
-/** Options for `RedisStreamsBus`. */
 export type RedisStreamsBusOptions = {
-  /** Connected ioredis instance. */
   redis: Redis;
-  /**
-   * Stream key prefix.
-   *
-   * Defaults to `lilac:event-bus`.
-   */
   keyPrefix?: string;
 
-  /**
-   * If true, `close()` will call `redis.quit()`.
-   *
-   * Default: false (assume the caller owns the shared Redis client).
-   */
+  /** Default: false (assume the caller owns the shared Redis client). */
   ownsRedis?: boolean;
 
   /**
-   * Pool config for subscription connections.
-   *
-   * Subscriptions use blocking `XREAD`/`XREADGROUP`, which would otherwise block
-   * publishes on a shared ioredis connection.
+   * Subscriptions use blocking `XREAD`/`XREADGROUP`, which would otherwise block publishes on a
+   * shared ioredis connection.
    */
   subscriberPool?: {
-    /** Initial max duplicated clients used by subscriptions. Default: 16. */
     max?: number;
-    /** Optional background warm-up count. Default: 0. */
     warm?: number;
-    /** Optional autoscaling config (default disabled). */
     autoscale?: RedisConnectionPoolAutoscaleOptions;
   };
 };
@@ -1129,7 +1112,6 @@ function decodeSubscriptionMaintenance(value: unknown) {
   return subscriptionMaintenanceResponse.safeParse(value);
 }
 
-/** Redis Streams-backed implementation of `RawBus`. */
 export class RedisStreamsBus implements RawBus {
   private readonly redis: Redis;
   private readonly keyPrefix: string;
@@ -1145,7 +1127,6 @@ export class RedisStreamsBus implements RawBus {
   private acknowledgedTrimPanic: Panic | null = null;
   private closing = false;
 
-  /** Create a new bus using an existing ioredis client. */
   constructor(options: RedisStreamsBusOptions) {
     this.redis = options.redis;
     this.keyPrefix = options.keyPrefix ?? "lilac:event-bus";
@@ -1333,7 +1314,6 @@ export class RedisStreamsBus implements RawBus {
     });
   }
 
-  /** Publish a message via `XADD`. */
   async publish<TData>(
     msg: PublishMessage<TData>,
     opts: PublishOptions,
@@ -1566,7 +1546,6 @@ export class RedisStreamsBus implements RawBus {
     return { kind: "present", expiresAt };
   }
 
-  /** Fetch messages via `XREAD` (non-durable, no consumer group). */
   async fetch(topic: Topic, opts: FetchOptions) {
     const streamKey = this.streamKey(topic);
     const limit = opts.limit ?? DEFAULT_MAX_MESSAGES;
@@ -1614,7 +1593,6 @@ export class RedisStreamsBus implements RawBus {
     return decoded.value.watermark;
   }
 
-  /** Subscribe with transport-owned delivery actions and typed operational Results. */
   async subscribe(
     topic: Topic,
     opts: SubscriptionOptions,
@@ -3052,7 +3030,6 @@ export class RedisStreamsBus implements RawBus {
   }
 }
 
-/** Convenience factory for `RedisStreamsBus`. */
 export function createRedisStreamsBus(options: RedisStreamsBusOptions): RedisStreamsBus {
   return new RedisStreamsBus(options);
 }

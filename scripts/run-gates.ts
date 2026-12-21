@@ -239,7 +239,6 @@ export async function runCommands(commands: readonly string[][], workers: number
   return Number(failed);
 }
 
-/** Files a gate can read: tracked and untracked, minus ignored files and the `ref/` checkouts. */
 async function inputFiles(): Promise<string[]> {
   const child = Bun.spawn(["git", "ls-files", "-z", "-co", "--exclude-standard"], {
     cwd: ROOT,
@@ -376,7 +375,6 @@ function groupByWorkspace(files: Iterable<string>) {
   return { byWorkspace, shared };
 }
 
-/** For each workspace, every workspace whose files its gates read, itself included. */
 export async function workspaceInputs(
   workspaces: readonly Workspace[],
   files?: Iterable<string>,
@@ -473,7 +471,7 @@ function report(outcome: Outcome, ci: boolean): void {
   console.log(`::group::${line}\n${outcome.output.trimEnd()}\n::endgroup::`);
 }
 
-/** Starts each gate, in order, as soon as the CPUs it needs are free. Throws the first failure to run a gate once all have settled. */
+/** Throws the first failure to run a gate once all have settled. */
 export async function runWithinBudget(
   gates: readonly Gate[],
   budget: number,

@@ -14,8 +14,6 @@ const finishes = {
       "inset 0 1px 0 0 color-mix(in oklch, var(--ui-primary), white 30%), 0 0 0 1px color-mix(in oklch, var(--ui-primary), black 10%)",
   },
   subtle: { "control-shadow": "0 1px 2px 0 rgb(0 0 0 / 0.05)" },
-  // The sidebar sits on the canvas, sticky layers are solid with an edge, and messages and the
-  // selected row are plain fills outlined by the border color.
   hairline: {
     "sidebar-fill": "var(--ui-background)",
     "sidebar-edge": "inset -1px 0 0 var(--ui-border)",
@@ -62,7 +60,6 @@ export const styleVariableNames = [
 ] as const;
 type StyleVariable = (typeof styleVariableNames)[number];
 
-/** Resolves a decoded style to the `--ui-*` variables it sets. */
 export function resolveStyle(style: StyleDefinition): Partial<Record<StyleVariable, string>> {
   return {
     ...prefixed("text", style.text),

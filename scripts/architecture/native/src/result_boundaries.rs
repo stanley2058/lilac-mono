@@ -1,5 +1,3 @@
-//! Which functions receive the unknown value that a `better-result` capture produced.
-
 use crate::calls::call_receiver;
 use crate::cx::Cx;
 use crate::identity::expression_name;
@@ -36,14 +34,12 @@ fn has_literal_argument(access: Node) -> bool {
     is_string_literal_like(argument) || is_numeric_literal(argument)
 }
 
-/// The receiver of `receiver.cause`.
 fn cause_owner(expression: Node) -> Option<Node> {
     let reads_cause = is_property_access_expression(expression)
         && expression.name().is_some_and(|name| name.txt() == "cause");
     reads_cause.then(|| expression.inner())
 }
 
-/// Syntax that does more than select parts of values it already has.
 fn has_effect(node: Node) -> bool {
     match node.kind() {
         Kind::ThrowStatement
@@ -72,14 +68,12 @@ impl Cx<'_> {
         self.calls_package_member(call, &identity.package, &identity.export_name)
     }
 
-    /// Whether the call resolves to a declaration with the last name of `export_name`.
     pub fn calls_package_member(&mut self, call: Node, package: &str, export_name: &str) -> bool {
         let signature = self.resolved_signature(call);
         self.signature_comes_from(signature, package)
             && signature_name(signature) == export_name.rsplit('.').next()
     }
 
-    /// Whether the type is the canonical symbol's own type or a union or intersection with it.
     pub fn type_contains_exact_symbol(
         &mut self,
         node_type: Type,
@@ -100,7 +94,6 @@ impl Cx<'_> {
             .any(|part| self.type_contains_exact_symbol(*part, symbol, seen))
     }
 
-    /// The stable source of an identifier whose symbol this walk has not followed yet.
     fn unseen_symbol_source(&mut self, identifier: Node, seen: &mut Set<Symbol>) -> Option<Node> {
         let symbol = self.canonical_symbol_at(identifier)?;
         if !seen.insert(symbol) {
@@ -109,7 +102,6 @@ impl Cx<'_> {
         self.stable_symbol_source(symbol, identifier)
     }
 
-    /// Whether any part of the expression reads one of the symbols.
     pub fn expression_derives_from_symbols(
         &mut self,
         expression: Node,
@@ -134,7 +126,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether the expression can only be one of the symbols or a member of one.
     pub fn expression_derives_exclusively_from_symbols(
         &mut self,
         expression: Node,
@@ -222,7 +213,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a call passes unknown input only from the symbols to a function that only reads it.
     fn visible_immutable_projection_call_derives_from_symbols(
         &mut self,
         expression: Node,
@@ -267,7 +257,6 @@ impl Cx<'_> {
             && self.callable_projects_unknown_only_from_symbols(callable, &projected)
     }
 
-    /// The nearest `Result.try` around a node that maps what it catches.
     pub fn enclosing_result_try_capture(&mut self, node: Node) -> Option<Node> {
         std::iter::once(node)
             .chain(node.ancestors())
@@ -283,7 +272,6 @@ impl Cx<'_> {
             && self.result_capture_catch_mapper(call).is_some()
     }
 
-    /// The variable an expression initializes, directly or through calls that take it.
     pub fn variable_symbol_for_expression(&mut self, expression: Node) -> Option<Symbol> {
         let mut current = expression;
         let mut parent = current.parent()?;
@@ -300,7 +288,6 @@ impl Cx<'_> {
         self.canonical_symbol_at(parent.name()?)
     }
 
-    /// Whether the value comes from a capture that maps every failure it catches.
     pub fn intrinsic_result_capture_owns_unknown(&mut self, expression: Node) -> bool {
         self.derives_from_capture(expression, &mut Set::default(), &Set::default())
     }
@@ -365,8 +352,7 @@ impl Cx<'_> {
             && self.derives_from_capture(callee, &mut symbols.clone(), callables)
     }
 
-    /// Whether every value a function returns comes from a capture. A function that returns a
-    /// `Result` keeps the failure inside it.
+    /// A function that returns a `Result` keeps the failure inside it.
     fn callable_returns_capture(
         &mut self,
         called: Node,
@@ -390,7 +376,6 @@ impl Cx<'_> {
                 .all(|result| self.derives_from_capture(result, &mut symbols.clone(), &callables))
     }
 
-    /// Whether the value comes only from captured failures that an enclosing function receives.
     pub fn intrinsic_result_boundary_owns_unknown(&mut self, expression: Node) -> bool {
         let owners = std::iter::once(expression).chain(expression.ancestors());
         for owner in owners.filter(|owner| is_implemented_callable(*owner)) {
@@ -423,7 +408,6 @@ impl Cx<'_> {
         symbols
     }
 
-    /// Variables in the adapter that hold the `cause` of a captured result.
     pub fn captured_cause_symbols(&mut self, adapter: Node, captured: &Set<Symbol>) -> Set<Symbol> {
         let mut causes = Set::default();
         each_node(adapter, &mut |node| {
@@ -444,7 +428,6 @@ impl Cx<'_> {
         causes
     }
 
-    /// Whether the expression reads the `cause` of a captured result, or a member of that cause.
     pub fn expression_derives_from_captured_cause(
         &mut self,
         expression: Node,
@@ -491,7 +474,6 @@ impl Cx<'_> {
         symbols
     }
 
-    /// The sources and every variable that only ever holds a value taken from them.
     pub fn symbols_derived_within(&mut self, node: Node, sources: Set<Symbol>) -> Set<Symbol> {
         let mut derived = sources;
         loop {

@@ -233,7 +233,7 @@ export type ReadFileStart =
     }
   | {
       type: "line";
-      /** 1-based line number */
+      /** 1-based */
       line: number;
       /** 0-based Unicode character offset within line, defaults to 0. */
       column?: number;
@@ -241,13 +241,10 @@ export type ReadFileStart =
 
 export interface ReadFileOptions {
   start?: ReadFileStart;
-  /** Maximum number of lines to return, defaults to 2000 */
   maxLines?: number;
-  /** Maximum number of characters to return, defaults to 10000 */
   maxCharacters?: number;
-  /** Maximum UTF-8 bytes in the returned textual payload. Must be at least 4 when set. */
+  /** Applies to the returned textual payload. Must be at least 4 when set. */
   maxBytes?: number;
-  /** Output format, defaults to "raw" */
   format?: "raw" | "numbered" | "hashline";
   /** Bypass denylist guardrails for this call. */
   dangerouslyAllow?: boolean;
@@ -272,10 +269,7 @@ export type FileEdit =
     }
   | {
       type: "insert_at";
-      /**
-       * 1-based line number.
-       * New text will be inserted before this line.
-       */
+      /** 1-based. New text will be inserted before this line. */
       line: number;
       newText: string;
     }
@@ -294,19 +288,10 @@ export type FileEdit =
     }
   | {
       type: "replace_snippet";
-      /**
-       * Exact text to replace if matching is "exact";
-       * Regex body if matching is "regex".
-       */
       target: string;
       matching?: "exact" | "regex";
       newText: string;
-      /**
-       * Which occurrences to replace.
-       * - "first": replace the first match
-       * - "all": replace all matches
-       * - number: replace up to N matches
-       */
+      /** A number replaces up to N matches. */
       occurrence?: "first" | "all" | number;
       /**
        * How many matches must exist for the edit to proceed.
@@ -521,26 +506,18 @@ export type FuzzySearchResult =
     };
 
 export type GlobOpts = {
-  /**
-   * The base directory to search from, must be absolute path. Default is the root.
-   */
+  /** Must be absolute path. Default is the root. */
   baseDir?: string;
   /**
    * Maximum number of entries to return, default is 100
    */
   maxEntries?: number;
-  /**
-   * Output verbosity mode. Default is default.
-   */
   mode?: SearchMode;
-  /** Bypass denylist guardrails for this call. */
   dangerouslyAllow?: boolean;
 };
 
 export type GrepOpts = {
-  /**
-   * The file or base directory to search. Relative paths resolve from the root.
-   */
+  /** Relative paths resolve from the root. */
   baseDir?: string;
   /** Path to report for single-file matches when transport requires a different search path. */
   reportedFilePath?: string;
@@ -548,11 +525,7 @@ export type GrepOpts = {
   maxResults?: number;
   fileExtensions?: string[];
   includeContextLines?: number;
-  /**
-   * Output verbosity mode. Default is default.
-   */
   mode?: GrepMode;
-  /** Bypass denylist guardrails for this call. */
   dangerouslyAllow?: boolean;
 };
 
@@ -584,12 +557,11 @@ export class FileSystem {
   constructor(
     private root: string,
     opts?: {
-      /** Absolute or ~ paths that are blocked for all operations. */
+      /** Absolute or ~ paths. */
       denyPaths?: readonly string[];
       fsBackend?: FsBackend;
       fffCacheDir?: string;
       fuzzySearchFallback?: "fzf";
-      /** Where the I/O runs; defaults to this machine. */
       host?: FileSystemHost;
     },
   ) {
@@ -642,12 +614,6 @@ export class FileSystem {
     return () => this.listeners.delete(listener);
   }
 
-  /**
-   * Reads a file from the filesystem
-   *
-   * @param path The path to the file, relative to the root
-   *
-   */
   async readFile(
     { path, ...opts }: ReadFileOptions & { path: string },
     cwd?: string,
@@ -894,12 +860,6 @@ export class FileSystem {
     });
   }
 
-  /**
-   * Reads a file as bytes.
-   *
-   * This is intended for binary files (images, PDFs, etc.) where reading as utf-8
-   * would corrupt the data.
-   */
   async readFileBytes(
     {
       path,
@@ -1111,11 +1071,7 @@ export class FileSystem {
     return outcome.ok ? outcome.value : { success: false as const, error: outcome.error.message };
   }
 
-  /**
-   * Edits a file in the filesystem.
-   *
-   * By default, edits are atomic: if any edit fails, the file is not written.
-   */
+  /** By default, edits are atomic: if any edit fails, the file is not written. */
   async editFile(
     {
       path,
@@ -1775,11 +1731,6 @@ export class FileSystem {
     };
   }
 
-  /**
-   * Globs files in the filesystem
-   *
-   * @param patterns Glob filters, e.g. ["\*\*\/*.ts", "!\*\*\/node_modules/**"]
-   */
   async glob({ patterns, ...opts }: GlobOpts & { patterns: string[] }): Promise<GlobResult> {
     const {
       baseDir = this.root,

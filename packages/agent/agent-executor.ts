@@ -219,10 +219,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
   private context?: OpaqueAgentValue;
 
-  /** Live execution and transcript state. */
   readonly state: AgentState<TOOLS>;
 
-  /** Create a new agent instance. */
   constructor(options: AgentExecutorOptions<TOOLS>) {
     this.deferredToolNames = options.deferredToolNames;
     this.prepareFullModelView = options.prepareFullModelView;
@@ -272,7 +270,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     });
   }
 
-  /** Subscribe to streaming events. Returns an unsubscribe function. */
   subscribe(listener: (event: AgentEvent<TOOLS>) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -281,32 +278,25 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private emit(event: AgentEvent<TOOLS>) {
     if (this.attempt && this.execution && !this.executionTerminated)
       this.acceptPresentation(this.attempt.attemptId, event);
-    // Avoid relying on Set iteration config (keeps this file tsconfig-agnostic).
     for (const listener of Array.from(this.listeners)) listener(event);
   }
 
-  /** Replace the system prompt used for subsequent turns. */
   setSystem(system: SystemPrompt) {
     this.state.system = system;
   }
 
-  /** Replace the model used for subsequent turns. */
-  /** Replace the toolset used for subsequent turns. */
   setTools(tools: TOOLS) {
     this.state.tools = tools;
   }
 
-  /** Replace the tool names authorized on subsequent model steps. */
   setActiveTools(names: ReadonlySet<string>) {
     this.activeToolNames = new Set(names);
   }
 
-  /** Authorize every tool in the current toolset on subsequent model steps. */
   clearActiveTools() {
     this.activeToolNames = null;
   }
 
-  /** Add tool names to the authority of subsequent model steps. */
   activateTools(names: readonly string[]) {
     if (names.length === 0) return;
     const next = new Set(this.activeToolNames ?? Object.keys(this.state.tools));
@@ -314,12 +304,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.activeToolNames = next;
   }
 
-  /** Snapshot the configured active names, or `null` when unrestricted. */
   getActiveToolNames(): ReadonlySet<string> | null {
     return this.activeToolNames ? new Set(this.activeToolNames) : null;
   }
 
-  /** Latest outbound model-view messages recorded for the active or last step. */
   getLatestModelView(): {
     readonly messages: readonly ModelMessage[];
     readonly preProjectionMessages?: readonly ModelMessage[];
@@ -333,12 +321,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return this.latestModelView;
   }
 
-  /** Actual execution adapter transport recorded on the most recent model call. */
   getLastExecutionTransport(): "ai-sdk" | "openai-responses" | undefined {
     return this.lastExecutionTransport;
   }
 
-  /** Return the immutable authority used by the most recent model step. */
   getLastStepToolSnapshot(): StepToolSnapshot<TOOLS> | null {
     return this.lastStepToolSnapshot;
   }
@@ -360,12 +346,11 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     });
   }
 
-  /** Replace the tool context used for subsequent turns. */
   setContext(context: OpaqueAgentValue) {
     this.context = context;
   }
 
-  /** Snapshot the last replay-safe boundary, including completed provider-executed tool activity. */
+  /** Includes completed provider-executed tool activity. */
   getRecoverableMessages(): ModelMessage[] {
     const checkpoint = this.recoveryCheckpoint;
     return checkpoint
@@ -399,7 +384,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.emit({ type: "inputs_applied", inputIds: [...inputIds] });
   }
 
-  /** Execute a provider-originated tool call through the same atomic path as local calls. */
   setPrepareFullModelView(prepareFullModelView: PrepareFullModelView | undefined) {
     this.prepareFullModelView = prepareFullModelView;
   }
@@ -430,40 +414,32 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       : decorateRequestPayload;
   }
 
-  /** Replace the turn-error recovery hook. */
   setTurnErrorHandler(turnErrorHandler: TurnErrorHandler | undefined) {
     this.turnErrorHandler = turnErrorHandler;
   }
 
-  /** Replace the custom URL download hook used by subsequent model calls. */
-  /** Replace tool names whose outputs bypass the generic output normalizer. */
   setGenericOutputNormalizerBypassTools(toolNames: ReadonlySet<string>) {
     this.toolHost.setGenericOutputNormalizerBypassTools(toolNames);
   }
 
-  /** Replace trusted tool names excluded from settled aggregate output budgeting. */
   setAggregateOutputBudgetExemptTools(toolNames: ReadonlySet<string>) {
     this.toolHost.setAggregateOutputBudgetExemptTools(toolNames);
   }
 
-  /** Replace the post-tool, pre-model turn-boundary hook. */
   setTurnBoundaryHandler(turnBoundaryHandler: TurnBoundaryHandler | undefined) {
     this.turnBoundaryHandler = turnBoundaryHandler;
   }
 
-  /** Replace the awaited pre-steering-delivery hook. */
   setBeforeSteeringDeliveryHandler(
     beforeSteeringDelivery: BeforeSteeringDeliveryHandler | undefined,
   ) {
     this.beforeSteeringDelivery = beforeSteeringDelivery;
   }
 
-  /** Replace the pre-model-step refresh hook. */
   setBeforeStep(beforeStep: BeforeStepHandler | undefined) {
     this.beforeStep = beforeStep;
   }
 
-  /** Replace the entire transcript. Use with care. */
   replaceMessages(
     messages: ModelMessage[],
     options?: {
@@ -502,7 +478,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return Result.ok(undefined);
   }
 
-  /** Append messages to the existing transcript while idle. */
   appendMessages(messages: ModelMessage[]): ResultType<void, AgentStateTransitionFailed> {
     if (this.state.streamMessage || this.state.pendingToolCalls.size > 0) {
       return Result.err(
@@ -520,26 +495,21 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return Result.ok(undefined);
   }
 
-  /** Clear the transcript. */
   clearMessages(): ResultType<void, AgentStateTransitionFailed> {
     return this.replaceMessages([], { reason: "replace" });
   }
 
-  /** Configure how `steer()` messages are drained. */
   setSteeringMode(mode: SteeringMode) {
     this.steeringMode = mode;
   }
 
-  /** Configure how `followUp()` messages are drained. */
   setFollowUpMode(mode: FollowUpMode) {
     this.followUpMode = mode;
   }
 
   /**
-   * Queue a steering message.
-   *
-   * Steering is checked at turn boundaries. If a turn is executing tools,
-   * queued steering messages are injected after the current tool phase completes.
+   * Steering is checked at turn boundaries. If a turn is executing tools, queued steering messages
+   * are injected after the current tool phase completes.
    */
   steer(message: string | ModelMessage): SteeringQueueId {
     const queuedMessage = cloneQueuedMessage(makeUserMessage(message), "queue");
@@ -552,7 +522,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return id;
   }
 
-  /** Snapshot entries that have not yet been drained at a steering boundary. */
   getQueuedSteeringIds(): SteeringQueueId[] {
     return this.steeringQueue.map((entry) => entry.id);
   }
@@ -591,11 +560,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return result.value;
   }
 
-  /**
-   * Queue a follow-up user message.
-   *
-   * Follow-ups are only injected when a turn finishes without tool calls.
-   */
+  /** Follow-ups are only injected when a turn finishes without tool calls. */
   followUp(message: string | ModelMessage): AgentInputQueueId {
     const id = `follow-up-${this.nextFollowUpId++}`;
     this.followUpQueue.push({
@@ -605,7 +570,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return id;
   }
 
-  /** Snapshot follow-ups that no turn has taken yet. */
   getQueuedFollowUpIds(): AgentInputQueueId[] {
     return this.followUpQueue.map((entry) => entry.id);
   }
@@ -650,10 +614,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   /**
-   * Request an awaited steering interrupt.
-   *
-   * The active model/tool phase is aborted and settled first. The run loop then rewinds to a
-   * valid boundary, creates a fresh abort controller, and only there selects and prepares the
+   * The active model/tool phase is aborted and settled first. The run loop then rewinds to a valid
+   * boundary, creates a fresh abort controller, and only there selects and prepares the
    * steering/follow-up prefixes. Selected entries remain queued until the hook succeeds.
    */
   async interruptQueuedSteeringAsync(): Promise<AsyncInterruptQueuedSteeringResult> {
@@ -709,12 +671,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return { messages, inputIds };
   }
 
-  /**
-   * Abort the current run.
-   *
-   * Emits `turn_abort` (reason: `manual`) and ends the agent loop without
-   * rewinding the transcript.
-   */
+  /** Ends the agent loop without rewinding the transcript. */
   abort() {
     const awaitedInterrupt = this.awaitedSteeringInterrupt;
     if (awaitedInterrupt && !this.steeringDeliveryPreparation) {
@@ -727,10 +684,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   /**
-   * Cancel the current run without adding a message.
-   *
-   * Cancellation clears queued work and rewinds the transcript to its last valid
-   * boundary. A `messages_reset` event with reason `cancel` is authoritative.
+   * Clears queued work and rewinds the transcript to its last valid boundary. A `messages_reset`
+   * event with reason `cancel` is authoritative.
    */
   cancel() {
     // Queued (undelivered) work is discarded, but messages the model already
@@ -751,15 +706,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.requestAbort("cancel");
   }
 
-  /**
-   * Interrupt the current run.
-   *
-   * Behavior:
-   * - If streaming: abort, emit `turn_abort`/`messages_reset`, append the message, rerun.
-   * - If idle: falls back to `prompt(message)`.
-   *
-   * Only one interrupt may be pending at a time; a second call throws.
-   */
+  /** Falls back to `prompt(message)` when idle. Only one interrupt may be pending at a time. */
   async interruptResult(
     message: string | ModelMessage,
   ): Promise<ResultType<void, AgentStateTransitionFailed>> {
@@ -803,10 +750,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (!result.ok) signalAgentStateHost(result.error);
   }
 
-  /**
-   * Abort and replay the active attempt from its latest recovery checkpoint.
-   * The decision runs only after the model and tools have cooperatively settled.
-   */
+  /** The decision runs only after the model and tools have cooperatively settled. */
   async requestIdleRecovery(
     error: unknown,
     decideRetry: IdleRecoveryDecisionHandler,
@@ -845,14 +789,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     });
   }
 
-  /** Wait until the agent finishes processing (or aborts/errors). */
   async waitForIdle() {
     await this.running;
   }
 
-  /**
-   * Start a new agent run by appending message(s) and executing turns until done.
-   */
   async prompt(input: string | ModelMessage | ModelMessage[]) {
     const valid = resultOutcome(this.validateRunStart("prompt"));
     if (!valid.ok) signalAgentStateHost(valid.error);
@@ -865,11 +805,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     await this.runLoop({ newMessages });
   }
 
-  /**
-   * Continue from the current transcript.
-   *
-   * The last message must not be an assistant message.
-   */
+  /** The last message must not be an assistant message. */
   async continue() {
     const valid = resultOutcome(this.validateRunStart("continue"));
     if (!valid.ok) signalAgentStateHost(valid.error);
@@ -1345,7 +1281,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
       this.beginFreshPostInterruptPhase();
     } else if (this.abortController?.signal.aborted) {
-      // Manual abort between turns.
       const reason: TurnAbortReason = this.abortRequestedReason ?? "manual";
       this.emit({ type: "turn_abort", reason, phase: "tools" });
       return "stop";
@@ -1726,7 +1661,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         return "break";
       }
 
-      // Manual abort: stop agent loop cleanly.
       return "break";
     }
 

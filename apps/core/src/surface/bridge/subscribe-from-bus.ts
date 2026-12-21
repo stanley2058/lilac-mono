@@ -445,7 +445,7 @@ export function mergeContinuationText(existing: string, continuation: string): s
   return `${existing}${continuation.slice(overlap)}`;
 }
 
-/** Length of the longest suffix of `text` that is a prefix of `pattern`, in linear time (KMP). */
+/** Linear time (KMP). */
 function longestSuffixPrefixOverlap(text: string, pattern: string): number {
   const maxOverlap = Math.min(text.length, pattern.length);
   const prefix = pattern.slice(0, maxOverlap);
@@ -1075,9 +1075,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const publishCreatedForToken = (token: number) => (msgRef: MsgRef) => {
       recordCreatedOutputRef(msgRef);
 
-      // Only publish created messages for the currently active output stream.
-      // This prevents a reanchor from temporarily treating "frozen" follow-up messages
-      // (e.g. attachment flushes) as the active streaming target.
+      // Prevents a reanchor from temporarily treating "frozen" follow-up messages (e.g. attachment
+      // flushes) as the active streaming target.
       if (token !== streamToken) return;
       const transcriptStore = params.transcriptStore;
       if (transcriptStore) {
@@ -1694,9 +1693,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   streamFinalText = withoutStreamPhaseBoundary(relayStream, streamFinalText);
                 }
 
-                // On recovery resumes, the agent may emit only the continuation suffix
-                // (instead of the full final text). In that case, preserve already visible
-                // stream text and append the new suffix with overlap-aware merge.
+                // On recovery resumes, the agent may emit only the continuation suffix instead of
+                // the full final text.
                 if (isContinuationOnlyFinal) {
                   streamFinalText = mergeContinuationText(previousVisibleText, streamFinalText);
                 }

@@ -249,8 +249,6 @@ describe("Claude Code tool bridge", () => {
     const bridge = await createClaudeCodeToolBridge({
       tools: {
         local: tool({ inputSchema: z.object({}), execute: () => "ran" }),
-        // A native web search: the provider runs it, so there is nothing for
-        // the bridge to expose.
         websearch: {
           ...tool({ inputSchema: z.object({}) }),
           isProviderExecuted: true,

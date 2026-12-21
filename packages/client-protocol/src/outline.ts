@@ -23,9 +23,9 @@ export const contextWindowOutlineSchema = z.strictObject({
 
 export const threadOutlineSchema = z.strictObject({
   historyGeneration: revisionSchema,
-  /** Turn positions a reader can jump to, oldest first. */
+  /** Oldest first. */
   positions: z.array(revisionSchema).max(OUTLINE_PAGE_TURNS),
-  /** DM context windows covering this page, oldest first. */
+  /** Oldest first. */
   windows: z.array(contextWindowOutlineSchema).max(OUTLINE_PAGE_TURNS).optional(),
   /** Present when older turns exist; pass it as `beforePosition` to read them. */
   earlierBefore: revisionSchema.optional(),
@@ -52,7 +52,6 @@ export type ThreadOutline = z.infer<typeof threadOutlineSchema>;
 export type ContextWindowOutline = z.infer<typeof contextWindowOutlineSchema>;
 export type TurnPreview = z.infer<typeof turnPreviewSchema>;
 
-/** A message's opening words on one line, or its attachment's name when it has no text. */
 export function messageSnippet(message: DisplayMessage, limit: number): string | undefined {
   const text = compact(messageText(message), limit);
   if (text) return text;
@@ -83,7 +82,6 @@ function compact(text: string, limit: number): string | undefined {
   return `${plain.slice(0, limit - 1).trimEnd()}…`;
 }
 
-/** The asking line and the final answer of one turn, flattened for a one-glance preview. */
 export function turnPreviewText(
   messages: readonly DisplayMessage[],
 ): Pick<TurnPreview, "user" | "reply"> {
@@ -101,7 +99,6 @@ export function turnPreviewText(
   };
 }
 
-/** A gap longer than the DM context gap between two turns starts a new context window. */
 export function startsContextWindow(
   previousCompletedAt: number,
   nextCreatedAt: number,

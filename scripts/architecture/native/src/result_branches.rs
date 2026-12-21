@@ -1,5 +1,3 @@
-//! Code that tells the branches of a `Result` apart by hand, and the two places where it may.
-
 use crate::captures::implemented_declarations;
 use crate::cx::Cx;
 use crate::identity::{identity_matches, identity_owns};
@@ -19,7 +17,6 @@ fn outside_parentheses(node: Node) -> Node {
     current
 }
 
-/// The outermost expression that `unwrap_expression` would reduce to this one.
 fn outside_wrappers(node: Node) -> Node {
     let mut current = node;
     while matches!(
@@ -35,7 +32,6 @@ fn outside_wrappers(node: Node) -> Node {
     current
 }
 
-/// The `if` statement whose whole condition is this expression.
 fn conditional_branch(condition: Node) -> Option<Node> {
     let branch = condition.up();
     (is_if_statement(branch) && branch.inner() == condition).then_some(branch)
@@ -48,7 +44,6 @@ fn assignment_pattern_source(property: Node) -> Option<Node> {
     (is_assignment(assignment) && left(assignment) == pattern).then(|| right(assignment))
 }
 
-/// The inline callback around a node and the call that receives it.
 fn enclosing_inline_callback_call(node: Node) -> Option<(Node, Node)> {
     let callback = std::iter::once(node)
         .chain(node.ancestors())
@@ -92,7 +87,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a thrown value is the adapter's rollback sentinel, made from `result`.
     fn is_sentinel_for_result(
         &mut self,
         thrown: Node,
@@ -120,7 +114,6 @@ impl Cx<'_> {
         }) && self.same_expression_symbol(argument, result)
     }
 
-    /// Whether a registered adapter reads the status only to throw its rollback sentinel.
     fn is_registered_sqlite_rollback_status_read(&mut self, access: Node, result: Node) -> bool {
         let Some((callback, call)) = enclosing_inline_callback_call(access) else {
             return false;
@@ -165,7 +158,6 @@ impl Cx<'_> {
         self.throws_sentinel_for_result(statement, statement, result, adapter)
     }
 
-    /// The branch test such as `isErr` that an expression names.
     fn branch_member(
         &mut self,
         expression: Node,
@@ -223,7 +215,6 @@ impl Cx<'_> {
         self.branch_member(tested, &mut Set::default())
     }
 
-    /// Whether the call is the guard `if (result.isErr())` on an immutable local of the same block.
     pub fn is_immutable_local_result_err_guard(&mut self, call: Node) -> bool {
         if !call.arguments().is_empty() {
             return false;
@@ -256,7 +247,6 @@ impl Cx<'_> {
             .is_some_and(|declaration| is_constant_declared_before(declaration, branch))
     }
 
-    /// The type that a `status` read reads from, and the property symbol it resolves to.
     fn status_read(&mut self, node: Node) -> Option<(Type, Option<Symbol>)> {
         let source = match node.kind() {
             Kind::PropertyAccessExpression => {

@@ -144,7 +144,7 @@ function invalid(
 ): SurfaceOperationError {
   return new SurfaceInvalidInput({ platform: "native", operation, field, message });
 }
-/** Native messages may carry a structured workflow card that the web renders in place of the text. */
+/** The web renders `workflow` in place of the text. */
 export type NativeContentOpts = ContentOpts & { readonly workflow?: WorkflowCard };
 
 export function isValidNativeDisplayMessage(message: DisplayMessage): boolean {

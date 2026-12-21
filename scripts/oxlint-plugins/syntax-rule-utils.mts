@@ -72,7 +72,7 @@ export function scriptKindFor(filePath: string): ts.ScriptKind {
 
 const indexedNodes = new WeakMap<ts.SourceFile, readonly ts.Node[]>();
 
-/** Links parents, which is cheaper here than in the parser, and lists the nodes that rules start from. */
+/** Links parents, which is cheaper here than in the parser. */
 function indexSourceFile(sourceFile: ts.SourceFile): void {
   const nodes: ts.Node[] = [];
   let parent: ts.Node | undefined;

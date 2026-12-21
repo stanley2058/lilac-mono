@@ -24,11 +24,10 @@ import { cloneMessage, canonicalToolName } from "./agent-runtime-support";
 
 type AssistantContentParts = Extract<AssistantContent, unknown[]>;
 export type StepToolSnapshot<TOOLS extends ToolSet = ToolSet> = {
-  /** Monotonic model-step number, 1-based. */
+  /** 1-based. */
   readonly step: number;
-  /** Exact tool implementations authorized for calls produced by this step. */
   readonly tools: TOOLS;
-  /** Authorized names in toolset order. */
+  /** In toolset order. */
   readonly names: readonly string[];
 };
 
@@ -134,7 +133,6 @@ export class AgentToolHost<TOOLS extends ToolSet> {
     }
   }
 
-  /** Execute a provider-originated tool call through the same atomic path as local calls. */
   async executeExternalToolCall(
     input: {
       toolCallId: string;

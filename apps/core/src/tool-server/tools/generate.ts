@@ -60,14 +60,7 @@ function generateFailure(kind: ServerToolFailure["kind"], message: string): Serv
   });
 }
 
-type SupportedVideoModelId =
-  /**
-   * - Modes: text-to-video, image-to-video
-   * - Duration: 1-15s
-   * - Aspect ratio: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3
-   * - Resolution: 1280x720, 854x480, 640x480
-   */
-  "grok-imagine-video";
+type SupportedVideoModelId = "grok-imagine-video";
 
 const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
   "1:1",

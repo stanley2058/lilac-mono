@@ -119,7 +119,7 @@ function classifyWorkflowSqliteDriverFailure(
   });
 }
 
-/** Subagent runs under a session, following nested subagents. Bind with `subagentDescendantBindings`. */
+/** Bind with `subagentDescendantBindings`. */
 const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE descendants(run_id, child_session_id) AS (
    SELECT run_id,json_extract(completion_target_json,'$.childSessionId') FROM workflow_runs
    WHERE json_extract(completion_target_json,'$.kind')='live_parent'
@@ -135,7 +135,6 @@ const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE descendants(run_id, child_sessi
    WHERE json_extract(r.completion_target_json,'$.kind')='live_parent'
  )`;
 
-/** Where a follow-up run sits in its child session. */
 export type SubagentFollowUp = { readonly firstRunId: string; readonly previousRunId: string };
 
 function subagentDescendantBindings(parentSessionId: string, throughWorkflows = false) {
@@ -208,7 +207,6 @@ function boundedLimit(limit: number | undefined): number {
   return Math.max(1, Math.min(1_000, limit ?? 100));
 }
 
-/** A keyset page of runs ordered newest first, optionally only ended or unended ones. */
 export type RunListPage = {
   readonly before?: { readonly createdAt: number; readonly runId: string };
   readonly terminal?: boolean;
@@ -903,7 +901,7 @@ export class DurableWorkflowStore {
     });
   }
 
-  /** Newest first. Subagent runs belong to their parent's panel, so this leaves them out. */
+  /** Subagent runs belong to their parent's panel, so this leaves them out. */
   listTopLevelRuns(options: {
     states: readonly WorkflowRunState[];
     before?: { createdAt: number; runId: string };
@@ -1167,10 +1165,9 @@ export class DurableWorkflowStore {
   }
 
   /**
-   * Lists every subagent run under a session, following nested subagents, newest first. Pages hold
-   * 100 runs plus one that signals another page. `before` continues after a listed run, and
-   * `terminal` keeps only ended (true) or unended (false) runs. `throughWorkflows` also follows
-   * subagents that agent steps of scripted workflows started from the session delegated.
+   * Pages hold 100 runs plus one that signals another page. `terminal` keeps only ended (true) or
+   * unended (false) runs. `throughWorkflows` also follows subagents that agent steps of scripted
+   * workflows started from the session delegated.
    */
   listSubagentRuns(
     parentSessionId: string,
@@ -1193,9 +1190,8 @@ export class DurableWorkflowStore {
   }
 
   /**
-   * Maps listed follow-up runs under a session to the first and the previous run of their child
-   * session. Runs that start their child session are left out. Insert order breaks timestamp
-   * ties, since run IDs are random.
+   * Runs that start their child session are left out. Insert order breaks timestamp ties, since run
+   * IDs are random.
    */
   listSubagentFollowUps(
     parentSessionId: string,
@@ -1228,10 +1224,6 @@ export class DurableWorkflowStore {
     });
   }
 
-  /**
-   * Lists runs that one surface user started, newest first. `subagent` runs report to a live
-   * parent; `workflow` runs are the scripted ones, limited to a project when one is given.
-   */
   listRunsByOriginUser(
     input: {
       client: string;

@@ -35,7 +35,7 @@ export type ResourceMimeClassifierOptions = {
 export type ResourceMimeClassifier = {
   /** Observe each byte chunk in order. The classifier retains only a bounded prefix. */
   observe(chunk: Uint8Array): void;
-  /** Finish UTF-8 validation and resolve the classification. Call this after the final chunk. */
+  /** Call this after the final chunk. */
   finish(): Promise<ResourceClassification>;
 };
 
@@ -147,7 +147,6 @@ const INLINE_MEDIA_TYPES: ReadonlyMap<string, InlineMediaKind> = new Map([
   ["video/x-flv", "video"],
 ]);
 
-/** The base media type when it is an audio or video format models can take inline. */
 export function inlineMediaType(
   mediaType: string | undefined,
 ): { readonly kind: InlineMediaKind; readonly mediaType: string } | undefined {

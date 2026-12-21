@@ -21,7 +21,6 @@ export type FieldInfo = {
   readonly kind?: ConfigFieldKind;
   readonly itemKind?: ConfigFieldKind;
   readonly itemNode?: ConfigSchemaNode;
-  /** Constant or enum values when the field is a closed choice. */
   readonly choices: readonly ConfigValue[];
   /** The field also accepts the string `unlimited`. */
   readonly unlimited: boolean;
@@ -108,7 +107,6 @@ export function fieldNode(
   return schemaAtPath(schema, root, path, value);
 }
 
-/** Core reads the field, or one of its parents, only at startup. */
 export function requiresRestart(kind: ConfigKind, path: ConfigPath): boolean {
   const { schema, root } = configSchema(kind);
   for (let length = 1; length <= path.length; length += 1) {
@@ -132,7 +130,6 @@ const DEFAULT_SENTENCE =
 const UNITS_SENTENCE =
   /\s*Accepts (?:positive milliseconds|a positive|positive bytes|bytes)[^.]*\.(?:\s*Units:[^.]*\.)?/gu;
 
-/** The schema description without default and unit boilerplate the form shows elsewhere. */
 export function cleanDescription(text: string | undefined): string | undefined {
   if (!text) return undefined;
   const cleaned = text.replace(DEFAULT_SENTENCE, "").replace(UNITS_SENTENCE, "").trim();
@@ -159,7 +156,6 @@ export function choiceKey(value: ConfigValue): string {
   return JSON.stringify(value);
 }
 
-/** Title-cases a schema key for fields the manifest does not label. */
 export function humanizeKey(key: string): string {
   const words = key
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
@@ -168,7 +164,6 @@ export function humanizeKey(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Splits help text after its first sentence so the form can show the rest on request. */
 export function splitDescription(text: string): { lead: string; rest?: string } {
   const match = /^([\s\S]*?[.!?])\s+(?=[A-Z`])/u.exec(text);
   if (!match?.[1]) return { lead: text };

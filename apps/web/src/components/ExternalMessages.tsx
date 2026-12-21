@@ -92,7 +92,6 @@ export function ExternalMessages({
   padded = true,
 }: {
   messages: readonly DisplayMessage[];
-  /** Turns the messages belong to, which group them and fold their finished work. */
   turns?: readonly ReferenceTurn[];
   resourceUrl: (id: string) => string;
   loadDirection: "start" | "end";

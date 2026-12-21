@@ -13,7 +13,7 @@ import {
 } from "./generated/tool-activities";
 
 type Activity = Extract<DisplayPart, { type: "data-activity" }>;
-/** A turn frame, optionally followed by a workflow card that Core posts as its own slot. */
+/** Core posts a workflow card as its own slot. */
 export type AgentWorkFrame = ReadyTurnSlot & { following?: ReadyTurnSlot };
 export type AgentWorkStage = {
   id: string;
@@ -65,7 +65,6 @@ function workflowCardFrame(progress: {
   };
 }
 
-/** The card posts while the run works, after the prompt and before the reply begins. */
 function postedDuringRun(slot: ReadyTurnSlot): ReadyTurnSlot {
   return {
     ...slot,
@@ -76,7 +75,6 @@ function postedDuringRun(slot: ReadyTurnSlot): ReadyTurnSlot {
   };
 }
 
-/** Moves workflow card times so the sample's present is `at`, keeping live timers realistic. */
 export function rebaseWorkflowTimes(slot: ReadyTurnSlot, at: number): ReadyTurnSlot {
   const shift = (value: number) => value + at - demoTime;
   return {
@@ -332,7 +330,6 @@ function turn(
     messages: [prompt, ...messages],
   };
 }
-/** The question the "Needs input" stage asks, as a pending native question for the demo viewer. */
 export const demoQuestion: Extract<DisplayPart, { type: "data-question" }>["data"] = (() => {
   const prompts = [
     {
@@ -585,7 +582,6 @@ const foldedActivityMessages = [
   ]),
 ];
 
-// Synthesize tiny playable 8 kHz mono WAV chimes so demo audio attachments play and download locally.
 function demoWaveClip(frequencyHz: number, durationSec: number): { url: string; size: number } {
   const sampleRate = 8000;
   const samples = Math.floor(sampleRate * durationSec);
@@ -1080,7 +1076,6 @@ agentWorkStages.unshift({
   frames: conversationFrames,
 });
 
-/** The follow-up the parent sends after the weather check, and the reply. */
 const weatherFollowUpExchange: DisplayMessage[] = [
   {
     id: "demo_weather_follow_up_prompt",
@@ -1099,9 +1094,7 @@ type DemoSubagentSample = {
   profile: "restricted" | "full";
   name: string;
   sample: keyof typeof subagentTranscripts;
-  /** The demo run this follow-up continues. */
   firstRunId?: string;
-  /** The follow-up's own exchange after the session's earlier transcript. */
   followUp?: readonly DisplayMessage[];
 };
 const demoSubagentSamples: Record<string, DemoSubagentSample> = {

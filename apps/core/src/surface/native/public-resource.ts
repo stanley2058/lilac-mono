@@ -277,7 +277,7 @@ function projectPinnedResponse(message: IncomingMessage): Result<Response, Publi
   });
 }
 
-/** Fetches a URL like `fetch`, but every hop connects only to an address checked as public. */
+/** Every hop connects only to an address checked as public. */
 export async function fetchPublicUrl(
   href: string,
   init: { accept: string; signal: AbortSignal },

@@ -7,10 +7,7 @@ export type SshCwdTarget =
   | {
       kind: "ssh";
       host: string;
-      /**
-       * Remote working directory.
-       * Always starts with "/" or "~" after normalization.
-       */
+      /** Always starts with "/" or "~" after normalization. */
       cwd: string;
     };
 
@@ -29,7 +26,6 @@ function looksLikeSshHostAlias(host: string): boolean {
   if (h.length === 0) return false;
   if (h.includes("/") || h.includes("\\")) return false;
   if (/[\s]/.test(h)) return false;
-  // Conservative: allow common ssh-config host aliases and user@host.
   // We intentionally do not support IPv6 literals here.
   return /^[A-Za-z0-9_.@-]+$/.test(h);
 }
@@ -74,12 +70,8 @@ export function normalizeRemoteCwd(input: string): string {
 }
 
 /**
- * Parse a cwd string that may reference a remote host.
- *
- * Supported:
- * - local paths (default)
- * - ssh paths using scp-style cwd: "<host>:<path>"
- *   - path can be absolute (/..), tilde (~..), or relative (anchored to ~)
+ * Remote paths use scp-style "<host>:<path>", where path can be absolute (/..), tilde (~..), or
+ * relative (anchored to ~).
  */
 export function parseSshCwdTarget(cwd?: string): SshCwdTarget {
   if (!cwd) return { kind: "local", cwd };

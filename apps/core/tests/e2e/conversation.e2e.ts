@@ -14,7 +14,6 @@ afterAll(async () => {
   expect(e2e?.model.unhandled ?? []).toEqual([]);
 }, 60_000);
 
-/** A FIFO the agent's bash command blocks on until the test writes to it. */
 async function barrier() {
   const directory = await mkdtemp(path.join(e2e.layout.directory, "barrier-"));
   const fifo = path.join(directory, "go");
@@ -118,7 +117,6 @@ test("a follow-up queued during a run starts its own turn after the run ends", a
     ["second", expect.stringContaining("Second answer.")],
   ]);
   const requests = e2e.model.forScenario("followup");
-  // The follow-up's model call sees the first exchange as settled history.
   const last = requests.at(-1)!.request.messages;
   expect(
     last.some((message) => message.role === "assistant" && message.text.includes("First answer.")),

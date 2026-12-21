@@ -193,7 +193,6 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
       "Checked the cookies too.",
     );
 
-    // A steer that reaches the child after its run ended continues as a follow-up.
     const ended = workflowStoreValue(store.listOperations(handle.runId)).find(
       (operation) => operation.kind === "agent",
     );

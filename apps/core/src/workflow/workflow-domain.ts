@@ -48,7 +48,7 @@ const platformSchema = z.enum([
   "unknown",
 ]);
 
-/** Names a configured subagent permission profile; legacy role names resolve at dispatch. */
+/** Legacy role names resolve at dispatch. */
 export const workflowAgentProfileSchema = z
   .string()
   .refine(isPermissionProfileName, "profile must name a subagent permission profile");

@@ -4,7 +4,7 @@ import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 
 export type ThreadMetadataStore = ReturnType<typeof createThreadMetadataStore>;
 
-/** The newer of two copies of a thread; a list page can arrive after a live update. */
+/** A list page can arrive after a live update. */
 export function newerThread(current: NativeThread | undefined, next: NativeThread): NativeThread {
   if (!current) return next;
   if (next.revision !== current.revision) return next.revision > current.revision ? next : current;
@@ -12,8 +12,8 @@ export function newerThread(current: NativeThread | undefined, next: NativeThrea
 }
 
 /**
- * The latest metadata for every conversation this client has seen. Lists keep their own order and
- * membership but render each conversation from here, so a rename or status change shows everywhere.
+ * Lists keep their own order and membership but render each conversation from here, so a rename or
+ * status change shows everywhere.
  */
 export function createThreadMetadataStore(initial: readonly NativeThread[] = []) {
   const store = createStore<{
@@ -44,7 +44,6 @@ export function createThreadMetadataStore(initial: readonly NativeThread[] = [])
   return store;
 }
 
-/** Keeps the store current with live thread updates; returns the unsubscribe function. */
 export function followClientThreads(
   store: ThreadMetadataStore,
   client: Pick<NativeClient, "subscribe">,

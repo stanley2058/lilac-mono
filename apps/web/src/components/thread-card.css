@@ -94,7 +94,6 @@
   }
 }
 @media (hover: none) {
-  /* Touch rows keep the title whole on the first line and put time and Settle beneath it. */
   .thread-card .thread-card-copy {
     flex-wrap: wrap;
     height: auto;

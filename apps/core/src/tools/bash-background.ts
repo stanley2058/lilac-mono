@@ -24,7 +24,7 @@ const LABEL_MAX_LENGTH = 80;
 
 export type BackgroundJobModes = readonly [JobMode, ...JobMode[]];
 
-/** What a run may start in the background. Absent when the run cannot start jobs. */
+/** Absent when the run cannot start jobs. */
 export type BashBackgroundOptions = {
   readonly service: JobService;
   readonly modes: BackgroundJobModes;
@@ -92,7 +92,6 @@ function unsupported(message: string): never {
   return adaptToolResultToHost(Result.err(new JobToolInputInvalid({ message })));
 }
 
-/** Restricted Bash settings for a run whose commands use the virtual shell. */
 export type RestrictedBackgroundTarget = {
   readonly workspaceRoot: string;
   readonly context: RestrictedBashContext;

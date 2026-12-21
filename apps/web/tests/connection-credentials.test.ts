@@ -8,7 +8,6 @@ import {
 let stop: (() => void) | undefined;
 let requests: (string | null)[] = [];
 
-// Answers each session request from the queue, recording the provider token it carried.
 function respond(...statuses: number[]): void {
   spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(

@@ -11,7 +11,6 @@ export type TimelineProps = MessageServices & {
   rewindRestriction?: RewindRestriction;
   header?: ReactNode;
   footer?: ReactNode;
-  /** Messages after the last turn that are not turns yet, such as queued or unsent input. */
   trailing?: ReactNode;
   client: Pick<NativeClient, "thread" | "hydrate" | "loadTurnPage" | "subscribe">;
   threadId: string;
@@ -19,12 +18,11 @@ export type TimelineProps = MessageServices & {
   onLatestVisibleChange?: (visible: boolean) => void;
   emptyMessage?: string;
   emptyContent?: ReactNode;
-  /** Centers the empty state and composer together, as on a new conversation. */
   centerEmpty?: boolean;
   optimisticTurn?: OptimisticTurn;
   onOptimisticResolved?: () => void;
   timestamps?: boolean;
-  /** Turn outline for the jump rail; the rail stays hidden without one. */
+  /** The rail stays hidden without one. */
   outline?: OutlineSource;
 };
 export type TimelineServices = Pick<

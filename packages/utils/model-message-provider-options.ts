@@ -27,7 +27,6 @@ export function decodeOpenAICompactionPart(value: unknown): OpenAICompactionPart
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Compatibility predicate for consumers that narrow AI SDK message parts. */
 export function isOpenAICompactionPart(value: unknown): value is OpenAICompactionPart {
   return decodeOpenAICompactionPart(value) !== undefined;
 }

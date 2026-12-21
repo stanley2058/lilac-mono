@@ -48,7 +48,6 @@ function decodeCursor(cursor: string | undefined) {
   return Result.ok({ createdAt, runId: decoded.slice(separator + 1) });
 }
 
-/** Native thread that owns a run's progress card, when there is one. */
 function runThreadId(run: WorkflowRun) {
   if (run.completionTarget.kind === "live_parent") return undefined;
   return run.progressTarget?.platform === "native"
@@ -180,7 +179,6 @@ export class NativeWorkflows {
     }, this);
   }
 
-  /** The posted card's place in its thread and, for editors, the actions it currently offers. */
   private cardSource(actorId: string, thread: { id: string; editable: boolean }, runId: string) {
     return Result.gen(function* (this: NativeWorkflows) {
       const binding = yield* this.options.workflows

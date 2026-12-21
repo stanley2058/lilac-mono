@@ -8,7 +8,7 @@ import { RequestControlAuthority } from "../src/tool-server/request-control-auth
 import { Skills } from "../src/tool-server/tools/skills";
 
 const bridgeDir = path.resolve(import.meta.dir, "../../tool-bridge");
-// Holds a private build of the launcher. The tool bridge's own `dist` may be in use by another gate.
+// The tool bridge's own `dist` may be in use by another gate.
 let buildDir = "";
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {

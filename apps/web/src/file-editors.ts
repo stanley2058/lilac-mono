@@ -6,7 +6,6 @@ export type FileDraft = FileDocument & { savedText: string; loadId: number };
 export function fileDraftKey(threadId: string, path: string) {
   return `${threadId}\u0000${path}`;
 }
-/** Whether any file opened in this conversation has unsaved edits. */
 export function hasFileEdits(dirty: ReadonlySet<string>, threadId: string): boolean {
   const prefix = fileDraftKey(threadId, "");
   return [...dirty].some((key) => key.startsWith(prefix));
@@ -22,7 +21,6 @@ export function createFileEditors() {
     saved: (loadId: number, doc: FileDocument) => void;
     discard: (key: string) => void;
     discardThread: (threadId: string) => void;
-    /** Keeps open edits when a draft conversation becomes a saved one. */
     moveThread: (from: string, to: string) => void;
   }>((set, get) => {
     function put(key: string, draft: FileDraft) {

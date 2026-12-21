@@ -12,7 +12,6 @@ type UploadLink = Span & {
   readonly destination?: Span;
 };
 
-/** A node and everything under it, in document order. */
 function nodesUnder(root: Nodes): Nodes[] {
   const nodes: Nodes[] = [];
   const pending: Nodes[] = [root];
@@ -38,8 +37,8 @@ function uploadIdOf(url: string): string | undefined {
 }
 
 /**
- * The links, images, and definitions in message Markdown that point at web uploads. Markdown that
- * would stall Core to parse reports none, so its links stay as written and its files are listed.
+ * Markdown that would stall Core to parse reports none, so its links stay as written and its files
+ * are listed.
  */
 function uploadLinks(text: string): UploadLink[] {
   if (!text.includes("/api/resources/") || isCostlyMarkdown(text)) return [];
@@ -92,9 +91,8 @@ function uploadLinks(text: string): UploadLink[] {
 }
 
 /**
- * Rewrites a message's files for an agent: web links to them become resource URIs, and files its
- * text does not link get a line of their own. `resourceUri` is null for a reader that may see a
- * file's name and type but must not receive a URI, which alone can open the file.
+ * `resourceUri` is null for a reader that may see a file's name and type but must not receive a
+ * URI, which alone can open the file.
  */
 export function withReadableFiles(
   message: DisplayMessage,

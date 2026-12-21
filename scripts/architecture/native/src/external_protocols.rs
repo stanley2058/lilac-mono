@@ -1,11 +1,8 @@
-//! Questions about open protocols of other packages and the closed unions that replace them.
-
 use crate::cx::Cx;
 use crate::ownership::declared_type_node;
 use crate::registry::function_return_expressions;
 use crate::ts::*;
 
-/// The object, or the expression inside one pair of parentheses or one assertion.
 fn unwrap_once(expression: Node) -> Node {
     match expression.kind() {
         Kind::ParenthesizedExpression
@@ -16,7 +13,6 @@ fn unwrap_once(expression: Node) -> Node {
     }
 }
 
-/// The text of a string literal that an object literal gives a property.
 fn literal_property(object: Node, name: &str) -> Option<&'static str> {
     let property = object.properties().iter().find(|property| {
         is_property_assignment(**property)
@@ -40,7 +36,6 @@ impl Cx<'_> {
             && self.symbol_comes_from_package(Some(canonical), package_name)
     }
 
-    /// Whether a type node names the protocol itself or an alias that only renames it.
     pub fn type_node_is_exact_external_protocol(
         &mut self,
         node: Node,
@@ -89,7 +84,6 @@ impl Cx<'_> {
             })
     }
 
-    /// Whether an expression is, or is read from, a value of the protocol type.
     pub fn expression_is_exact_external_protocol(
         &mut self,
         expression: Node,
@@ -148,7 +142,6 @@ impl Cx<'_> {
         })
     }
 
-    /// The string literal a type declares for its discriminant.
     pub fn discriminant_value(
         &mut self,
         node_type: Type,
@@ -185,8 +178,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether this repository declares both the alias of a union and the discriminant of every
-    /// member.
     fn names_local_discriminants(&mut self, union: Type, discriminant: &str) -> bool {
         let has_local_alias = union
             .alias_symbol()
@@ -237,7 +228,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a function returns the fallback variant of its closed union somewhere.
     pub fn function_returns_fallback(
         &mut self,
         node: Node,

@@ -89,7 +89,6 @@ export function projectJob(job: JobRecord): JobSummary {
   };
 }
 
-/** Logs an expected failure before the host turns it into the tool's error result. */
 export function settled<T, E extends AnyTaggedError>(
   action: string,
   fields: JobLogFields,

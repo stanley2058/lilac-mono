@@ -115,7 +115,6 @@ export function NativeSubagentProvider({
   return <SubagentContext value={value}>{children}</SubagentContext>;
 }
 
-/** Lists the thread's agents, or shows one agent's transcript when `targetId` names it. */
 export function NativeSubagentPanel({
   threadId,
   targetId = "",
@@ -243,7 +242,6 @@ function streamAgentSummary(agent: SubagentSummary | undefined, turn: ReadyTurnS
   return { ...agent, state, title: titles[state] };
 }
 
-/** A nested subagent's prompts come from the subagent that delegated it, even before it loads. */
 function promptingIdentity(
   selected: SubagentSummary | undefined,
   parent: SubagentSummary | undefined,
@@ -474,7 +472,6 @@ type AgentStream = {
   target: DisplayStreamTarget;
 };
 
-/** One exchange of an agent's stream, or a range of earlier ones that loads once it is in view. */
 // Memoized so a streamed update to the newest exchange leaves the loaded earlier ones alone.
 const StreamSlot = memo(function StreamSlot({
   stream,
@@ -545,7 +542,6 @@ function DeferredStreamSlot({ stream, slotId }: { stream: AgentStream; slotId: s
   );
 }
 
-/** Parents before their delegated agents, so the sidebar reads as a tree. */
 function agentTree(
   items: readonly SubagentSummary[],
   relations: SubagentRelations,
@@ -563,7 +559,6 @@ function agentTree(
   return rows;
 }
 
-/** The compact agent list beside an expanded agent tab. */
 export function AgentSidebarView({
   items,
   activeId,
@@ -629,7 +624,6 @@ export function NativeAgentSidebar({ threadId, activeId }: { threadId: string; a
   );
 }
 
-/** Tab icon; the color resolves once the agent list loads. */
 export function AgentTabIcon({ agentId, profile }: { agentId: string; profile: string }) {
   const { colors } = useSubagents();
   return (

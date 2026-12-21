@@ -152,7 +152,6 @@ const CONFIG_DEMO_TEXT = [
   "",
 ].join("\n");
 
-/** The Core settings form on demo values, without a Core connection to save to. */
 export function ConfigFormDemo() {
   const [store] = useState(() => {
     const drafts = createConfigDraftStore();

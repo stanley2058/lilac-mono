@@ -9,7 +9,6 @@ export function FileIcon({
 }: {
   name: string;
   mediaType?: string;
-  /** A sprite symbol id that skips the file name lookup. */
   icon?: string;
 }) {
   return (

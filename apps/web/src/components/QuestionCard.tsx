@@ -31,7 +31,6 @@ const endings = {
 
 const cardStyles =
   "flex w-full min-w-0 flex-col gap-3 rounded-xl bg-muted px-4 py-3 ring-1 ring-[color-mix(in_srgb,var(--ui-primary)_28%,transparent)]";
-// Settled calls recede to an outlined row so the open question stands out.
 const settledStyles = "flex w-full min-w-0 flex-col rounded-xl px-4 py-2 ring-1 ring-border";
 
 export function QuestionCard({ question }: { question: NativeQuestion }) {
@@ -62,7 +61,6 @@ function CardHeader({ title }: { title?: string }) {
   );
 }
 
-/** The respondent's card stays one line; the composer shows the prompts and takes the answer. */
 function PendingQuestion({ question }: { question: NativeQuestion }) {
   const { questions } = useMessageServices();
   const reply = useContext(QuestionReplyContext);
@@ -101,7 +99,6 @@ function PendingQuestion({ question }: { question: NativeQuestion }) {
   );
 }
 
-/** The call's prompts and options, read-only. Several prompts get numbered subheadings. */
 export function QuestionPrompts({
   prompts,
   compact,
@@ -150,7 +147,6 @@ export function QuestionPrompts({
   );
 }
 
-/** A finished call: its outcome in one line, with the original prompts a click away. */
 function SettledQuestion({ question, view }: { question: NativeQuestion; view: SettledView }) {
   const [open, setOpen] = useState(false);
   const prompts = questionPrompts(question);

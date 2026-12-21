@@ -1,12 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-/** Controls a keyboard user can reach inside a list row. */
 const ROW_CONTROLS =
   'a[href], button:not([disabled]), input:not([disabled]), [aria-roledescription="draggable"]';
 
 export type RovingKey = "ArrowDown" | "ArrowUp" | "Home" | "End";
 
-/** The row a key moves to, skipping rows with nothing to focus, or undefined at either end. */
 export function rovingTarget(
   from: number,
   key: RovingKey,
@@ -31,18 +29,13 @@ function rowIndex(row: Element | null): number | undefined {
   return value === undefined ? undefined : Number(value);
 }
 
-/**
- * Makes a virtual list one tab stop. Up and Down move between rows, Home and End jump to the ends,
- * and Left and Right reach the other controls in a row, such as its drag handle and actions.
- */
 export function useRovingRows(
   list: RefObject<HTMLElement | null>,
   options: {
     enabled: boolean;
     count: number;
-    /** Selects a row's main control; rows without one focus their first control. */
+    /** Rows without one focus their first control. */
     primary?: string;
-    /** Selects the control to start on before the list has had focus, such as the open item. */
     selected?: string;
     scrollToIndex: (index: number) => void;
   },

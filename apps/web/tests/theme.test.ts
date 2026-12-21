@@ -15,7 +15,6 @@ import { resolveEntryTheme } from "../src/theme/catalog";
 import { decodeStyleSelection, decodeThemeCache, decodeThemeSelection } from "../src/theme/theme";
 import { resolveStyle } from "../src/theme/styles";
 
-// The themes Core ships, read the way the web app receives them.
 const builtinRoot = join(import.meta.dir, "../../core/builtin-themes");
 function builtinEntries(): ThemeEntry[] {
   return readdirSync(builtinRoot)
@@ -255,7 +254,6 @@ test("choosing a color scheme applies it and saves it for the next load", async 
   expect(root.dataset.theme).toBe("light");
   expect(root.style.colorScheme).toBe("light");
   expect(readTheme()).toBe("light");
-  // A preview shows a scheme without replacing the saved one.
   setThemeMode("dark");
   expect(root.dataset.theme).toBe("dark");
   expect(readTheme()).toBe("light");
@@ -271,7 +269,6 @@ test("styles resolve to bounded variables and reject raw CSS", () => {
   expect(kumo["control-shadow"]).toBeDefined();
   expect(kumo["glass-blur"]).toBe("0px");
   expect(kumo["message-edge"]).toBe("0 0 0 1px var(--ui-border)");
-  // A definition with any value outside its bounds or format is rejected.
   for (const invalid of [
     { layering: "outline" },
     { radius: { lg: "url(https://invalid.example)" } },
@@ -335,7 +332,6 @@ test("choosing a style sets its variables, clears the previous ones, and restore
   expect(properties.has("--ui-text-sm")).toBe(false);
   expect(properties.has("--ui-primary-fill")).toBe(false);
   expect(properties.has("--ui-glass-opacity")).toBe(false);
-  // A fresh load applies the saved choices from the cache before Core answers.
   selectStyle("kumo");
   properties.clear();
   await loadSavedTheme();

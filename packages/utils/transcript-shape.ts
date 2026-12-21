@@ -141,7 +141,7 @@ const BUILTIN_TOOL_ARG_KEYS = new Map<string, ReadonlySet<string>>([
   ["tool_search", new Set(["query", "names", "limit"])],
 ]);
 
-// Closed allowlist of known provider-option namespaces and keys (matching provider-history.ts).
+// Matches provider-history.ts.
 const ALLOWED_PROVIDER_OPTION_KEYS = new Map<string, ReadonlySet<string>>([
   [
     "anthropic",
@@ -1161,13 +1161,12 @@ function selectWindow(
   if (shapes.length <= MAX_WINDOW_MESSAGES) return shapes;
   const selected = new Set<number>();
 
-  // Reserve slots for every explicitly referenced failing message index first.
+  // Reserve slots for explicitly referenced failing indices first.
   for (const center of failingMessageIndices) {
     if (selected.size >= MAX_WINDOW_MESSAGES) break;
     if (center >= 0 && center < shapes.length) selected.add(center);
   }
 
-  // Add neighboring context around referenced indices while budget remains.
   for (const center of failingMessageIndices) {
     if (selected.size >= MAX_WINDOW_MESSAGES) break;
     const start = Math.max(0, center - FAILING_INDEX_RADIUS);
@@ -1178,7 +1177,6 @@ function selectWindow(
     }
   }
 
-  // Fill remaining slots from the tail backwards without evicting referenced indices.
   const tailFloor = Math.max(0, shapes.length - TAIL_WINDOW_SIZE);
   for (let i = shapes.length - 1; i >= tailFloor && selected.size < MAX_WINDOW_MESSAGES; i -= 1) {
     selected.add(i);

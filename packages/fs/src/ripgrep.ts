@@ -1,4 +1,3 @@
-/* from @stanley2058/tool-eval */
 import {
   spawn,
   type ChildProcessByStdio,
@@ -24,35 +23,15 @@ export type GrepMatch = {
 };
 
 export type GrepOptions = {
-  /**
-   * Root directory for the search
-   */
   cwd: string;
-  /**
-   * Explicit file or directory to search relative to cwd. Defaults to cwd itself.
-   */
+  /** Relative to cwd. Defaults to cwd itself. */
   searchPath?: string;
-  /** Optional text to search through stdin instead of reading searchPath. */
+  /** Searched through stdin instead of reading searchPath. */
   input?: string;
-  /**
-   * The pattern to search for (literal by default)
-   */
   pattern: string;
-  /**
-   * File globs (e.g. ["src/\*\*\/*.ts"])
-   */
   globs?: string[];
-  /**
-   * Extra ripgrep args
-   */
   extraArgs?: string[];
-  /**
-   * If true, treat pattern as regex, otherwise literal
-   */
   regex?: boolean;
-  /**
-   * Limit number of matches (guardrail)
-   */
   maxMatches?: number;
   denyPaths?: readonly string[];
   dangerouslyAllow?: boolean;

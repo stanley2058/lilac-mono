@@ -1,7 +1,6 @@
 /**
- * Generates native display fixtures used by the web design-system page. Each sample tool call
- * passes through the same label, detail, result, failure, subagent, and projection code that native
- * sessions use. Workflow samples use Core's progress-message formatter and action labels.
+ * Each sample tool call passes through the same label, detail, result, failure, subagent, and
+ * projection code that native sessions use.
  */
 import path from "node:path";
 import type { Level1ToolName } from "@stanley2058/lilac-coding-tools/schemas";

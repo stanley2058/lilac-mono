@@ -50,7 +50,7 @@ export type McpCatalogTool = {
   readonly serverId: string;
   readonly rawName: string;
   readonly title?: string;
-  /** The complete server-provided description, without catalog truncation. */
+  /** Without catalog truncation. */
   readonly description?: string;
   readonly identity: CatalogToolIdentity;
   readonly stableId: string;

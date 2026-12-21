@@ -4,13 +4,12 @@ import type { NativeQuestion, TurnSlot } from "@stanley2058/lilac-client-protoco
 export type QuestionPrompt = Extract<NativeQuestion["view"], { state: "pending" }>["prompt"];
 export type QuestionReplyTarget = { messageId: string; token: string };
 
-/** Every prompt in the call; one composer reply answers all of them. Settled calls keep theirs. */
+/** One composer reply answers every prompt. Settled calls keep theirs. */
 export function questionPrompts(question: NativeQuestion): QuestionPrompt[] {
   if (question.prompts?.length) return question.prompts;
   return question.view.state === "pending" ? [question.view.prompt] : [];
 }
 
-/** The call's name: its header, or a count when it asks several things. */
 export function questionTitle(prompts: readonly QuestionPrompt[]): string | undefined {
   return prompts.length > 1 ? `${prompts.length} questions` : prompts[0]?.header;
 }
@@ -21,19 +20,17 @@ export function questionReplyTarget(question: NativeQuestion): QuestionReplyTarg
   return first ? { messageId: question.questionCallId, token: first.customToken } : undefined;
 }
 
-/** Each prompt keeps its own typed answer, so moving between prompts never mixes them. */
 export function questionDraftKey(threadId: string, messageId: string, ordinal: number) {
   return `${threadId}:question:${messageId}:${ordinal}`;
 }
 
-/** A prompt's answer: typed text wins over the chosen option. */
+/** Typed text wins over the chosen option. */
 export type PromptAnswer = { option?: number; text: string; attachments: number };
 
 export function promptAnswered(answer: PromptAnswer): boolean {
   return !!answer.text.trim() || answer.option !== undefined || answer.attachments > 0;
 }
 
-/** The reply message for a call. One prompt sends its answer alone; several get labeled blocks. */
 export function replyText(
   prompts: readonly QuestionPrompt[],
   answers: ReadonlyMap<number, PromptAnswer>,
@@ -50,7 +47,6 @@ export function replyText(
     .join("\n\n");
 }
 
-/** The send button's name while answering. */
 export function answerLabel(last: boolean, promptCount: number): string {
   if (!last) return "Continue";
   return promptCount > 1 ? "Submit answers" : "Submit answer";
@@ -60,7 +56,6 @@ export function answerPlaceholder(chosen: boolean): string {
   return chosen ? "Type a different answer…" : "Or type your own answer…";
 }
 
-/** Where to go after a prompt is answered: the next unanswered prompt, or the reply when none is left. */
 export function nextPromptStep(answered: readonly boolean[], current: number): number | "submit" {
   for (let offset = 1; offset <= answered.length; offset++) {
     const step = (current + offset) % answered.length;
@@ -69,7 +64,7 @@ export function nextPromptStep(answered: readonly boolean[], current: number): n
   return "submit";
 }
 
-/** Pending questions the viewer can answer, oldest first. */
+/** Oldest first. */
 export function answerableQuestions(
   questions: readonly NativeQuestion[] | undefined,
   viewerId: string | undefined,
@@ -80,7 +75,7 @@ export function answerableQuestions(
 }
 
 type ReplyChoice = { messageId: string; replying: boolean };
-/** The prompt on screen and the options chosen so far, by prompt ordinal. */
+/** Options are keyed by prompt ordinal. */
 export type ReplyProgress = { step: number; options: Readonly<Record<number, number>> };
 type ReplyState = {
   choices: ReadonlyMap<string, ReplyChoice>;
@@ -93,10 +88,10 @@ export function replyProgressKey(threadId: string, messageId: string) {
   return `${threadId}:${messageId}`;
 }
 export const emptyProgress: ReplyProgress = { step: 0, options: {} };
-/** Returns the next progress, or undefined to forget the call. */
+/** Returning undefined forgets the call. */
 export type ProgressChange = (current: ReplyProgress) => ReplyProgress | undefined;
 
-/** Reply mode per thread and progress per call. It outlives Chat so navigating away keeps both. */
+/** Outlives Chat so navigating away keeps choices and progress. */
 export const questionReplyStore = createStore<ReplyState>((set) => ({
   choices: new Map(),
   progress: new Map(),
@@ -119,7 +114,6 @@ export const questionReplyStore = createStore<ReplyState>((set) => ({
   },
 }));
 
-/** The question the composer answers, or none when the user is writing a regular message. */
 export function activeReplyQuestion(
   pending: readonly NativeQuestion[],
   choice: ReplyChoice | undefined,
@@ -128,10 +122,7 @@ export function activeReplyQuestion(
   return pending.find((item) => item.questionCallId === choice.messageId);
 }
 
-/**
- * The question to open automatically: the oldest one, only when no current choice still applies
- * and the regular draft is empty, so a new question never takes over a message being written.
- */
+/** A new question never takes over a message being written. */
 export function autoReplyQuestion(
   pending: readonly NativeQuestion[],
   choice: ReplyChoice | undefined,
@@ -144,7 +135,6 @@ export function autoReplyQuestion(
 
 type ReplyDraft<Attachment> = { text: string; skillIds: string[]; attachments: Attachment[] };
 
-/** Appends an unsent reply to the regular draft, keeping both drafts' skill references. */
 export function mergeClosedReply<Attachment, Draft extends ReplyDraft<Attachment>>(
   regular: Draft,
   leftover: ReplyDraft<Attachment>,
@@ -158,10 +148,7 @@ export function mergeClosedReply<Attachment, Draft extends ReplyDraft<Attachment
   };
 }
 
-/**
- * Records the question signature of each changed slot and reports whether the pending list may be
- * stale. A slot whose turns are not loaded hides its question cards, so any change to it counts.
- */
+/** A slot whose turns are not loaded hides its question cards, so any change to it counts. */
 export function questionSlotsChanged(
   seen: Map<string, string>,
   slotIds: readonly string[],
@@ -182,7 +169,6 @@ export function questionSlotsChanged(
   return changed;
 }
 
-/** Identifies the question cards in a slot so a replay that changes one can refresh the list. */
 export function questionSignature(slot: TurnSlot | undefined): string {
   if (slot?.kind !== "ready") return "";
   let signature = "";

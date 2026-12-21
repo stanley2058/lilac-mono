@@ -9,8 +9,8 @@ import type { McpServerStatus } from "../../../src/mcp/registry-types";
 import type { NativeRuntimeOptions } from "../../../src/surface/native/runtime";
 
 /**
- * A simulated MCP registry for browser development. Servers whose URL host contains
- * `unreachable` fail; OAuth servers need sign-in, which the fixture callback grants.
+ * Servers whose URL host contains `unreachable` fail; OAuth servers need sign-in, which the fixture
+ * callback grants.
  */
 export function createFixtureMcp(options: { dataDir: () => string; publicUrl: string }) {
   const authorized = new Set<string>();

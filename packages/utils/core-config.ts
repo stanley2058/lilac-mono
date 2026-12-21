@@ -339,10 +339,7 @@ function warnPendingPromptTemplateMerges(pending: readonly string[]): void {
   );
 }
 
-export async function getCoreConfig(options?: {
-  /** Bypass cache and re-read from disk. */
-  forceReload?: boolean;
-}): Promise<CoreConfig> {
+export async function getCoreConfig(options?: { forceReload?: boolean }): Promise<CoreConfig> {
   const forceReload = options?.forceReload ?? false;
 
   await ensureDataDirSeeded();
@@ -388,8 +385,7 @@ export async function getCoreConfig(options?: {
   });
   if (TaggedError.is(cfg)) throw projectLegacyCoreConfigFailure(cfg);
 
-  // Always use file-based system prompt (data/prompts/*).
-  // This also ensures missing files are created from templates.
+  // Creates missing prompt files from templates.
   const built = await buildAgentSystemPrompt();
   const pendingPromptNewFiles = await listPromptTemplateNewFiles(built.promptDir);
   warnPendingPromptTemplateMerges(pendingPromptNewFiles);

@@ -10,7 +10,6 @@ export function isWorkflowRunId(text: string) {
   return wholeWorkflowRunId.test(text);
 }
 
-/** Splits text into plain strings and workflow run ids, in order. */
 export function splitWorkflowRunIds(text: string): { text: string; runId: boolean }[] {
   const parts: { text: string; runId: boolean }[] = [];
   let end = 0;

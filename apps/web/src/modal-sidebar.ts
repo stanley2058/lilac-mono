@@ -1,9 +1,5 @@
 import { useEffect, type RefObject } from "react";
 
-/**
- * While the sidebar overlays the conversation, everything behind it is inert, Tab cycles through the
- * toggle and the sidebar, Escape closes it, and focus returns to where it was when it opened.
- */
 export function useModalSidebar(
   shell: RefObject<HTMLElement | null>,
   modal: boolean,
@@ -54,9 +50,8 @@ export function useModalSidebar(
 }
 
 /**
- * The stop Tab moves to so focus cycles through `stops`, given in document order. Focus that has
- * escaped to the page enters at the first or last stop. Focus elsewhere, such as an open menu,
- * is left to the browser.
+ * Focus that has escaped to the page enters at the first or last stop. Focus elsewhere, such as an
+ * open menu, is left to the browser.
  */
 export function cycleTabStop<T>(
   stops: readonly T[],
@@ -73,7 +68,6 @@ export function cycleTabStop<T>(
 
 const tabbable = "a[href], button, input, select, textarea, [tabindex], [contenteditable=true]";
 
-/** Elements in `regions` that Tab can reach, in document order. */
 function tabStops(regions: readonly HTMLElement[]): HTMLElement[] {
   return regions
     .flatMap((region) => [...region.querySelectorAll<HTMLElement>(tabbable)])
@@ -86,7 +80,6 @@ function tabStops(regions: readonly HTMLElement[]): HTMLElement[] {
     );
 }
 
-/** Siblings of the sidebar and its toggle, up to the shell, except the click-away overlay. */
 function modalBackground(root: HTMLElement, sidebar: HTMLElement, toggle: HTMLElement) {
   const covered: HTMLElement[] = [];
   const keep = (element: Element) =>

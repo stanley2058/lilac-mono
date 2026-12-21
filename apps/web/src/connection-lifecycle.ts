@@ -15,7 +15,6 @@ export function isConnectionFailure(message: string): boolean {
 // "connecting", and a disposed client reports nothing, so no event may ever end the wait.
 const RECONNECT_ATTEMPT_LIMIT_MS = 10_000;
 
-/** Reconnects and settles once the attempt has connected, failed, or reached its time limit. */
 export function reconnectAttempt(client: Pick<NativeClient, "reconnect" | "subscribe">) {
   return new Promise<void>((resolve) => {
     const finish = () => {

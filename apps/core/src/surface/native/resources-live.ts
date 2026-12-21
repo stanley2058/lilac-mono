@@ -75,8 +75,8 @@ export class NativeLiveFileService {
   }
 
   /**
-   * Reads a whole file with the file access of the run that named it. A restricted run reads only
-   * from its own session directory, even when the thread starter has broader access.
+   * A restricted run reads only from its own session directory, even when the thread starter has
+   * broader access.
    */
   async readRunFile(
     actorId: string,
@@ -165,7 +165,7 @@ export class NativeLiveFileService {
     });
   }
 
-  /** Runs `task` after earlier saves of `key`; `task` must resolve with a Result instead of rejecting. */
+  /** `task` must resolve with a Result instead of rejecting. */
   private exclusive<T>(key: string, task: () => Promise<T>): Promise<T> {
     const run = (this.saves.get(key) ?? Promise.resolve()).then(task);
     const tail = run.then(() => {
@@ -402,7 +402,7 @@ export class NativeLiveFileService {
   }
 }
 
-/** Publishes the files a reply links. Markdown that would stall Core to parse stays as written. */
+/** Markdown that would stall Core to parse stays as written. */
 export function rewriteNativePublishedFileLinks(input: {
   text: string;
   threadId: string;

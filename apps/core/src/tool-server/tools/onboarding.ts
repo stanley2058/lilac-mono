@@ -410,8 +410,7 @@ type DefaultInstallStep = {
 };
 
 function normalizeDataDir(dataDir: string): string {
-  // Keep relative paths stable by resolving against CWD.
-  // In Docker, this is typically /app.
+  // In Docker, CWD is typically /app.
   return path.resolve(process.cwd(), dataDir);
 }
 
@@ -454,7 +453,7 @@ function resolveVcsPaths(dataDir: string): {
     dataDir: resolved,
     gitConfigGlobal: path.join(resolved, ".gitconfig"),
     secretDir,
-    // Store unencrypted signing keys under secret/.
+    // Holds unencrypted signing keys.
     gnupgHome: path.join(secretDir, "gnupg"),
     xdgConfigHome: path.join(resolved, ".config"),
     tmpDir: path.join(resolved, "tmp"),

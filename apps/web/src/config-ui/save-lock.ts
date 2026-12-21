@@ -6,7 +6,7 @@ type SaveAttempt = { readonly attempt: number; readonly pending: boolean };
 
 type SaveLockState = {
   readonly saves: Partial<Record<ConfigKind, SaveAttempt>>;
-  /** Starts a save and returns its attempt number, or `undefined` while one is pending. */
+  /** Returns the attempt number, or `undefined` while one is pending. */
   begin(kind: ConfigKind): number | undefined;
   end(kind: ConfigKind, attempt: number): void;
 };

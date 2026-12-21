@@ -3,7 +3,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { startE2E, type E2E, type ModelProvider, type ModelView } from "./harness";
 
-/** The model's edit step, using whichever edit tool Core offers for this provider. */
 function editAlphaToBeta(model: ModelView) {
   if (model.request.tools.includes("patch"))
     return {

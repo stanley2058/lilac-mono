@@ -6,7 +6,6 @@ import { migratedDbTemplate } from "./migrated-db-template";
 
 const copyWorkflowDb = migratedDbTemplate((path) => new DurableWorkflowStore(path).close());
 
-/** Puts an empty, fully migrated workflow database at `path` unless a file is already there. */
 export function migratedWorkflowDb(
   path = join(tmpdir(), `workflow-${crypto.randomUUID()}.sqlite`),
 ): string {

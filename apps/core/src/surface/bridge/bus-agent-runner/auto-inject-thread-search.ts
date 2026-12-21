@@ -309,11 +309,11 @@ type AutoInjectedThreadSearchParams = {
   cfg: CoreConfig;
   conversationThreads?: ConversationThreadToolService;
   requestId: string;
-  /** Session of the request; for native requests this is also the current conversation thread id. */
+  /** For native requests this is also the current conversation thread id. */
   sessionId?: string;
   /** The run has the context tool, so recalled threads are named by the refs it opens. */
   contextAvailable?: boolean;
-  /** Recall only from the request's own session, for a run restricted to its conversation. */
+  /** For a run restricted to its conversation. */
   ownSessionOnly?: boolean;
   raw?: AgentRunnerRaw;
   previousMessages?: readonly ModelMessage[];
@@ -324,7 +324,7 @@ type AutoInjectedThreadSearchParams = {
   onError: (message: string, error: BusAgentRunnerErrorProjection) => void;
   autoInjectUsage?: ConversationThreadAutoInjectUsageAccumulator;
   loadDecisionUserMessages?: () => Promise<readonly ModelMessage[]>;
-  /** Overrides the configured decision evaluator; used by tests. */
+  /** Used by tests. */
   createDecisionEvaluator?: (
     model: string,
   ) => ResultType<DecisionAutoInjectEvaluator, DecisionAutoInjectUnavailable>;

@@ -68,7 +68,6 @@ function needsPlacement(field: ConfigSchemaField, kind: ConfigKind): boolean {
   );
 }
 
-/** Schema fields that no page, collection, subtree editor, or `unplaced` reason covers. */
 export function uncoveredConfigFields<P extends string>(manifest: Manifest<P>): string[] {
   const { schema, root } = configSchema(manifest.kind);
   const coverage = collect(manifest);
@@ -83,7 +82,6 @@ export function uncoveredConfigFields<P extends string>(manifest: Manifest<P>): 
     .filter((pattern) => !subtrees.some((prefix) => pattern.startsWith(prefix)));
 }
 
-/** Manifest paths that no longer name a schema field. */
 export function staleConfigPaths<P extends string>(manifest: Manifest<P>): string[] {
   const { schema, root } = configSchema(manifest.kind);
   const coverage = collect(manifest);
@@ -93,7 +91,6 @@ export function staleConfigPaths<P extends string>(manifest: Manifest<P>): strin
   return [...coverage.exact].filter((path) => !known.has(path));
 }
 
-/** Child fields of a value, or of each item for a list, minus what nested editors own. */
 function childFields(schema: ConfigSchema, node: ConfigSchemaNode): string[] {
   const list = schemaAlternatives(schema, node).find((member) => member.items !== undefined);
   const owned: string[] = [];
@@ -107,7 +104,6 @@ function childFields(schema: ConfigSchema, node: ConfigSchemaNode): string[] {
     .map((field) => field.pattern);
 }
 
-/** Schema children that a fixed-control editor has no control for, as `path: child`. */
 export function unhandledEditorFields<P extends string>(manifest: Manifest<P>): string[] {
   const { schema, root } = configSchema(manifest.kind);
   const coverage = collect(manifest);
@@ -146,7 +142,6 @@ export function unhandledEditorFields<P extends string>(manifest: Manifest<P>): 
   return problems;
 }
 
-/** `unplaced` entries without a reason. */
 export function unexplainedUnplacedFields<P extends string>(manifest: Manifest<P>): string[] {
   const reasons: Partial<Record<string, string>> = manifest.unplaced;
   return Object.entries(reasons)

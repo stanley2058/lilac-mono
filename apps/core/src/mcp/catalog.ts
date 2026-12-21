@@ -24,7 +24,7 @@ export type CatalogToolEntry = {
   readonly rawName: string;
   readonly modelName: string;
   readonly title?: string;
-  /** The complete source-provided description, without catalog truncation. */
+  /** Without catalog truncation. */
   readonly description?: string;
   readonly namespaceSummary?: string;
   readonly identity: CatalogToolIdentity;

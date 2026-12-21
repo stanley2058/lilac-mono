@@ -43,7 +43,7 @@ export const nativeThreadSchema = z.strictObject({
   starterAvatarUrl: z.string().max(2048).optional(),
   starterDisplayName: z.string().max(256).optional(),
   displayStatus: z.enum(["idle", "completed", "working", "error", "input"]).optional(),
-  /** Set on an open run. "input" needs this viewer's answer; "other" is parked on something else. */
+  /** "input" needs this viewer's answer; "other" is parked on something else. */
   waitingOn: z.enum(["input", "other"]).optional(),
   hasActiveWorkflow: z.literal(true).optional(),
   activeRunId: runIdentitySchema.optional(),
@@ -223,7 +223,6 @@ export const configDocumentSchema = z.strictObject({
 export const searchHitSchema = z.strictObject({
   threadId: identitySchema,
   turnId: identitySchema.optional(),
-  /** Where a native hit sits in its thread, so opening it can scroll to the message. */
   messageId: identitySchema.optional(),
   position: revisionSchema.optional(),
   title: z.string().max(512),
@@ -327,7 +326,6 @@ export const subagentSummarySchema = z.strictObject({
   firstRunId: runIdentitySchema.optional(),
   activityId: identitySchema,
   turnId: identitySchema,
-  /** Name of the subagent permission profile. */
   profile: z.string().min(1).max(64),
   name: z.string().max(256),
   title: z.string().max(256),
@@ -343,7 +341,7 @@ export const workflowRunSummarySchema = z.strictObject({
     .strictObject({
       id: identitySchema,
       title: z.string().max(512),
-      /** Where the thread shows this run's card. Absent until the card is posted. */
+      /** Absent until the card is posted. */
       source: z
         .strictObject({
           messageId: identitySchema,

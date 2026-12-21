@@ -195,7 +195,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     const msgs = this.messagesByChannelId[sessionRef.channelId] ?? [];
     const limit = opts?.limit ?? 50;
 
-    // v1 fake: ignore cursors, but accept them.
     void opts?.beforeMessageId;
     void opts?.afterMessageId;
 

@@ -32,10 +32,7 @@ type RunCheckpointWriterParams = Pick<
   "agentRunJournal" | "blobStore" | "transcriptStore"
 >;
 
-/**
- * Owns the agent-run journal for one runner: opens and resets runs, writes checkpoints in a
- * serialized latest-pending-wins worker, restores predecessors, and records terminal markers.
- */
+/** Checkpoints are written in a serialized latest-pending-wins worker. */
 export function createRunCheckpointWriter(context: {
   readonly params: RunCheckpointWriterParams;
   readonly logger: ReturnType<typeof createLogger>;

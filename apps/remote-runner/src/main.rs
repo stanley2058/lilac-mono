@@ -22,9 +22,8 @@ use serde::Serialize;
 use errors::FsError;
 use protocol::Request;
 
-/// Exit code for requests the runner cannot decode. Core treats it as a runner defect.
+/// Core treats it as a runner defect.
 const EXIT_PROTOCOL_ERROR: u8 = 70;
-/// Exit code when the caller closed stdin before a read-only operation finished.
 const EXIT_CANCELLED: i32 = 143;
 
 fn main() -> ExitCode {

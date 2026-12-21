@@ -26,7 +26,6 @@ const PAGE_TAB =
 
 const mcpStatus = (key: string) => <McpItemStatus serverId={key} />;
 
-/** Pages for one config file, with its YAML as the last tab. */
 export function ConfigEditor<P extends string>({
   kind,
   title,

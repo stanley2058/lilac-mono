@@ -1,5 +1,3 @@
-//! Rules about the signatures that declare fallible results.
-
 use crate::cx::Cx;
 use crate::driver::ActiveRules;
 use crate::identity::identity_matches;
@@ -8,7 +6,6 @@ use crate::ts::*;
 const EXCEPTION_CONTRACT: &str = "architecture/no-unhandled-exception-contract";
 const FALLIBLE_API: &str = "architecture/fallible-api-result";
 
-/// The name whose export makes a contract public.
 fn contract_owner_name(node: Node) -> Option<Node> {
     match node.kind() {
         Kind::ArrowFunction | Kind::FunctionExpression => {
@@ -61,7 +58,6 @@ impl Cx<'_> {
             .is_some_and(|symbol| exports.contains(&symbol))
     }
 
-    /// Reports once per contract and kind of finding.
     fn report_contract(
         &mut self,
         key: String,
@@ -145,7 +141,6 @@ impl Cx<'_> {
         );
     }
 
-    /// Judges an interface or a type alias as a whole.
     pub fn analyze_declared_result_contract(&mut self, node: Node) {
         if aliases_callable(node) {
             return;

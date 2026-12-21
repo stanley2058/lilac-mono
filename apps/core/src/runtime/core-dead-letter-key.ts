@@ -105,7 +105,6 @@ export async function readCoreDeadLetterKey(keyPath: string): Promise<Uint8Array
   return outcome.key;
 }
 
-/** Loads the persistent key, or publishes one new candidate with a no-replace hard link. */
 export async function loadOrCreateCoreDeadLetterKey(options: {
   readonly dataDir: string;
 }): Promise<ResultType<Uint8Array, CoreDeadLetterKeyError>> {

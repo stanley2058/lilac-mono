@@ -510,7 +510,6 @@ type WorkflowHelperInfo = {
   body: ts.ConciseBody;
 };
 
-/** Whether the nearest enclosing callback below `body` is anything other than a pipeline or phase step. */
 function insideUnscopedCallback(node: ts.Node, body: ts.Node): boolean {
   let current: ts.Node = node;
   while (current.parent && current.parent !== body) {

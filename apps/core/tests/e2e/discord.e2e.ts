@@ -30,14 +30,12 @@ afterAll(async () => {
   await discord?.stop();
   expect(e2e?.model.unhandled ?? []).toEqual([]);
   expect(discord?.unhandled ?? []).toEqual([]);
-  // Every request carried the bot token and stayed within Discord's documented limits.
   expect(discord?.calls.filter((call) => call.authorization !== `Bot ${DISCORD_TOKEN}`)).toEqual(
     [],
   );
   expect(discord?.calls.filter((call) => call.violation)).toEqual([]);
 }, 60_000);
 
-/** A FIFO the agent's bash command blocks on until the test writes to it. */
 async function barrier() {
   const directory = await mkdtemp(path.join(e2e.layout.directory, "barrier-"));
   const fifo = path.join(directory, "go");
@@ -59,10 +57,7 @@ const FROZEN_PREVIEW = "*Steering...*";
 const isLivePreview = (message: APIMessage) =>
   message.embeds.length > 0 && message.embeds[0]?.description !== FROZEN_PREVIEW;
 
-/**
- * Waits until the reply text is visible in the channel and the run's streaming preview is gone,
- * which is the relay's last step in preview mode. Returns the plain final messages.
- */
+/** Removing the streaming preview is the relay's last step in preview mode. */
 async function settledReply(channelId: string, text: string): Promise<APIMessage[]> {
   return discord.waitFor(() => {
     const messages = discord.botMessages(channelId);
@@ -79,17 +74,15 @@ async function settledReply(channelId: string, text: string): Promise<APIMessage
   }, `settled reply in ${channelId}`);
 }
 
-/** Bot message creations whose plain content contains the text; previews use embeds instead. */
+/** Previews use embeds instead of plain content. */
 const postsContaining = (channelId: string, text: string) =>
   discord
     .callsTo("POST", new RegExp(`^/channels/${channelId}/messages$`, "u"))
     .filter((call) => (call.body as { content?: string }).content?.includes(text));
 
-/** The id of the message a create request replied to, if any. */
 const replyTarget = (body: unknown) =>
   (body as { message_reference?: { message_id?: string } }).message_reference?.message_id;
 
-/** Resolves once the run's streaming preview shows the tool call. */
 const previewShowing = (channelId: string, needle: string) =>
   discord.waitFor(
     () =>
@@ -127,7 +120,6 @@ test("a mention in an allowed channel runs a tool and replies to the trigger onc
     expect.arrayContaining(["bash"]),
     expect.arrayContaining(["bash"]),
   ]);
-  // Typing, the preview and the reply all target the trigger's channel.
   expect(
     discord.calls
       .slice(since)
@@ -161,7 +153,6 @@ test("a reply longer than 2000 characters is split into ordered messages within 
   expect(final.length).toBeGreaterThan(2);
   for (const message of final)
     expect(message.content.length).toBeLessThanOrEqual(DISCORD_LIMITS.content);
-  // Chunks keep every word once, in order.
   expect(final.flatMap((message) => message.content.split(/\s+/u).filter(Boolean))).toEqual(
     reply.split(/\s+/u),
   );
@@ -170,7 +161,6 @@ test("a reply longer than 2000 characters is split into ordered messages within 
     .filter((call) => typeof (call.body as { content?: unknown }).content === "string");
   expect(creates).toHaveLength(final.length);
   expect(replyTarget(creates[0]!.body)).toBe(trigger.id);
-  // Every write to the channel, preview edits included, stayed within Discord's limits.
   expect(
     discord.calls.filter((call) => call.path.includes(channelId) && call.status >= 400),
   ).toEqual([]);
@@ -256,7 +246,6 @@ test("deleting the trigger mid-run still posts the final answer", async () => {
   expect(postsContaining(channelId, reply).map((call) => call.status)).toEqual([200]);
 }, 60_000);
 
-/** The first user message text in a scenario's model requests that contains the needle. */
 function userTextContaining(scenario: string, needle: string): string {
   for (const entry of e2e.model.forScenario(scenario))
     for (const message of entry.request.messages)
@@ -264,7 +253,6 @@ function userTextContaining(scenario: string, needle: string): string {
   throw new Error(`The model never saw "${needle}"`);
 }
 
-/** The LILAC_META header Core adds to a Discord user message for the model. */
 function metaOf(text: string): { user_id?: string; message_id?: string } {
   const match = /<LILAC_META:v1>(.*?)<\/LILAC_META:v1>/su.exec(text);
   return match ? JSON.parse(match[1]!) : {};
@@ -324,7 +312,6 @@ test("a mention reply to the running output steers the run with the user's autho
   const final = await settledReply(channelId, "Steered reply about penguins.");
 
   expect(final.map((message) => message.content)).toEqual(["Steered reply about penguins."]);
-  // The answer replies to the steer message, the new anchor.
   expect(
     postsContaining(channelId, "Steered reply about penguins.").map((call) =>
       replyTarget(call.body),

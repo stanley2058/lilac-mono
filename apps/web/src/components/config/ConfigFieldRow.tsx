@@ -112,7 +112,6 @@ function controlFor(field: ConfigField, entry: FieldEntry<string>): Control {
   }
 }
 
-/** The default as the reader would type it, for the reset tooltip. */
 function defaultLabel(field: ConfigField, entry: FieldEntry<string>): string | undefined {
   const value = field.defaultValue;
   if (value === undefined) return field.defaultText;
@@ -126,10 +125,7 @@ function defaultLabel(field: ConfigField, entry: FieldEntry<string>): string | u
 
 const PATH_TAIL_MAX = 32;
 
-/**
- * The YAML path on one line. The parent path truncates first so the field's own key stays
- * visible; a key longer than `PATH_TAIL_MAX` keeps only its end.
- */
+/** The parent path truncates first so the field's own key stays visible. */
 function PathLine({ path }: { path: ConfigPath }) {
   const head = formatConfigPath(path.slice(0, -1));
   const full = formatConfigPath(path);
@@ -143,10 +139,6 @@ function PathLine({ path }: { path: ConfigPath }) {
   );
 }
 
-/**
- * The field title. When help text exists, the title has a dotted underline and shows the help
- * on hover, or on a tap on touch screens. The tooltip also names the YAML path.
- */
 function FieldTitle({
   id,
   label,
@@ -206,7 +198,6 @@ export const ConfigFieldRow = memo(function ConfigFieldRow({
   yamlPage,
 }: {
   entry: FieldEntry<string>;
-  /** Page id of the YAML view, for "Show in YAML". */
   yamlPage: string;
 }) {
   const visible = useConditionMet(entry.visibleWhen);

@@ -637,7 +637,6 @@ export async function settleAtomicToolCall(
   return result.value;
 }
 
-/** Complete a settled call with its chosen model-facing output. */
 export function finalizeSettledAtomicToolCall(
   options: ExecuteAtomicToolCallOptions,
   settled: AtomicToolExecutionOutcome,

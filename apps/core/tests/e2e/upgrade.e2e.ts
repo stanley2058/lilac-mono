@@ -10,10 +10,6 @@ import {
 } from "./harness";
 import { previousRelease, type PreviousRelease } from "./harness/previous-release";
 
-/**
- * The previous release writes real conversations, then this checkout boots on the same data and
- * Redis, including a run the upgrade interrupted.
- */
 let e2e: E2E;
 let previous: PreviousRelease;
 const threads: Record<string, string> = {};
@@ -128,7 +124,6 @@ beforeAll(async () => {
   const session = await e2e.session({ style: "web", olderServer: true });
   await writeOldState(session);
 
-  // Interrupt a run mid model call, as a deploy restart would.
   const inflightTag = e2e.model.script("upgrade-inflight", (_request, model) => {
     if (model.step === 0)
       return { toolCalls: [{ name: "bash", args: { command: "echo started-on-old" } }] };

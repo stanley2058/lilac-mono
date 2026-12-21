@@ -57,7 +57,6 @@ function storeTab(tab: string) {
   }).match({ ok: () => {}, err: () => {} });
 }
 
-/** Falls back to favorites, then the first provider, when the stored tab is missing or no longer configured. */
 function resolveTab(
   stored: string | undefined,
   providers: readonly string[] | undefined,
@@ -137,7 +136,6 @@ function ConnectedSelector(props: Props & { client: NativeClient }) {
       ),
     getNextPageParam: (page) => page.nextCursor,
     enabled: open && online && (scope !== FAVORITES || favorites.isSuccess),
-    // Switching tabs keeps the previous list until the next one arrives instead of blanking the popup.
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
@@ -457,7 +455,6 @@ export function ModelSelectorView({
   );
 }
 
-/** A column beside the model list in a wide popover, and one scrolling line under it in a narrow one. */
 function ReasoningOptions(props: {
   efforts: ModelReasoning[];
   value: ModelReasoning;
@@ -545,7 +542,7 @@ function ReasoningOptions(props: {
   );
 }
 
-/** Fades whichever edge has hidden options; the popover is translucent, so an overlay would let them show through. */
+/** The popover is translucent, so an overlay would let hidden options show through. */
 function edgeMask(overflow: { start: boolean; end: boolean }) {
   if (!overflow.start && !overflow.end) return undefined;
   const start = overflow.start ? "transparent, black 1.5rem" : "black";

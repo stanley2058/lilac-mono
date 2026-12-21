@@ -8,7 +8,6 @@ const OUTPUT_PATH = path.join(ROOT_DIR, "packages/utils/model-provider-option-sc
 const CHECK = process.argv.includes("--check");
 const MAX_SCHEMA_DEPTH = 12;
 
-/** A JSON Schema subset that only admits values JSON can carry. */
 type JsonSchema =
   | Record<string, never>
   | { type: "string"; enum?: string[] }

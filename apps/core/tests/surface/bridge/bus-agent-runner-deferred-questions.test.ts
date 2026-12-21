@@ -40,7 +40,6 @@ function deferredQuestion() {
   let listener: ((requestId: string) => void) | undefined;
   let call: QuestionCall | undefined;
   return {
-    /** Resolves once the runner has listed the question while it was still pending. */
     observed: observed.promise,
     service: {
       subscribe: (callback: (requestId: string) => void) => {

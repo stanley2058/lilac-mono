@@ -275,7 +275,6 @@ function toConfigInputV1(
   return Result.ok({ configVersion: MCP_CONFIG_VERSION, servers });
 }
 
-/** Parse an already-decoded YAML document using its required version discriminator. */
 export function parseMcpConfigDocument(raw: unknown): McpConfigParseResult {
   if (raw === null || raw === undefined) {
     return {
@@ -342,7 +341,7 @@ export function serializeMcpConfigYamlResult(
   });
 }
 
-/** Framework compatibility adapter for callers that require a throwing serializer. */
+/** For callers that require a throwing serializer. */
 export function serializeMcpConfigYaml(config: McpConfigSerializationInput): string {
   return serializeMcpConfigYamlResult(config).match({
     ok: (value) => () => value,

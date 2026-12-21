@@ -12,10 +12,6 @@ import { decodeCoreToolRequestMetadata } from "./local-tools";
 
 type RunContext = Parameters<CoreLevel1ToolSpec["isEnabled"]>[0];
 
-/**
- * Whether a run may act on subagents, runs, and threads: a primary or delegating subagent run
- * that works for a surface with thread control.
- */
 function canOrchestrate(context: RunContext): boolean {
   const { runtime, requestContext, runProfile, subagentDepth, subagentConfig } = context;
   if (!requestContext || !runtime.config) return false;

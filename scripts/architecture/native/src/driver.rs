@@ -15,7 +15,6 @@ use crate::registry::production_modules;
 use crate::ts::*;
 use crate::types::alias_expanded_names;
 
-/// Rules that apply to one module.
 pub struct ActiveRules(Set<&'static str>);
 
 impl ActiveRules {
@@ -40,7 +39,7 @@ struct Passes {
 }
 
 impl Passes {
-    /// Answers for every file, in program order. Facts follow their checker from pass to pass.
+    /// Answers in program order. Facts follow their checker from pass to pass.
     fn run<T: Default + Send>(
         &self,
         work: impl Fn(&mut Cx, usize, SourceFile) -> T + Sync,
@@ -96,7 +95,7 @@ struct Survey {
     classifier_calls: Vec<Node>,
 }
 
-/// What judging one file produced. Registrations fail before calls, and calls before rules.
+/// Registrations fail before calls, and calls before rules.
 #[derive(Default)]
 struct Judgement {
     registrations: Vec<(usize, registrations::Outcome)>,
@@ -421,7 +420,6 @@ impl FileVisitor {
     }
 }
 
-/// Names of the calls that some active rule judges, with the aliases this file gives them.
 fn call_candidate_names(cx: &mut Cx, file: SourceFile, active: &ActiveRules) -> Set<&'static str> {
     let workspace = cx.ws;
     let mut names: Set<&'static str> = Set::default();

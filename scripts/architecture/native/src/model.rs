@@ -1,4 +1,4 @@
-//! The policy the Bun runner sends and the findings it receives. `manifest.ts` owns the policy.
+//! `manifest.ts` owns the policy.
 
 use std::path::PathBuf;
 
@@ -18,11 +18,9 @@ pub struct Request<'a> {
     pub analyses: Vec<&'a RawValue>,
     /// Checkers per workspace, in place of the number that suits its size.
     pub checkers: Option<usize>,
-    /// Where to keep findings for the next run.
     pub cache_file: Option<PathBuf>,
 }
 
-/// Lists that `manifest.ts` and its companions own and every workspace shares.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
@@ -35,7 +33,6 @@ pub struct Policy {
     pub core_fatal_signal_identities: Vec<(String, String)>,
 }
 
-/// One workspace to judge, with the facts about other workspaces that its rules need.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {

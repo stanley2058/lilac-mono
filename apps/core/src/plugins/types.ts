@@ -40,11 +40,9 @@ export type CoreToolPluginRuntime = {
   resourceAccess?: ResourceAccess;
   resourceAccessForContext?: (context: RequestContext | undefined) => ResourceAccess | undefined;
   surfaceAdapterResolver?: SurfaceAdapterResolver;
-  /** Thread-control ports of the surfaces that offer cross-thread control. */
   threadControl?: SurfaceThreadControlResolver;
-  /** Whether a durable request delivery with this ID was already accepted. */
   requestDeliveryKnown?: (requestDeliveryId: string) => boolean;
-  /** Live snapshots of running subagents, from the agent runner once it has started. */
+  /** Available once the agent runner has started. */
   subagentSnapshots?: () => SubagentReader | undefined;
   nativeAdapterForContext?: (context: RequestContext) => SurfaceOperationResult<SurfaceAdapter>;
   config?: CoreConfig;

@@ -29,9 +29,9 @@ import { editableComposerTables } from "./composer-tables";
 import { composerParagraphSpacing } from "./composer-line-breaks";
 
 /**
- * The composer's Markdown codec. Drafts, resource links, and copied messages keep the syntax they
- * had when the composer stored them through a flat block list, so this keeps that list: blocks with
- * inline leaves, and list items as indented paragraphs.
+ * Drafts, resource links, and copied messages keep the syntax they had when the composer stored
+ * them through a flat block list, so this keeps that list: blocks with inline leaves, and list
+ * items as indented paragraphs.
  */
 export type ComposerLeaf = {
   text: string;
@@ -72,7 +72,6 @@ export function isLeaf(node: ComposerNode): node is ComposerLeaf {
   return "text" in node;
 }
 
-/** The text of a node and its descendants, with no separator between blocks. */
 export function nodeString(node: ComposerNode): string {
   return isLeaf(node) ? node.text : node.children.map(nodeString).join("");
 }
@@ -84,7 +83,6 @@ const composerSyntax = [
   editableComposerTables,
 ];
 
-/** Definitions the composer cannot edit stay as source lines, spaced like other paragraphs. */
 function sourceDefinitions() {
   return (tree: Root, file: { toString(): string }) => {
     const source = file.toString();
@@ -144,7 +142,6 @@ function readMarked(
   return nodes.flatMap((node) => readNode(node, { ...decoration, [mark]: true }, options));
 }
 
-/** Inline runs in a quote become paragraphs around the quote's block children. */
 function groupInline(children: ComposerNode[]): ComposerBlock[] {
   const blocks: ComposerBlock[] = [];
   let inline: ComposerNode[] = [];
@@ -293,7 +290,6 @@ function lastLeaf(node: ComposerNode): ComposerLeaf | undefined {
   return last ? lastLeaf(last) : undefined;
 }
 
-/** Links that point at chips become chips; the rest of the draft keeps its syntax as text. */
 function chipLinks(node: ComposerBlock): ComposerNode {
   if (node.type !== LINK) return node;
   const url = node.url ?? "";
@@ -322,7 +318,6 @@ function readValue(text: string, options: ReadOptions & { resourceUrls?: Readonl
     .map((node): ComposerBlock => (isLeaf(node) ? { type: PARAGRAPH, children: [node] } : node));
 }
 
-/** Reads a stored draft into composer blocks. */
 export function readComposerBlocks(text: string): ComposerBlock[] {
   const value = readValue(text, { source: text });
   // Markdown drops spaces at the end of a draft, but a command keeps its separator.
@@ -381,8 +376,8 @@ function mergeTexts(nodes: MdastNode[]): MdastNode[] {
 }
 
 /**
- * Turns a run of marked leaves into nested emphasis. A mark that wraps one leaf moves that leaf's
- * outer spaces outside the mark, because Markdown cannot open emphasis next to a space.
+ * A mark that wraps one leaf moves that leaf's outer spaces outside the mark, because Markdown
+ * cannot open emphasis next to a space.
  */
 function writeLeaves(leaves: readonly Leaf[]): MdastNode[] {
   const nodes: MdastNode[] = [];
@@ -502,7 +497,6 @@ function newList(node: ComposerBlock): List {
   };
 }
 
-/** Rebuilds nested lists from indented list paragraphs. */
 function writeList(nodes: readonly ComposerBlock[]): List {
   const root = newList(nodes[0]!);
   type Level = { indent?: number; list: List; parent: ListItem | null; style?: string };
@@ -554,7 +548,6 @@ function writeParagraph(node: ComposerBlock): Paragraph {
   return { type: "paragraph", children: nodes as PhrasingContent[] };
 }
 
-/** Paragraph children with breaks: leaves group into marked runs, breaks stand alone. */
 function writeMixed(children: readonly (ComposerNode | { type: "break" })[]): MdastNode[] {
   const nodes: MdastNode[] = [];
   let run: ComposerNode[] = [];
@@ -663,7 +656,7 @@ function restoreSpaces(markdown: string) {
   return markdown.replace(/(?:&#x20;)+(?=\n|$)/g, (spaces) => " ".repeat(spaces.length / 6));
 }
 
-/** Writes composer blocks as draft Markdown, or with `references: false` as the sent message. */
+/** `references: false` writes the sent message. */
 export function writeComposerBlocks(blocks: readonly ComposerBlock[], references = true): string {
   const value = writableValue(blocks, references);
   if (!value.some((node) => nodeString(node))) return "";
@@ -677,10 +670,7 @@ export function writeComposerBlocks(blocks: readonly ComposerBlock[], references
   );
 }
 
-/**
- * Top-level blocks written apart from the rest of the draft. Adjacent list blocks share a part,
- * since they write one list.
- */
+/** Adjacent list blocks share a part, since they write one list. */
 export type ComposerMarkdownPart = {
   children: readonly RootContent[];
   hasText: boolean;
@@ -783,12 +773,10 @@ export function writeComposerParts(parts: readonly ComposerMarkdownPart[]): stri
     .replace(/\n$/, parts.at(-1)?.endsWithEmptyParagraph ? "\n" : "");
 }
 
-/** The Markdown a send delivers for a stored draft. */
 export function composerSubmission(text: string): string {
   return writeComposerBlocks(readComposerBlocks(text), false);
 }
 
-/** What the person sees in the composer, with chips shown by their labels. */
 export function composerBlocksText(blocks: readonly ComposerBlock[]): string {
   return mapValue(blocks as ComposerBlock[], (node) => {
     if (node.type === CITATION) {
@@ -803,7 +791,7 @@ export function composerBlocksText(blocks: readonly ComposerBlock[]): string {
     .join("\n\n");
 }
 
-/** Points file chips at their uploaded resources for sending; unknown files keep only their name. */
+/** Unknown files keep only their name. */
 export function resolveComposerAttachments(
   text: string,
   resourceIds: ReadonlyMap<string, string>,
@@ -821,7 +809,6 @@ export function resolveComposerAttachments(
   return writeComposerBlocks(value);
 }
 
-/** Renames file chips when a local draft's uploads move to a server conversation. */
 export function remapComposerAttachments(text: string, keys: ReadonlyMap<string, string>): string {
   const value = mapValue(readComposerBlocks(text), (node) => {
     if (node.type !== ATTACHMENT || !node.attachmentKey) return node;
@@ -831,7 +818,6 @@ export function remapComposerAttachments(text: string, keys: ReadonlyMap<string,
   return writeComposerBlocks(value);
 }
 
-/** Separates an appended file chip from text before it, then leaves a space after it. */
 function appendAttachment(value: ComposerBlock[], attachment: Attachment) {
   let block = value.at(-1);
   if (!block) {
@@ -849,7 +835,6 @@ function appendAttachment(value: ComposerBlock[], attachment: Attachment) {
   block.children.push(chip, { text: " " });
 }
 
-/** Turns resource links and images in a copied message back into file chips. */
 export function restoreMessageAttachments(
   text: string,
   attachments: ReadonlyMap<string, Attachment>,

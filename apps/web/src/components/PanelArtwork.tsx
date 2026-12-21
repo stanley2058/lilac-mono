@@ -24,11 +24,7 @@ const SIDEBAR_DOTS = [
   [278, 686],
 ] as const;
 
-/**
- * Drifting lilac petals and whisper silk contours behind the left sidebar.
- * Composed to sit quietly behind both sparse and full thread lists, and vanishes when
- * `--ui-accent-wash` is 0%.
- */
+/** Vanishes when `--ui-accent-wash` is 0%. */
 export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
   const id = useId();
   const washGradId = `${id}-wash-grad`;
@@ -192,10 +188,7 @@ export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
   );
 });
 
-/**
- * Sleek monoline botanical lilac branch anchored to the bottom-right of the main chat panel.
- * Softens automatically at narrower/mobile widths and vanishes when `--ui-accent-wash` is 0%.
- */
+/** Vanishes when `--ui-accent-wash` is 0%. */
 export const ChatBotanicalArt = memo(function ChatBotanicalArt() {
   const id = useId();
   const washGradId = `${id}-wash-grad`;
@@ -262,7 +255,6 @@ export const ChatBotanicalArt = memo(function ChatBotanicalArt() {
         </defs>
 
         <g mask={`url(#${fadeMaskId})`} stroke="currentColor">
-          {/* Continuous tapered stem narrowing from 1.15px at the base to 0.75px at the tip. */}
           <path
             fill="currentColor"
             stroke="none"
@@ -525,10 +517,7 @@ export const ChatBotanicalArt = memo(function ChatBotanicalArt() {
   );
 });
 
-/**
- * Oversized geometric floret study anchored to the bottom-right of the right side panel.
- * Scales with `--ui-accent-wash` so flat/hairline styles stay blank.
- */
+/** Scales with `--ui-accent-wash` so flat/hairline styles stay blank. */
 export const RightPanelWatermark = memo(function RightPanelWatermark() {
   const id = useId();
   const washGradId = `${id}-wash-grad`;

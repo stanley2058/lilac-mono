@@ -1659,7 +1659,6 @@ done`;
     expect(analyzeBashCommand('invocation="${spec#* tools}"')).toBeNull();
     expect(analyzeBashCommand('value="${input:-missing}"; printf "%s\\n" "$value"')).toBeNull();
     expect(analyzeBashCommand('printf "%s\\n" "${input:-missing}"')).toBeNull();
-    // tee is intentionally unchanged by this hardening.
     expect(analyzeBashCommand('printf ok | tee "${output:-result.txt}"')).toBeNull();
   });
 

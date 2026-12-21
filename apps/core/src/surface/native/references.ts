@@ -41,7 +41,6 @@ export class NativeReferences {
     }, this);
   }
 
-  /** A page of messages with the native turns they belong to, so readers can fold finished work. */
   async read(
     userId: string,
     input: { target: ConversationReference; cursor?: string; direction?: "before" | "after" },

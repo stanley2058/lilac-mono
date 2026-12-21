@@ -1,5 +1,3 @@
-//! `Result.try` and `Result.tryPromise` captures, and the functions that map what they catch.
-
 use crate::calls::RESULT_CAPTURE_MEMBERS;
 use crate::cx::Cx;
 use crate::identity::{expression_name, identity_owns};
@@ -14,16 +12,14 @@ const CALLABLE_DECLARATIONS: [Kind; 3] = [
     Kind::VariableDeclaration,
 ];
 
-/// How a capture treats the value it catches.
 enum CatchMapper {
     /// The capture takes a bare callback and maps nothing.
     Absent,
-    /// The mapper has no visible implementation. Holds the expression that should name it.
+    /// No visible implementation. Holds the expression that should name it.
     Unresolved(Option<Node>),
     Resolved(Node),
 }
 
-/// Declarations of these kinds that can hold a body or an initializer worth following.
 pub fn implemented_declarations(
     declarations: &[Node],
     kinds: &[Kind],
@@ -110,7 +106,6 @@ impl Cx<'_> {
         None
     }
 
-    /// The implementation an expression names through bindings that nothing reassigns.
     pub fn immutable_callable_expression_declaration(&mut self, expression: Node) -> Option<Node> {
         let value = unwrap_expression(expression);
         if is_function_value(value) {
@@ -191,7 +186,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether a mapper can throw, reject or signal the host, itself or through what it calls.
     fn mapper_has_explicit_exception_channel(&mut self, mapper: Node) -> bool {
         mapper.body().is_some_and(|body| {
             let mut visited = Set::from_iter([mapper]);
@@ -265,7 +259,6 @@ impl Cx<'_> {
         !visited.insert(callable) || self.raises(body, mapper_body, visited)
     }
 
-    /// The handlers of a match on a capture that the same scope made.
     fn local_capture_handlers(&mut self, call: Node, signature: Signature) -> Option<Node> {
         let input = self.result_match_input_expression(call, signature)?;
         let handlers = self.result_match_handlers_argument(call, signature)?;
@@ -288,7 +281,6 @@ impl Cx<'_> {
             || (err != ok && self.unvisited_callable_raises(err, mapper_body, visited))
     }
 
-    /// Whether the call rejects a promise or reaches a registered host signal.
     fn signals_failure(&mut self, signature: Signature, member: Option<&str>) -> bool {
         let Some(declaration) = signature.declaration() else {
             return false;
@@ -340,7 +332,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The error type of a `Result`, or of the one a promise settles with.
     pub fn result_expected_error_type(&mut self, node_type: Type, location: Node) -> Option<Type> {
         if !self.is_direct_result_type(node_type) {
             if node_type.display_name() != Some("Promise") {
@@ -364,7 +355,6 @@ impl Cx<'_> {
         }
     }
 
-    /// A capture with a visible catch mapper, awaited or not.
     fn is_mapped_result_capture(&mut self, expression: Node) -> bool {
         let mut value = unwrap_expression(expression);
         if is_await_expression(value) {
@@ -413,7 +403,6 @@ impl Cx<'_> {
     }
 }
 
-/// `Boolean()`, `Number()` or `String()`.
 fn is_coercer(signature: Signature) -> bool {
     is_default_library_declaration(signature.declaration())
         && matches!(

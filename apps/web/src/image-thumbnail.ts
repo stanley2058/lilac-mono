@@ -5,16 +5,13 @@ import { useEffect, useState } from "react";
 const thumbnailEdge = 64;
 
 /**
- * Returns a small copy of an image for icon-sized previews. Chrome cannot keep several
- * multi-megapixel images in its GPU decode cache, so it decodes each one again on every raster,
- * and the composer rasters on every keystroke. Falls back to the source if the image cannot be
- * read as a bitmap.
+ * Chrome cannot keep several multi-megapixel images in its GPU decode cache, so it decodes each one
+ * again on every raster, and the composer rasters on every keystroke.
  */
 export function useImageThumbnail(src: string | undefined): string | undefined {
   const [thumbnail, setThumbnail] = useState<{ src: string; url: string }>();
   useEffect(() => {
     if (!src) return;
-    // Aborting stops the fetch and skips decoding when the chip goes away mid-generation.
     const controller = new AbortController();
     let created: string | undefined;
     void thumbnailUrl(src, controller.signal).then((url) => {

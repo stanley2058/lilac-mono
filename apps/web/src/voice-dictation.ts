@@ -19,7 +19,7 @@ export function voiceModeAvailable(mode: VoiceMode, transcription: boolean, canA
   return transcription && canAttach;
 }
 
-/** The mode a new recording uses. Transcription is undefined until Core reports its voice status. */
+/** Transcription is undefined until Core reports its voice status. */
 export function startingVoiceMode(
   preference: VoiceMode,
   transcription: boolean | undefined,
@@ -49,10 +49,10 @@ export function isRecordingPhase(
 export type DictationState = DictationPhase & { status: VoiceStatus | undefined };
 
 export type DictationHost = {
-  /** Shows the placeholder at the cursor. Undefined while the editor is unavailable. */
+  /** Undefined while the editor is unavailable. */
   mark(label: string): DictationMark | undefined;
   cleanup(text: string, signal: AbortSignal): Promise<Result<string, string>>;
-  /** Adds the recording to the draft. False when the draft has no room for it. */
+  /** False when the draft has no room for it. */
   attach(file: File): boolean;
   canAttach(): boolean;
   notify(message: string): void;
@@ -60,7 +60,6 @@ export type DictationHost = {
   transcribe?: typeof transcribeVoice;
 };
 
-// The recording is kept for these, so a retry needs no new recording.
 const UNRETRYABLE = new Set<VoiceFailureReason>(["too-large", "no-speech"]);
 
 const modeKey = "lilac-voice-mode-v1";
@@ -76,7 +75,6 @@ export function savedVoiceMode(): VoiceMode {
   }).unwrapOr("text");
 }
 
-/** Per-device choice of what a recording adds to the draft. */
 export const voiceModeStore = createStore<{ mode: VoiceMode }>(() => ({ mode: savedVoiceMode() }));
 
 export function rememberVoiceMode(mode: VoiceMode) {
@@ -87,14 +85,12 @@ export function rememberVoiceMode(mode: VoiceMode) {
   }).match({ ok: () => {}, err: () => {} });
 }
 
-/** Follows a choice made in another tab. */
 export function syncVoiceMode(event: Pick<StorageEvent, "key">) {
   if (event.key === modeKey) voiceModeStore.setState({ mode: savedVoiceMode() });
 }
 // Registered with the store rather than a composer, because composers hide and unmount.
 if (typeof window !== "undefined") window.addEventListener("storage", syncVoiceMode);
 
-/** Runs transcript cleanup through Core. Any failure keeps the transcript as spoken. */
 export async function cleanupTranscript(
   client: NativeClient | undefined,
   text: string,
@@ -111,10 +107,7 @@ export async function cleanupTranscript(
 
 export type Dictation = ReturnType<typeof createDictation>;
 
-/**
- * Records, transcribes and optionally cleans up one dictation at a time. A failed transcription
- * keeps its audio for retry until the user discards it or records again.
- */
+/** A failed transcription keeps its audio for retry until the user discards it or records again. */
 export function createDictation(getHost: () => DictationHost) {
   const store = createStore<DictationState>(() => ({
     phase: "idle",
@@ -268,7 +261,7 @@ export function createDictation(getHost: () => DictationHost) {
     reset();
   }
 
-  /** Returns the cleaned transcript, the original when cleanup fails or is skipped, or undefined when superseded. */
+  /** Returns the original when cleanup fails or is skipped, or undefined when superseded. */
   async function cleanTranscript(transcript: string, token: number, signal: AbortSignal) {
     const skipping = new AbortController();
     skip = skipping;
@@ -305,7 +298,6 @@ export function createDictation(getHost: () => DictationHost) {
     useAudio() {
       if (store.getState().phase === "waiting" && audio) attachOnly(audio);
     },
-    /** Stops recording or transcription and discards the audio. */
     cancel: reset,
     retry() {
       const state = store.getState();

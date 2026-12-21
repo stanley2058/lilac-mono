@@ -45,11 +45,10 @@ export type McpAuthorization =
   | { readonly status: "authorized" }
   | { readonly status: "authorization_required"; readonly authorizationUrl: string };
 
-/** Core operations the setup dialog needs. Errors are readable messages. */
+/** Errors are readable messages. */
 export type McpSetupApi = {
-  /** Redirect URL that an OAuth app must allow. */
   readonly callbackUrl?: string;
-  /** Writes `servers.<id>`. `replace` allows overwriting the entry this dialog saved earlier. */
+  /** `replace` allows overwriting the entry this dialog saved earlier. */
   save(
     id: string,
     server: Record<string, ConfigValue>,
@@ -81,7 +80,6 @@ const STEPS: readonly { id: Step; label: string }[] = [
   { id: "connect", label: "Connect" },
 ];
 
-/** The phase a connection attempt ends in, unless it needs OAuth sign-in. */
 function connectionPhase(result: Result<McpServerState, string>): Phase {
   return result.match<Phase>({
     ok: (state) =>
@@ -96,7 +94,7 @@ function connectionPhase(result: Result<McpServerState, string>): Phase {
   });
 }
 
-/** The phase a status poll ends sign-in with, or `undefined` while sign-in continues. */
+/** `undefined` while sign-in continues. */
 function signInOutcome(state: McpServerState | null | undefined): Phase | undefined {
   if (!state || state.state === "authentication_required") return undefined;
   return connectionPhase(Result.ok(state));
@@ -109,7 +107,6 @@ function needsSignIn(result: Result<McpServerState, string>): boolean {
   });
 }
 
-/** Guides the owner through adding an MCP server, or signing in to one that needs OAuth. */
 export function McpServerSetupDialog({
   open,
   onOpenChange,
@@ -130,7 +127,7 @@ export function McpServerSetupDialog({
   );
 }
 
-/** Dialog body, separate from the dialog so the design system can show it inline. */
+/** Separate from the dialog so the design system can show it inline. */
 export function McpServerSetup({
   mode,
   api,
@@ -735,7 +732,6 @@ const SOURCE_PLACEHOLDER: Record<SecretSource, string> = {
   file: "/data/secret/token.txt",
 };
 
-/** A secret typed into the config file, or read from Core's environment or a file. */
 function SecretInput({
   label,
   value,
@@ -746,7 +742,6 @@ function SecretInput({
   label: string;
   value: SecretDraft;
   error?: string;
-  /** Shows typed text, for values that are not secret such as a client ID. */
   reveal?: boolean;
   onChange: (value: SecretDraft) => void;
 }) {

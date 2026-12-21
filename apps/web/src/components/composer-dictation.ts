@@ -7,7 +7,6 @@ import { readComposerDocument } from "./composer-tiptap";
 
 export type DictationMarkState = "pending" | "error";
 
-/** A placeholder that holds the position where a transcript will be inserted. */
 export type DictationMark = {
   update(label: string, state: DictationMarkState): void;
   insert(text: string): void;
@@ -35,7 +34,6 @@ function widget({ pos, placeholder }: PlacedDictation): Decoration {
       element.setAttribute("aria-live", "polite");
       element.textContent = placeholder.label;
       if (placeholder.state === "error") return element;
-      // Matches the working-text shimmer used for other in-progress labels.
       element.classList.add("working-text");
       const shine = document.createElement("span");
       shine.className = "working-text-shine";
@@ -65,8 +63,8 @@ function applyMeta(placed: readonly PlacedDictation[], meta: DictationMeta) {
 }
 
 /**
- * Tracks placeholder positions apart from their widgets. A widget disappears when an edit deletes
- * the text around it, but the mapped position still marks where the transcript belongs.
+ * A widget disappears when an edit deletes the text around it, but the mapped position still marks
+ * where the transcript belongs.
  */
 export function dictationPlugin() {
   return new Plugin<readonly PlacedDictation[]>({
@@ -138,7 +136,6 @@ function insertTranscript(transaction: Transaction, pos: number, text: string, c
   return transaction;
 }
 
-/** Shows a placeholder at the cursor that follows later edits until the transcript replaces it. */
 export function markEditorDictation(editor: Editor, label: string): DictationMark {
   const id = crypto.randomUUID();
   const dispatch = (meta: DictationMeta) => {

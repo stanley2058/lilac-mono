@@ -1,4 +1,3 @@
-// Validates installed themes the way Core loads them, without a running Core.
 // Usage: bun apps/core/scripts/check-themes.ts [DATA_DIR]
 import path from "node:path";
 import { findWorkspaceRoot } from "@stanley2058/lilac-utils";

@@ -244,7 +244,7 @@ export class DiscordSurfaceStore {
     `);
   }
 
-  /** Records a relay before it is sent. A retry with the same nonce keeps the first row. */
+  /** A retry with the same nonce keeps the first row. */
   insertRelayMessage(input: {
     nonce: string;
     channelId: string;
@@ -293,7 +293,7 @@ export class DiscordSurfaceStore {
       .get(channelId, messageId);
   }
 
-  /** Binds a relay to its posted message, once, and records the message as a relay ref. */
+  /** Binds once, and records the message as a relay ref. */
   bindRelayMessage(input: { nonce: string; channelId: string; messageId: string; ts: number }) {
     this.db.run(
       `
@@ -345,7 +345,6 @@ export class DiscordSurfaceStore {
       .get(nonce);
   }
 
-  /** The distinct sources of relays whose messages are in this channel. */
   listRelaySourcesForChannel(channelId: string): DbDiscordRelaySource[] {
     return this.db
       .query<DbDiscordRelaySource, [string]>(

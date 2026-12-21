@@ -28,7 +28,6 @@ export function createThreadPresence(client: Pick<NativeClient, "rpc" | "subscri
     });
   }
 
-  /** Settles once the report, if one was needed, has finished. */
   function view(threadId?: string): Promise<void> {
     if (reported && reported.threadId === threadId) return Promise.resolve();
     viewedThread = threadId;

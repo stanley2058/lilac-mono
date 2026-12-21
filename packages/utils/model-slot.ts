@@ -33,21 +33,17 @@ export type ModelSlot = "main" | "fast";
 
 export type ResolvedModelSlot = {
   slot: ModelSlot;
-  /** If models.<slot>.model was an alias, this is set. */
   alias?: string;
-  /** Canonical model spec in provider/model format. */
+  /** `provider/model` format. */
   spec: string;
   provider: string;
   modelId: string;
-  /** Model instance created from the configured provider. */
   model: LanguageModel;
-  /** AI SDK providerOptions; may include multiple provider namespaces. */
+  /** May include multiple provider namespaces. */
   providerOptions?: { [x: string]: JSONObject };
-  /** Portable AI SDK reasoning effort. */
   reasoning?: ModelReasoningEffort;
-  /** Optional Responses API commentary-phase behavior toggle for OpenAI/Codex providers. */
+  /** Responses API commentary phase, for OpenAI/Codex providers. */
   responseCommentary?: boolean;
-  /** Explicit opt-in for OpenAI server-side compaction. */
   openaiServerCompaction?: true;
   /** Cache override encoded as a legacy opt-in or an opt-out. Omission uses the route default. */
   anthropicPromptCache?: boolean;
@@ -292,7 +288,6 @@ function cloneJson(value: JSONValue): JSONValue {
 }
 
 function deepMergeJson(base: JSONValue, override: JSONValue): JSONValue {
-  // Arrays are replaced, not merged.
   if (Array.isArray(base) || Array.isArray(override)) {
     return cloneJson(override);
   }

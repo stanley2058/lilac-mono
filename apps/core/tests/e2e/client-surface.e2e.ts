@@ -62,7 +62,6 @@ test("changing the deployment transport policy moves connected clients", async (
       "client moved to SSE",
     );
     await roundTrip(session, "after policy change");
-    // A client that starts under the policy uses SSE from its first connection.
     const late = await e2e.session({ style: "web" });
     expect(late.client.currentTransport).toBe("http-sse");
     expect(late.sockets).toEqual([]);

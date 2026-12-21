@@ -946,7 +946,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   function scopedThreads(request: NativeRunnerRequest) {
     return search.forThread(parseNativeRequestEnvelope(request)?.threadId ?? "");
   }
-  /** Admits a turn only the agent sees. It stays hidden unless the agent writes a reply. */
+  /** The turn stays hidden unless the agent writes a reply. */
   function deliverJobWake(input: {
     readonly wakeId: string;
     readonly threadId: string;

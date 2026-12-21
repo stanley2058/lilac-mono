@@ -19,7 +19,6 @@ import { startFixtureVoice } from "./fixture-voice";
 const HTML_PREVIEW_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>';
 
-// A CDN chart library, a local image the snapshot inlines, and the theme variables.
 const HTML_PREVIEW_PAGE = `<!doctype html>
 <html>
   <head>
@@ -118,7 +117,6 @@ const fixtureQuestions = [
   },
 ];
 
-// Question replies use the ordinary input path with their original prompt context.
 async function fixtureStream({ prompt }: Parameters<MockLanguageModelV4["doStream"]>[0]) {
   const last = prompt.at(-1);
   if (last?.role === "tool") return nativeFixtureTextResponse("NO_REPLY");
@@ -170,7 +168,6 @@ export type BrowserFixtureClerkAuth = {
   oauthClientId?: string;
 };
 
-/** A card the agent posted during its own turn, which folds into that turn above a long reply. */
 function seedFoldedWorkflowCard(store: NativeStore, workflows: DurableWorkflowStore, now: number) {
   const thread = store
     .createThread("owner", { commandId: "browser-folded", title: "Agent started a workflow" })
@@ -436,7 +433,6 @@ function seedBrowserWorkflowViews(store: NativeStore, workflows: DurableWorkflow
   });
 }
 
-/** Enough ended runs to exercise board paging, search, and long results in the dev server. */
 function seedBrowserWorkflowHistory(workflows: DurableWorkflowStore) {
   const now = Date.now();
   const report = Array.from(
@@ -476,7 +472,6 @@ function seedBrowserWorkflowHistory(workflows: DurableWorkflowStore) {
     });
 }
 
-/** A finished subagent that took two follow-ups in its session, beside a separate agent. */
 function seedBrowserAgentFollowUps(
   store: NativeStore,
   workflows: DurableWorkflowStore,
@@ -508,7 +503,6 @@ function seedBrowserAgentFollowUps(
   ] as const;
   const title = "Orchestrate follow-up configuration smoke test with a long title";
   const history: StoredMessageV1[] = [];
-  // A long command result, which the panel loads only when its row opens.
   const work: StoredMessageV1[] = [
     {
       role: "assistant",
@@ -605,7 +599,6 @@ function seedBrowserAgentFollowUps(
   return thread.id;
 }
 
-/** Representative config files so the Settings forms have values to show. */
 const BROWSER_FIXTURE_CONFIG_FILES = {
   core: [
     "# yaml-language-server: $schema=./.schemas/core-config.schema.json",
@@ -700,7 +693,6 @@ export async function startNativeBrowserFixture(
     ...(simulated
       ? { mcpOAuth: simulated.mcpOAuth, mcpOAuthCallback: simulated.mcpOAuthCallback }
       : {}),
-    // Prompts that mention an HTML preview get a reply with a saved chart page.
     model: new MockLanguageModelV4({ modelId: "native-fixture", doStream: fixtureStream }),
     questions: true,
     port,

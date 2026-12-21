@@ -70,7 +70,6 @@ function scoreAndFilter(
   const query = queryRaw?.trim();
   if (!query) return skills.slice(0, limit);
 
-  // Use Fzf for fuzzy ranking.
   const fzf = new Fzf(skills, {
     selector: (s) => `${s.name} ${s.description} ${s.source}`,
   });

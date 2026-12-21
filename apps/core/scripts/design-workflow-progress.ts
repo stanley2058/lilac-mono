@@ -123,7 +123,6 @@ function view(
   });
 }
 
-/** Places every sample's present at `now`, so a demo can shift all card timestamps together. */
 function withRunTimes(view: WorkflowProgressView): WorkflowProgressView {
   const terminal = ["succeeded", "failed", "cancelled"].includes(view.run.state);
   return {

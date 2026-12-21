@@ -93,8 +93,6 @@ export function zodObjectToCliLines(
     const occurrences = occurrencesByKey.get(key) ?? [];
 
     if (mode === "required") {
-      // "required" means: keep only flags that are required in at least one
-      // variant (and not defaulted).
       const hasRequiredOccurrence = occurrences.some(
         (o) => !o.meta.isOptional && !o.meta.hasDefault,
       );
@@ -136,7 +134,6 @@ function formatAggregatedFieldLine(
 
   const modifiers: string[] = [];
 
-  // Only label "Optional" when it's not a conditional-required field.
   const isConditionalRequired = requiredWhen.size > 0;
   const isOptionalOverall =
     !requiredInAllVariants && (occurrences.some((o) => o.meta.isOptional) || !appearsInAllVariants);
@@ -243,7 +240,6 @@ function mergeShapes(
       continue;
     }
 
-    // If two intersections define the same key, keep a combined schema.
     const existing = out[key];
     const combined = (existing as any).and ? (existing as any).and(value) : value;
     out[key] = combined;

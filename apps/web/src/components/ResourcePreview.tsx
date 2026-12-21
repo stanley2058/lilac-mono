@@ -593,10 +593,7 @@ export function AttachmentPreviewBody({
   );
 }
 
-/**
- * How much of the viewport the content box takes at 100% zoom. A small image shows at its natural
- * size instead of stretching to fill the preview.
- */
+/** A small image shows at its natural size instead of stretching to fill the preview. */
 export function imageFitScale(
   image: { width: number; height: number },
   viewport: { width: number; height: number },

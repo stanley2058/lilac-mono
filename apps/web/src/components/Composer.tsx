@@ -125,10 +125,8 @@ export type ComposerProps = Partial<Pick<ChatCommon, "client" | "scope" | "catal
   onModelChange: (modelId: string, reasoning?: ModelReasoning) => void;
   onSubmit: (value: ComposerSubmission) => void;
   onCancel: () => void;
-  /** Shown above the editor inside the composer, such as the question being answered. */
   header?: ReactNode;
   placeholder?: string;
-  /** Answering a question: send moves to the next prompt or submits every answer. */
   answer?: { label: string; last: boolean; ready: boolean; onAdvance: () => void };
 };
 
@@ -288,7 +286,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   function chooseArgument(item: ArgumentSuggestion) {
     insertingCompletion.current = "keep";
-    // Replace the whole token, including any part after the cursor.
     const after = tokenRemainder(argumentText ?? "", plainText.slice(prefix.length));
     input.current?.complete(item.insertText, argumentStep?.token.length ?? 0, undefined, {
       space: !item.continues,
@@ -304,7 +301,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }
 
   function moveHighlight(down: boolean) {
-    // Without a highlight, Down starts at the first item and Up at the last.
     const start = down ? menuSize - 1 : 0;
     const from = highlighted >= 0 ? highlighted : start;
     setNavigated(true);
@@ -723,7 +719,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             </Suspense>
           </div>
         </div>
-        {/* A phone-width toolbar has no room for formatting, so it gets its own row. */}
         {narrow ? (
           <div ref={setFormattingSlot} className="composer-formatting-slot contents" />
         ) : null}
@@ -803,7 +798,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           />
           <span className="toolbar-spacer flex-1" />
           {hasDraft ? <RecordingSignal dictation={dictation} /> : null}
-          {/* While recording, finish takes the place of send. */}
           <ComposerDictation
             client={client}
             dictation={dictation}
@@ -830,12 +824,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   );
 });
 
-/** Ctrl on Windows and Linux, Cmd on macOS: the key that queues a follow-up instead of steering. */
 function isQueueModifier(event: { ctrlKey: boolean; metaKey: boolean }) {
   return isMacKeyboard() ? event.metaKey : event.ctrlKey;
 }
 
-/** Whether the queue modifier is held, so the send button can show a follow-up before the click. */
 function useQueueModifier(enabled: boolean) {
   const [held, setHeld] = useState(false);
   useEffect(() => {
@@ -906,7 +898,6 @@ type SendButtonProps = {
   onInterrupt: () => void;
 };
 
-/** Send, steer, queue, or interrupt: one button whose action follows the run and the draft. */
 const ComposerSendButton = memo(function ComposerSendButton(props: SendButtonProps) {
   const held = useQueueModifier(props.active && !props.answer);
   const action = sendAction(props, held);

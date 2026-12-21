@@ -47,7 +47,6 @@ export type ProjectedAiSdkTextStreamPart<TOOLS extends ToolSet> =
     }[SupportedAiSdkTextStreamPartType]
   | { readonly kind: "unsupported"; readonly partType: string };
 
-/** Normalize the open AI SDK stream protocol before the agent run loop consumes it. */
 export function projectAiSdkTextStreamPart<TOOLS extends ToolSet>(
   part: TextStreamPart<TOOLS>,
 ): ProjectedAiSdkTextStreamPart<TOOLS> {
@@ -109,7 +108,7 @@ export type ModelCallRuntime = {
   readonly executionMode: ModelCallExecutionMode;
   /** Stable identity for outer calls that belong to one persistent provider attempt. */
   readonly persistentAttemptIdentity?: string;
-  /** Per-call AI SDK retry limit. Omit to inherit the Agent constructor default. */
+  /** Omit to inherit the Agent constructor default. */
   readonly streamTextMaxRetries?: number;
 };
 
@@ -169,11 +168,8 @@ export function extractToolCallsFromMessages(messages: readonly ModelMessage[]):
     if (typeof content === "string") continue;
 
     for (const part of content) {
-      // Ignore tool approval request prompts and other parts.
       if (part.type !== "tool-call") continue;
 
-      // If this batch of messages already contains a tool result for the same
-      // toolCallId, do not execute it again locally.
       if (satisfiedToolCallIds.has(part.toolCallId)) continue;
 
       // Provider-executed tools should produce tool messages without local execution.

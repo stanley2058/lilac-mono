@@ -987,10 +987,8 @@ describe("bridgeBusToAdapter", () => {
     expect(adapter.streams.length).toBe(2);
     expect(adapter.streams[0]?.aborted).toBe("reanchor");
 
-    // First stream gets the first delta.
     expect(adapter.streams[0]?.parts).toEqual([{ type: "text.delta", delta: "a" }]);
 
-    // Second stream starts fresh and only shows post-reanchor text.
     expect(adapter.streams[1]?.parts).toEqual([
       { type: "text.delta", delta: "b" },
       { type: "text.set", text: "b" },
@@ -1383,7 +1381,7 @@ describe("bridgeBusToAdapter", () => {
 
     expect(adapter.stream?.parts).toEqual([{ type: "text.set", text: "Error: boom" }]);
     expect(adapter.stream?.finished).toBe(true);
-    // Ensure lifecycle-triggered typing stop is idempotent with relay stop.
+    // Lifecycle-triggered typing stop is idempotent with relay stop.
     expect(adapter.typingStops).toBe(1);
 
     await bridge.stop();
@@ -2025,7 +2023,6 @@ describe("bridgeBusToAdapter", () => {
 
     expect(adapter.streams[0]?.aborted).toBe("superseded");
     expect(adapter.streams[0]?.finished).toBe(false);
-    // A superseded request that still owns its acknowledgement releases it like any other final.
     expect(getGithubAck(staleRequestId)).toBeUndefined();
 
     await bridge.stop();

@@ -12,7 +12,7 @@ const CODE = /\.(?:ts|tsx|js|mjs)$/u;
 const STATIC_IMPORT = /\b(?:import|export)\s+(type\s+)?(?:[^;"'`]*?\sfrom\s+)?["']([^"']+)["']/gu;
 const DYNAMIC_IMPORT = /\bimport\(\s*["']([^"']+)["']\s*\)/gu;
 
-/** Context paths the `web` stage copies. Each lands at the same path under `/app`. */
+/** Each lands at the same path under `/app`. */
 function webStageSources(): string[] {
   const dockerfile = readFileSync(path.join(ROOT, "Dockerfile"), "utf8").replace(/\\\n/gu, " ");
   const lines = dockerfile.split("\n");
@@ -64,7 +64,6 @@ function webSources(dir: string): string[] {
     .map((file) => path.join(dir, file));
 }
 
-/** Repository-relative files the web build reaches through runtime imports. */
 function reachableFiles(): Set<string> {
   const packages = workspacePackages();
   const seen = new Set<string>();

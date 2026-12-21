@@ -35,7 +35,7 @@ const claudeCodeProviderOptionsSchema = z.object({
   settings: z.object({ fastMode: z.boolean().optional() }).optional(),
 });
 
-/** The `claude-code` provider options this bridge forwards; other keys are ignored. */
+/** Other keys are ignored. */
 function claudeCodeOptions(
   providerOptions: AiSdkModelCallInput["providerOptions"],
 ): Pick<Options, "taskBudget"> & { settings?: { fastMode?: boolean } } {

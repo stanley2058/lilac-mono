@@ -1,5 +1,3 @@
-//! The file system as one run sees it, and what each workspace asked of it.
-
 use std::fmt::Write;
 use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
@@ -89,7 +87,7 @@ impl Disk {
         self.stamps.load_or_store(path.to_owned(), stamp).0
     }
 
-    /// Describes everything that a workspace saw. Equal descriptions mean equal answers.
+    /// Equal descriptions mean equal answers.
     pub fn describe(&self, inputs: &Inputs<&str>) -> String {
         let mut state = String::new();
         for path in &inputs.probed {
@@ -127,7 +125,6 @@ impl Disk {
     }
 }
 
-/// The paths that decided an analysis, by what was asked of them.
 #[derive(Deserialize, Serialize)]
 pub struct Inputs<Path> {
     /// Whether it is a file, a directory or missing.
@@ -148,7 +145,6 @@ impl<Path> Inputs<Path> {
     }
 }
 
-/// The disk for one workspace, with a record of what it asked.
 pub struct WorkspaceDisk {
     disk: &'static Disk,
     probed: SyncMap<String, ()>,
@@ -188,8 +184,8 @@ impl WorkspaceDisk {
     }
 }
 
-/// The symbolic links in a directory. `Entries` leaves out those that lead nowhere, and their
-/// targets can appear without a change to the directory.
+/// `Entries` leaves out links that lead nowhere, and their targets can appear without a change to
+/// the directory.
 fn links(directory: &str) -> Vec<String> {
     let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
     entries

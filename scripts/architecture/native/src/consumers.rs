@@ -1,5 +1,3 @@
-//! Refuses calls into persistence and event delivery that no registration covers.
-
 use crate::cx::{Cx, Fallible};
 use crate::identity::{NodeIdentity, expression_name, identity_matches, identity_owns};
 use crate::infrastructure::has_export_modifier;
@@ -227,7 +225,6 @@ fn uses_codecs(workspace: &Workspace, module: &str) -> bool {
         .any(|identity| identity.module == module)
 }
 
-/// Whether a registration of this workspace names the active codec or adapter.
 pub fn is_target(
     workspace: &Workspace,
     package: Option<&str>,

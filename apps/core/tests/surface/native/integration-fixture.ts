@@ -152,7 +152,6 @@ export async function createNativeIntegrationFixture(
     installationSecrets?: NativeInstallationSecrets;
     publishableKey?: string;
     model?: MockLanguageModelV4;
-    /** Runs the shared question service and offers the question tool to the model. */
     questions?: boolean;
     jobs?: JobService;
     seed?: (
@@ -171,7 +170,6 @@ export async function createNativeIntegrationFixture(
       dataDir: string;
       config: CoreConfig;
     }) => Promise<void>;
-    /** Text of the editable config files shown in Settings. */
     configFiles?: { core?: string; mcp?: string };
   } = {},
 ) {
@@ -182,7 +180,7 @@ export async function createNativeIntegrationFixture(
   await mkdir(workspaceRoot, { recursive: true });
   const config = parseCoreConfigV2ToUniversal({});
   config.models.main = { model: "openai/native-fixture" };
-  // No catalog lists the fixture model. Saying so keeps every test process from building the catalog store.
+  // Keeps every test process from building the catalog store.
   config.models.capability = { forceUnknownProviders: ["openai"], overrides: {} };
   config.surface.native.enabled = true;
   config.surface.native.installationId = "native-integration";

@@ -42,72 +42,45 @@ export type {
 
 export type SystemPrompt = string | SystemModelMessage | SystemModelMessage[];
 
-/**
- * Controls how `steer()` messages are drained.
- *
- * - `one-at-a-time`: inject at most one steering message per check.
- * - `all`: drain the queue and inject all steering messages.
- */
 export type SteeringMode = "one-at-a-time" | "all";
 
-/**
- * Controls how `followUp()` messages are drained.
- *
- * Follow-ups are only injected when the model finishes a turn without tool calls.
- */
 export type FollowUpMode = "one-at-a-time" | "all";
 
-/** Stable identifier returned for an entry added to the steering queue. */
 export type SteeringQueueId = string;
 
-/** Agent path that will deliver a prepared steering batch. */
 export type SteeringDeliveryKind = "queued" | "interrupt";
 
-/** One stable queued steering entry exposed at the pre-delivery boundary. */
 export type SteeringDeliveryEntry = {
   readonly id: SteeringQueueId;
   readonly message: ModelMessage;
 };
 
-/** Context supplied immediately before a steering batch becomes canonical. */
 export type BeforeSteeringDeliveryContext = {
   readonly deliveryKind: SteeringDeliveryKind;
-  /** Ordered snapshot of the exact steering entries selected for this delivery. */
   readonly batch: readonly SteeringDeliveryEntry[];
   /**
-   * Exact canonical messages that will be appended and made provider-visible.
-   * Every selected steering entry retains its own message boundary; selected follow-ups may
-   * precede or merge into the first steering message.
+   * Every selected steering entry retains its own message boundary; selected follow-ups may precede
+   * or merge into the first steering message.
    */
   readonly canonicalMessages: readonly ModelMessage[];
   /** Aborted when the active run is cancelled or interrupted while the hook is pending. */
   readonly abortSignal?: AbortSignal;
 };
 
-/**
- * Awaited hook that must finish before a selected steering batch is consumed or delivered.
- * Ordinary delivery uses `queued`; `interruptQueuedSteeringAsync()` uses `interrupt`.
- */
+/** Must finish before a selected steering batch is consumed or delivered. */
 export type BeforeSteeringDeliveryHandler = (
   context: BeforeSteeringDeliveryContext,
 ) => void | Promise<void>;
 
-/** Outcome of requesting an immediate interrupt from the current steering queue. */
 export type InterruptQueuedSteeringResult =
   | { status: "interrupted"; steeringIds: SteeringQueueId[] }
   | { status: "empty" }
   | { status: "inactive" };
 
-/** Outcome of the awaited, non-destructive-until-prepared interrupt path. */
 export type AsyncInterruptQueuedSteeringResult =
   | InterruptQueuedSteeringResult
   | { status: "failed"; steeringIds: SteeringQueueId[]; error: string };
 
-/**
- * Fine-grained events emitted while an assistant message is streaming.
- *
- * Adapters publish plain data after interpreting their provider stream.
- */
 export type AgentStreamMetadata = { providerMetadata?: ModelMessage["providerOptions"] };
 
 export type AgentGeneratedFile = {
@@ -216,33 +189,21 @@ export type AgentAssistantMessageEvent<_TOOLS extends ToolSet = ToolSet> =
       raw: Extract<AgentStreamData, { type: "reasoning-file" }>;
     };
 
-/** Why a turn ended without producing a `turn_end`. */
 export type TurnAbortReason = "cancel" | "interrupt" | "manual" | "recovery";
 
-/** Where the abort occurred: model streaming vs tool execution. */
 export type TurnAbortPhase = "model" | "tools";
 
-/**
- * High-level event stream for building a `pi-agent`-style UI.
- *
- * Downstream should treat `messages_reset` as authoritative and replace any
- * locally accumulated transcript state when it occurs.
- */
 export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
-  /** Run started (triggered by `prompt()` or `continue()`). */
   | { type: "agent_start" }
-  /** Run finished (success, manual abort, or error). */
   | {
       type: "agent_end";
       messages: ModelMessage[];
       /** Total usage across all successful turns in the run. */
       totalUsage?: LanguageModelUsage;
     }
-  /** A new model request (turn) started. */
   | { type: "turn_start" }
   /** The adapter is about to send a model request for the current turn. */
   | { type: "model_request_sent" }
-  /** A model request (turn) completed normally. */
   | {
       type: "turn_end";
       finishReason: FinishReason;
@@ -258,7 +219,6 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
       hadPartialOutput: boolean;
       abandonedToolCallIds: string[];
     }
-  /** Provider warnings emitted for the active model turn. */
   | {
       type: "turn_warnings";
       warnings: CallWarning[];
@@ -278,10 +238,8 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
       detail?: string;
     }
   /**
-   * Canonical transcript was replaced or rewound.
-   *
-   * Downstream should treat this as authoritative and replace any locally
-   * accumulated transcript state.
+   * Downstream should treat this as authoritative and replace any locally accumulated transcript
+   * state.
    */
   | {
       type: "messages_reset";
@@ -295,26 +253,22 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
       messages: ModelMessage[];
       previousMessageCount: number;
     }
-  /** Queued steering, follow-up, or interrupt inputs were appended to the transcript. */
   | { type: "inputs_applied"; inputIds: AgentInputQueueId[] }
   /** A message was appended to the transcript (or assistant streaming started). */
   | { type: "message_start"; message: ModelMessage }
-  /** Incremental assistant updates (text/reasoning/toolcall deltas). */
   | {
       type: "message_update";
       message: ModelMessage;
       assistantMessageEvent: AgentAssistantMessageEvent<TOOLS>;
     }
-  /** A message is complete (user/tool are immediate; assistant ends after stream). */
   | { type: "message_end"; message: ModelMessage }
-  /** Local tool execution started (only for non-provider-executed tools). */
+  /** Only for non-provider-executed tools. */
   | {
       type: "tool_execution_start";
       toolCallId: string;
       toolName: string;
       args: unknown;
     }
-  /** Local tool produced incremental output (AsyncIterable tool results). */
   | {
       type: "tool_execution_update";
       toolCallId: string;
@@ -322,7 +276,6 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
       args: unknown;
       partialResult: unknown;
     }
-  /** Local tool execution finished; a tool-result message will be appended. */
   | {
       type: "tool_execution_end";
       toolCallId: string;
@@ -335,41 +288,29 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
     };
 
 /**
- * Live agent state.
- *
- * This object is mutated during execution; treat it as read-only unless you
- * deliberately want to override internals.
+ * Mutated during execution; treat it as read-only unless you deliberately want to override
+ * internals.
  */
 export interface AgentState<TOOLS extends ToolSet> {
-  /** System prompt for the model. */
   system: SystemPrompt;
-  /** Optional canonical model spec (`provider/model`). */
+  /** `provider/model` */
   modelSpecifier?: string;
-  /** Toolset available to the model. */
   tools: TOOLS;
-  /** Canonical transcript (system is kept separately in `system`). */
   messages: ModelMessage[];
   /** True while the agent run loop is active. */
   isStreaming: boolean;
-  /** Partial assistant message while streaming, otherwise `null`. */
   streamMessage: Extract<ModelMessage, { role: "assistant" }> | null;
   /** Tool call IDs currently executing locally. */
   pendingToolCalls: Set<string>;
-  /** Set when the run terminates due to an error. */
   error?: string;
   recoveryRequired?: AgentRecoveryRequired;
-  /** Provider-specific options. */
   providerOptions?: { [x: string]: JSONObject };
-  /** Portable AI SDK reasoning effort. */
   reasoning?: ModelReasoningEffort;
 
-  /** Debug-only state (optional, can be large). */
   debug?: {
-    /** The exact messages array sent to the model for the last completed turn. */
     lastModelViewMessages?: ModelMessage[];
-    /** Monotonic turn counter for lastModelViewMessages (1-based). */
+    /** 1-based. */
     lastModelViewTurn?: number;
-    /** When lastModelViewMessages was captured (Date.now()). */
     lastModelViewCapturedAt?: number;
   };
 }
@@ -381,11 +322,8 @@ export type JSONObject = {
 };
 
 export type TransformMessagesContext = {
-  /** The system prompt that will be sent via `streamText({ system })`. */
   system: SystemPrompt;
-  /** Exact tool declarations that will be sent with this model request. */
   tools: ToolSet;
-  /** Abort signal for this turn (if present). */
   abortSignal?: AbortSignal;
   /** Canonical offset for full-budget subset preparation; payload transforms normally omit it. */
   canonicalStartIndex?: number;
@@ -454,9 +392,8 @@ export interface TurnErrorHandler {
 
 export type TurnBoundaryContext = {
   finishReason: FinishReason;
-  /** Exact transformed messages used by the model call that just completed. */
   modelInputMessages: readonly ModelMessage[];
-  /** Number of local tool calls completed before this boundary. */
+  /** Local tool calls only. */
   executedToolCallCount: number;
   abortSignal?: AbortSignal;
 };
@@ -479,41 +416,31 @@ export type BeforeStepHandler = (context: {
   abortSignal?: AbortSignal;
 }) => void | Promise<void>;
 
-/** Stable identifier for one queued steering or follow-up input. */
 export type AgentInputQueueId = string;
 
-/** Hook for handing off the current replay-safe transcript to its persistence owner. */
 export type RecoveryCheckpointHandler = (
   messages: readonly ModelMessage[],
   canonicalInputIds: readonly AgentInputQueueId[],
 ) => void | Promise<void>;
 
 export type AgentOptions<TOOLS extends ToolSet> = {
-  /** System prompt for the model. */
   system: SystemPrompt;
-  /** Optional canonical model spec (`provider/model`). */
+  /** `provider/model` */
   modelSpecifier?: string;
-  /** Optional toolset (defaults to empty). */
   tools?: TOOLS;
   deferredToolNames?: () => readonly string[];
-  /** Optional initial transcript (defaults to empty). */
   messages?: ModelMessage[];
   prepareFullModelView?: PrepareFullModelView;
   prepareFullBudgetView?: PrepareFullBudgetView;
   canonicalModelCallPreflight?: CanonicalModelCallPreflight;
   buildEphemeralOverlay?: BuildEphemeralOverlay;
   decorateRequestPayload?: DecorateRequestPayload;
-  /** Optional hook to recover from turn errors (e.g. context overflow). */
   turnErrorHandler?: TurnErrorHandler;
-  /** Inject messages after tools finish and before the next model turn. */
   turnBoundaryHandler?: TurnBoundaryHandler;
-  /** Prepare selected steering entries before they are consumed or delivered. */
   beforeSteeringDelivery?: BeforeSteeringDeliveryHandler;
-  /** Refresh active tools and other per-step state before tool authority is frozen. */
   beforeStep?: BeforeStepHandler;
   /** Hand off replay-safe messages without requiring persistence to finish before later work. */
   recoveryCheckpointHandler?: RecoveryCheckpointHandler;
-  /** Normalize model-facing tool output before it enters the canonical transcript. */
   normalizeToolResultOutput?: NormalizeToolResultOutputFn;
   /** Tool names whose specs guarantee already-bounded model output. */
   genericOutputNormalizerBypassTools?: ReadonlySet<string>;
@@ -521,16 +448,12 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   aggregateOutputBudgetExemptTools?: ReadonlySet<string>;
   /** When any of these tools are called, other tools in the same model turn are rejected. */
   exclusiveToolNames?: ReadonlySet<string>;
-  /** Optional provider-specific options. */
   providerOptions?: {
     [x: string]: JSONObject;
   };
-  /** Optional portable AI SDK reasoning effort. */
   reasoning?: ModelReasoningEffort;
 
-  /** Optional debug features. */
   debug?: {
-    /** Capture and store model-view messages per turn (can be large). */
     captureModelViewMessages?: boolean;
   };
 };
@@ -724,7 +647,6 @@ export function makeUserMessage(input: string | ModelMessage): ModelMessage {
 export function mergeUserMessages(messages: ModelMessage[]): ModelMessage[] {
   if (messages.length === 0) return [];
 
-  // If any user message has non-string content (multipart), do not merge.
   for (let i = messages.length - 1; i >= 0; i--) {
     const newest = messages[i]!;
     if (newest.role !== "user") continue;
@@ -1005,8 +927,7 @@ export function canonicalToolName(name: string): string {
 }
 
 export function stripToolExecuteForModel<TOOLS extends ToolSet>(tools: TOOLS): ToolSet {
-  // We keep the schema/description/title so the model can call tools,
-  // but remove execution so we can run tools ourselves (enables steering).
+  // Remove execution so we can run tools ourselves (enables steering).
   return Object.fromEntries(
     Object.entries(tools).map(([name, tool]) => {
       const declaration = Object.fromEntries(

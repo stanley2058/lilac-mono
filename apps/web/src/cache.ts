@@ -44,7 +44,6 @@ export type WebCacheOptions = {
   name?: string;
   maxThreads?: number;
   maxBytes?: number;
-  /** How long typing must pause before a draft is written to IndexedDB. */
   draftWriteDelayMs?: number;
 };
 type PendingDraft = {
@@ -239,7 +238,6 @@ const threadUsageSchema = z.object({
   updatedAt: revisionSchema,
   bytes: revisionSchema,
 });
-/** Reads a stored row's byte count without decoding the slot it describes. */
 function decodeStoredBytes(value: unknown): number | undefined {
   const parsed = storedBytesSchema.safeParse(value);
   return parsed.success ? parsed.data.bytes : undefined;
@@ -248,7 +246,6 @@ function decodeThreadUsage(value: unknown): z.infer<typeof threadUsageSchema> | 
   const parsed = threadUsageSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
-/** Folds a later patch into one still waiting to be written, as if both were applied in order. */
 type QueuedWrite = {
   scope: CacheScope;
   threadId: string;
@@ -495,7 +492,6 @@ export class WebNativeCache implements NativeCache {
     this.threadWrites.set(key, { running });
     return running;
   }
-  /** Drops writes that have not started for threads that are being removed. */
   private cancelQueuedWrites(matches: (scope: CacheScope, threadId: string) => boolean): void {
     for (const writes of this.threadWrites.values()) {
       const queued = writes.queued;
@@ -754,7 +750,6 @@ export class WebNativeCache implements NativeCache {
     else this.draftTimer = setTimeout(() => void this.flushDrafts(), this.draftWriteDelayMs);
     return settled.promise;
   }
-  /** Writes every draft still waiting for a pause in typing. */
   async flushDrafts(): Promise<void> {
     clearTimeout(this.draftTimer);
     this.draftTimer = undefined;
@@ -768,9 +763,8 @@ export class WebNativeCache implements NativeCache {
     );
   }
   /**
-   * Writes every pending draft before the page is frozen or unloaded. The browser may run no more
-   * script after this handler, so the writes are queued and committed before it returns. The next
-   * ordinary draft write trims the scope back under its cap.
+   * The browser may run no more script after this handler, so the writes are queued and committed
+   * before it returns. The next ordinary draft write trims the scope back under its cap.
    */
   private flushDraftsBeforeHide(): void {
     const db = this.database;
@@ -861,7 +855,6 @@ export class WebNativeCache implements NativeCache {
     if (value !== undefined && !draftIsEmpty(value)) this.drafts.set(key, value);
     return value ? structuredClone(value) : { text: "", skillIds: [] };
   }
-  /** Unsent drafts in the scope by thread, from IndexedDB with newer in-memory edits applied. */
   private async scopeDrafts(scope: CacheScope): Promise<Map<string, WebDraft>> {
     const started = this.draftDeletions;
     const scopeKey = cacheScopeKey(scope);
@@ -900,7 +893,6 @@ export class WebNativeCache implements NativeCache {
       .filter(([threadId]) => threadId.startsWith("draft:"))
       .map(([threadId, draft]) => ({ threadId, draft: structuredClone(draft) }));
   }
-  /** Conversations with an unsent reply, read in one transaction for the whole sidebar. */
   async listDraftedThreads(scope: CacheScope): Promise<Set<string>> {
     return new Set(
       [...(await this.scopeDrafts(scope)).keys()].filter(

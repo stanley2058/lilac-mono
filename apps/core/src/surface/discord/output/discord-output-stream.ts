@@ -48,8 +48,6 @@ import type {
 import { isSubagentToolDisplay, mergeSubagentToolStatus } from "../../subagent-tool-status";
 import type { MarkdownTableRenderOptions } from "../../../shared/markdown-table-renderer";
 
-// Attachments are buffered during streaming and finalized on the terminal message.
-
 import {
   DiscordEmbedEditFailed,
   getEmbedPusherConstants,
@@ -94,8 +92,7 @@ function normalizeContent(content: ContentOpts): {
 }
 
 export function escapeDiscordMarkdown(text: string): string {
-  // Escape markdown-significant characters so tool status lines render literally.
-  // This avoids cases like "**/*" being interpreted as emphasis.
+  // Avoids cases like "**/*" being interpreted as emphasis.
   return text.replace(/([\\*_`~|>[\]()])/g, "\\$1");
 }
 
@@ -634,9 +631,8 @@ type AttachmentBatch = {
 };
 
 /**
- * Splits off the next upload batch within the file-count limit and the request byte budget.
- * Files over the per-file limit are skipped. A single file over the request budget but within the
- * per-file limit still goes alone, because boosted guilds accept files larger than the budget.
+ * A single file over the request budget but within the per-file limit still goes alone, because
+ * boosted guilds accept files larger than the budget.
  */
 function takeAttachmentBatch(
   attachments: readonly SurfaceAttachment[],
@@ -700,8 +696,8 @@ async function fetchTextChannelResult(
 function toDiscordFiles(attachments: readonly SurfaceAttachment[]): MessageCreateOptions["files"] {
   if (attachments.length === 0) return undefined;
 
-  // discord.js `AttachmentPayload` supports `attachment` + `name`. Discord infers the
-  // mime-type from the filename; passing `contentType` is not part of the public type.
+  // Discord infers the mime-type from the filename; passing `contentType` is not part of the public
+  // type.
   return attachments.map((a) => ({
     attachment: Buffer.from(a.bytes),
     name: a.filename,
@@ -1101,12 +1097,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       recoveredMessage = fetched.match({ ok: (message) => message, err: () => null });
     }
 
-    // Delay creating the first message until either:
-    // - we have something to display (text/action), or
-    // - finish() is called.
-    //
-    // Attachments are finalized later (finish/abort) so they land on the terminal message.
-
     this.cancelCustomId = (() => {
       const requestId = this.deps.opts?.requestId;
       return requestId
@@ -1249,7 +1239,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       });
       const res = adaptDiscordOutputResultToHost(pushed);
 
-      // track created reply messages
       const seen = new Set(this.created.map((m) => m.messageId));
       for (const messageId of res.discordMessageCreated) {
         if (seen.has(messageId)) continue;
@@ -1276,10 +1265,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async pushOutput(part: SurfaceOutputPart): Promise<SurfaceOutputPartDisposition> {
-    // Ensure started on first push so attachments can be part of the first send.
-    // If the first push is a delta, we start immediately.
-    // If the first push is an attachment, we buffer it until we start.
-
     const disposition = this.applyOutputPartLocally(part);
     if (
       part.type !== "attachment.add" &&
@@ -1721,7 +1706,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return await this.captureFinishOutput(() => this.finishOutput());
   }
 
-  /** Posts complete text as plain content without creating a streaming preview first. */
   async sendPlain(
     text: string,
     attachments: readonly SurfaceAttachment[],
@@ -1733,7 +1717,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     );
   }
 
-  /** Posts complete text as final embeds without streaming edits. */
   async sendEmbeds(
     text: string,
     attachments: readonly SurfaceAttachment[],
@@ -1805,7 +1788,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       return await this.completeFinalReply(finalReplySettled.value);
     }
 
-    // If we never started the embed pusher (attachments-only), remove the cancel control.
     if (this.firstMsg && this.cancelCustomId) {
       await safeEdit(this.firstMsg, { components: [] });
     }
@@ -1855,8 +1837,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
 
     if (isReanchor) {
-      // Freeze the current message chain in a coherent state.
-      // If we have not produced any text yet, replace emptiness with a placeholder.
       if (this.textAcc.trim().length === 0) {
         this.textAcc = reanchorPlaceholder;
       }
@@ -1871,8 +1851,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.done.resolve();
     await this.running;
 
-    // Best-effort: if we never started the embed pusher, rewrite the initial
-    // "Replying..." placeholder to the terminal abort state.
     if ((isReanchor || isCancel) && this.firstMsg && !this.usedEmbedPusher) {
       await safeEdit(this.firstMsg, {
         content: isReanchor
@@ -1881,12 +1859,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       });
     }
 
-    // Best-effort: remove controls when aborting.
     if (this.firstMsg && this.cancelCustomId) {
       await safeEdit(this.firstMsg, { components: [] });
     }
 
-    // On reanchor/cancel, flush any buffered attachments so they aren't dropped.
     if (isReanchor || isCancel) {
       const { sessionRef } = this.deps;
       if (isDiscordSessionRef(sessionRef) && this.pendingAttachments.length > 0) {

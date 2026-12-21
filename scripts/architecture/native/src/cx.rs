@@ -1,5 +1,3 @@
-//! What a rule sees: one checker, the workspace under judgement, and the facts proved so far.
-
 use std::sync::OnceLock;
 
 use tsrs_compiler::Program;
@@ -21,7 +19,6 @@ pub struct ResultBoundaries {
     pub match_handlers: Set<Node>,
 }
 
-/// One workspace program, shared by every checker that judges it.
 pub struct Shared {
     pub policy: &'static Policy,
     pub analysis: &'static Analysis,
@@ -59,7 +56,7 @@ pub struct Facts {
 }
 
 pub struct SourceIndex {
-    /// Names that stand for other names, as `(source, target)`.
+    /// As `(source, target)`.
     pub aliases: Vec<(&'static str, &'static str)>,
     pub calls: Vec<Node>,
 }
@@ -68,7 +65,6 @@ pub struct Cx<'c> {
     pub c: &'c mut Checker,
     pub shared: &'static Shared,
     pub ws: &'static Workspace,
-    /// The workspace directory, as `workspaceRoot`.
     pub root: &'static str,
     pub package_roots: &'static [PackageRoot],
     pub facts: Facts,
@@ -107,7 +103,6 @@ impl Cx<'_> {
         self.c.get_type_from_type_node_exported(node)
     }
 
-    /// `checker.getSignatureFromDeclaration`.
     pub fn declared_signature(&mut self, node: Node) -> Signature {
         self.c.get_signature_from_declaration_exported(node)
     }
@@ -172,7 +167,7 @@ impl Cx<'_> {
         self.c.get_apparent_type_exported(owner)
     }
 
-    /// `checker.getTypeArguments`, which leaves out the arguments of an alias.
+    /// Leaves out the arguments of an alias.
     pub fn reference_type_arguments(&mut self, owner: Type) -> &'static [Type] {
         if !owner.has_object(ObjectFlags::Reference) {
             return &[];
@@ -192,7 +187,6 @@ impl Cx<'_> {
         self.c.type_to_string_exported(owner)
     }
 
-    /// The symbol an import or export alias stands for, or the symbol itself.
     pub fn canonical_symbol(&mut self, symbol: Symbol) -> Symbol {
         if !symbol.flags().intersects(SymbolFlags::Alias) {
             return symbol;
@@ -209,7 +203,6 @@ impl Cx<'_> {
         crate::paths::module_path(self.root, file_path(node.node()))
     }
 
-    /// The directory of the package an identity names, or this workspace when it names none.
     pub fn identity_root(&self, package: Option<&str>) -> Option<&'static str> {
         let Some(package) = package else {
             return Some(self.root);

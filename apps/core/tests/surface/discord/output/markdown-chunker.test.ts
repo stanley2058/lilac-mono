@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { chunkMarkdownForEmbeds } from "../../../../src/surface/discord/output/markdown-chunker";
 
-// Intentionally copied/adapted from ref/js-llmcord.
-
 describe("markdown-chunker", () => {
   it("should prefer splitting on nearby newlines", () => {
     const input = "Line1\nLine2 more text";

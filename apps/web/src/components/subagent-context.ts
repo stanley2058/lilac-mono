@@ -45,8 +45,8 @@ export function latestRuns(agents: readonly SubagentSummary[]) {
 }
 
 /**
- * Each child session takes one color from its key; one that would match its parent takes the
- * next color. Follow-up runs of one session count as one agent.
+ * Each child session takes one color from its key; one that would match its parent takes the next
+ * color.
  */
 export function subagentRelations(agents: readonly SubagentSummary[]): SubagentRelations {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
@@ -84,7 +84,6 @@ export function subagentRelations(agents: readonly SubagentSummary[]): SubagentR
   };
 }
 
-/** Agents to list: each child session once, as its newest run. */
 export function latestAgents(
   agents: readonly SubagentSummary[],
   latest: SubagentRelations["latest"],

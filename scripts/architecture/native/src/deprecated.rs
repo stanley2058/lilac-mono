@@ -1,5 +1,3 @@
-//! `architecture/no-deprecated`, judged by the compiler's own deprecation suggestions.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -92,7 +90,6 @@ fn diagnostic_text(diagnostic: P<Diagnostic>) -> Option<&'static str> {
     Some(&file.text()[diagnostic.pos()? as usize..diagnostic.end()? as usize])
 }
 
-/// The text after the tag, without the comment's own line prefixes.
 fn tag_guidance(text: &str) -> String {
     static LINE_PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\n\s*\*\s?").expect("the pattern is valid"));
@@ -151,7 +148,6 @@ fn is_destructuring_target(pattern: Node) -> bool {
     false
 }
 
-/// The member whose name is `node`, when an object literal supplies it.
 fn provided_object_member(node: Node) -> Option<Node> {
     let member = node.parent()?;
     let object = member

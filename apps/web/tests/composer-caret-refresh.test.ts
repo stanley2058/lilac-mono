@@ -31,7 +31,7 @@ it("moves the caret to a neighboring position within its textblock", () => {
   expect(caretRefreshPosition(caret(text, 3))).toBe(4);
   expect(caretRefreshPosition(caret(text, 8))).toBe(7);
 
-  // The original report: the caret before a chip that starts the second line.
+  // The caret before a chip that starts the second line.
   expect(caretRefreshPosition(caret(document(line(), line(chip())), 3))).toBe(4);
 });
 

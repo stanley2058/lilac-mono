@@ -1,13 +1,9 @@
-/**
- * A real MCP server for e2e scenarios, served over stdio or Streamable HTTP with the official SDK.
- * Usage: bun mcp-server.ts stdio | bun mcp-server.ts http <port>
- */
+/** Usage: bun mcp-server.ts stdio | bun mcp-server.ts http <port> */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 
-// One-pixel PNG.
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 

@@ -9,10 +9,9 @@ export class McpOAuthControlError extends TaggedError("McpOAuthControlError")<{
   readonly message: string;
 }> {}
 
-/** Starts MCP OAuth for a server in the current configuration file. */
 export type McpOAuthControl = {
   readonly callbackUrl: string;
-  /** Aligns OAuth providers with the configuration file. An unreadable file leaves them as they are. */
+  /** An unreadable file leaves the providers as they are. */
   reconcile(): Promise<void>;
   authorize(serverId: string): Promise<ResultType<McpOAuthStartResult, McpOAuthControlError>>;
 };

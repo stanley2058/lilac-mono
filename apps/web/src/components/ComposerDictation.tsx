@@ -44,7 +44,6 @@ type ComposerDictationProps = {
   attachmentDisabled?: boolean;
 };
 
-/** The voice input button. While dictating, cancel takes its place and finish takes the send button's. */
 export function ComposerDictation(props: ComposerDictationProps) {
   if (props.client) return <ConnectedDictation {...props} client={props.client} />;
   return <DictationControl {...props} />;
@@ -116,7 +115,7 @@ export function VoiceInputButton(props: {
   canAttach: boolean;
   available: boolean;
   disabled?: boolean;
-  /** Dictation just ended. Unset on first render, so the mic does not animate in then. */
+  /** Unset on first render, so the mic does not animate in then. */
   returning?: boolean;
   onMode: (mode: VoiceMode) => void;
   onStart: () => void;
@@ -176,7 +175,6 @@ function openMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
 
 const modes = ["text", "both", "audio"] as const;
 
-/** Right-click or long-press menu that picks what a recording adds to the draft. */
 function VoiceModeMenu(props: {
   mode: VoiceMode;
   transcription: boolean;
@@ -266,7 +264,6 @@ export const DictationPill = memo(function DictationPill(props: DictationPillPro
   );
 });
 
-/** Takes the send button's place until the recording ends. */
 function DictationFinish(props: DictationPillProps) {
   const { phase } = props;
   if (!isRecordingPhase(phase)) return null;

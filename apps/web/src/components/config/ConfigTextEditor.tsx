@@ -5,10 +5,7 @@ import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { CodeEditor } from "../CodeEditor";
 
-/**
- * A clamped preview of a long value that opens it in a code editor dialog. `onSave` returns a
- * message when the text cannot be saved, which keeps the dialog open.
- */
+/** `onSave` returns a message when the text cannot be saved, which keeps the dialog open. */
 export function TextEditorField({
   id,
   label,

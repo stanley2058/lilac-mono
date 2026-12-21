@@ -209,7 +209,7 @@ describe("web-search (exa)", () => {
       expect(requests.length).toBe(1);
       const req = requests[0]!;
 
-      // baseUrl normalization should avoid double slashes like "//search".
+      // baseUrl normalization should avoid "//search".
       expect(req.pathname).toBe("/search");
       expect(req.method).toBe("POST");
       expect(req.headers.get("x-api-key")).toBe("exa-test-key");

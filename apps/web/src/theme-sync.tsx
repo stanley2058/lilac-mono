@@ -6,7 +6,6 @@ import { registerThemeReload, setInstalledThemes } from "./theme/theme";
 
 const themesKey = ["appearance-themes"] as const;
 
-/** Keeps the installed themes in step with Core. Renders nothing. */
 export function ThemeSync({ client }: { client: NativeClient }) {
   const online = useNativeOnline(client);
   const queries = useQueryClient();

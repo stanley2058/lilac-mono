@@ -63,7 +63,6 @@ export type ThreadAccess = {
   readonly caller: ThreadControlCaller;
 };
 
-/** The verified user a run acts for. */
 export type RunIdentity = {
   readonly platform: AdapterPlatform;
   readonly userId: string;
@@ -73,7 +72,6 @@ export type AgentTargetsOptions = {
   readonly cwd: string;
   /** "primary" or the calling run's permission profile name. */
   readonly runProfile: string;
-  /** Whether this run may send to or interrupt targets; a run without it can only read. */
   readonly canControl: boolean;
   readonly requestContext: Level1ExecutionRequestContext<RegisteredSurfacePlatform>;
   readonly workflows?: DurableWorkflowStore;
@@ -82,8 +80,8 @@ export type AgentTargetsOptions = {
 };
 
 /**
- * Which threads and runs an agent run may reach, and as whom. `context` and `orchestrate` share
- * these rules, so a target one of them can act on is the same target the other can read.
+ * `context` and `orchestrate` share these rules, so a target one of them can act on is the same
+ * target the other can read.
  */
 export function createAgentTargets(options: AgentTargetsOptions) {
   const { requestContext } = options;
@@ -99,10 +97,7 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     return { platform: initiator.platform, userId: initiator.userId };
   }
 
-  /**
-   * The user ids a run may act as on a surface: its own, or the Discord accounts a native user
-   * linked through Clerk. Links are looked up on each use, so an unlinked account stops working.
-   */
+  /** Links are looked up on each use, so an unlinked account stops working. */
   async function userIdsOn(known: RunIdentity, platform: AdapterPlatform) {
     if (platform === known.platform) return [known.userId];
     const native = options.native;
@@ -110,7 +105,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     return native.linkedDiscordIds(known.userId);
   }
 
-  /** Thread control on a surface, by default the one that started this run. */
   async function threadAccess(platform?: AdapterPlatform): Promise<ThreadAccess | null> {
     const known = identity();
     if (!known || !options.threadControl) return null;
@@ -159,7 +153,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     );
   }
 
-  /** The surface whose thread a run reports to, when the run records one. */
   function runSurface(run: WorkflowRun): AdapterPlatform | undefined {
     const client = run.origin.client;
     return client && client !== "unknown" && isAdapterPlatform(client) ? client : undefined;
@@ -195,7 +188,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     );
   }
 
-  /** The session of the conversation a run ultimately serves, following parent subagents up. */
   function rootSession(run: WorkflowRun): ResultType<string, TargetError> {
     return Result.gen(function* () {
       const workflows = yield* requireWorkflows();
@@ -251,7 +243,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     });
   }
 
-  /** A run reads a subagent in its own conversation tree, or one under a thread it may read. */
   async function authorizeSubagentRead(run: WorkflowRun) {
     return Result.gen(async function* () {
       const root = yield* rootSession(run);
@@ -271,7 +262,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
     });
   }
 
-  /** This run's own subagent run id, so a listing can mark it. */
   function callerRunId(): ResultType<string | null, TargetError> {
     if (options.runProfile === "primary" || !options.workflows) return Result.ok(null);
     return options.workflows
@@ -280,7 +270,6 @@ export function createAgentTargets(options: AgentTargetsOptions) {
       .map((operation) => operation?.runId ?? null);
   }
 
-  /** Only the session that launched a subagent may message or stop it. */
   function authorizeSubagentControl(
     run: WorkflowRun,
   ): ResultType<Extract<WorkflowRun["completionTarget"], { kind: "live_parent" }>, TargetError> {

@@ -512,9 +512,6 @@ switching binaries.
 
 ## Diagnostics and compatibility
 
-See [verification evidence and limits](native-surface-verification.md) for deployment, authentication,
-terminal/browser checks and the previous performance baseline.
-
 Backend, shared clients and display projection use native protocol version 1. Update the server and
 clients together. Older web tabs retain assets until reload; terminal clients report an incompatible
 response instead of interpreting another protocol version.

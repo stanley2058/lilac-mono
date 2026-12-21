@@ -233,7 +233,6 @@ function seedDirectMessages(
         ],
       ],
     },
-    // Long replies for comparing reading comfort with the normal-thread copy.
     { startedAt: Date.now() - 12 * HOUR_MS, turns: longArticles },
     {
       startedAt: Date.now() - 3 * HOUR_MS,
@@ -247,7 +246,6 @@ function seedDirectMessages(
     },
   ];
   let index = 0;
-  // Months of earlier windows give the timeline rail a long DM; only recent turns get transcripts.
   for (const window of directMessageHistory(Date.now(), sessions[0]!.startedAt, historyWindows))
     for (const turn of window) {
       now = turn.at;
@@ -289,7 +287,7 @@ export function seedNativeBrowserFixture(
   options: {
     historyTurns?: number;
     sidebarThreads?: number;
-    /** Turns in the long scripted threads; the novel gets half. */
+    /** The novel gets half. */
     longTurns?: number;
     dmWindows?: number;
     transcript?: SqliteTranscriptStore;
@@ -576,7 +574,6 @@ function seedQuestionThread(store: NativeStore, transcript: SqliteTranscriptStor
   });
   question("seed_question_expired", "owner", { state: "expired" });
   question("seed_question_cancelled", "owner", { state: "cancelled" });
-  // Another respondent's question stays read-only for the owner.
   question("seed_question_other", "participant", {
     state: "pending",
     prompt: {

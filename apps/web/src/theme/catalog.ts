@@ -17,7 +17,7 @@ const resolved: Record<ThemeKind, WeakMap<ThemeEntry, ResolvedTheme>> = {
   dark: new WeakMap(),
 };
 
-/** One color scheme of an installed theme, resolved once per entry object. */
+/** Resolved once per entry object. */
 export function resolveEntryTheme(entry: ThemeEntry, kind: ThemeKind): ResolvedTheme | undefined {
   const variant = entry[kind];
   if (!variant) return undefined;

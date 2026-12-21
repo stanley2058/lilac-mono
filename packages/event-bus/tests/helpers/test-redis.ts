@@ -25,7 +25,6 @@ function groupNames(groups: unknown): string[] {
   });
 }
 
-/** Deletes every key under a test's prefix, plus the managed delivery state of its groups. */
 export async function removeBusKeys(redis: Redis, keyPrefix: string): Promise<void> {
   const owned = await redis.keys(`${keyPrefix}:*`);
   const metadata = await Promise.all(

@@ -381,7 +381,6 @@ test("the sidebar flag follows active runs and survives a restart through seedin
   expect(flag()).toBeUndefined();
 });
 
-/** Copies the newest run's row, each copy one millisecond newer, in one write. */
 function copyNewestRun(copies: number) {
   using db = new Database(workflowsPath);
   db.transaction(() => {

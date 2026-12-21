@@ -98,7 +98,6 @@ export type QueueLifecycleAttempt = {
   controlApplied: boolean;
 };
 
-/** Waits for every operation to settle, giving up at the deadline; true when all settled. */
 export async function settlesBefore(
   operations: readonly Promise<unknown>[],
   deadlineAtMs: number,
@@ -180,10 +179,9 @@ export function groupQueueCancellationEntries(
 export type UnconsumedControlDisposition = "requeue" | "abandon" | "release";
 
 /**
- * Decides what happens to steers and follow-ups an ended run never consumed. They normally run as
- * the session's next prompts. A run left for recovery keeps them, and a cancel that landed during
- * cleanup has cleared them. A workflow request runs only under its dispatch authority, so its
- * controls cannot start another run and end with it instead.
+ * Unconsumed controls normally run as the session's next prompts. A run left for recovery keeps
+ * them, and a cancel that landed during cleanup has cleared them. A workflow request runs only
+ * under its dispatch authority, so its controls cannot start another run and end with it instead.
  */
 export function unconsumedControlDisposition(input: {
   readonly terminalPanic: boolean;
@@ -276,16 +274,15 @@ export type SessionQueue = {
     setCurrentTurnContext: (userId: string | undefined, messageRef: MsgRef | undefined) => void;
     cancel: () => void;
     started: boolean;
-    /** False once the run has stopped reading new input and is finalizing its output. */
     acceptsInput: boolean;
     startedAt: number;
     activeTools: Map<string, { toolName: string; startedAt: number }>;
     retainedRequestDeliveries: Map<string, RequestDeliveryTerminalOutcome>;
     checkpointedRetainedRequestDeliveryIds: Set<string>;
     retainedRequestDeliveryByInputId: Map<AgentInputQueueId, string>;
-    /** Controls applied as queued agent input, rerun as the next prompt if the run never takes them. */
+    /** Rerun as the next prompt if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
-    /** Unconsumed controls this run moved to the session queue while it finalized. */
+    /** Moved to the session queue while this run finalized. */
     transferredControls: readonly Enqueued[];
     journalHandle: AgentRunJournalHandle | null;
     nativeOutput: NativeOutputPublisher | undefined;
@@ -310,7 +307,6 @@ export type SessionQueue = {
       retainedPredecessorStoredMessages: readonly StoredMessageV1[];
     };
   } | null;
-  /** Track toolCallIds whose outputs are compacted in the model-facing view. */
   compactedToolCallIds: Set<string>;
 };
 
@@ -376,8 +372,6 @@ export function mergeQueuedForSameRequest(
   const storedMessages: StoredMessageV1[] = [...first.storedMessages];
   const discarded: Enqueued[] = [];
 
-  // Pull in any already-queued items for the same request id so they become
-  // additional user messages in the same initial run.
   for (let i = 0; i < queue.length;) {
     const next = queue[i]!;
     if (next.requestId !== first.requestId || reservedQueueEntries.has(next)) {

@@ -11,9 +11,8 @@ export function normalizeText(text: string, _ctx: {}): string {
 }
 
 function stripLeadingDiscordAttributionHeader(text: string): string {
-  // Defensive: remove historical attribution headers that may have been echoed
-  // into assistant outputs and can poison later generations.
-  // This strips header lines at the start of the text and after merged separators.
+  // Historical attribution headers may have been echoed into assistant outputs and can poison later
+  // generations. Strips them at the start of the text and after merged separators.
   return text.replace(/(^|\n)\[discord\s+[^\n\]]*message_id=[^\n\]]*\]\n?/gu, "$1");
 }
 
@@ -141,7 +140,6 @@ export function formatDiscordAttributionHeader(params: {
   messageId: string;
   messageTs?: number;
   reactions?: readonly string[];
-  /** A relay is attributed to the agent that posted it, with the run that triggered it. */
   relay?: DiscordRelayRaw;
 }): string {
   const reactions = normalizeReactionSet(params.reactions);

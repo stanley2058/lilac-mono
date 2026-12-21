@@ -476,7 +476,6 @@ async function projectMessagesWithDurableProviderFiles(input: {
   return Result.ok({ messages: candidates, uploadedFiles });
 }
 
-/** Keeps structured durable identity beside provider-only message representations. */
 export function createStoredMessageIdentityProjectionV1(): StoredMessageIdentityProjectionV1 {
   const storedByProviderMessage = new WeakMap<object, StoredMessageV1>();
   const storedByProviderFileData = new WeakMap<object, RememberedProviderMessage>();
@@ -579,10 +578,7 @@ export function createStoredMessageIdentityProjectionV1(): StoredMessageIdentity
   };
 }
 
-/**
- * Projects already-resolved request content into the strict durable message contract.
- * Inline bytes, data URLs, upload handles, and unknown message parts are rejected.
- */
+/** Rejects inline bytes, data URLs, upload handles, and unknown message parts. */
 export function projectStoredMessagesV1(
   messages: readonly unknown[],
 ): ResultType<StoredMessageV1[], StoredMessageProjectionError> {
@@ -1113,7 +1109,6 @@ async function materializeStoredMessage(input: {
   );
 }
 
-/** Materializes and verifies every durable blob before returning provider-facing messages. */
 export async function materializeStoredMessagesV1(input: {
   readonly messages: readonly StoredMessageV1[];
   readonly blobStore: BlobStore;

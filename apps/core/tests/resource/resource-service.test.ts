@@ -1187,7 +1187,6 @@ describe("CoreResourceService", () => {
 
 let previewBitmapBytes: Uint8Array | undefined;
 
-/** A noisy 4000x400 BMP. Each caller gets its own copy. */
 function previewBitmap(): Uint8Array {
   previewBitmapBytes ??= createNoiseBitmap(4000, 400);
   return previewBitmapBytes.slice();

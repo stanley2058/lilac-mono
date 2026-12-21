@@ -1552,7 +1552,6 @@ test("DM delivered posts stay in turn order after earlier steers diverge positio
     );
     value(await f.execution.runnerLifecycle.settled(oldRun, "completed"));
 
-    // New context window after gap: Turn 1 -> Post 2 -> Turn 3.
     // With two prior steers, Turn 1's input position (3) exceeds Post 2's turn position (2).
     f.setNow(5_000);
     f.submit("new window start");
@@ -1626,7 +1625,6 @@ test("late steer settlement does not reopen an expired DM context window", async
 
     f.setNow(10_000);
     expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBeNull();
-    // Late steer reconciliation stamps completedAt on the steer input well after expiry.
     deliveries.set(steerDeliveryId, "completed");
     value(await f.execution.kick(f.thread.id));
     expect(value(f.store.getInput(steerReceipt.inputId)).completedAt).toBe(10_000);
@@ -1658,7 +1656,6 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     const firstDeliveryId = value(f.store.getInput(firstReceipt.inputId)).deliveryId;
     deliveries.set(firstDeliveryId, "owned");
 
-    // Steer arrives while turn 0 is running, then turn 0 completes and the steer is abandoned.
     f.setNow(1_050);
     const steerReceipt = f.submit("requeued steer", "steer");
     value(await f.execution.kick(f.thread.id));
@@ -1678,7 +1675,6 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     deliveries.set(firstDeliveryId, "completed");
     value(await f.execution.runnerLifecycle.settled(firstRun, "completed"));
 
-    // After a gap, an uploading prompt opens turn 1 before the abandoned steer is requeued as turn 2.
     f.setNow(5_000);
     const upload = value(
       f.store.reserveUpload("owner", {
@@ -1691,7 +1687,7 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     const waitingReceipt = f.submit("waiting prompt", "prompt", [upload.id]);
     expect(value(f.store.getTurnPosition(waitingReceipt.turnId!))).toBe(1);
 
-    // Requeue the abandoned steer; it gets turn 2 (higher than waiting prompt's turn 1) and runs first.
+    // The steer gets turn 2 (higher than waiting prompt's turn 1) and runs first.
     deliveries.set(steerDeliveryId, "abandoned");
     f.setNow(5_010);
     value(await f.execution.kick(f.thread.id));
@@ -1713,7 +1709,6 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     deliveries.set(steerInput.deliveryId, "completed");
     value(await f.execution.runnerLifecycle.settled(steerRun, "completed"));
 
-    // Once the upload finishes, the waiting prompt sees the completed requeued steer in context.
     const claimed = value(f.store.claimUpload("owner", upload.id));
     value(
       f.store.settleUpload(upload.id, {
@@ -1728,7 +1723,6 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("requeued steer");
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("steer answer");
 
-    // Settling the waiting prompt keeps both turns in the subsequent prompt's DM window.
     const waitingRun = f.request();
     const waitingPublished = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
     const waitingUser = waitingPublished.at(-1)!;

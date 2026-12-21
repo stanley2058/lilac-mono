@@ -272,7 +272,6 @@ describe("materializeClaudeCodeRunResult", () => {
     const nextUtilityModel = run.createUtilityModel();
     expect(nextUtilityModel).not.toBe(utilityModel);
     expect(settings[2]).toEqual(settings[1]);
-    // Both models must target the same Claude installation.
     expect(settings[0]?.pathToClaudeCodeExecutable).toBe(
       settings[1]?.pathToClaudeCodeExecutable as string | undefined,
     );

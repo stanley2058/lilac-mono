@@ -31,7 +31,6 @@ export const themeTokenColorSchema = z.strictObject({
 export const themeColorsSchema = z
   .record(colorKeySchema, themeHexColorSchema)
   .refine((colors) => Object.keys(colors).length <= 2048, "too many colors");
-/** One color scheme of a theme: VS Code workbench colors plus TextMate token colors. */
 export const themeVariantSchema = z.strictObject({
   colors: themeColorsSchema,
   tokenColors: z.array(themeTokenColorSchema).max(4096).optional(),
@@ -49,7 +48,6 @@ function boundedLength(minPx: number, maxPx: number) {
 const textLength = boundedLength(10, 24);
 const radiusLength = boundedLength(0, 32);
 
-/** A Lilac style: type scale, corner scale and control finish. */
 export const styleDefinitionSchema = z.strictObject({
   text: z
     .strictObject({ xs: textLength, sm: textLength, base: textLength, lg: textLength })
@@ -73,7 +71,6 @@ export const styleDefinitionSchema = z.strictObject({
 });
 export type StyleDefinition = z.infer<typeof styleDefinitionSchema>;
 
-/** An installed theme: either color scheme, a style, or any combination of them. */
 export const themeEntrySchema = z
   .strictObject({
     id: themeIdSchema,

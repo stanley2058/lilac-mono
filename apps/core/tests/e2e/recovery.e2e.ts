@@ -13,7 +13,7 @@ afterAll(async () => {
   expect(e2e?.model.unhandled ?? []).toEqual([]);
 }, 60_000);
 
-/** Every tool call the model made has exactly one result, which providers require. */
+/** Providers require exactly one result per tool call. */
 function expectPairedToolCalls(messages: ModelMessage[]) {
   const calls = messages.flatMap((message) =>
     message.role === "assistant" ? message.toolCalls.map((call) => call.id) : [],
@@ -118,7 +118,6 @@ test("a run killed mid tool call resumes with a consistent tool history", async 
     "recovered tool turn",
   );
   expect(assistantTexts(turns).filter((text) => text.includes("After restart:"))).toHaveLength(1);
-  // No tool activity may stay "running" after the run settled.
   expect(turns[0]!.activities.filter((activity) => activity.state === "running")).toEqual([]);
   expectPairedToolCalls(e2e.model.forScenario("crash-tool").at(-1)!.request.messages);
 }, 90_000);
@@ -149,7 +148,6 @@ test("a client whose connection drops mid run resumes without gaps or duplicates
     );
     proxy.disconnect();
     held.release();
-    // The run advances while the client is cut off.
     await e2e.model.waitFor(
       (entry) =>
         entry.scenario === "network-drop" && entry.reply?.text === "Finished after the drop.",
@@ -175,7 +173,6 @@ test("a client whose connection drops mid run resumes without gaps or duplicates
     expect(
       session.events.some((event) => event.kind === "connection" && event.state === "offline"),
     ).toBe(true);
-    // A fresh client agrees with the resumed one.
     const fresh = await e2e.session({ style: "bearer" });
     const freshTurns = await fresh.settled(fresh.watch(threadId), 1);
     // Live projection omits per-message positions that replay fills in; nothing renders from them.

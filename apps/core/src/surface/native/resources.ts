@@ -1059,7 +1059,6 @@ export class NativeResourceService {
   }
 }
 
-/** Weak comparison against `*` or a list of entity tags. */
 // The shared render keeps going for other requests; this request stops waiting when it aborts,
 // which also lets gateway shutdown drain it.
 function requestAborted(signal: AbortSignal): Promise<undefined> {

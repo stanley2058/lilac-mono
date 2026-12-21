@@ -163,7 +163,6 @@ function buildPromptSnapshots(params: {
     if (isAssistantToolCallMessage(msg)) {
       state.push(msg);
 
-      // In tool mode, tool results come in as `role: "tool"` messages.
       let j = i + 1;
       while (j < params.responseMessages.length) {
         const next = params.responseMessages[j];

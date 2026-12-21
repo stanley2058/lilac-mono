@@ -46,7 +46,6 @@ describe("resolveModelSlot", () => {
     cfg.models.main = {
       model: "sonnet",
       options: {
-        // Override nested array; should replace, not merge.
         gateway: {
           order: ["anthropic", "bedrock"],
         },
@@ -288,7 +287,6 @@ describe("resolveModelSlot", () => {
     expect(resolved.providerOptions?.openai?.parallelToolCalls).toBe(true);
     expect(resolved.providerOptions?.openai?.temperature).toBe(0.1);
 
-    // Ensure the meta key is not forwarded.
     expect(resolved.providerOptions?.response_commentary).toBeUndefined();
   });
 
@@ -435,7 +433,6 @@ describe("resolveModelSlot", () => {
     expect(resolved.providerOptions?.openai?.parallelToolCalls).toBe(true);
     expect(resolved.providerOptions?.openai?.store).toBe(false);
 
-    // Ensure the meta key is not forwarded.
     expect(resolved.providerOptions?.response_commentary).toBeUndefined();
   });
 

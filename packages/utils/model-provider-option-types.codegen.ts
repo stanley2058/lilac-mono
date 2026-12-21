@@ -11,7 +11,6 @@ type ClaudeCodeModelOptions = Pick<Options, "taskBudget"> & {
   settings?: Pick<Settings, "fastMode">;
 };
 
-/** Provider option namespaces and the option types their adapters accept. */
 export type ModelProviderOptionTypes = {
   anthropic: AnthropicLanguageModelOptions;
   "claude-code": ClaudeCodeModelOptions;

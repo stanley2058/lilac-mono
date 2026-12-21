@@ -1,4 +1,4 @@
-/** Providers the model catalog knows, in picker order. Safe to import in the browser. */
+/** In picker order. Safe to import in the browser. */
 export const CATALOG_PROVIDERS = [
   "codex",
   "openai",

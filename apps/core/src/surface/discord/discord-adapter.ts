@@ -300,12 +300,10 @@ export {
 } from "./discord-session-model";
 
 export type DiscordAdapterOptions = {
-  /** Dependency injection for tests. */
   config?: CoreConfig;
   getConfig?: () => Promise<CoreConfig>;
   customCommands?: CustomCommandManager;
   contextReport?: DiscordContextReportProvider;
-  /** Direct Core fatal-supervisor handoff. */
   reportFatalPanic: (panic: Panic) => void;
 };
 
@@ -659,8 +657,6 @@ function getDiscordCacheSnapshot(client: Client | null): DiscordAdapterCacheSnap
 }
 
 function compareDiscordSnowflake(a: string, b: string): number {
-  // Prefer numeric comparison (snowflakes are numeric strings).
-  // Fall back to localeCompare if parsing fails.
   if (/^\d+$/u.test(a) && /^\d+$/u.test(b)) {
     const ai = BigInt(a);
     const bi = BigInt(b);
@@ -1336,7 +1332,6 @@ export class DiscordAdapter
     return this.requestReadSnapshots.run(new Map(), run);
   }
 
-  /** Lightweight Discord API fetch to get a channel's server and parent (no history). */
   async fetchChannelScope(channelId: string): Promise<SurfaceChannelScope | null> {
     const client = this.client;
     if (!client) {
@@ -1664,8 +1659,8 @@ export class DiscordAdapter
   }
 
   /**
-   * Posts a relay message as plain content with a Discord nonce. The relay row is written first
-   * under that nonce, so the gateway event can be recognized even before the send returns.
+   * The relay row is written first under that nonce, so the gateway event can be recognized even
+   * before the send returns.
    */
   async sendRelayMessage(input: {
     readonly channelId: string;
@@ -2445,7 +2440,6 @@ export class DiscordAdapter
           const liveName = (u.globalName ?? u.username) || undefined;
           const userName = cachedName ?? liveName;
 
-          // Best-effort: keep the name caches warm for entity mapping.
           store.upsertUserName({
             userId: u.id,
             username: u.username,
@@ -2873,8 +2867,6 @@ export class DiscordAdapter
     return Result.ok(undefined);
   }
 
-  // --- internals ---
-
   private clientResult(): ResultType<Client, DiscordAdapterUnavailable> {
     if (this.client) return Result.ok(this.client);
     return Result.err(new DiscordAdapterUnavailable({ message: "DiscordAdapter not connected" }));
@@ -2944,8 +2936,8 @@ export class DiscordAdapter
   }
 
   /**
-   * The relay record of a message this bot posted, if Core wrote one. A gateway event may arrive
-   * before the send returned the message id, so an unbound row is matched by its nonce here.
+   * A gateway event may arrive before the send returned the message id, so an unbound row is
+   * matched by its nonce here.
    */
   private relayFor(msg: Message): DiscordRelayRaw | undefined {
     const store = this.store;
@@ -2969,7 +2961,6 @@ export class DiscordAdapter
     return discordRelayFromRow(pending, bot);
   }
 
-  /** A relay message is admitted as the linked Discord user; every other message as its author. */
   private surfaceAuthor(msg: Message, relay: DiscordRelayRaw | undefined) {
     if (!relay) return { userId: msg.author.id, userName: getDisplayName(msg) };
     const known = this.store?.getUserName(relay.discordUserId);
@@ -3437,7 +3428,6 @@ export class DiscordAdapter
       messageId: interaction.message?.id ?? undefined,
     });
 
-    // Acknowledge quickly; actual cancellation is handled asynchronously via the bus.
     await tryReplyEphemeral(interaction, "Cancel requested.");
   }
 
@@ -3498,7 +3488,7 @@ export class DiscordAdapter
     const app = client.application;
     if (!app) return;
 
-    // Ensure the application is fetched (discord.js sometimes lazily loads it).
+    // discord.js sometimes lazily loads the application.
     settleSurfaceFallback(
       await Result.tryPromise({
         try: () => app.fetch(),
@@ -3572,9 +3562,7 @@ export class DiscordAdapter
       type: ApplicationCommandType.Message as const,
     };
 
-    // Force-sync (bulk overwrite) so stale commands are removed.
-    // This is intentional: we treat the current code's command list as the
-    // source of truth for this application.
+    // Bulk overwrite so stale commands are removed.
     const desired = [
       slashDefinition,
       modelSlashDefinition,
@@ -3606,8 +3594,7 @@ export class DiscordAdapter
       });
     }
 
-    // Global-only strategy: clear guild-scoped commands to avoid duplicate
-    // entries in Discord command pickers.
+    // Clear guild-scoped commands to avoid duplicate entries in Discord command pickers.
     const fetchedGuilds = settleSurfaceFallback(
       await Result.tryPromise({
         try: () => client.guilds.fetch(),
@@ -3696,7 +3683,6 @@ export class DiscordAdapter
     const self = this.self;
 
     if (!cfg || !client || !self) {
-      // Not ready; best-effort ack.
       await tryReplyEphemeral(interaction, "Bot is not ready yet.");
       return;
     }
@@ -4243,7 +4229,6 @@ export class DiscordAdapter
     const ch = await client.channels.fetch(input.channelId);
     if (!ch || !("messages" in ch) || !ch.messages?.fetch) return [];
 
-    // For list operations the channel is authoritative.
     const guildId = "guildId" in ch ? ch.guildId : null;
 
     if (!this.isAllowedChannel(cfg, { channelId: input.channelId, guildId, channel: ch })) {
@@ -4273,7 +4258,6 @@ export class DiscordAdapter
       return await this.resolveRequestReadSnapshots(messages);
     }
 
-    // Default / before-cursor: page backwards using `before`.
     const out: Message[] = [];
     let before = input.beforeMessageId;
 
@@ -4290,7 +4274,7 @@ export class DiscordAdapter
 
       out.push(...page);
 
-      // `res.values()` yields newest->oldest; the last entry is the oldest.
+      // `res.values()` yields newest->oldest.
       before = page[page.length - 1]!.id;
     }
 
@@ -4322,7 +4306,7 @@ export class DiscordAdapter
 
     this.upsertMessageRelationFromDiscordMessage(msg);
 
-    // Keep lightweight metadata caches warm (names/sessions), but do not cache message bodies.
+    // Do not cache message bodies.
     store.upsertSession({
       channelId,
       guildId: guildId ?? undefined,
@@ -4431,8 +4415,7 @@ export class DiscordAdapter
     const client = this.client;
     if (!cfg || !store || !client) return;
 
-    // Only route real user chat messages, and relays Core posted for another surface, to the
-    // request router. We still want to record lightweight metadata (names/sessions) for context.
+    // Unrouted messages still record lightweight metadata (names/sessions) for context.
     const relay = msg.author.bot ? this.relayFor(msg) : undefined;
     const shouldEmitAdapterEvent = relay
       ? isDiscordChatLikeMessage(msg)
@@ -4543,7 +4526,6 @@ export class DiscordAdapter
       updatedTs: Date.now(),
     });
 
-    // Mentioned users
     for (const [id, u] of msg.mentions.users) {
       const member = msg.mentions.members?.get(id);
       const displayName =
@@ -4778,7 +4760,7 @@ export class DiscordAdapter
           type: msg.type,
           typeName: getDiscordMessageTypeName(msg),
           isChat: isDiscordChatLikeMessage(msg),
-          // Best-effort: Discord update event may not expose channel type reliably.
+          // Discord update event may not expose channel type reliably.
           isDMBased: sessionKind === "dm",
           mentionsBot: false,
           replyToBot: false,
@@ -4807,11 +4789,9 @@ export class DiscordAdapter
     const store = this.store;
     if (!cfg || !store) return;
 
-    // We only persist immutable relation metadata + deletion state (no message body cache).
     let guildId: string | null = msg?.guildId ?? null;
     let channel: Channel | null = msg?.channel ?? null;
 
-    // If we didn't get a guild id from the event, best-effort resolve from channel.
     if (!guildId) {
       const client = this.client;
       const fetched = client

@@ -31,7 +31,7 @@ function canJoinGroup(group: ToolCallAccess, next: ToolCallAccess): boolean {
   return group === next && next !== "exclusive";
 }
 
-/** Splits calls into received-order groups; each group runs in parallel after the previous one. */
+/** Each group runs in parallel after the previous one. */
 export function groupToolCalls<T>(calls: readonly T[], name: (call: T) => string): T[][] {
   const groups: T[][] = [];
   let current: T[] = [];

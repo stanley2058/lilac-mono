@@ -48,7 +48,6 @@
   --ui-motion-shine-duration: 2s;
   --ui-motion-pulse-duration: 2s;
   --ui-motion-breath-duration: 3.2s;
-  /* Layered shadows: a tight contact shadow plus a soft ambient one. */
   --ui-shadow-sm: 0 1px 2px var(--ui-shadow-color);
   --ui-shadow-md: 0 1px 2px var(--ui-shadow-color), 0 6px 16px -6px var(--ui-shadow-color);
   --ui-shadow-lg: 0 2px 4px -1px var(--ui-shadow-color), 0 12px 32px -10px var(--ui-shadow-color);
@@ -63,7 +62,6 @@
   --ui-radius-3xl: var(--ui-default-radius-3xl);
   --ui-message-gutter: 2.75rem;
   --ui-header-height: 3rem;
-  /* A warm second stop for brand gradients, derived from whatever accent the theme sets. */
   --ui-brand-warm: color-mix(in oklab, var(--ui-primary) 62%, #f2a7c3);
   /* Nested corners stay concentric: content at a container's corner is as round as the container
      less the inset between them. Each role pairs a radius with its inset and derives the other,
@@ -85,15 +83,12 @@
   --ui-inset-card: calc(var(--ui-space-unit) * 2);
   --ui-radius-card-item: var(--ui-radius-lg);
   --ui-radius-card: calc(var(--ui-radius-card-item) + var(--ui-inset-card));
-  /* Style-owned control finish. Lilac fills the primary button flat and lifts nothing. */
   --ui-default-primary-fill: none;
   --ui-primary-fill: var(--ui-default-primary-fill);
   --ui-default-primary-edge: 0 0 #0000;
   --ui-primary-edge: var(--ui-default-primary-edge);
   --ui-default-control-shadow: 0 0 #0000;
   --ui-control-shadow: var(--ui-default-control-shadow);
-  /* Layering. Lilac separates layers with fills and marks the selected row with an accent bar;
-     a hairline style puts the sidebar on the canvas and draws edges instead. */
   --ui-default-sidebar-fill: var(--ui-sidebar);
   --ui-sidebar-fill: var(--ui-default-sidebar-fill);
   --ui-default-sidebar-edge: inset -1px 0 0 color-mix(in srgb, var(--ui-border) 70%, transparent);
@@ -112,7 +107,6 @@
   --ui-selection-mark: var(--ui-default-selection-mark);
   --ui-default-selection-edge: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 16%, transparent);
   --ui-selection-edge: var(--ui-default-selection-edge);
-  /* Hover color changes fade in Lilac and switch at once in an instant style. */
   --ui-default-hover-duration: var(--ui-motion-duration);
   --ui-hover-duration: var(--ui-default-hover-duration);
 }

@@ -164,7 +164,6 @@ function collectHandles(value: unknown, handles: Map<string, BlobHandleV1>): voi
   for (const child of Object.values(candidate)) collectHandles(child, handles);
 }
 
-/** All distinct pending handles in messages and lineage, in first-use order. */
 export function collectCoreRequestInputHandles(
   envelope: CorePreparedRequestEnvelope,
 ): readonly BlobHandleV1[] {

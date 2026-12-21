@@ -141,7 +141,6 @@ function StylePicker() {
   );
 }
 
-// The preview draws with the style's own scale and finish, under the applied color theme.
 function StylePreview({ style }: { style: CSSProperties }) {
   return (
     <span

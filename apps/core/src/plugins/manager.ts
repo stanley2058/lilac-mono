@@ -142,9 +142,7 @@ export type BuiltLevel1Toolset = {
   specs: ReadonlyMap<string, CoreLevel1ToolSpec>;
   /** Builtins that may be active before any deferred catalog selection. */
   directToolNames: ReadonlySet<string>;
-  /** The complete deferred plugin and MCP catalog. */
   catalog: readonly CatalogToolEntry[];
-  /** Deferred metadata consumed by the Claude Code MCP bridge. */
   catalogMetadata: ClaudeCodeToolCatalogMetadataMap;
   contributionInfo: ReadonlyMap<CoreLevel1ToolSpec, Level1ContributionInfo>;
   genericOutputNormalizerBypassTools: ReadonlySet<string>;

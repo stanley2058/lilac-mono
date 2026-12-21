@@ -241,7 +241,7 @@ export type WorkflowProgressMessageTarget = {
   readonly messageId: string;
 };
 
-/** Workflow card content. Surfaces that render structured cards use `workflow`; others use the text. */
+/** Surfaces that render structured cards use `workflow`; others use the text. */
 export type WorkflowProgressContent = ContentOpts & { readonly workflow?: WorkflowCard };
 
 export type WorkflowProgressSendInput = {
@@ -366,7 +366,6 @@ export type SurfaceAdapterResolver = {
   resolve(platform: AdapterPlatform): ResolvedSurfaceAdapter | null;
 };
 
-/** Resolves the thread-control port of the surface that started an agent run, when it has one. */
 export type SurfaceThreadControlResolver = {
   resolve(platform: AdapterPlatform): SurfaceThreadControlPort | null;
 };

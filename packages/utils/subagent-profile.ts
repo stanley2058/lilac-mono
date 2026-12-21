@@ -6,7 +6,7 @@ import type {
 
 const PERMISSION_PROFILE_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 
-/** Profile names are short lowercase slugs; "primary" names the top-level run. */
+/** "primary" names the top-level run. */
 export function isPermissionProfileName(name: string): boolean {
   return PERMISSION_PROFILE_NAME_PATTERN.test(name) && name !== "primary";
 }
@@ -40,7 +40,6 @@ function configuredPermissionProfile(
   return Object.hasOwn(profiles, name) ? profiles[name] : undefined;
 }
 
-/** Resolves the configured profile name, mapping legacy role names when no profile has that name. */
 export function resolveSubagentPermissionProfileName(
   config: CoreConfig,
   name: string,
@@ -52,8 +51,8 @@ export function resolveSubagentPermissionProfileName(
 }
 
 /**
- * Resolves a run's permission profile. A name that no longer exists in config
- * resolves to an empty authority so a stale run cannot gain tools.
+ * A name that no longer exists in config resolves to an empty authority so a stale run cannot gain
+ * tools.
  */
 export function resolveSubagentPermissionProfile(
   config: CoreConfig,
@@ -85,7 +84,6 @@ function executionRank(execution: SubagentExecution): number {
   return EXECUTION_RANK[String(execution)] ?? 0;
 }
 
-/** True when every authority granted by `child` is also granted by `parent`. */
 export function isPermissionProfileWithin(
   child: Readonly<SubagentPermissionProfileConfig>,
   parent: Readonly<SubagentPermissionProfileConfig>,

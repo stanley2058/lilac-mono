@@ -1,5 +1,3 @@
-//! Rules about `unknown` values and the code that interprets them.
-
 use crate::cx::Cx;
 use crate::exceptions::{OBSERVE_PANIC, SIGNAL_HOST};
 use crate::identity::{NodeIdentity, identity_matches, identity_owns};
@@ -13,7 +11,7 @@ const COERCERS: [&str; 3] = [
     "StringConstructor",
 ];
 
-/// An intrinsic that reads values out of its argument, with the argument `bind` already fixed.
+/// The argument `bind` already fixed is `bound_source`.
 struct ExtractionIntrinsic {
     bound_source: Option<Node>,
 }
@@ -34,7 +32,6 @@ fn is_intrinsic_coercer(signature: Signature) -> bool {
             .is_some_and(|owner| COERCERS.contains(&owner.as_str()))
 }
 
-/// `Object.entries`, `Object.values`, `Reflect.get`, `Reflect.has`, or a primitive constructor.
 fn is_extraction_intrinsic(signature: Signature) -> bool {
     if !signature_is_default_library(signature) {
         return false;
@@ -54,7 +51,6 @@ fn is_extraction_intrinsic(signature: Signature) -> bool {
     }
 }
 
-/// An argument or element, unless it spreads another value.
 fn single_value(values: &[Node], index: usize) -> Option<Node> {
     let value = values.get(index).copied()?;
     (!is_spread_element(value)).then_some(value)
@@ -123,7 +119,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a `better-result` capture supplies the parameter's unknown value.
     pub fn parameter_receives_captured_failure(&self, parameter: Node) -> bool {
         let shared = self.shared;
         if shared
@@ -247,7 +242,6 @@ impl Cx<'_> {
         declaration.initializer()
     }
 
-    /// The first argument in the list that a call passes to `apply`.
     fn first_applied_argument(&mut self, list: Node, seen: &mut Set<Node>) -> Option<Node> {
         let value = unwrap_expression(list);
         if !seen.insert(value) {
@@ -284,7 +278,6 @@ impl Cx<'_> {
         self.resolve_extraction_intrinsic(initializer, seen)
     }
 
-    /// The value that an intrinsic call iterates, reflects on, or coerces.
     fn extraction_argument(&mut self, call: Node) -> Option<Node> {
         let callee = unwrap_expression(call.inner());
         let arguments = call.arguments();
@@ -341,7 +334,6 @@ impl Cx<'_> {
             .is_some_and(|initializer| self.expression_has_unknown_provenance(initializer, seen))
     }
 
-    /// The collection or value that a statement or expression takes apart.
     fn extraction_source(&mut self, node: Node) -> Option<Node> {
         match node.kind() {
             Kind::ForOfStatement => {
@@ -514,7 +506,6 @@ impl Cx<'_> {
     }
 }
 
-/// The receiver of `receiver.member`.
 fn member_receiver(expression: Node, member: &str) -> Option<Node> {
     if !is_property_access_expression(expression) || expression.name()?.txt() != member {
         return None;

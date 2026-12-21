@@ -1,11 +1,8 @@
-//! Switches over closed literal unions must handle every member.
-
 use crate::cx::Cx;
 use crate::ownership::LiteralDomain;
 use crate::symbols::selected_property;
 use crate::ts::*;
 
-/// The expression a switch reads, and the object it belongs to when it is a property.
 fn switch_source_expressions(expression: Node) -> Vec<Node> {
     let value = unwrap_expression(expression);
     if is_property_access_expression(value) || is_element_access_expression(value) {
@@ -73,7 +70,6 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a clause passes the narrowed value to something that accepts only `never`.
     pub fn default_contains_never_sink(&mut self, clause: Node, switched: Node) -> bool {
         self.is_never_argument(clause, switched)
             || self.is_never_variable(clause, switched)

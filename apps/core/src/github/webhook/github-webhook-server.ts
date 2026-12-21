@@ -253,7 +253,6 @@ async function resolveBotMentions(): Promise<string[]> {
   if (userLogin.status === "fulfilled" && userLogin.value) out.push(userLogin.value);
   if (appSlug.status === "fulfilled" && appSlug.value) out.push(`${appSlug.value}[bot]`);
 
-  // De-dupe while preserving order.
   return [...new Set(out)];
 }
 
@@ -503,7 +502,6 @@ export async function startGithubWebhookServer(options: GithubWebhookOptions): P
     module: "github:webhook",
   });
 
-  // Only start when configured.
   const secret = env.github.webhookSecret;
   const portRaw = env.github.webhookPort;
   const port = portRaw ? Number(portRaw) : 8787;
@@ -895,7 +893,6 @@ async function onIssueCommentCreated(input: {
       requestId,
     });
 
-    // Ack quickly with 👀 (best-effort).
     const ack = await captureGithubWebhookOperation("issue comment acknowledgement", () =>
       input.api.addEyesReactionToIssueComment({
         owner,
@@ -1077,7 +1074,6 @@ async function onReviewRequested(input: {
         requestId,
       });
 
-      // Ack quickly on the PR description (issue).
       if (acknowledgementClaim.kind === "unclaimed") {
         const ack = await captureGithubWebhookOperation("review acknowledgement", () =>
           input.api.addEyesReactionToIssue({ owner, repo, issueNumber: prNumber }),

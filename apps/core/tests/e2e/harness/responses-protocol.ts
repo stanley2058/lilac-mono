@@ -1,8 +1,3 @@
-/**
- * The OpenAI Responses wire protocol for the scripted model: request normalization (including
- * `previous_response_id` and `item_reference` continuations) and response event encoding shared by
- * the SSE, JSON and WebSocket transports.
- */
 import type { ModelMessage, ModelReply, ModelRequest } from "./scripted-model";
 
 type Item = Record<string, unknown>;
@@ -27,7 +22,6 @@ function outputText(output: unknown): string {
   return textParts(output).text || JSON.stringify(output);
 }
 
-/** Conversation state the fake server keeps so continuations can be expanded. */
 export class ResponsesStore {
   readonly responses = new Map<string, ModelMessage[]>();
   readonly items = new Map<string, Item>();
@@ -117,7 +111,6 @@ function id(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
-/** Encodes one scripted reply as the Responses event sequence and records it for continuations. */
 export function encodeResponse(
   request: ModelRequest,
   reply: ModelReply,

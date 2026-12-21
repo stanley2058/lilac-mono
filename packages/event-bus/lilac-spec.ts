@@ -1,10 +1,4 @@
 import { nativeOutputEventSchema } from "./native-output";
-/**
- * Canonical event contracts for the Lilac monorepo.
- *
- * Payload types are derived from the colocated runtime schemas used at the
- * event-bus trust boundary.
- */
 
 import { blobHandleV1Schema } from "@stanley2058/lilac-blob-storage";
 import { z } from "zod";
@@ -22,13 +16,10 @@ import {
   type LilacEventTypeFromCatalog,
 } from "./define-lilac-events";
 
-/** Output stream topic for a single request (agent output deltas/responses). */
 export type OutReqTopic = `out.req.${string}`;
 
-/** Runtime contract for an output stream topic with a non-empty request suffix. */
 export const outReqTopicSchema = z.templateLiteral(["out.req.", z.string().min(1)]);
 
-/** Build the output stream topic for a requestId. */
 export function outReqTopic(requestId: string): OutReqTopic {
   return `out.req.${requestId}`;
 }
@@ -57,7 +48,6 @@ export const adapterPlatformSchema = z.enum([
 ]);
 export type AdapterPlatform = z.output<typeof adapterPlatformSchema>;
 
-/** Reference to a surface message (platform+channel+message). */
 export const surfaceMsgRefSchema = z.strictObject({
   platform: adapterPlatformSchema,
   channelId: nonemptyStringSchema,
@@ -133,7 +123,7 @@ function findManagedInlineData(value: unknown): PropertyKey[] | null {
   return null;
 }
 
-/** Command payload. Content-dependent lineage validation runs after every handle resolves. */
+/** Content-dependent lineage validation runs after every handle resolves. */
 export const cmdRequestMessageDataSchema = cmdRequestMessageDataShapeSchema.superRefine(
   (data, context) => {
     const path = findManagedInlineData(data);
@@ -148,16 +138,12 @@ export const cmdRequestMessageDataSchema = cmdRequestMessageDataShapeSchema.supe
 );
 export type CmdRequestMessageData = z.output<typeof cmdRequestMessageDataSchema>;
 
-/** Parse request data and validate any supplied lineage against `messages`. */
 export function parseCmdRequestMessageData(value: unknown): CmdRequestMessageData {
   return cmdRequestMessageDataSchema.parse(value);
 }
 
-/** Command: switch an active output relay to a new reply anchor. */
 export const cmdSurfaceOutputReanchorDataSchema = z.strictObject({
-  /** When true, keep the relay's current reply mode (reply vs top-level). */
   inheritReplyTo: z.boolean(),
-  /** Optional reanchor mode for UI placeholders. */
   mode: z.enum(["steer", "interrupt"]).optional(),
   /** Override reply target when inheritReplyTo=false; omit for top-level. */
   replyTo: surfaceMsgRefSchema.optional(),
@@ -234,7 +220,6 @@ export type EvtRequestLifecycleChangedData = z.output<typeof evtRequestLifecycle
 export const evtRequestReplyDataSchema = z.strictObject({});
 export type EvtRequestReplyData = z.output<typeof evtRequestReplyDataSchema>;
 
-/** Event: a surface output message was created for a request. */
 export const evtSurfaceOutputMessageCreatedDataSchema = z.strictObject({
   msgRef: surfaceMsgRefSchema,
 });
@@ -361,19 +346,15 @@ export const evtAgentOutputTextResetDataSchema = z.strictObject({
   discardPreview: z.literal(true).optional(),
   /** Full retained response text after rolling back transient streamed output. */
   text: z.string(),
-  /** Phase of the last retained OpenAI text item, when known. */
   phase: agentOutputPhaseSchema.optional(),
 });
 export type EvtAgentOutputTextResetData = z.output<typeof evtAgentOutputTextResetDataSchema>;
 
 export const evtAgentOutputResponseTextDataSchema = z.strictObject({
-  /** The full response text accumulated across all deltas. */
   finalText: z.string(),
-  /** Delivery directive for surfaces. Defaults to "reply" when omitted. */
+  /** Defaults to "reply" when omitted. */
   delivery: z.enum(["reply", "skip"]).optional(),
-  /** Optional one-line token/model stats for surface rendering. */
   statsForNerdsLine: z.string().optional(),
-  /** Structured aggregate usage for durable workflow consumers. */
   usage: z
     .strictObject({
       inputTokens: finiteNumberSchema,
@@ -397,11 +378,8 @@ export const toolCallStatusSchema = z.enum(["start", "update", "end"]);
 export type ToolCallStatus = z.output<typeof toolCallStatusSchema>;
 
 export const evtAgentOutputToolCallDataSchema = z.strictObject({
-  /** Correlates tool events within a request. */
   toolCallId: nonemptyStringSchema,
-  /** Start/update/end boundaries for a tool call. */
   status: toolCallStatusSchema,
-  /** Preformatted label for UI (e.g. `[bash] ls -al`). */
   display: z.string(),
   /** Present when `status === "end"`. */
   ok: z.boolean().optional(),
@@ -415,7 +393,6 @@ export const evtAgentOutputActivityDataSchema = z.strictObject({
 });
 export type EvtAgentOutputActivityData = z.output<typeof evtAgentOutputActivityDataSchema>;
 
-/** The single authoring source for Lilac event contracts and routing metadata. */
 export const LILAC_EVENTS = defineLilacEvents({
   CmdRequestMessage: {
     type: "cmd.request.message",
@@ -601,30 +578,22 @@ export const LILAC_EVENTS = defineLilacEvents({
   },
 });
 
-/** Event type string constants retained for autocomplete and compatibility. */
 export const lilacEventTypes = createLilacEventTypes(LILAC_EVENTS);
 
-/** Union of all supported Lilac event types. */
 export type LilacEventType = LilacEventTypeFromCatalog<typeof LILAC_EVENTS>;
 
-/** Type-level map from event type to its topic, key, and payload contract. */
 export type LilacEventSpec = LilacEventSpecFromCatalog<typeof LILAC_EVENTS>;
 
-/** Union of all topics used by the Lilac bus. */
 export type LilacTopic = LilacEventSpec[LilacEventType]["topic"];
 
-/** Event types that may appear on a given topic. */
 export type LilacEventTypesForTopic<TTopic extends LilacTopic> = {
   [TType in LilacEventType]: TTopic extends LilacEventSpec[TType]["topic"] ? TType : never;
 }[LilacEventType];
 
-/** Payload type for a given event type. */
 export type LilacDataForType<TType extends LilacEventType> = LilacEventSpec[TType]["data"];
 
-/** Topic used to route a given event type. */
 export type LilacTopicForType<TType extends LilacEventType> = LilacEventSpec[TType]["topic"];
 
-/** Correlation/partition key type for a given event type. */
 export type LilacKeyForType<TType extends LilacEventType> = LilacEventSpec[TType] extends {
   key: infer K;
 }

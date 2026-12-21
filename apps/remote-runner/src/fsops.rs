@@ -1,5 +1,3 @@
-//! Filesystem primitives behind Core's remote `FileSystemHost`.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -180,14 +178,14 @@ pub fn read_bytes(path: &str) -> Result<BytesRead, FsError> {
     })
 }
 
-/// Reads UTF-8 text with replacement characters, like `fs.readFile(path, "utf-8")`.
+/// Like `fs.readFile(path, "utf-8")`, with replacement characters.
 pub fn read_text(path: &str) -> Result<String, FsError> {
     let path = Path::new(path);
     let bytes = read_all(path)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// SHA-256 of each file's decoded text, which is what Core hashes for hashline anchors.
+/// Hashes decoded text, which is what Core hashes for hashline anchors.
 pub fn hash_text_files(paths: &[String]) -> Result<BTreeMap<String, String>, FsError> {
     let mut hashes = BTreeMap::new();
     for path in paths {
@@ -224,7 +222,7 @@ pub struct Env {
     deny_paths: Vec<Vec<String>>,
 }
 
-/// Home directory and deny paths, resolved the way `FileSystem`'s constructor resolves them.
+/// Resolved the way `FileSystem`'s constructor resolves them.
 pub fn env(deny_paths: &[String]) -> Env {
     let home = std::env::var("HOME").unwrap_or_default();
     let deny_paths = deny_paths

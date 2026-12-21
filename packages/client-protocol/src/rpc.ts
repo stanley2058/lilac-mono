@@ -237,7 +237,6 @@ export const nativeContract = {
         }),
       )
       .output(turnPageSchema),
-    /** The full text of an activity part whose `omitted` field names left-out text. */
     activity: procedure
       .input(displayStreamInputSchema.extend({ turnId: identitySchema, partId: identitySchema }))
       .output(activityTextSchema),
@@ -453,7 +452,6 @@ export const nativeContract = {
       .output(successSchema),
   },
   appearance: {
-    /** Installed color themes and styles, read from the built-in and DATA_DIR theme directories. */
     themes: procedure.input(z.strictObject({})).output(themeCatalogSchema),
   },
   voice: {
@@ -563,7 +561,6 @@ export const nativeContract = {
       z.strictObject({
         title: z.string().max(512),
         conversationThreadId: z.string().max(512).optional(),
-        /** Opening text of the linked message, or of the first message in a linked range. */
         snippet: z.string().max(REFERENCE_SNIPPET_LENGTH).optional(),
         sourceUrl: z.url().optional(),
       }),
@@ -580,7 +577,7 @@ export const nativeContract = {
         z.strictObject({
           title: z.string().max(512),
           messages: z.array(displayMessageSchema).max(128),
-          /** The native turns these messages belong to, matched by message position. */
+          /** Matched to messages by message position. */
           turns: z.array(referenceTurnSchema).max(128).optional(),
           nextCursor: identitySchema.optional(),
           messageFound: z.boolean(),
@@ -650,7 +647,7 @@ export const nativeContract = {
       .input(
         z.strictObject({
           runId: runIdentitySchema,
-          /** Leaves out result and failure text, for callers that only show the title and status. */
+          /** Leaves out result and failure text. */
           preview: z.boolean().optional(),
         }),
       )

@@ -316,8 +316,8 @@ describe("native turn row differential", () => {
   };
 
   /**
-   * Runs six turns and returns each published history. Full rows are what native runs persisted
-   * before per-turn rows, so both row shapes must rebuild the same context.
+   * Full rows are what native runs persisted before per-turn rows, so both row shapes must rebuild
+   * the same context.
    */
   async function publishedHistories(fullRows: boolean, scenario: Scenario) {
     const f = fixture(undefined, scenario.direct);

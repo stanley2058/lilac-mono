@@ -73,7 +73,7 @@ const providerCodes: Record<string, string> = {
   anthropic: "AN",
 };
 
-/** Shows the provider logo with its short code, so OpenAI and Codex stay distinct. */
+/** The short code keeps OpenAI and Codex distinct. */
 export function ProviderTabIcon({
   provider,
   size = "md",

@@ -6,10 +6,8 @@ import { settleSyncResult } from "@stanley2058/lilac-utils/runtime-utils";
 import { preserveToolPanic } from "../../../tools/tool-result-adapters";
 import { safeStringify } from "./formatting";
 
-// OpenCode-style tool output pruning:
+// OpenCode-style tool output pruning, only in the model-facing view:
 // - Keep full tool call/result structure for forkability.
-// - Compact *old* tool results (replace output with a placeholder) only in the
-//   model-facing view, right before sending.
 // - Track compacted toolCallIds in-memory per session for stability (cache hits).
 const TOOL_OUTPUT_PLACEHOLDER = "[Old tool result content cleared]";
 
@@ -18,7 +16,7 @@ const TOOL_OUTPUT_CHARS_PER_TOKEN = 4;
 const TOOL_OUTPUT_PRUNE_PROTECTED_TOOLS = new Set(["skill", "subagent_result"]);
 
 function estimateTokensFromValue(value: unknown): number {
-  // Best-effort token estimate (OpenCode uses chars/4).
+  // OpenCode uses chars/4.
   const chars = safeStringify(value).length;
   return Math.max(0, Math.round(chars / TOOL_OUTPUT_CHARS_PER_TOKEN));
 }
@@ -47,8 +45,7 @@ export function maybeMarkOldToolOutputsCompacted(params: {
   let pruned = 0;
   const toCompact = new Set<string>();
 
-  // Walk backwards; skip the last turn (turn = user message).
-  // This mirrors OpenCode's "turns < 2" behavior.
+  // Skips the last turn, which mirrors OpenCode's "turns < 2" behavior.
   outer: for (let msgIndex = params.messages.length - 1; msgIndex >= 0; msgIndex--) {
     const msg = params.messages[msgIndex]!;
     if (msg.role === "user" && !isGeneratedMessage(msg)) turns++;

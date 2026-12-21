@@ -69,7 +69,6 @@ function transcriptStoreFor(
   };
 }
 
-/** Serves `messages` by reference. Anything else a test does not expect to be called throws. */
 class HistoryAdapter extends SurfaceAdapterTestBase {
   constructor(protected readonly messages: readonly SurfaceMessage[]) {
     super();
@@ -203,7 +202,6 @@ function idRange(from: number, to: number): string[] {
   return Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
 }
 
-/** The messages surrounding `msgRef` in its channel, like the Discord adapter's reply context. */
 function messagesAround(messages: readonly SurfaceMessage[], msgRef: MsgRef, limit: number) {
   const base = messages.find((m) => m.ref.messageId === msgRef.messageId);
   if (!base) return [];
@@ -1213,7 +1211,7 @@ describe("request-composition active channel burst rules", () => {
         if (m.ts > beforeMessage.ts) return false;
         return m.ref.messageId < beforeMessage.ref.messageId;
       });
-      // Return a recent-ish slice (ordering doesn't matter; composeRecentChannelMessages sorts).
+      // Ordering doesn't matter; composeRecentChannelMessages sorts.
       return Result.ok(inChannel.slice(Math.max(0, inChannel.length - limit)));
     }
   }
@@ -1381,7 +1379,7 @@ describe("request-composition active channel burst rules", () => {
   ] as const)("stops at >3h age cutoff (active mode, %s)", async (_, triggerType) => {
     const anchorTs = 10_000_000;
     const adapter = new ListFakeAdapter([
-      postedMessage("7", "msg_7", anchorTs - (3 * 60 * 60 * 1000 + 1)), // too old
+      postedMessage("7", "msg_7", anchorTs - (3 * 60 * 60 * 1000 + 1)),
       postedMessage("8", "msg_8", anchorTs - 90 * 60 * 1000),
       postedMessage("9", "msg_9", anchorTs - 30 * 60 * 1000),
       postedMessage("10", "<@bot> msg_10", anchorTs),
@@ -1429,7 +1427,7 @@ describe("request-composition active channel burst rules", () => {
   ] as const)("stops at >2h silence gap cutoff (active mode, %s)", async (_, triggerType) => {
     const anchorTs = 10_000_000;
     const adapter = new ListFakeAdapter([
-      postedMessage("8", "gap_too_large", anchorTs - 3 * 60 * 60 * 1000), // age ok, but gap too large
+      postedMessage("8", "gap_too_large", anchorTs - 3 * 60 * 60 * 1000),
       postedMessage("9", "ok_9", anchorTs - 30 * 60 * 1000),
       postedMessage("10", "<@bot> ok_10", anchorTs),
     ]);
@@ -1709,7 +1707,7 @@ describe("request-composition active channel burst rules", () => {
     const replyMention = discordMessage({
       id: "m1",
       text: "<@bot> continuing",
-      // Make it "too old" for active-burst cutoffs if they applied.
+      // "Too old" for active-burst cutoffs if they applied.
       ts: 10_000_000,
       raw: { reference: { messageId: "root", channelId: "c" } },
     });

@@ -162,8 +162,7 @@ export async function localLogin(
 }
 
 /**
- * Exchanges a provider token for a Lilac session cookie, or extends the current session. `created`
- * means this browser now holds a different session, which can belong to another account.
+ * `created` means this browser now holds a different session, which can belong to another account.
  */
 export async function exchangeSession(
   token?: string,
@@ -183,7 +182,7 @@ export async function linkWebSession(token: string | null): Promise<{ created: b
   );
 }
 
-/** Reports whether a Lilac session is in place. Throws when the server could not decide. */
+/** Throws when the server could not decide. */
 export async function establishWebSession(token?: string): Promise<boolean> {
   const result = await exchangeSession(token);
   const settle = result.match<() => boolean>({
@@ -362,10 +361,7 @@ export function resourceUrl(resourceId: string): string {
 
 const uploadIdPattern = z.regexes.uuid();
 
-/**
- * Points a resource image URL at the server's display copy. Other URLs, such as local
- * previews and demo assets, pass through unchanged.
- */
+/** Other URLs, such as local previews and demo assets, pass through unchanged. */
 export function displayImageUrl(href: string, size: "thumbnail" | "full" = "thumbnail"): string {
   const id = /\/api\/resources\/([^/?#]+)$/u.exec(href)?.[1];
   if (!id) return href;
@@ -384,7 +380,6 @@ export function decodeWebVoiceTranscription(
   return Result.ok(parsed.data);
 }
 
-/** Sends a recording to Core for speech-to-text. */
 export function transcribeVoice(
   audio: Blob,
   signal?: AbortSignal,

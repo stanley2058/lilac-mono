@@ -121,7 +121,6 @@ export type NativeVoiceOptions = {
 
 export type NativeVoice = ReturnType<typeof createNativeVoice>;
 
-/** Web dictation: transcription over a raw-body HTTP route, and optional text cleanup. */
 export function createNativeVoice(options: NativeVoiceOptions) {
   function status(): VoiceStatus {
     const voice = options.getConfig().voice;

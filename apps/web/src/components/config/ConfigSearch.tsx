@@ -100,7 +100,6 @@ function searchIndex<P extends string>(manifest: Manifest<P>): SearchItem[] {
   return items;
 }
 
-/** Finds a section or setting by title, label, description, or YAML path and opens it. */
 export function ConfigSearch<P extends string>({ manifest }: { manifest: Manifest<P> }) {
   const store = useConfigDraftStore();
   const index = useMemo(() => searchIndex(manifest), [manifest]);

@@ -50,7 +50,7 @@ function fixture(answers: string[]) {
   return { document, prompt, draft, notes, initials, pending };
 }
 
-/** Keeps Argon2id but drops its cost, for tests that do not check the stored hash. */
+/** For tests that do not check the stored hash. */
 async function withCheapHash(run: () => Promise<void>) {
   const hash = Bun.password.hash;
   const spy = spyOn(Bun.password, "hash").mockImplementation((password) =>

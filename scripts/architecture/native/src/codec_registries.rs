@@ -1,5 +1,3 @@
-//! Registered event and tool codec registries must match the catalogs they are built from.
-
 use crate::cx::{Cx, Fallible};
 use crate::infrastructure::{is_initialized_variable, missing_values, object_literal_initializer};
 use crate::model::{EventCodecRegistryRegistration, ToolCodecRegistryRegistration};
@@ -9,7 +7,6 @@ fn is_implemented_function(node: Node) -> bool {
     is_function_declaration(node) && node.body().is_some()
 }
 
-/// The name of an object member that is an identifier or a string.
 fn explicit_property_name(property: Node) -> Option<&'static str> {
     property
         .name()
@@ -29,7 +26,6 @@ fn repeats(values: &[String]) -> bool {
     unique.len() != values.len()
 }
 
-/// What one catalog entry declares about its event.
 #[derive(Default)]
 struct EventMetadata {
     wire_type: Option<&'static str>,
@@ -233,7 +229,6 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// The strings of an array literal, looking through names and spreads of other arrays.
     fn canonical_tool_values(
         &mut self,
         expression: Node,

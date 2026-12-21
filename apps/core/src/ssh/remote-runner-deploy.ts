@@ -13,7 +13,6 @@ import { runSshCommand, SshCommandError, type SshCommandOutcome } from "./ssh-co
 
 const logger = createLogger({ module: "remote-runner-deploy" });
 
-/** How long Core remembers that a host cannot run the native runner before probing it again. */
 const UNSUPPORTED_RETRY_MS = 10 * 60 * 1000;
 /** Deployment is shared by concurrent callers, so it runs on its own deadline. */
 const DEPLOY_TIMEOUT_MS = 2 * 60 * 1000;
@@ -27,7 +26,6 @@ export type RemoteRunnerDeployment =
     }
   | { readonly kind: "unsupported"; readonly reason: string };
 
-/** A deployment step that did not finish; the caller reports it like any other SSH failure. */
 export type RemoteRunnerDeployFailure =
   | { readonly kind: "ssh"; readonly outcome: SshCommandOutcome }
   | { readonly kind: "command"; readonly error: SshCommandError }
@@ -223,8 +221,8 @@ async function deploy(params: {
 }
 
 /**
- * Returns the runner command for a host, probing and uploading it on first use. Concurrent callers
- * for one host share a single deployment. Failures that come from SSH itself are not cached.
+ * Concurrent callers for one host share a single deployment. Failures that come from SSH itself are
+ * not cached.
  */
 export async function resolveRemoteRunner(params: {
   readonly host: string;
@@ -239,7 +237,7 @@ export async function resolveRemoteRunner(params: {
   return outcome.result;
 }
 
-/** A shared deployment's outcome. It never rejects, so every waiter can observe a Panic. */
+/** Never rejects, so every waiter can observe a Panic. */
 type SharedDeployment =
   | {
       readonly kind: "result";
@@ -300,7 +298,6 @@ function startDeployment(host: string): Promise<SharedDeployment> {
   return started;
 }
 
-/** Waits for a shared deployment under one caller's own deadline and cancellation. */
 async function waitForDeployment(
   shared: Promise<SharedDeployment>,
   deadline: number,
@@ -322,7 +319,6 @@ async function waitForDeployment(
   });
 }
 
-/** Forgets a host's deployment, for example after its cached binary disappeared. */
 export function invalidateRemoteRunner(host: string): void {
   deployments.delete(host);
 }

@@ -24,10 +24,7 @@ function filenameFor(key: string, blob: Blob): string {
   return `${basename}.${extension}`;
 }
 
-/**
- * Bun serializes unnamed Blobs with filename="", which OpenAI rejects for image edits.
- * Add a filename without changing multipart requests that already provide one.
- */
+/** Bun serializes unnamed Blobs with filename="", which OpenAI rejects for image edits. */
 export function withOpenAIImageEditFilenamesFetch(
   fetchFn: typeof globalThis.fetch,
 ): typeof globalThis.fetch {

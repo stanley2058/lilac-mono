@@ -35,7 +35,6 @@ const badgePaths: Record<VoiceMode, string> = {
   audio: "M14 17v3M18.5 14v9M23 17v3",
 };
 
-/** What a voice mode adds to the draft. */
 export function VoiceOutputIcon({ mode }: { mode: VoiceMode }) {
   return (
     <Glyph>
@@ -44,7 +43,6 @@ export function VoiceOutputIcon({ mode }: { mode: VoiceMode }) {
   );
 }
 
-/** A microphone whose capsule is the output of the mode. */
 export function VoiceInputIcon({ mode }: { mode: VoiceMode }) {
   return (
     <Glyph>
@@ -54,7 +52,6 @@ export function VoiceInputIcon({ mode }: { mode: VoiceMode }) {
   );
 }
 
-/** A checkmark with the output of the mode below it. */
 export function VoiceFinishIcon({ mode }: { mode: VoiceMode }) {
   return (
     <Glyph className="size-5.5">

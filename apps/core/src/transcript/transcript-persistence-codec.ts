@@ -814,7 +814,6 @@ export function normalizeResourceDetectedMediaType(value: unknown): string | nul
   return decoded.success && decoded.data !== undefined ? decoded.data : null;
 }
 
-/** Decode one current-schema Core resource row through its strict versioned record codec. */
 export function decodeResourceRecordRow(input: {
   readonly row: PersistedResourceRecordRow | null;
   readonly schemaVersion: number;
@@ -1162,7 +1161,6 @@ function decodeNormalizedMessagesValue(
   return Result.ok(messages);
 }
 
-/** Validate and normalize the current reference-bearing stored-message representation. */
 export function normalizeStoredMessagesV1(value: unknown): StoredMessageV1[] | null {
   const decoded = storedMessagesV1Schema.safeParse(value);
   if (!decoded.success) return null;

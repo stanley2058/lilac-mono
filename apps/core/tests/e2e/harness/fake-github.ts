@@ -4,9 +4,8 @@ import path from "node:path";
 import { withinRedisDeadline } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
 
 /**
- * A stateful stand-in for the GitHub REST API and webhook sender. It serves only the endpoints
- * Core calls for webhook ingress and the GitHub relay, with response fields named as in GitHub's
- * REST reference, and records every call so scenarios can assert on traffic and credentials.
+ * Serves only the endpoints Core calls for webhook ingress and the GitHub relay, with response
+ * fields named as in GitHub's REST reference.
  */
 
 export type GithubCall = {
@@ -16,7 +15,7 @@ export type GithubCall = {
   headers: Record<string, string>;
   body: unknown;
   status: number;
-  /** The JSON the fake answered with, or undefined for an empty response. */
+  /** Undefined for an empty response. */
   response: unknown;
 };
 
@@ -95,12 +94,11 @@ export class FakeGithub {
   readonly appId = 424_242;
   readonly installationId = 71_000_001;
   readonly slug = "lilac-e2e";
-  /** The installation token every token-authenticated call must carry. */
   readonly installationToken = `ghs_${crypto.randomBytes(18).toString("base64url")}`;
   readonly calls: GithubCall[] = [];
-  /** Calls the fake could not route or authenticate; scenarios expect this to stay empty. */
+  /** Scenarios expect this to stay empty. */
   readonly unhandled: string[] = [];
-  /** Collaborator permission per login; unknown logins read as `read`. */
+  /** Unknown logins read as `read`. */
   readonly permissions = new Map<string, string>();
 
   private readonly keys = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -134,7 +132,6 @@ export class FakeGithub {
     await this.server?.stop(true);
   }
 
-  /** Writes the GitHub App credentials Core reads from `DATA_DIR/secret`. */
   async installApp(dataDir: string): Promise<void> {
     const secretDir = path.join(dataDir, "secret");
     await mkdir(secretDir, { recursive: true });
@@ -199,7 +196,6 @@ export class FakeGithub {
     });
   }
 
-  /** Stores a human comment and returns the `issue_comment.created` webhook payload for it. */
   issueCommentCreated(input: {
     repo: string;
     number: number;
@@ -226,7 +222,6 @@ export class FakeGithub {
     };
   }
 
-  /** The `pull_request.review_requested` webhook payload for a stored pull request. */
   reviewRequested(input: {
     repo: string;
     number: number;
@@ -260,7 +255,6 @@ export class FakeGithub {
     return [...this.reactions.values()].filter((reaction) => reaction.subject === key);
   }
 
-  /** Signs and posts a webhook delivery the way GitHub's hookshot does. */
   async deliver(input: {
     url: string;
     secret: string;
@@ -291,7 +285,6 @@ export class FakeGithub {
     return { status: response.status, body: text ? (JSON.parse(text) as unknown) : null };
   }
 
-  /** Resolves once a recorded call satisfies the predicate. */
   async waitFor(
     predicate: (call: GithubCall) => boolean,
     label = "GitHub call",
@@ -511,7 +504,6 @@ export class FakeGithub {
     };
   }
 
-  /** Verifies the App JWT that `@octokit/auth-app` signs with the configured private key. */
   private validAppJwt(authorization: string | null): boolean {
     const token = /^bearer (.+)$/iu.exec(authorization ?? "")?.[1];
     const [header, payload, signature] = token?.split(".") ?? [];

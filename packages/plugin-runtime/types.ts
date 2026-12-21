@@ -23,7 +23,6 @@ export type RequestContext<P extends string = string> = {
     kind: "primary" | "heartbeat";
     allowedCallables: readonly string[] | null;
   };
-  /** Name of the subagent run's configured permission profile. */
   subagentProfile?: string;
 };
 

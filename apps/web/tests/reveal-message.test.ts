@@ -30,7 +30,6 @@ function runFrame() {
   for (const frame of pending) frame();
 }
 
-/** A viewport whose card sits `cardAt` pixels down its content. */
 function fixture(cardAt = 1_000, options: { mounted?: boolean; maxScroll?: number } = {}) {
   const document = new EventTarget();
   const viewport = Object.assign(new EventTarget(), {

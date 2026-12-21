@@ -12,7 +12,6 @@ pub struct RegistrationCheck {
     judge: Box<dyn Fn(&mut Cx) -> Fallible + Send + Sync>,
 }
 
-/// What one check found, or why its registration is invalid.
 pub type Outcome = Fallible<Vec<Finding>>;
 
 impl RegistrationCheck {
@@ -196,8 +195,7 @@ fn add_infrastructure_checks(ws: &'static Workspace, checks: &mut Checks) {
     );
 }
 
-/// The positions of the checks that each file judges. A check whose module is not in the program
-/// goes to the first file.
+/// A check whose module is not in the program goes to the first file.
 pub fn checks_by_file(checks: &[RegistrationCheck], modules: &[&str]) -> Vec<Vec<usize>> {
     let files: Map<&str, usize> = modules
         .iter()
@@ -212,7 +210,6 @@ pub fn checks_by_file(checks: &[RegistrationCheck], modules: &[&str]) -> Vec<Vec
     assigned
 }
 
-/// The findings of every check, or the first failure with those that it is reported with.
 pub fn settle<'c>(outcomes: impl Iterator<Item = (&'c RegistrationCheck, Outcome)>) -> Outcome {
     let mut findings = Vec::new();
     let mut joined: Vec<String> = Vec::new();

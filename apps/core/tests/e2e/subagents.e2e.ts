@@ -12,7 +12,6 @@ afterAll(async () => {
   expect(e2e?.model.unhandled ?? []).toEqual([]);
 }, 60_000);
 
-/** A child script that runs one tool and reports its output. */
 function childScript(name: string, marker: string) {
   return e2e.model.script(name, (_request, model) => {
     if (model.step === 0)
@@ -44,7 +43,6 @@ test("a sync subagent runs as its own agent and returns its result to the parent
   expect(turn!.state).toBe("complete");
   expect(turn!.assistant).toContain("Child result: child-sync-output");
 
-  // The child ran its own model calls with its own task, not the parent's conversation.
   const child = e2e.model.forScenario("child-sync");
   expect(child).toHaveLength(2);
   expect(JSON.stringify(child[0]!.request.messages)).not.toContain("Delegate the check.");
@@ -58,7 +56,6 @@ test("a sync subagent runs as its own agent and returns its result to the parent
   expect(read.unavailable).toBe(false);
   expect(JSON.stringify(read.messages)).toContain("child-sync-output");
 
-  // The client's subagent stream renders the child's work under the id the list returned.
   const childTarget = { kind: "subagent", threadId, agentId: agent.id } as const;
   const childStore = session.watch(childTarget);
   const childRendered = await session.waitForTurns(

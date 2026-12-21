@@ -921,7 +921,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
-  /** Lists one page of accepted rows; each row decodes on its own so one bad row stays isolated. */
+  /** Each row decodes on its own so one bad row stays isolated. */
   listAcceptedForRecovery(input?: {
     readonly limit?: number;
     readonly after?: { readonly acceptedAt: number; readonly requestDeliveryId: string };
@@ -1109,7 +1109,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
-  /** Reports whether this ID was published within the receipt retention window. */
+  /** Only covers the receipt retention window. */
   hasReceipt(requestDeliveryId: string): ResultType<boolean, RequestDeliveryStoreError> {
     return transaction(
       this.#database,

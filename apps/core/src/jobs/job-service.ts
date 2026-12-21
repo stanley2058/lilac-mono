@@ -52,7 +52,7 @@ export type JobServiceError =
   | JobNotFound
   | JobOutputReadFailed;
 
-/** A host process in its own process group, started with native Bash's environment. */
+/** Runs in its own process group with native Bash's environment. */
 export type JobProcessLaunch = {
   readonly kind: "process";
   readonly args: readonly string[];
@@ -96,7 +96,7 @@ export type JobOutputRead = {
 
 export type JobWakeDelivery = "accepted" | "unavailable" | "abandon";
 
-/** Starts one turn in the owning session. Job events reach the model from the job store. */
+/** Job events reach the model from the job store. */
 export type JobWakePort = {
   readonly deliver: (input: {
     readonly wakeId: string;
@@ -113,9 +113,9 @@ type RequestedStop = {
 
 type RunningJob = {
   readonly jobId: string;
-  /** Asks the command to end. A process gets SIGTERM, and an in-process command is aborted. */
+  /** A process gets SIGTERM, and an in-process command is aborted. */
   readonly terminate: () => void;
-  /** Ends a process that ignored `terminate`. In-process commands have nothing more to force. */
+  /** In-process commands have nothing more to force. */
   readonly kill: () => void;
   readonly done: Promise<void>;
   requestedStop: RequestedStop | null;
@@ -186,7 +186,6 @@ export class JobService {
     readonly now?: () => number;
     readonly wakeRetryDelaysMs?: readonly number[];
     readonly maxOutputBytes?: number;
-    /** Receives defects from in-process commands, which Core treats as fatal. */
     readonly reportPanic?: (panic: Panic) => void;
   }) {
     this.#reportPanic =
@@ -370,7 +369,7 @@ export class JobService {
     });
   }
 
-  /** Called when a session receives input that a person wrote, which ends a run of wakes. */
+  /** Only input that a person wrote ends a run of wakes. */
   noteUserInput(sessionId: string): void {
     this.#store.resetWakeBudget(sessionId).match({
       ok: () => undefined,
@@ -428,7 +427,7 @@ export class JobService {
     this.#scheduleWake(input.sessionId);
   }
 
-  /** Stops every job in a session and discards its undelivered events, without telling the agent. */
+  /** Discards undelivered events without telling the agent. */
   async stopSession(sessionId: string, stopReason: JobStopReason): Promise<void> {
     await this.#stopSessionJobs(sessionId, stopReason, () => true);
     this.#store.suppressPendingForSession(sessionId).match({
@@ -437,7 +436,6 @@ export class JobService {
     });
   }
 
-  /** Stops the jobs a rewind discarded. Jobs from turns before the target keep running. */
   async stopSessionJobsSince(
     sessionId: string,
     createdAtOrAfter: number,
@@ -518,7 +516,6 @@ export class JobService {
     job.hardKillTimer.unref?.();
   }
 
-  /** Registers a started command and arms its time limit. */
   #track(input: {
     readonly job: JobRecord;
     readonly timeoutMs: number;

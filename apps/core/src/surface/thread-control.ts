@@ -3,7 +3,6 @@ import type { Result } from "better-result";
 
 import type { SurfaceOperationError } from "./adapter";
 
-/** The authenticated user an agent run acts for, and the thread that run belongs to. */
 export type ThreadControlCaller = {
   /** The user on the target surface, which may be an account linked to the run's own user. */
   readonly userId: string;
@@ -14,7 +13,6 @@ export type ThreadControlCaller = {
   readonly relayed?: boolean;
 };
 
-/** A thread on another surface whose run posted into this surface's thread. */
 export type ThreadRelaySource = {
   readonly platform: "native";
   readonly threadId: string;
@@ -33,7 +31,6 @@ export type ThreadTimelineItem = {
   readonly textOffset?: number;
   /** Pass with this item's id as `textOffset` to read the rest of a truncated item. */
   readonly nextTextOffset?: number;
-  /** Who wrote a user message, on surfaces where several people share a thread. */
   readonly author?: string;
   /**
    * The state of the input this message carries, when it is not simply admitted: queued, still
@@ -51,7 +48,6 @@ export type ThreadReadInput = {
   readonly view: ThreadTimelineView;
   readonly before?: string;
   readonly after?: string;
-  /** Open the page around this item instead of at the newest one. */
   readonly around?: string;
   readonly limit: number;
   readonly maxCharsPerItem: number;
@@ -66,7 +62,6 @@ export type ThreadReadResult = {
   readonly items: readonly ThreadTimelineItem[];
   /** Older messages exist before this page. */
   readonly hasMore: boolean;
-  /** Pass as `before` to read older messages. */
   readonly before?: string;
   /** Pass as `after` to read messages newer than this page, including ones yet to be written. */
   readonly after?: string;
@@ -90,9 +85,8 @@ export type ThreadInterruptResult = {
 };
 
 /**
- * Lets an agent read, message, and stop another thread on the surface that started its run.
- * A surface without this port does not support cross-thread control. A surface may support
- * reads only and reject `send` and `interrupt`.
+ * A surface without this port does not support cross-thread control. A surface may support reads
+ * only and reject `send` and `interrupt`.
  */
 export type SurfaceThreadControlPort = {
   /**
@@ -114,7 +108,7 @@ export type SurfaceThreadControlPort = {
     threadId: string,
     input: { readonly runId?: string },
   ): Promise<Result<ThreadInterruptResult, SurfaceOperationError>>;
-  /** Starts an empty thread owned by the caller. A surface without it cannot start threads. */
+  /** A surface without it cannot start threads. */
   create?(
     caller: ThreadControlCaller,
     input: { readonly title?: string; readonly commandId?: string },
@@ -134,13 +128,12 @@ export function boundTimelineText(
   return { text: text.slice(textOffset, end), truncated: true, ...offset, nextTextOffset: end };
 }
 
-/** The message id of a timeline item; activity items append the part id after a colon. */
+/** Activity items append the part id after a colon. */
 export function timelineItemMessageId(itemId: string): string {
   const colon = itemId.indexOf(":");
   return colon < 0 ? itemId : itemId.slice(0, colon);
 }
 
-/** The position of an item, or of the first item its message id names. */
 function timelineIndexOf(items: readonly ThreadTimelineItem[], id: string): number {
   const exact = items.findIndex((item) => item.id === id);
   if (exact >= 0) return exact;
@@ -157,9 +150,8 @@ function cursorPosition(cursor: string | undefined): number | undefined | null {
 }
 
 /**
- * Resolves a page of positions in a list of `total` items, or null for a cursor from another
- * list. Cursors are positions, so they stay valid while the list grows. Without a cursor the page
- * holds the newest items.
+ * Null for a cursor from another list. Cursors are positions, so they stay valid while the list
+ * grows. Without a cursor the page holds the newest items.
  */
 export function timelineWindow(
   total: number,
@@ -181,14 +173,13 @@ export function timelineWindow(
 
 export function timelineCursors(window: { readonly start: number; readonly end: number }) {
   return {
-    /** Older items exist before this page. */
     hasMore: window.start > 0,
     ...(window.start > 0 ? { before: String(window.start) } : {}),
     after: String(window.end),
   };
 }
 
-/** One page of a whole timeline, or null when its cursor or `around` item is not in it. */
+/** Null when its cursor or `around` item is not in the timeline. */
 export function pageTimeline(
   items: readonly ThreadTimelineItem[],
   input: Pick<ThreadReadInput, "before" | "after" | "around" | "limit">,
@@ -208,7 +199,6 @@ function windowAround(items: readonly ThreadTimelineItem[], id: string, limit: n
   return { start, end: Math.min(items.length, start + limit) };
 }
 
-/** Re-bounds one item of a full-text timeline from `textOffset`, for an item read. */
 export function sliceTimelineItem(
   items: readonly ThreadTimelineItem[],
   item: NonNullable<ThreadReadInput["item"]>,
@@ -220,8 +210,8 @@ export function sliceTimelineItem(
 }
 
 /**
- * Projects display messages into agent-readable items. `messages` keeps only text, and `activity`
- * also keeps tool calls, thinking, and workflow cards with their output.
+ * `messages` keeps only text, and `activity` also keeps tool calls, thinking, and workflow cards
+ * with their output.
  */
 export function projectThreadTimeline(
   messages: readonly DisplayMessage[],

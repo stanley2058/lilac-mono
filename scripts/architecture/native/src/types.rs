@@ -1,5 +1,3 @@
-//! Questions about what a type is or reaches.
-//!
 //! Walks of one location share what they prove, because most locations cannot change the type of a
 //! symbol. The shared facts never change an answer: a walk whose limits could have mattered repeats
 //! without them.
@@ -129,7 +127,6 @@ pub fn signature_is_default_library(signature: Signature) -> bool {
     is_default_library_declaration(signature.declaration())
 }
 
-/// The nearest enclosing declaration name that a rule can match against a package export.
 pub fn declaration_name(node: Option<Node>) -> Option<&'static str> {
     let node = node?;
     std::iter::once(node)
@@ -155,7 +152,6 @@ pub fn signature_name(signature: Signature) -> Option<&'static str> {
 }
 
 impl Cx<'_> {
-    /// The package that declares a node: an ambient module, a workspace, or an installed package.
     pub fn declaration_package_name(&mut self, node: Option<Node>) -> Option<&'static str> {
         let node = node?;
         let ambient = std::iter::once(node)
@@ -222,7 +218,6 @@ impl Cx<'_> {
         self.type_of_symbol(symbol)
     }
 
-    /// The arguments of the type's alias, then those of the type itself.
     pub fn type_arguments(&mut self, owner: Type) -> Vec<Type> {
         let mut arguments = owner.alias_type_arguments().to_vec();
         if owner.has(TypeFlags::Object) {
@@ -280,7 +275,6 @@ impl Cx<'_> {
         result
     }
 
-    /// A walk with its own property budget that can leave out members with call signatures.
     pub fn type_contains_flags_within(
         &mut self,
         node_type: Type,
@@ -418,7 +412,6 @@ impl Cx<'_> {
         false
     }
 
-    /// Whether the type reaches a `better-result` type with one of these names.
     pub fn type_contains_better_result_named(
         &mut self,
         node_type: Type,
@@ -617,7 +610,6 @@ impl Cx<'_> {
         value.is_some_and(|value| self.is_direct_result_type(value))
     }
 
-    /// The success and error types of a `Result`, or of the members of a union of results.
     pub fn result_type_arguments(&mut self, node_type: Type) -> Option<(Type, Type)> {
         let (success, error) = self.leading_type_arguments(node_type);
         if let (Some(success), Some(error)) = (success, error) {
@@ -661,7 +653,6 @@ fn installed_package_name(path: &'static str) -> Option<&'static str> {
     Some(&rest[..end])
 }
 
-/// Every name that can stand for one of `names` in this file.
 pub fn alias_expanded_names<'a>(index: &SourceIndex, names: &mut Set<&'a str>)
 where
     'static: 'a,

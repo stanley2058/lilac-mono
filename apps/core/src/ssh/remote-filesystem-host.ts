@@ -117,7 +117,6 @@ function failure(operation: string, code: string, message: string): FileSystemOp
   return new FileSystemOperationFailed({ operation, code, message });
 }
 
-/** One runner call, decoded at the boundary; every failure becomes a filesystem failure. */
 async function call<T>(
   context: CallContext,
   operation: string,
@@ -166,7 +165,6 @@ async function call<T>(
   return decodeRemoteRunnerEnvelope(operation, result.stdout, schema);
 }
 
-/** Decodes the runner's `{ ok, value }` or `{ ok, error }` envelope and its payload. */
 export function decodeRemoteRunnerEnvelope<T>(
   operation: string,
   text: string,
@@ -349,8 +347,8 @@ async function remoteGlobWalk(
 }
 
 /**
- * Builds a `FileSystemHost` for one tool call on an SSH host. It loads the remote home directory
- * and canonical deny paths first, because `FileSystem` needs both synchronously.
+ * Loads the remote home directory and canonical deny paths first, because `FileSystem` needs both
+ * synchronously.
  */
 export async function createRemoteFileSystemHost(params: {
   readonly host: string;

@@ -1,6 +1,5 @@
 import { Panic, Result, type Result as ResultType } from "better-result";
 
-/** Content-blind pass-through value accepted from an external runtime. */
 export type OpaqueAgentValue = {} | null | undefined;
 
 function captureAgentFailure(cause: unknown): OpaqueAgentValue {
@@ -19,7 +18,6 @@ export function captureAgentPromise<T>(
   return Result.tryPromise<T, OpaqueAgentValue>({ try: operation, catch: captureAgentFailure });
 }
 
-/** Preserve an unrecoverable defect without exempting the surrounding adapter's ordinary failures. */
 export function rethrowAgentPanic(cause: Panic): never;
 export function rethrowAgentPanic(cause: OpaqueAgentValue): void;
 export function rethrowAgentPanic(cause: OpaqueAgentValue): void {

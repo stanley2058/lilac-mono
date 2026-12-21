@@ -149,7 +149,6 @@ function canonicalizeJson(value: CanonicalJson): CanonicalJson {
   );
 }
 
-/** Return the recursively key-sorted JSON representation hashed by lineage v2. */
 export function canonicalizeCoreLineageAtomV2(value: CoreLineageAtomV2): string {
   const atom = value as CanonicalJson;
   return JSON.stringify(canonicalizeJson(atom));
@@ -176,8 +175,8 @@ function extendValidatedCoreLineagePrefixDigestV2(
 }
 
 /**
- * Extend a v2 digest with one atom. Indices are one-based unsigned 64-bit
- * big-endian values and the previous digest contributes its raw 32 bytes.
+ * Indices are one-based unsigned 64-bit big-endian values and the previous digest contributes its
+ * raw 32 bytes.
  */
 export function extendCoreLineagePrefixDigestV2(
   previousDigest: string,
@@ -203,7 +202,6 @@ export function extendCoreLineagePrefixDigestV2(
   return Result.ok(extendValidatedCoreLineagePrefixDigestV2(previousDigest, atomIndex, atom));
 }
 
-/** Compute the cumulative v2 digest for an ordered atom prefix. */
 export function computeCoreLineagePrefixDigestV2(atoms: readonly CoreLineageAtomV2[]): string {
   let digest = CORE_PRIMARY_LINEAGE_INITIAL_DIGEST_V2;
   for (const [index, atom] of atoms.entries()) {
@@ -314,7 +312,6 @@ export const coreLineageManifestV2Schema = z
 
 export type CoreLineageManifestV2 = z.infer<typeof coreLineageManifestV2Schema>;
 
-/** Build a validated manifest while deriving every range and rolling digest. */
 export function buildCoreLineageManifestV2(
   inputs: readonly CoreLineageSegmentInputV2[],
   options?: { readonly currentSegmentIndex?: number },
@@ -423,7 +420,6 @@ function captureLineageFailure(cause: unknown): () => CapturedLineageFailure {
   };
 }
 
-/** Decode lineage and project cross-field failures without ordinary exception flow. */
 export function decodeCorePrimaryLineageV2(
   value: unknown,
   canonicalMessages: unknown,
@@ -553,7 +549,7 @@ function normalizeResolvedCanonicalMessages(
   return unresolved.found ? null : normalized;
 }
 
-/** Compare canonical messages while treating resource marker metadata as informational. */
+/** Resource marker metadata is treated as informational. */
 export function areCoreCanonicalMessagesIdentityEqualV2(
   left: readonly (BusMessageV2 | StoredMessageV1)[],
   right: readonly (BusMessageV2 | StoredMessageV1)[],

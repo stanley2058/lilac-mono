@@ -49,7 +49,7 @@ pub struct WalkOutput {
     truncated: bool,
 }
 
-/// Matches `isDeniedPathIn`: the path or anything below a deny path.
+/// Matches `isDeniedPathIn`.
 pub fn is_denied(path: &Path, deny_paths: &[String]) -> bool {
     let normalized = lexical_resolve(path);
     let normalized = normalized.to_string_lossy();
@@ -311,7 +311,6 @@ pub fn glob(request: &GlobRequest) -> Result<Option<GlobOutput>, FsError> {
     }))
 }
 
-/// Lists every entry under the roots in sorted depth-first order, for Core to match itself.
 pub fn walk(request: &WalkRequest) -> Result<WalkOutput, FsError> {
     let base = PathBuf::from(&request.base);
     let mut entries = Vec::new();
