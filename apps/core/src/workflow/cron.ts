@@ -9,7 +9,6 @@ export type CronScheduleInput = {
   expr: string;
   tz?: string;
   startAtMs?: number;
-  skipMissed?: boolean;
 };
 
 export class WorkflowCronInvalid extends TaggedError("WorkflowCronInvalid")<{

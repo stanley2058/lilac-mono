@@ -818,18 +818,6 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
       details.map((detail) => detail.emoji),
     );
   }
-  async getUnRead(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.gen(function* () {
-      const ref = yield* nativeSession("get-unread", sessionRef);
-      const request = yield* this.principal("get-unread");
-      const rows = yield* this.dependencies.surface
-        .unread(request.principalId, ref.channelId, this.serviceUserId)
-        .mapError((error) => nativeSurfaceError("get-unread", error));
-      return Result.ok(
-        rows.map((row) => this.projectMessage(request.principalId, ref.channelId, row)),
-      );
-    }, this);
-  }
   async markRead(
     sessionRef: SessionRef,
     upToMsgRef?: MsgRef,

@@ -49,7 +49,6 @@ import {
   type SteeringDeliveryKind,
   type SteeringDeliveryEntry,
   type BeforeSteeringDeliveryHandler,
-  type InterruptQueuedSteeringResult,
   type AsyncInterruptQueuedSteeringResult,
   type TurnAbortReason,
   type AgentState,
@@ -199,8 +198,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private canonicalInputIdsSinceCheckpoint: AgentInputQueueId[] = [];
   private recoveryCheckpoint: RecoveryCheckpoint | null = null;
 
-  private pendingInterrupt: ModelMessage[] | null = null;
-  private pendingInterruptInputIds: AgentInputQueueId[] = [];
+  private pendingInterrupt: ModelMessage | null = null;
   private awaitedSteeringInterrupt: AwaitedSteeringInterruptRequest | null = null;
   private cancelResetPending = false;
   private abortRequestedReason: TurnAbortReason | null = null;
@@ -575,45 +573,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   /**
-   * Interrupt the active turn with a snapshot of every currently queued steering message.
-   *
-   * Buffered follow-ups are included ahead of steering messages, matching normal
-   * steering-boundary behavior. Queued steering is left untouched while idle.
-   *
-   * This legacy synchronous path cannot await `beforeSteeringDelivery` and therefore is
-   * not a durable pre-delivery boundary. It refuses to race an ordinary preparation.
-   * Durable integrations must use `interruptQueuedSteeringAsync()`, which passes the selected
-   * entries to the hook with `deliveryKind: "interrupt"`, awaits it, and only then removes
-   * them and requests the abort.
-   */
-  interruptQueuedSteering(): InterruptQueuedSteeringResult {
-    if (this.steeringQueue.length === 0) return { status: "empty" };
-    if (!this.state.isStreaming || this.cancelResetPending) return { status: "inactive" };
-    if (this.awaitedSteeringInterrupt || this.steeringDeliveryPreparation) {
-      return { status: "inactive" };
-    }
-
-    const steering = takeAll(this.steeringQueue);
-    const followUps = takeAll(this.followUpQueue);
-    const pendingInterrupt = this.pendingInterrupt;
-    this.pendingInterrupt = mergeUserMessages([
-      ...(pendingInterrupt ?? []),
-      ...followUps.map((entry) => entry.message),
-      ...steering.map((entry) => entry.message),
-    ]);
-    this.pendingInterruptInputIds.push(
-      ...followUps.map((entry) => entry.id),
-      ...steering.map((entry) => entry.id),
-    );
-    if (!pendingInterrupt) this.requestAbort("interrupt");
-
-    return {
-      status: "interrupted",
-      steeringIds: steering.map((entry) => entry.id),
-    };
-  }
-
-  /**
    * The active model/tool phase is aborted and settled first. The run loop then rewinds to a valid
    * boundary, creates a fresh abort controller, and only there selects and prepares the
    * steering/follow-up prefixes. Selected entries remain queued until the hook succeeds.
@@ -659,16 +618,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       this.controlWork = execution.interrupt();
   }
 
-  private takePendingInterrupt(): {
-    readonly messages: ModelMessage[];
-    readonly inputIds: readonly AgentInputQueueId[];
-  } | null {
-    const messages = this.pendingInterrupt;
+  private takePendingInterrupt(): ModelMessage | null {
+    const message = this.pendingInterrupt;
     this.pendingInterrupt = null;
-    if (!messages) return null;
-    const inputIds = this.pendingInterruptInputIds;
-    this.pendingInterruptInputIds = [];
-    return { messages, inputIds };
+    return message;
   }
 
   /** Ends the agent loop without rewinding the transcript. */
@@ -695,7 +648,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       this.followUpQueue.length = 0;
     }
     this.pendingInterrupt = null;
-    this.pendingInterruptInputIds = [];
 
     if (!this.state.isStreaming) {
       this.finishCancellation();
@@ -740,7 +692,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       );
     }
 
-    this.pendingInterrupt = [makeUserMessage(message)];
+    this.pendingInterrupt = makeUserMessage(message);
     this.requestAbort("interrupt");
     return Result.ok(undefined);
   }
@@ -1192,7 +1144,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.steeringDeliveryPreparation = undefined;
     this.followUpQueue.length = 0;
     this.pendingInterrupt = null;
-    this.pendingInterruptInputIds = [];
     this.cancelResetPending = false;
   }
 
@@ -1260,7 +1211,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       return "again";
     }
 
-    // Handle a legacy interrupt that arrived between awaited operations.
+    // `interrupt()` can arrive between awaited operations.
     if (this.pendingInterrupt) {
       const pendingInterrupt = this.takePendingInterrupt();
       if (!pendingInterrupt) return "again";
@@ -1276,8 +1227,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         this.finishCancellation();
         return "stop";
       }
-      for (const message of pendingInterrupt.messages) this.appendMessage(message);
-      this.markInputsCanonical(pendingInterrupt.inputIds);
+      this.appendMessage(pendingInterrupt);
 
       this.beginFreshPostInterruptPhase();
     } else if (this.abortController?.signal.aborted) {
@@ -1637,9 +1587,9 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           return "continue";
         }
 
-        const interruptMessages = this.takePendingInterrupt();
+        const interruptMessage = this.takePendingInterrupt();
 
-        if (!interruptMessages) {
+        if (!interruptMessage) {
           return "break";
         }
 
@@ -1648,8 +1598,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           this.finishCancellation();
           return "break";
         }
-        for (const message of interruptMessages.messages) this.appendMessage(message);
-        this.markInputsCanonical(interruptMessages.inputIds);
+        this.appendMessage(interruptMessage);
 
         this.beginFreshPostInterruptPhase();
 
@@ -1816,7 +1765,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           this.abortController = undefined;
           this.abortRequestedReason = null;
           this.pendingInterrupt = null;
-          this.pendingInterruptInputIds = [];
           this.canonicalInputIdsSinceCheckpoint.length = 0;
           this.toolHost.clearNormalizedCalls();
           if (this.cancelResetPending) {

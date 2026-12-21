@@ -188,10 +188,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     };
   }
 
-  async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
-  }
-
   async markRead(
     _sessionRef: SessionRef,
     _upToMsgRef?: MsgRef,

@@ -2750,46 +2750,6 @@ export class DiscordAdapter
     };
   }
 
-  async getUnRead(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    const refResult = discordSessionRefResult("get-unread", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const storeResult = this.storeResult();
-    const storeError = storeResult.match({ ok: () => null, err: (error) => error });
-    if (storeError) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "get-unread",
-          message: storeError.message,
-        }),
-      );
-    }
-    const store = selectResultValue(storeResult);
-    const discordRef = selectResultValue(refResult);
-
-    const rs = store.getOrInitReadState(discordRef.channelId);
-
-    // Best-effort: fetch a recent window and filter locally.
-    const recent = await this.listMsg(sessionRef, { limit: 100 });
-    const recentError = recent.match({ ok: () => null, err: (error) => error });
-    if (recentError) return Result.err(recentError);
-
-    const unread = selectResultValue(recent).filter((m) => {
-      if (m.deleted) return false;
-      if (m.ts > rs.last_read_ts) return true;
-      if (m.ts < rs.last_read_ts) return false;
-      return compareDiscordSnowflake(m.ref.messageId, rs.last_read_message_id) > 0;
-    });
-
-    unread.sort((a, b) => {
-      if (a.ts !== b.ts) return a.ts - b.ts;
-      return compareDiscordSnowflake(a.ref.messageId, b.ref.messageId);
-    });
-
-    return Result.ok(unread);
-  }
-
   async markRead(
     sessionRef: SessionRef,
     upToMsgRef?: MsgRef,

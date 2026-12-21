@@ -72,13 +72,10 @@ export type BeforeSteeringDeliveryHandler = (
   context: BeforeSteeringDeliveryContext,
 ) => void | Promise<void>;
 
-export type InterruptQueuedSteeringResult =
+export type AsyncInterruptQueuedSteeringResult =
   | { status: "interrupted"; steeringIds: SteeringQueueId[] }
   | { status: "empty" }
-  | { status: "inactive" };
-
-export type AsyncInterruptQueuedSteeringResult =
-  | InterruptQueuedSteeringResult
+  | { status: "inactive" }
   | { status: "failed"; steeringIds: SteeringQueueId[]; error: string };
 
 export type AgentStreamMetadata = { providerMetadata?: ModelMessage["providerOptions"] };

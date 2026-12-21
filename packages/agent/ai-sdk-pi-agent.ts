@@ -246,11 +246,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["getQueuedFollowUpIds"]> {
     return this.executor.getQueuedFollowUpIds(...args);
   }
-  interruptQueuedSteering(
-    ...args: Parameters<AgentExecutor<TOOLS>["interruptQueuedSteering"]>
-  ): ReturnType<AgentExecutor<TOOLS>["interruptQueuedSteering"]> {
-    return this.executor.interruptQueuedSteering(...args);
-  }
   interruptQueuedSteeringAsync(
     ...args: Parameters<AgentExecutor<TOOLS>["interruptQueuedSteeringAsync"]>
   ): ReturnType<AgentExecutor<TOOLS>["interruptQueuedSteeringAsync"]> {

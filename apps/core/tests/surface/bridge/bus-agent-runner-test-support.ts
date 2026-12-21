@@ -972,9 +972,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
     };
   }
 
-  async getUnRead(): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
-  }
   async markRead(): Promise<SurfaceOperationResult<void>> {
     return Result.ok(undefined);
   }

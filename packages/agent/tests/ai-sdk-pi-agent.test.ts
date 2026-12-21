@@ -1857,96 +1857,34 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const run = agent.prompt("start");
     await firstTransformGate.entered;
 
-    expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
+    await expect(agent.interruptQueuedSteeringAsync()).resolves.toEqual({ status: "empty" });
     agent.followUp("queued follow-up");
     const firstId = agent.steer("first steering");
     const secondId = agent.steer("second steering");
     expect(firstId).toBe("steering-1");
     expect(secondId).toBe("steering-2");
 
-    expect(agent.interruptQueuedSteering()).toEqual({
+    const interrupt = agent.interruptQueuedSteeringAsync();
+    await expect(agent.interruptQueuedSteeringAsync()).resolves.toEqual({ status: "inactive" });
+
+    firstTransformGate.release();
+    await expect(interrupt).resolves.toEqual({
       status: "interrupted",
       steeringIds: [firstId, secondId],
     });
-    expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
-
-    firstTransformGate.release();
     await run;
+    expect(agent.getQueuedSteeringIds()).toEqual([]);
 
     expect(modelInputs).toHaveLength(2);
     expect(modelInputs[1]).toEqual([
       { role: "user", content: "start" },
-      {
-        role: "user",
-        content: "queued follow-up\n\nfirst steering\n\nsecond steering",
-      },
+      { role: "user", content: "queued follow-up\n\nfirst steering" },
+      { role: "user", content: "second steering" },
     ]);
     expect(agent.state.messages).toEqual([
       { role: "user", content: "start" },
-      {
-        role: "user",
-        content: "queued follow-up\n\nfirst steering\n\nsecond steering",
-      },
-      { role: "assistant", content: [{ type: "text", text: "done" }] },
-    ]);
-  });
-
-  it("merges a second queued interrupt batch into the pending interrupt in admission order", async () => {
-    const model = mockModel(textStream("text-1", "done"));
-    const firstTransformGate = gate();
-    const modelInputs: Array<readonly ModelMessage[]> = [];
-    const interruptAbortEvents: string[] = [];
-    let transformCount = 0;
-    const agent = createAgent({
-      model,
-      canonicalModelCallPreflight: async (messages) => {
-        modelInputs.push(messages);
-        transformCount += 1;
-        if (transformCount === 1) {
-          await firstTransformGate.hold();
-        }
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "turn_abort" && event.reason === "interrupt") {
-        interruptAbortEvents.push(event.reason);
-      }
-    });
-
-    const run = agent.prompt("start");
-    await firstTransformGate.entered;
-
-    agent.followUp("first follow-up");
-    const firstId = agent.steer("first steering");
-    expect(agent.interruptQueuedSteering()).toEqual({
-      status: "interrupted",
-      steeringIds: [firstId],
-    });
-
-    agent.followUp("second follow-up");
-    const secondId = agent.steer("second steering");
-    expect(agent.interruptQueuedSteering()).toEqual({
-      status: "interrupted",
-      steeringIds: [secondId],
-    });
-    expect(agent.getQueuedSteeringIds()).toEqual([]);
-    expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
-
-    firstTransformGate.release();
-    await run;
-
-    const interruptedMessage = {
-      role: "user" as const,
-      content: "first follow-up\n\nfirst steering\n\nsecond follow-up\n\nsecond steering",
-    };
-    expect(interruptAbortEvents).toEqual(["interrupt"]);
-    expect(modelInputs).toEqual([
-      [{ role: "user", content: "start" }],
-      [{ role: "user", content: "start" }, interruptedMessage],
-    ]);
-    expect(agent.state.messages).toEqual([
-      { role: "user", content: "start" },
-      interruptedMessage,
+      { role: "user", content: "queued follow-up\n\nfirst steering" },
+      { role: "user", content: "second steering" },
       { role: "assistant", content: [{ type: "text", text: "done" }] },
     ]);
   });
@@ -2270,7 +2208,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       expect(cancelResetEvents).toEqual(["cancel"]);
       expect(agent.state.error).toBeUndefined();
       expect(agent.state.messages).toEqual([{ role: "user", content: `${decision} prompt` }]);
-      expect(agent.interruptQueuedSteering()).toEqual({ status: "empty" });
+      expect(agent.getQueuedSteeringIds()).toEqual([]);
+      expect(agent.getQueuedFollowUpIds()).toEqual([]);
     }
   });
 

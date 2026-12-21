@@ -111,7 +111,6 @@ const DEFAULT_ADAPTER = {
   removeReaction: async () => Result.ok(undefined),
   listReactions: async () => Result.ok([]),
   listReactionDetails: async () => Result.ok([]),
-  getUnRead: async () => Result.ok([]),
   markRead: async () => Result.ok(undefined),
 } satisfies SurfaceAdapter;
 
@@ -183,14 +182,6 @@ describe("descriptor-bound produced ref guard", () => {
               getReplyContext: async () => Result.ok([message(WRONG_PLATFORM_REF)]),
             }),
           ).getReplyContext(DISCORD_REF),
-      },
-      {
-        name: "getUnRead",
-        run: () =>
-          createDescriptorBoundSurfaceAdapter(
-            "discord",
-            faultyAdapter({ getUnRead: async () => Result.ok([message(WRONG_SESSION_REF)]) }),
-          ).getUnRead(DISCORD_SESSION),
       },
       {
         name: "planReplyChain",

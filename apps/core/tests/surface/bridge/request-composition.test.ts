@@ -132,9 +132,6 @@ class HistoryAdapter extends SurfaceAdapterTestBase {
   async subscribe(): Promise<AdapterSubscription> {
     throw new Error("not implemented");
   }
-  async getUnRead(): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    throw new Error("not implemented");
-  }
   async markRead(): Promise<SurfaceOperationResult<void>> {
     throw new Error("not implemented");
   }

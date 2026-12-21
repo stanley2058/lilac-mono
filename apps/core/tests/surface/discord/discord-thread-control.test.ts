@@ -70,7 +70,6 @@ function fakeAdapter(
     removeReaction: async () => Result.ok(undefined),
     listReactions: async () => Result.ok([]),
     listReactionDetails: async () => Result.ok([]),
-    getUnRead: async () => Result.ok([]),
     markRead: async () => Result.ok(undefined),
   } satisfies SurfaceAdapter;
   return { adapter, listed };

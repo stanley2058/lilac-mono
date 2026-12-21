@@ -268,28 +268,6 @@ export class NativeSurfaceStore {
     );
   }
 
-  unread(
-    actorId: string,
-    threadId: string,
-    readerId: string,
-  ): NativeStoreResult<NativeSurfaceMessage[]> {
-    return nativeStoreTransaction(this.db, () =>
-      Result.gen(function* () {
-        const thread = yield* this.store.authorizeThread(actorId, threadId);
-        const read = this.db
-          .query<{ position: number; message_index: number }, [string, string, number]>(
-            "SELECT position,message_index FROM native_surface_read WHERE thread_id=? AND reader_id=? AND generation=?",
-          )
-          .get(threadId, readerId, thread.historyGeneration);
-        const rows = this.db
-          .query<MessageRow, [string, number, number]>(
-            `${MESSAGE_SELECT} AND (r.position,CAST(m.key AS INTEGER)) > (?,?) ORDER BY r.position,CAST(m.key AS INTEGER) LIMIT 200`,
-          )
-          .all(threadId, read?.position ?? -1, read?.message_index ?? -1);
-        return Result.all(rows.map(decodeMessageRow));
-      }, this),
-    );
-  }
   personalizePart(
     actorId: string,
     threadId: string,

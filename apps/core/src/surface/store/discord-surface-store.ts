@@ -13,12 +13,6 @@ export type DbDiscordSession = {
   raw_json: string | null;
 };
 
-export type DbDiscordReadState = {
-  channel_id: string;
-  last_read_ts: number;
-  last_read_message_id: string;
-};
-
 export type DbDiscordUserName = {
   user_id: string;
   username: string | null;
@@ -616,27 +610,6 @@ export class DiscordSurfaceStore {
       `,
       [input.updatedTs, input.channelId, input.messageId],
     );
-  }
-
-  getOrInitReadState(channelId: string): DbDiscordReadState {
-    const existing = this.db
-      .query<DbDiscordReadState, [string]>("SELECT * FROM discord_read_state WHERE channel_id = ?")
-      .get(channelId);
-
-    if (existing) return existing;
-
-    const init: DbDiscordReadState = {
-      channel_id: channelId,
-      last_read_ts: 0,
-      last_read_message_id: "0",
-    };
-
-    this.db.run(
-      "INSERT INTO discord_read_state (channel_id, last_read_ts, last_read_message_id) VALUES (?, ?, ?)",
-      [init.channel_id, init.last_read_ts, init.last_read_message_id],
-    );
-
-    return init;
   }
 
   setReadState(input: { channelId: string; lastReadTs: number; lastReadMessageId: string }) {

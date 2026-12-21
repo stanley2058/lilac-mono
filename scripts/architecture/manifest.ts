@@ -4571,7 +4571,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               "NativeSurfaceStore.refreshReactions",
               "NativeSurfaceStore.reactions",
               "NativeSurfaceStore.markRead",
-              "NativeSurfaceStore.unread",
               "NativeSurfaceStore.markTurnRead",
               "NativeSurfaceStore.actionStatus",
               "NativeSurfaceStore.invokeAction",

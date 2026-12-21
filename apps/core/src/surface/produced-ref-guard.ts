@@ -577,25 +577,6 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
     return listed;
   }
 
-  async getUnRead(sessionRef: SessionRef) {
-    const unread = await this.adapter.getUnRead(sessionRef);
-    requireOperationResult(
-      this.descriptorPlatform,
-      unread,
-      "getUnRead",
-      sessionRef.channelId,
-      (value) => {
-        requireProducedMessages(
-          this.descriptorPlatform,
-          value,
-          "getUnRead.result",
-          sessionRef.channelId,
-        );
-      },
-    );
-    return unread;
-  }
-
   async markRead(sessionRef: SessionRef, upToMsgRef?: MsgRef) {
     const marked = await this.adapter.markRead(sessionRef, upToMsgRef);
     requireOperationResult(this.descriptorPlatform, marked, "markRead", sessionRef.channelId);

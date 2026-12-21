@@ -1062,13 +1062,6 @@ export class GithubAdapter implements SurfaceAdapter {
     });
   }
 
-  async getUnRead(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    const ref = githubSessionRefResult("get-unread", sessionRef);
-    return ref.andThen(() =>
-      Result.err(unsupported("get-unread", "GitHub unread tracking is not supported")),
-    );
-  }
-
   async markRead(
     sessionRef: SessionRef,
     upToMsgRef?: MsgRef,

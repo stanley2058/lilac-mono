@@ -166,10 +166,6 @@ class TestAdapter implements SurfaceAdapter {
     return Result.ok([]);
   }
 
-  async getUnRead(_sessionRef: SessionRef) {
-    return Result.ok([]);
-  }
-
   async markRead(_sessionRef: SessionRef, _upToMsgRef?: MsgRef) {
     return Result.ok(undefined);
   }

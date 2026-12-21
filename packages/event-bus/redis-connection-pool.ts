@@ -21,8 +21,6 @@ export type RedisConnectionPoolOptions = {
   base: Redis;
   max: number;
   warm?: number;
-  /** Max time to wait for a lease (not used for current policy; reserved). */
-  acquireTimeoutMs?: number;
   autoscale?: RedisConnectionPoolAutoscaleOptions;
   logger?: Logger;
   label?: string;

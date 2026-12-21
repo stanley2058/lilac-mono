@@ -63,6 +63,20 @@ function fixture() {
   return { db, store, surface, adapter, scoped, source, destination, reader, ref, kicks, actions };
 }
 
+function readCursors(db: Database) {
+  return db
+    .query<{ thread_id: string; reader_id: string; message_id: string }, []>(
+      `SELECT c.thread_id, c.reader_id, json_extract(m.value,'$.id') AS message_id
+       FROM native_surface_read c
+       JOIN native_records r
+         ON r.kind='turn' AND r.thread_id=c.thread_id AND r.position=c.position
+       JOIN json_each(r.data_json,'$.value.messages') m
+         ON CAST(m.key AS INTEGER)=c.message_index
+       ORDER BY c.thread_id, c.reader_id`,
+    )
+    .all();
+}
+
 describe("native surface adapter", () => {
   test("reaction variant limit rolls back excess additions without corrupting the turn", async () => {
     const f = fixture();
@@ -171,10 +185,17 @@ describe("native surface adapter", () => {
     const one = (await f.scoped.sendMsg(f.ref, { text: "one" })).unwrap();
     const two = (await f.scoped.sendMsg(f.ref, { text: "two" })).unwrap();
     (await f.scoped.markRead(f.ref, one)).unwrap();
-    expect(
-      (await f.scoped.getUnRead(f.ref)).unwrap().map((message) => message.ref.messageId),
-    ).toEqual([two.messageId]);
-    expect(f.surface.unread("owner", f.source.id, "owner").unwrap()).toHaveLength(2);
+    const lilacCursor = {
+      thread_id: f.source.id,
+      reader_id: "lilac",
+      message_id: one.messageId,
+    };
+    expect(readCursors(f.db)).toEqual([lilacCursor]);
+    f.surface.markRead("owner", f.source.id, "owner", two.messageId).unwrap();
+    expect(readCursors(f.db)).toEqual([
+      lilacCursor,
+      { thread_id: f.source.id, reader_id: "owner", message_id: two.messageId },
+    ]);
     (await f.scoped.addReaction(one, "👍")).unwrap();
     (await f.scoped.addReaction(one, "👍")).unwrap();
     expect((await f.scoped.listReactionDetails(one)).unwrap()).toEqual([
@@ -553,9 +574,9 @@ describe("native surface adapter", () => {
     expect(f.surface.pruneDeleted().unwrap()).toBe(2);
     expect(f.surface.pruneDeleted().unwrap()).toBe(0);
     expect((await other.listReactions(two)).unwrap()).toEqual(["yes"]);
-    expect(
-      (await other.getUnRead({ platform: "native", channelId: f.destination.id })).unwrap(),
-    ).toEqual([]);
+    expect(readCursors(f.db)).toEqual([
+      { thread_id: f.destination.id, reader_id: "lilac", message_id: two.messageId },
+    ]);
   });
 });
 

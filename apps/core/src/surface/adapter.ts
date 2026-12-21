@@ -69,7 +69,6 @@ export type SurfaceOperation =
   | "remove-reaction"
   | "list-reactions"
   | "list-reaction-details"
-  | "get-unread"
   | "mark-read";
 
 export class SurfaceOperationUnsupported extends TaggedError("SurfaceOperationUnsupported")<{
@@ -308,7 +307,6 @@ export interface SurfaceAdapter {
   listReactions(msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>>;
   listReactionDetails(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceReactionDetail[]>>;
 
-  getUnRead(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>>;
   markRead(sessionRef: SessionRef, upToMsgRef?: MsgRef): Promise<SurfaceOperationResult<void>>;
 }
 

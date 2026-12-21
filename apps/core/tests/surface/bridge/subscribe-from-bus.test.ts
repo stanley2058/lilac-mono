@@ -276,9 +276,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     throw new Error("not implemented");
   }
 
-  async getUnRead(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    throw new Error("not implemented");
-  }
   async markRead(
     _sessionRef: SessionRef,
     _upToMsgRef?: MsgRef,

@@ -263,10 +263,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     });
   }
 
-  async getUnRead() {
-    return Result.ok([]);
-  }
-
   async markRead() {
     return Result.ok(undefined);
   }

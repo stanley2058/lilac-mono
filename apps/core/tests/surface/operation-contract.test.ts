@@ -69,7 +69,6 @@ type SurfaceOperationEntrypoint =
         | "removeReaction"
         | "listReactions"
         | "listReactionDetails"
-        | "getUnRead"
         | "markRead";
     }
   | {
@@ -119,7 +118,6 @@ const DISCORD_ADAPTER_OPERATION_CONTRACT = {
     "remove-reaction": { target: "adapter", method: "removeReaction" },
     "list-reactions": { target: "adapter", method: "listReactions" },
     "list-reaction-details": { target: "adapter", method: "listReactionDetails" },
-    "get-unread": { target: "adapter", method: "getUnRead" },
     "mark-read": { target: "adapter", method: "markRead" },
   },
   result: DISCORD_OPERATION_RESULT,
@@ -155,7 +153,6 @@ const GITHUB_ADAPTER_OPERATION_CONTRACT = {
     "remove-reaction": { target: "adapter", method: "removeReaction" },
     "list-reactions": { target: "adapter", method: "listReactions" },
     "list-reaction-details": { target: "adapter", method: "listReactionDetails" },
-    "get-unread": { target: "adapter", method: "getUnRead" },
     "mark-read": { target: "adapter", method: "markRead" },
   },
   result: GITHUB_OPERATION_RESULT,
@@ -216,7 +213,6 @@ interface SurfaceAdapterSignatureFixture {
   removeReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>>;
   listReactions(msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>>;
   listReactionDetails(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceReactionDetail[]>>;
-  getUnRead(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceMessage[]>>;
   markRead(sessionRef: SessionRef, upToMsgRef?: MsgRef): Promise<SurfaceOperationResult<void>>;
 }
 
@@ -265,7 +261,6 @@ describe("surface operation contract", () => {
       "edit-message",
       "finish-output",
       "get-reply-context",
-      "get-unread",
       "list-messages",
       "list-reaction-details",
       "list-reactions",

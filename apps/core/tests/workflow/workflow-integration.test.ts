@@ -235,9 +235,6 @@ class WorkflowCardAdapter extends SurfaceAdapterTestBase {
   async listReactions() {
     return Result.ok([]);
   }
-  async getUnRead() {
-    return Result.ok([]);
-  }
   async markRead() {
     return Result.ok(undefined);
   }

@@ -549,10 +549,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     throw new Error("not implemented");
   }
 
-  async getUnRead(_sessionRef: SessionRef) {
-    return Result.ok([]);
-  }
-
   async markRead(_sessionRef: SessionRef) {
     return Result.ok(undefined);
   }
