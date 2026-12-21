@@ -3,6 +3,7 @@ import type { FocusEvent, KeyboardEvent, PointerEvent, TouchEvent, WheelEvent } 
 import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import { useEventCallback } from "../use-event-callback";
+import { clearShift, contentOffset } from "./scroll-shift";
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, HTMLDivElement>;
 
@@ -69,6 +70,51 @@ export function restoredOffset(saved: SavedPosition, rowStart: number, readingIn
   return rowStart + saved.offset - readingInset;
 }
 
+type SavedRow = {
+  ids: readonly string[];
+  saved: SavedPosition | undefined;
+  rows: readonly Pick<VirtualItem, "start">[];
+  readingInset: number;
+};
+
+/** Undefined when nothing was saved, or the saved turn is no longer in the thread. */
+function savedOffset({ ids, saved, rows, readingInset }: SavedRow): number | undefined {
+  if (!saved) return undefined;
+  const row = rows[savedRowIndex(ids, saved)];
+  return row && restoredOffset(saved, row.start, readingInset);
+}
+
+/** The scroll offset a thread opens at, from row sizes that can still be estimates. */
+export function openingOffset({
+  totalSize,
+  viewportSize,
+  ...input
+}: SavedRow & {
+  totalSize: number;
+  viewportSize: number;
+}): number {
+  const end = Math.max(0, totalSize - viewportSize);
+  return Math.min(end, Math.max(0, savedOffset(input) ?? end));
+}
+
+/**
+ * The virtualizer still holds the last thread's offset. Rendering there mounts rows the opening
+ * position discards, and can load older history nobody scrolled to.
+ */
+function primeOpeningOffset(
+  virtual: TimelineVirtualizer,
+  input: Pick<SavedRow, "ids" | "saved" | "readingInset">,
+): void {
+  if (!virtual.scrollRect) return;
+  const totalSize = virtual.getTotalSize();
+  virtual.scrollOffset = openingOffset({
+    ...input,
+    rows: virtual.measurementsCache,
+    totalSize,
+    viewportSize: virtual.scrollRect.height,
+  });
+}
+
 /**
  * Opens each thread at the bottom, or where the reader left it earlier in this page session, before
  * the first paint, then keeps the bottom in view until the reader scrolls away from it.
@@ -97,6 +143,8 @@ export function useTimelineScroll({
   const positioning = positioned !== threadId;
   // A draft never becomes ready, so the thread shown before it must position again on return.
   if (positioned !== undefined && positioning) setPositioned(undefined);
+  if (positioning)
+    primeOpeningOffset(virtual, { ids, saved: savedPositions.get(store), readingInset });
   const [settledMode, setSettledMode] = useState<"follow" | "read">("follow");
   const modeRef = useRef<"follow" | "read">("follow");
   const pinnedTop = useRef(0);
@@ -122,15 +170,16 @@ export function useTimelineScroll({
     leaving.current = false;
     savedPositions.delete(store);
   });
-  const place = useEventCallback((element: HTMLDivElement, offset: number) => {
-    element.scrollTop = offset;
+  const place = useEventCallback((element: HTMLDivElement, offset?: number) => {
+    clearShift(element);
+    element.scrollTop = offset ?? element.scrollHeight;
     // The scroll event arrives after paint; the next render should already use the new offset.
     virtual.scrollOffset = element.scrollTop;
     pinnedTop.current = element.scrollTop;
   });
   const pin = useEventCallback(() => {
     if (!viewport || currentMode() !== "follow") return;
-    if (distanceFromEnd(viewport) > 0) place(viewport, viewport.scrollHeight);
+    if (distanceFromEnd(viewport) > 0) place(viewport);
     else pinnedTop.current = viewport.scrollTop;
   });
   const follow = useEventCallback(() => {
@@ -149,16 +198,12 @@ export function useTimelineScroll({
     if (opening.current?.threadId !== threadId)
       opening.current = { threadId, saved: savedPositions.get(store), passes: 0 };
     if (!ready) {
-      place(viewport, viewport.scrollHeight);
+      place(viewport);
       return;
     }
     const { saved } = opening.current;
-    const index = saved ? savedRowIndex(ids, saved) : -1;
-    const row = index >= 0 ? virtual.measurementsCache[index] : undefined;
-    place(
-      viewport,
-      saved && row ? restoredOffset(saved, row.start, readingInset) : viewport.scrollHeight,
-    );
+    const restored = savedOffset({ ids, saved, rows: virtual.measurementsCache, readingInset });
+    place(viewport, restored);
     // Rendering the rows at the new offset measures them, which can move the target again.
     const state = [
       viewport.scrollTop,
@@ -171,7 +216,7 @@ export function useTimelineScroll({
       return;
     }
     opening.current = undefined;
-    setMode(row ? "read" : "follow");
+    setMode(restored === undefined ? "follow" : "read");
     setPositioned(threadId);
   });
 
@@ -221,7 +266,7 @@ export function useTimelineScroll({
       return;
     }
     if (modeRef.current !== "read") setMode("read");
-    const line = viewport.scrollTop + readingInset;
+    const line = contentOffset(viewport) + readingInset;
     const position = readingPosition(ids, virtual.getVirtualItemForOffset(line), line);
     if (position) savedPositions.set(store, position);
   });

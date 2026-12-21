@@ -88,17 +88,20 @@ describe("shiftScroll", () => {
       set scrollTop(value: number) {
         top = Math.max(0, Math.min(max, value));
       },
+      scrollHeight: max + 500,
+      clientHeight: 500,
+      querySelector: () => null,
     };
   }
 
   test("keeps nothing when the scroll range takes the whole shift", () => {
-    const virtual = { scrollOffset: 1000 };
+    const virtual = { scrollOffset: 1000, isScrolling: false };
     expect(shiftScroll(virtual, scroller(1000, 2000), 100, "t")).toBeUndefined();
     expect(virtual.scrollOffset).toBe(1100);
   });
 
   test("keeps the part a list too short to scroll that far could not take", () => {
-    const virtual = { scrollOffset: 1200 };
+    const virtual = { scrollOffset: 1200, isScrolling: false };
     expect(shiftScroll(virtual, scroller(1200, 1220), 100, "t")).toEqual({
       amount: 80,
       scrollTop: 1220,
@@ -111,24 +114,32 @@ describe("shiftScroll", () => {
 
   test("a retry against a list that still hasn't grown keeps the remainder", () => {
     const viewport = scroller(1012, 1012);
-    expect(retryClampedShift(pending, { scrollOffset: 1012 }, viewport, "t")).toEqual(pending);
+    expect(
+      retryClampedShift(pending, { scrollOffset: 1012, isScrolling: false }, viewport, "t"),
+    ).toEqual(pending);
   });
 
   test("a retry after the list grows applies the remainder", () => {
     const viewport = scroller(1012, 2000);
-    expect(retryClampedShift(pending, { scrollOffset: 1012 }, viewport, "t")).toBeUndefined();
+    expect(
+      retryClampedShift(pending, { scrollOffset: 1012, isScrolling: false }, viewport, "t"),
+    ).toBeUndefined();
     expect(viewport.scrollTop).toBe(1100);
   });
 
   test("a retry after the reader scrolled drops the remainder", () => {
     const viewport = scroller(700, 2000);
-    expect(retryClampedShift(pending, { scrollOffset: 700 }, viewport, "t")).toBeUndefined();
+    expect(
+      retryClampedShift(pending, { scrollOffset: 700, isScrolling: false }, viewport, "t"),
+    ).toBeUndefined();
     expect(viewport.scrollTop).toBe(700);
   });
 
   test("a retry in another thread drops the remainder", () => {
     const viewport = scroller(1012, 2000);
-    expect(retryClampedShift(pending, { scrollOffset: 1012 }, viewport, "u")).toBeUndefined();
+    expect(
+      retryClampedShift(pending, { scrollOffset: 1012, isScrolling: false }, viewport, "u"),
+    ).toBeUndefined();
     expect(viewport.scrollTop).toBe(1012);
   });
 });

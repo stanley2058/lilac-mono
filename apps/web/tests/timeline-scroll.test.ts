@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { Virtualizer } from "@tanstack/react-virtual";
+import { NativeThreadStore } from "@stanley2058/lilac-client";
 import {
   distanceFromEnd,
+  openingOffset,
   readingPosition,
   restoredOffset,
   savedRowIndex,
   scrollOutcome,
+  useTimelineScroll,
 } from "../src/components/use-timeline-scroll";
 
 describe("scrollOutcome", () => {
@@ -65,6 +71,63 @@ describe("saved reading positions", () => {
 
   test("restoredOffset puts the saved point of the row back under the reading line", () => {
     expect(restoredOffset({ slotId: "turn", offset: 40 }, 1000, 64)).toBe(976);
+  });
+});
+
+describe("opening position", () => {
+  const opening = {
+    ids: ["first", "second", "third"],
+    rows: [0, 64, 1064, 2064, 3064].map((start) => ({ start })),
+    totalSize: 3164,
+    viewportSize: 600,
+    readingInset: 64,
+  };
+
+  test("a thread without a saved position opens at the bottom", () => {
+    expect(openingOffset({ ...opening, saved: undefined })).toBe(2564);
+    expect(openingOffset({ ...opening, saved: { slotId: "gone", offset: 40 } })).toBe(2564);
+  });
+
+  test("a thread shorter than the viewport opens at the top", () => {
+    expect(openingOffset({ ...opening, totalSize: 300, saved: undefined })).toBe(0);
+  });
+
+  test("a saved position opens at its row, within the scroll range", () => {
+    expect(openingOffset({ ...opening, saved: { slotId: "second", offset: 40 } })).toBe(1040);
+    expect(openingOffset({ ...opening, saved: { slotId: "third", offset: 900 } })).toBe(2564);
+    expect(openingOffset({ ...opening, saved: { slotId: "first", offset: -20 } })).toBe(0);
+  });
+
+  test("the first render of a thread skips the rows at the last thread's offset", () => {
+    const ids = Array.from({ length: 400 }, (_, index) => `turn-${index}`);
+    const virtual = new Virtualizer<HTMLDivElement, HTMLDivElement>({
+      count: ids.length + 3,
+      getScrollElement: () => null,
+      estimateSize: () => 240,
+      scrollToFn: () => {},
+      observeElementRect: () => {},
+      observeElementOffset: () => {},
+    });
+    virtual.scrollRect = { width: 800, height: 900 };
+    virtual.scrollOffset = 0;
+    const store = new NativeThreadStore();
+    let rows: number[] = [];
+    function Opening() {
+      useTimelineScroll({
+        threadId: "long",
+        store,
+        virtual,
+        viewport: null,
+        readingInset: 64,
+        ready: true,
+        ids,
+      });
+      rows = virtual.getVirtualItems().map((row) => row.index);
+      return null;
+    }
+    renderToString(createElement(Opening));
+    expect(rows.at(-1)).toBe(ids.length + 2);
+    expect(rows[0]).toBeGreaterThan(ids.length - 10);
   });
 });
 

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import type { Range, VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import { useEventCallback } from "../use-event-callback";
+import { absorbWhileScrolling, contentOffset, makeRoomForAdjustment } from "./scroll-shift";
+import type { ShiftViewport } from "./scroll-shift";
 import type { ScrollMode } from "./use-timeline-scroll";
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -94,15 +96,19 @@ function movedInsideRow(virtual: TimelineVirtualizer, anchor: ReadingAnchor): nu
 export type ClampedShift = { amount: number; scrollTop: number; header: Key | undefined };
 
 export function shiftScroll(
-  virtual: Pick<TimelineVirtualizer, "scrollOffset">,
-  viewport: Pick<HTMLDivElement, "scrollTop">,
+  virtual: Pick<TimelineVirtualizer, "scrollOffset" | "isScrolling">,
+  viewport: ShiftViewport,
   by: number,
   header: Key | undefined,
 ): ClampedShift | undefined {
+  if (absorbWhileScrolling(virtual, viewport, by)) {
+    virtual.scrollOffset = contentOffset(viewport);
+    return undefined;
+  }
   const before = viewport.scrollTop;
   viewport.scrollTop = before + by;
   // The scroll event arrives after this paint; the next render should already use the new offset.
-  virtual.scrollOffset = viewport.scrollTop;
+  virtual.scrollOffset = contentOffset(viewport);
   const amount = by - (viewport.scrollTop - before);
   return Math.abs(amount) > 0.5 ? { amount, scrollTop: viewport.scrollTop, header } : undefined;
 }
@@ -110,8 +116,8 @@ export function shiftScroll(
 /** Applies a clamped remainder, unless the reader has since scrolled or changed threads. */
 export function retryClampedShift(
   pending: ClampedShift,
-  virtual: Pick<TimelineVirtualizer, "scrollOffset">,
-  viewport: Pick<HTMLDivElement, "scrollTop">,
+  virtual: Pick<TimelineVirtualizer, "scrollOffset" | "isScrolling">,
+  viewport: ShiftViewport,
   header: Key | undefined,
 ): ClampedShift | undefined {
   if (pending.scrollTop !== viewport.scrollTop || pending.header !== header) return undefined;
@@ -155,7 +161,7 @@ export function useReadingAnchor({
       anchor.current = undefined;
       return;
     }
-    const offset = viewport?.scrollTop ?? virtual.scrollOffset ?? 0;
+    const offset = viewport ? contentOffset(viewport) : (virtual.scrollOffset ?? 0);
     const line = offset + inset.current;
     const item = virtual
       .getVirtualItems()
@@ -191,14 +197,16 @@ export function useReadingAnchor({
       const correction = resizeCorrection({
         start: item.start,
         end: item.end,
-        line: (viewport?.scrollTop ?? instance.scrollOffset ?? 0) + inset.current,
+        line: (viewport ? contentOffset(viewport) : (instance.scrollOffset ?? 0)) + inset.current,
         firstMeasure: !instance.itemSizeCache.has(item.key),
         aboveAnchor,
         delta,
         moved: sameRow ? movedInsideRow(virtual, reading) : undefined,
       });
       if (aboveAnchor) reading.start += delta;
-      if (correction === delta) return true;
+      const whole = correction === delta;
+      if (whole && viewport) makeRoomForAdjustment(viewport, delta);
+      if (whole) return true;
       // The virtualizer can only apply the whole delta, and part of this change is below the reader.
       if (correction !== 0 && viewport)
         clamped.current = shiftScroll(

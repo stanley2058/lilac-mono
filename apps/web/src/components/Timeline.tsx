@@ -25,6 +25,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { contentOffset, observeShiftedOffset, scrollShifted } from "./scroll-shift";
 import { bufferedRange, useReadingAnchor } from "./use-reading-anchor";
 import { useTimelineScroll } from "./use-timeline-scroll";
 import { ChevronDown } from "lucide-react";
@@ -161,6 +162,8 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
       return 240;
     },
     getItemKey,
+    scrollToFn: scrollShifted,
+    observeElementOffset: observeShiftedOffset,
     // Disclosures are measured during layout, before ResizeObserver delivers their new size.
     measureElement: (element, entry) =>
       Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight),
@@ -277,8 +280,9 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   useLayoutEffect(() => {
     const viewport = parent.current;
     const latest = rows.find((row) => row.index === ids.length);
-    const top = (viewport?.scrollTop ?? 0) + insets.top;
-    const bottom = (viewport?.scrollTop ?? 0) + (viewport?.clientHeight ?? 0) - insets.bottom;
+    const offset = viewport ? contentOffset(viewport) : 0;
+    const top = offset + insets.top;
+    const bottom = offset + (viewport?.clientHeight ?? 0) - insets.bottom;
     // A workflow card folded into the previous turn leaves an empty row at the very end.
     const visible =
       !!viewport &&
@@ -291,8 +295,9 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   const visibleRange = useEventCallback(() => {
     const viewport = parent.current;
     if (!viewport) return undefined;
-    const top = viewport.scrollTop + insets.top;
-    const bottom = viewport.scrollTop + viewport.clientHeight - insets.bottom;
+    const offset = contentOffset(viewport);
+    const top = offset + insets.top;
+    const bottom = offset + viewport.clientHeight - insets.bottom;
     return visiblePositions(
       virtual
         .getVirtualItems()
@@ -382,7 +387,9 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
           <RewindRestrictionContext value={props.rewindRestriction}>
             <div className="relative flex min-h-0 flex-1 flex-col">
               <div
-                className={`timeline overflow-auto overscroll-none min-h-0 flex-1 [overflow-anchor:none] chat-scroll relative overflow-y-auto overflow-x-hidden ${centered ? "timeline-centered" : ""}`}
+                // On low-density screens Chrome repaints a transparent scroller to keep subpixel text,
+                // so its content freezes and jumps when the main thread is busy. This gives it a layer.
+                className={`timeline will-change-scroll overflow-auto overscroll-none min-h-0 flex-1 [overflow-anchor:none] chat-scroll relative overflow-y-auto overflow-x-hidden ${centered ? "timeline-centered" : ""}`}
                 ref={bindViewport}
                 data-timeline-viewport
                 data-messaging={props.timestamps || undefined}
