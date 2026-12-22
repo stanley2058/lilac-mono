@@ -681,16 +681,29 @@ describe("durable workflow store minimal dispatch schema", () => {
 
       expect(
         raw
-          .query<{ length: number }, []>(
-            `SELECT length(terminal_detail) AS length FROM workflow_runs
-             UNION ALL SELECT length(error) FROM workflow_operations
-             UNION ALL SELECT length(last_error) FROM workflow_surface_bindings
-             UNION ALL SELECT length(json_extract(permanent_failure_json, '$.message'))
-               FROM workflow_surface_bindings`,
+          .query<{ field: string; length: number }, []>(
+            `SELECT run_id || ' terminal_detail' AS field, length(terminal_detail) AS length
+               FROM workflow_runs
+             UNION ALL SELECT run_id || ' ' || operation_id || ' error', length(error)
+               FROM workflow_operations
+             UNION ALL SELECT 'last_error', length(last_error) FROM workflow_surface_bindings
+             UNION ALL SELECT 'permanent failure',
+               length(json_extract(permanent_failure_json, '$.message'))
+               FROM workflow_surface_bindings
+             ORDER BY field`,
           )
-          .all()
-          .map((row) => row.length),
-      ).toEqual(Array.from({ length: 7 }, () => 16_384));
+          .all(),
+      ).toEqual(
+        [
+          "last_error",
+          "permanent failure",
+          "run-1 active error",
+          "run-1 failing error",
+          "run-1 terminal_detail",
+          "run-2 active error",
+          "run-2 terminal_detail",
+        ].map((field) => ({ field, length: 16_384 })),
+      );
     } finally {
       raw.close();
       store.close();
