@@ -72,6 +72,10 @@ describe("bash output redaction", () => {
     ],
     ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:\n  <redacted>\nnext"],
     ["Authorization: raw-value\nnext", "Authorization: <redacted>\nnext"],
+    [
+      "> Authorization: first-value\n> Authorization:   second-value",
+      "> Authorization: <redacted>\n> Authorization:   <redacted>",
+    ],
     ["Authorization: raw-value\u2028next", "Authorization: <redacted>\u2028next"],
     [
       "Authorization: AWS4-HMAC-SHA256\r\n  Credential=key/scope,\r\n\tSignature=value\r\nnext",
@@ -90,12 +94,24 @@ describe("bash output redaction", () => {
       " Authorization: <redacted>\n<redacted>\n<redacted>\n-Accept: json\n+Accept: text",
     ],
     [
+      "9:Authorization: Bearer\n10-  wrapped-value\n11-Host: x",
+      "9:Authorization: <redacted>\n<redacted>\n11-Host: x",
+    ],
+    [
       "     9\tAuthorization: Bearer\n    10\t  wrapped-value\n    11\tHost: x",
       "     9\tAuthorization: <redacted>\n    <redacted>\n    11\tHost: x",
     ],
     [
       "a.http:12:Authorization: Bearer\na.http-13-  wrapped-value\na.http-14-Host: x",
       "a.http:12:Authorization: <redacted>\n<redacted>\na.http-14-Host: x",
+    ],
+    [
+      "a.http:Authorization: Bearer\na.http-  wrapped-value\na.http-Host: x",
+      "a.http:Authorization: <redacted>\n<redacted>\na.http-Host: x",
+    ],
+    [
+      "core-1  | Authorization: Bearer\ncore-1  |   wrapped-value\ncore-1  | Host: x",
+      "core-1  | Authorization: <redacted>\n<redacted>\ncore-1  | Host: x",
     ],
     [
       "12:$ curl -H 'Authorization: Bearer\n13-  wrapped-value' https://x.test\n14-next",
@@ -130,6 +146,8 @@ describe("bash output redaction", () => {
     "Authorization:\n\nstatus: ready\nlast",
     "Authorization: Bearer\nstatus: ready\nlast",
     "Authorization: Bearer\nA line\nlast",
+    "-  Authorization: Bearer header-value\n+    status: ready\nlast",
+    "a1.yaml:1:Authorization: Bearer header-value\na2.yaml:2:  status: ready\nlast",
     "Authorization: Bearer\n- item\n200 OK\nlast",
     "  Authorization: Bearer header-value\n  Accept: json\nlast",
     "> Authorization: Bearer header-value\n  status: ready\nlast",

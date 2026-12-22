@@ -41,8 +41,18 @@ function excerpt(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen)}...` : text;
 }
 
+/** What a tool prints before each line: `file:12:` or `file-` from grep, or `12<tab>` from `cat -n`. */
+type LineSource = { readonly file: string; readonly separator: RegExp };
+
+type TextLayout = { readonly marker: string; readonly diffSign: string; readonly indent: string };
+
 /** A header whose value reaches the end of its line, so the next line can continue it. */
-type OpenAuthorizationHeader = { readonly line: string; readonly quoted: boolean };
+type OpenAuthorizationHeader = {
+  readonly textBefore: string;
+  readonly quoted: boolean;
+  readonly source: LineSource;
+  readonly layout: TextLayout;
+};
 
 function redactAuthorizationHeaders(text: string): string {
   if (!/authorization/i.test(text)) return text;
@@ -58,34 +68,67 @@ function redactAuthorizationHeaders(text: string): string {
     linesAndBreaks[index] = wrapped.replace(/\S.*/, "<redacted>") + redacted;
     if (continued && rest === "") continue;
 
-    header = openAuthorizationHeader(redacted, continued?.line ?? line);
+    header = openAuthorizationHeader(redacted, line, continued);
   }
   return linesAndBreaks.join("");
 }
 
-function openAuthorizationHeader(text: string, line: string): OpenAuthorizationHeader | null {
-  const opened = /(['"]?)(?:proxy-|x-)?authorization\s*:[^'"]*$/i.exec(text);
-  return opened ? { line, quoted: opened[1] !== "" } : null;
+function openAuthorizationHeader(
+  text: string,
+  line: string,
+  continued: OpenAuthorizationHeader | null,
+): OpenAuthorizationHeader | null {
+  const opened = /^(.*?)(['"]?)(?:proxy-|x-)?authorization\s*:[^'"]*$/i.exec(text);
+  if (!opened) return null;
+  const [, before = "", quote = ""] = opened;
+  if (continued) return { ...continued, quoted: quote !== "" };
+  const source = lineSource(line);
+  return {
+    textBefore: before + quote,
+    quoted: quote !== "",
+    source,
+    layout: textLayout(withoutSource(line, source) ?? line),
+  };
 }
 
-/**
- * A wrapped value is indented deeper than its header's line, or stays inside the header's quotes.
- * Both lines can start with the same marker, such as `> `, or with different line numbers or diff signs.
- */
+/** A wrapped value is indented deeper than its header's line, or stays inside the header's quotes. */
 function continuesAuthorizationHeader(line: string, header: OpenAuthorizationHeader): boolean {
-  if (header.quoted && /^\s/.test(line)) return true;
+  const startsIndented = /^\s/.test(line);
+  if (header.quoted && startsIndented) return true;
+  const { textBefore } = header;
+  if (line.startsWith(textBefore) && /\s/.test(line.charAt(textBefore.length))) return true;
 
-  let column = 0;
-  while (column < line.length && isSameMarker(line.charAt(column), header.line.charAt(column))) {
-    column += 1;
-  }
-  const startsHeaderText =
-    !/[a-z]$/i.test(header.line.slice(0, column)) && !/[<>|*]/.test(header.line.charAt(column));
-  return startsHeaderText && /\s/.test(line.charAt(column));
+  const text = withoutSource(line, header.source);
+  if (text === null) return startsIndented;
+  const { marker, diffSign, indent } = header.layout;
+  const next = textLayout(text);
+  if (next.marker !== marker) return false;
+  // A removed header does not continue in an added line, but an unchanged one continues in both.
+  const isDiff = diffSign !== "" || indent.startsWith(" ");
+  if (next.diffSign && (!isDiff || (diffSign && next.diffSign !== diffSign))) return false;
+  return !indent.startsWith(next.indent);
 }
 
-function isSameMarker(left: string, right: string): boolean {
-  return left === right || (/[\s\d:+-]/.test(left) && /[\s\d:+-]/.test(right));
+function lineSource(headerLine: string): LineSource {
+  const numberedFile = /^(\S*)[:-]\d+[:-]/.exec(headerLine);
+  if (numberedFile) return { file: numberedFile[1] ?? "", separator: /^[:-]\d+[:-]/ };
+  const number = /^\d+[:-]|^\s*\d+\t/;
+  if (number.test(headerLine)) return { file: "", separator: number };
+  const file = /^(?!\W*(?:proxy-|x-)?authorization\s*:)([^\s:]+):/i.exec(headerLine);
+  return file ? { file: file[1] ?? "", separator: /^[:-]/ } : { file: "", separator: /^/ };
+}
+
+function withoutSource(line: string, source: LineSource): string | null {
+  if (!line.startsWith(source.file)) return null;
+  const text = line.slice(source.file.length);
+  const separator = source.separator.exec(text);
+  return separator ? text.slice(separator[0].length) : null;
+}
+
+/** The marker is the `> ` or `| ` that `curl -v` and quoted text repeat on every line. */
+function textLayout(text: string): TextLayout {
+  const [, marker = "", diffSign = "", space = ""] = /^([<>|*]?)([+-]?)(\s*)/.exec(text) ?? [];
+  return { marker, diffSign, indent: diffSign ? ` ${space}` : space };
 }
 
 export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {
