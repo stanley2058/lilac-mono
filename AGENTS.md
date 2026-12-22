@@ -24,7 +24,14 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
   existing one, but tell the user before you do, and report any such addition or change you already made.
 - Get approval before you change an existing filesystem tool contract or plugin contract.
 - Do not revert, overwrite, or include unrelated worktree changes.
-- Use `ref/` only as a read-only upstream reference.
+- Use `ref/` only as a read-only upstream reference. Keep `update = none` on its submodules, and do not
+  initialize them in worktrees: a plain fetch pulls the full history, up to 16 GB for one copy. If a task
+  needs one, fetch its pinned commit with `--depth 1`.
+- Restricted safety mode, tool allowlists, and Bash safety prevent accidents. They do not isolate the agent,
+  which owns its container. Fix a finding with the narrowest change that closes the accidental path. Do not
+  propose sandboxing, exhaustive command checks, or broad denylists.
+- Bash safety must let ordinary commands through. A new block on one, such as `cd ~/proj && rm -rf build`, is
+  a regression. Before you change it, compare the verdicts for common safe commands with those on `main`.
 - Do not put credentials, tokens, private transcripts, or sensitive command data in outputs or files.
 
 ## Control Flow
@@ -67,6 +74,8 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
 - Run architecture checks when the change is in code that these checks control.
 - Run `bun run check` at least once against the final changes before every commit. Also run full
   repository checks for broad changes, the final plan check, or a user request.
+- Read `docs/agents/check.md` when `bun run check` fails in a test that your change does not affect, or
+  before you try to make the check faster.
 - Do not use fixed waits to synchronize tests. Follow the `lilac/no-fixed-test-wait` rule.
 - Commit or create a pull request only when the user requests it.
   - Read recent git history and follow the pattern when creating a commit.

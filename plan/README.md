@@ -24,6 +24,10 @@ promises to implement:
 - Core tool-triggered checkpoint deletion depends on receiving the Discord gateway deletion event;
   the deletion tool does not unlink the checkpoint mapping directly.
 - Persistent compaction checkpoints have limited end-to-end deletion and time-based cleanup coverage.
+- A config patch that edits two blocks with different nonstandard indent widths can reformat untouched lines.
+  `applyConfigPatch` tries one indentation shift for the whole patch. Values stay correct.
+- A config patch that edits both ends of a file with more than about 2,000 lines loses the original spacing between
+  the edits, because `commonConfigLines` leaves a region over `LCS_LIMIT` unpaired.
 
 From the November 2026 audit:
 

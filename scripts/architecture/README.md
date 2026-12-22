@@ -241,3 +241,19 @@ starts without one.
 Measure changes without the cache file, on the same checkout before and after. The runner does not wait for the
 analyzer to exit, so `time` on the runner misses its CPU time and memory. In a compound condition, put syntax
 checks before checker calls.
+
+### Verify an analyzer change
+
+A clean repository has no findings, so a broken rule also passes. After you change the crate or upgrade `tsrs`,
+compare the findings before and after in two more runs: one with the registrations removed, and one with every rule
+applied to `**`. The repository has almost no JavaScript, so test JavaScript input separately.
+
+Commit `76b5a102` holds the last TypeScript analyzer, which can serve as a reference. For JavaScript files, use
+`63679e68`, which ran on TypeScript 6 and does not put JSDoc types in the syntax tree.
+
+Copies of the crate that share a cargo target directory can return the old binary. Run
+`cargo clean -p lilac-architecture` and compare binary hashes before you trust a result.
+
+Link-time optimization, one codegen unit, `target-cpu=native`, huge pages, shared path lookups, and more checkers did
+not make the analyzer faster. Profile-guided optimization saved about 13%, but it needs a 12 MB profile in Git or a
+second build. An incremental analyzer needs a resident process of about 1.2 GB, which the user must approve.
