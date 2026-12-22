@@ -1,7 +1,15 @@
+type PrefixToken = {
+  readonly text: string;
+  readonly isNumber: boolean;
+  /** Zero unless the token starts with a line number. */
+  readonly lineNumber: number;
+};
+
 /** The text before a header's name, such as `file:12:` or `> `. The lines around it repeat it. */
 type HeaderPrefix = {
   readonly text: string;
-  readonly tokens: readonly RegExpExecArray[];
+  readonly tokens: readonly PrefixToken[];
+  readonly line: string;
   readonly lineIndex: number;
 };
 
@@ -10,8 +18,8 @@ type OpenHeader = {
   readonly prefix: HeaderPrefix;
   readonly isQuoted: boolean;
   readonly lacksCredential: boolean;
-  /** The last characters of the latest line of the value. */
   readonly lineEnd: string;
+  readonly hasByteOffsets: boolean;
   /** `+` or `-` when only the other side of a diff can still continue this header. */
   readonly endedSide: string;
 };
@@ -87,18 +95,19 @@ function openHeader(
   if (!name) return null;
   const nameAt = unquotedAt + name.index;
   return {
-    prefix: wrappedPrefix ?? headerPrefix(line.slice(0, nameAt), lineIndex),
+    prefix: wrappedPrefix ?? headerPrefix(line, lineIndex, nameAt),
     isQuoted: unquotedAt > 0 && name.index === 0,
     lacksCredential: lacksCredential(line.slice(nameAt + name[0].length)),
     lineEnd: line.slice(-LINE_END_LENGTH),
+    hasByteOffsets: false,
     endedSide: "",
   };
 }
 
-function headerPrefix(before: string, lineIndex: number): HeaderPrefix {
+function headerPrefix(line: string, lineIndex: number, nameAt: number): HeaderPrefix {
   // `@@ -1 +1 @@` can be followed by an unchanged line of the file, which has a space for its sign.
-  const text = before.replace(/(@@+) [-+,\d ]+ \1 ?/, " ");
-  return { text, tokens: [...text.matchAll(PREFIX_TOKEN)], lineIndex };
+  const text = line.slice(0, nameAt).replace(/(@@+) [-+,\d ]+ \1 ?/, " ");
+  return { text, tokens: [...prefixTokens(text)], line, lineIndex };
 }
 
 /** True for nothing, a scheme such as `Bearer`, or a YAML block marker. */
@@ -116,14 +125,19 @@ function continuesFullRow(lineEnd: string, line: string, text: string): boolean 
   return /(?<![\w/])[\w+/]{76}$/.test(lineEnd) && /^[\w+/]{1,76}={0,2}$/.test(text);
 }
 
-function continueHeader(header: OpenHeader, line: string, lineIndex: number): HeaderStep {
-  const { expected, actual, atBoundary, afterIndent, numberGap } = findDivergence(
-    header.prefix,
+function continueHeader(open: OpenHeader, line: string, lineIndex: number): HeaderStep {
+  const { expected, actual, atBoundary, afterIndent, numberGap, numberEnd } = findDivergence(
+    open.prefix,
     line,
   );
-  const continuesRow = continuesFullRow(header.lineEnd, line, actual);
-  const skipsLines = numberGap > lineIndex - header.prefix.lineIndex;
-  if (skipsLines && !continuesRow) return { isWrapped: false, header: null };
+  const continuesRow = continuesFullRow(open.lineEnd, line, actual);
+  const hasNumberGap = numberGap > lineIndex - open.prefix.lineIndex;
+  const hasByteOffsets =
+    open.hasByteOffsets ||
+    (hasNumberGap && isLineLength(numberGap, open.prefix.line.slice(numberEnd)));
+  if (hasNumberGap && !hasByteOffsets && !continuesRow) return { isWrapped: false, header: null };
+
+  const header = hasByteOffsets ? { ...open, hasByteOffsets } : open;
 
   // Git prints `\ No newline at end of file` between the two sides of a diff.
   if (actual.startsWith("\\ ")) return { isWrapped: false, header };
@@ -165,6 +179,12 @@ function continueHeader(header: OpenHeader, line: string, lineIndex: number): He
   return { isWrapped, header: { ...header, lacksCredential: stillLacks, lineEnd } };
 }
 
+/** `grep -b` numbers lines by byte offset, so the number grows by the length of each line. */
+function isLineLength(numberGap: number, line: string): boolean {
+  const length = Buffer.byteLength(line);
+  return numberGap === length + "\n".length || numberGap === length + "\r\n".length;
+}
+
 function isIndentedDeeper(text: string, headerText: string): boolean {
   const indent = /^\s*/.exec(text)?.[0] ?? "";
   // The dash of a list item indents the header's name too.
@@ -178,21 +198,24 @@ function mayHoldCredential(text: string): boolean {
 
 /** Finds where a line stops repeating the text before the header. */
 function findDivergence(prefix: HeaderPrefix, line: string) {
-  const lineTokens = line.matchAll(PREFIX_TOKEN);
+  const lineTokens = prefixTokens(line);
   let expectedAt = 0;
   let actualAt = 0;
   let atBoundary = true;
   let afterIndent = false;
   let numberGap = 0;
+  let numberEnd = 0;
   for (const expected of prefix.tokens) {
     const actual = lineTokens.next().value;
     if (!actual || !isSameToken(expected, actual)) break;
-    expectedAt += expected[0].length;
-    actualAt += actual[0].length;
-    numberGap = Math.max(numberGap, lineNumber(actual) - lineNumber(expected));
-    const isNumber = actual.groups?.number !== undefined;
-    afterIndent = atBoundary && !isNumber && /^\s/.test(actual[0]);
-    atBoundary = isNumber || /\W$/.test(actual[0]);
+    expectedAt += expected.text.length;
+    actualAt += actual.text.length;
+    if (actual.lineNumber - expected.lineNumber > numberGap) {
+      numberGap = actual.lineNumber - expected.lineNumber;
+      numberEnd = expectedAt;
+    }
+    afterIndent = atBoundary && !actual.isNumber && /^\s/.test(actual.text);
+    atBoundary = actual.isNumber || /\W$/.test(actual.text);
   }
   return {
     expected: prefix.text.slice(expectedAt),
@@ -200,16 +223,21 @@ function findDivergence(prefix: HeaderPrefix, line: string) {
     atBoundary,
     afterIndent,
     numberGap,
+    numberEnd,
   };
 }
 
-function lineNumber(token: RegExpExecArray): number {
-  if (!token.groups?.number || /\d:\d\d:\d/.test(token[0])) return 0;
-  return Number.parseInt(token[0], 10);
+function* prefixTokens(text: string): Generator<PrefixToken, undefined> {
+  for (const match of text.matchAll(PREFIX_TOKEN)) {
+    const isNumber = match.groups?.number !== undefined;
+    const isClockTime = /\d:\d\d:\d/.test(match[0]);
+    const lineNumber = isNumber && !isClockTime ? Number.parseInt(match[0], 10) : 0;
+    yield { text: match[0], isNumber, lineNumber };
+  }
 }
 
-function isSameToken(left: RegExpExecArray, right: RegExpExecArray): boolean {
-  if (left.groups?.number && right.groups?.number) return true;
+function isSameToken(left: PrefixToken, right: PrefixToken): boolean {
+  if (left.isNumber && right.isNumber) return true;
   // grep separates a matching line with `:` and a line around it with `-`.
-  return left[0] === right[0] || (/^[:-]$/.test(left[0]) && /^[:-]$/.test(right[0]));
+  return left.text === right.text || (/^[:-]$/.test(left.text) && /^[:-]$/.test(right.text));
 }

@@ -210,6 +210,14 @@ describe("bash output redaction", () => {
       "9:004d: Authorization: <redacted>\n<redacted>\n11-0092: Host: x",
     ],
     [
+      "9:  Authorization: >-\n29-    wrapped-value\n47-  Host: x",
+      "9:  Authorization: <redacted>\n<redacted>\n47-  Host: x",
+    ],
+    [
+      "a.http:0:Authorization: Digest a=b,\na.http-28-  c=é,\na.http-36-  d=wrapped-value\na.http-54-Host: x",
+      "a.http:0:Authorization: <redacted>\n<redacted>\n<redacted>\na.http-54-Host: x",
+    ],
+    [
       `curl -H "Authorization: Bearer first-\\\nsecond-\\\nthird" \\\n  -H "Accept: json"`,
       `curl -H "Authorization: <redacted>\n<redacted>\n<redacted>" \\\n  -H "Accept: json"`,
     ],
