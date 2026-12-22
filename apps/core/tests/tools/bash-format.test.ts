@@ -234,6 +234,10 @@ describe("bash output redaction", () => {
       "0:Authorization: <redacted>\n<redacted>\n67-Host: x",
     ],
     [
+      "0:Andr\uFFFD: Authorization: Digest a=b,\n35-Andr\uFFFD:   response=wrapped-value\n68-Andr\uFFFD: Host: x",
+      "0:Andr\uFFFD: Authorization: <redacted>\n<redacted>\n68-Andr\uFFFD: Host: x",
+    ],
+    [
       "2:Authorization: Bearer\n4:  wrapped-value\n5:Host: x",
       "2:Authorization: <redacted>\n<redacted>\n5:Host: x",
     ],

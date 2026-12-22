@@ -120,7 +120,10 @@ function headerPrefix(line: string, nameAt: number): HeaderPrefix {
   return { text, tokens: [...prefixTokens(text)] };
 }
 
-/** True for nothing, a scheme such as `Bearer`, or a YAML block marker, but not for a type name. */
+/**
+ * True for nothing, a scheme such as `Bearer`, or a YAML block marker. In code, `string` and `str`
+ * are type annotations, so no credential follows them.
+ */
 function lacksCredential(value: string): boolean {
   return /^(?!str(?:ing)?$)(?:[\w-]{0,20}|[|>][+-]?)\s*\\?$/i.test(value.trim());
 }
@@ -199,12 +202,13 @@ function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
   if (gap <= next.lineIndex - previous.lineIndex) return false;
 
   // `grep -b` prints byte offsets, which grow by the length of the line and its break. With `-T`,
-  // the tab before the text is not part of the line. A masked secret has an unknown length.
+  // the tab before the text is not part of the line. A masked secret has an unknown length, and so
+  // does a byte that was not valid UTF-8.
   const text = previous.line.slice(textAt);
-  const unmasked = text.replaceAll(REDACTION_PLACEHOLDER, "");
-  const length = Buffer.byteLength(unmasked);
+  const known = text.replaceAll(REDACTION_PLACEHOLDER, "").replaceAll("\uFFFD", "");
+  const length = Buffer.byteLength(known);
   const shortestGap = text.startsWith("\t") ? length : length + "\n".length;
-  return gap < shortestGap || (unmasked === text && gap > length + "\r\n".length);
+  return gap < shortestGap || (known === text && gap > length + "\r\n".length);
 }
 
 function isIndentedDeeper(text: string, headerText: string): boolean {
