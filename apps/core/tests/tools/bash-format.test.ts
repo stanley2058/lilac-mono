@@ -66,12 +66,32 @@ describe("bash output redaction", () => {
       `curl -H 'Authorization: <redacted>' https://x.test`,
     ],
     [`-H "authorization: Digest user=a, nonce=b" next`, `-H "authorization: <redacted>" next`],
-    ["Authorization: Bearer\n  wrapped-value\nnext", "Authorization: <redacted>\nnext"],
-    ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:<redacted>\nnext"],
+    [
+      "Authorization: Bearer\n  wrapped-value\nnext",
+      "Authorization: <redacted>\n  <redacted>\nnext",
+    ],
+    ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:\n  <redacted>\nnext"],
     ["Authorization: raw-value\nnext", "Authorization: <redacted>\nnext"],
+    ["Authorization: raw-value\u2028next", "Authorization: <redacted>\u2028next"],
     [
       "Authorization: AWS4-HMAC-SHA256\r\n  Credential=key/scope,\r\n\tSignature=value\r\nnext",
-      "Authorization: <redacted>\r\nnext",
+      "Authorization: <redacted>\r\n  <redacted>\r\n\t<redacted>\r\nnext",
+    ],
+    [
+      "Authorization: Bearer\r\n \r\n\twrapped-value\r\nHost: x",
+      "Authorization: <redacted>\r\n \r\n\t<redacted>\r\nHost: x",
+    ],
+    [
+      "> Authorization: Bearer\r\n> \twrapped-value\r\n> Host: x",
+      "> Authorization: <redacted>\r\n<redacted>\r\n> Host: x",
+    ],
+    [
+      "- Authorization: >-\n    Bearer wrapped-value\n  Accept: json",
+      "- Authorization: <redacted>\n    <redacted>\n  Accept: json",
+    ],
+    [
+      "curl -H 'Authorization: Bearer\n  wrapped-value' https://x.test\n  next",
+      "curl -H 'Authorization: <redacted>\n  <redacted>' https://x.test\n  next",
     ],
     [
       "> Authorization: Basic abc=\r\n> Host: x\r\n",
@@ -86,15 +106,18 @@ describe("bash output redaction", () => {
     "Authorization:\n\nstatus: ready\nlast",
     "Authorization: Bearer\nstatus: ready\nlast",
     "  Authorization: Bearer header-value\n  Accept: json\nlast",
+    "> Authorization: Bearer header-value\n  status: ready\nlast",
     "Authorization: Bearer header-value\n\n  status: ready\nlast",
   ])("keeps the lines after the authorization header in %j", (input) => {
     expect(redactSecrets(input).split("\n").slice(1)).toEqual(input.split("\n").slice(1));
   });
 
-  it("redacts text with long runs of blank lines in linear time", () => {
-    const text = `${"\n".repeat(200_000)}Authorization: Bearer header-value\nend`;
+  it.each(["\n", "\u2028"])("redacts text with long runs of %j in linear time", (lineBreak) => {
+    const breaks = lineBreak.repeat(200_000);
 
-    expect(redactSecrets(text)).toBe(`${"\n".repeat(200_000)}Authorization: <redacted>\nend`);
+    expect(redactSecrets(`${breaks}Authorization: Bearer header-value${breaks}end`)).toBe(
+      `${breaks}Authorization: <redacted>${breaks}end`,
+    );
   });
 
   it("redacts callback query secrets from blocked command and segment text", () => {

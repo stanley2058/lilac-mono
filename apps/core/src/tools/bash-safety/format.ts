@@ -41,6 +41,40 @@ function excerpt(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen)}...` : text;
 }
 
+type AuthorizationHeader = { readonly prefix: string; readonly indent: string };
+
+function redactAuthorizationHeaders(text: string): string {
+  if (!/authorization/i.test(text)) return text;
+
+  let header: AuthorizationHeader | null = null;
+  const linesAndBreaks = text.split(/(\r\n|[\r\n\u2028\u2029])/);
+  for (let index = 0; index < linesAndBreaks.length; index += 2) {
+    const line = linesAndBreaks[index] ?? "";
+    if (header && continuesAuthorizationHeader(line, header)) {
+      linesAndBreaks[index] = line.replace(/[^\s'"][^'"]*/, "<redacted>");
+      if (/['"]/.test(line)) header = null;
+      continue;
+    }
+
+    const redacted = line.replace(/(authorization\s*:\s*)[^'"]+/gi, "$1<redacted>");
+    linesAndBreaks[index] = redacted;
+    header = /authorization\s*:[^'"]*$/i.test(redacted) ? authorizationHeader(line) : null;
+  }
+  return linesAndBreaks.join("");
+}
+
+function authorizationHeader(line: string): AuthorizationHeader {
+  const prefix = /^[^\w'"]*/.exec(line)?.[0] ?? "";
+  return { prefix, indent: prefix.replace(/\S/g, " ") };
+}
+
+/** A wrapped value is indented deeper than its header, after the `> ` that `curl -v` puts on both. */
+function continuesAuthorizationHeader(line: string, header: AuthorizationHeader): boolean {
+  const indent = /^\s*/.exec(line)?.[0] ?? "";
+  if (!header.indent.startsWith(indent)) return true;
+  return line.startsWith(header.prefix) && /\s/.test(line.charAt(header.prefix.length));
+}
+
 export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {
   let result = redactLiteralSecrets(text, literalSecrets);
 
@@ -49,12 +83,7 @@ export function redactSecrets(text: string, literalSecrets: readonly string[] = 
     "$1=<redacted>",
   );
 
-  result = result.replace(/(authorization[^\S\r\n]*:[^\S\r\n]*)[^'"\r\n]+/gi, "$1<redacted>");
-  // A header value can continue on lines indented deeper than the header's own line.
-  result = result.replace(
-    /^([^\S\r\n]*)(?=\S)(.*authorization[^\S\r\n]*:[^\S\r\n]*)(?:<redacted>)?(?:\r?\n\1[^\S\r\n]+[^\s'"][^'"\r\n]*)+/gim,
-    "$1$2<redacted>",
-  );
+  result = redactAuthorizationHeaders(result);
 
   result = result.replace(/(https?:\/\/)([^\s/:@]+):([^\s@]+)@/gi, "$1<redacted>:<redacted>@");
 
