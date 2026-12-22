@@ -67,10 +67,28 @@ describe("bash output redaction", () => {
     ],
     [`-H "authorization: Digest user=a, nonce=b" next`, `-H "authorization: <redacted>" next`],
     ["Authorization: Bearer\n  wrapped-value\nnext", "Authorization: <redacted>\nnext"],
-    ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:\n  <redacted>\nnext"],
+    ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:<redacted>\nnext"],
     ["Authorization: raw-value\nnext", "Authorization: <redacted>\nnext"],
+    [
+      "Authorization: AWS4-HMAC-SHA256\r\n  Credential=key/scope,\r\n\tSignature=value\r\nnext",
+      "Authorization: <redacted>\r\nnext",
+    ],
+    [
+      "> Authorization: Basic abc=\r\n> Host: x\r\n",
+      "> Authorization: <redacted>\r\n> Host: x\r\n",
+    ],
   ])("redacts the whole authorization value in %j", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
+  });
+
+  it.each([
+    "Authorization:\nstatus: ready\nlast",
+    "Authorization:\n\nstatus: ready\nlast",
+    "Authorization: Bearer\nstatus: ready\nlast",
+    "  Authorization: Bearer header-value\n  Accept: json\nlast",
+    "Authorization: Bearer header-value\n\n  status: ready\nlast",
+  ])("keeps the lines after the authorization header in %j", (input) => {
+    expect(redactSecrets(input).split("\n").slice(1)).toEqual(input.split("\n").slice(1));
   });
 
   it("redacts text with long runs of blank lines in linear time", () => {

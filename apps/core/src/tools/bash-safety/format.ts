@@ -49,10 +49,11 @@ export function redactSecrets(text: string, literalSecrets: readonly string[] = 
     "$1=<redacted>",
   );
 
-  // The value ends at its line. Only a bare scheme name continues, because its credential can wrap.
+  result = result.replace(/(authorization[^\S\r\n]*:[^\S\r\n]*)[^'"\r\n]+/gi, "$1<redacted>");
+  // A header value can continue on lines indented deeper than the header's own line.
   result = result.replace(
-    /(authorization\s*:\s*)(?:(?:basic|bearer|digest|negotiate|token)[^\S\n]*\n\s*)?[^'"\n]+/gi,
-    "$1<redacted>",
+    /^([^\S\r\n]*)(?=\S)(.*authorization[^\S\r\n]*:[^\S\r\n]*)(?:<redacted>)?(?:\r?\n\1[^\S\r\n]+[^\s'"][^'"\r\n]*)+/gim,
+    "$1$2<redacted>",
   );
 
   result = result.replace(/(https?:\/\/)([^\s/:@]+):([^\s@]+)@/gi, "$1<redacted>:<redacted>@");
