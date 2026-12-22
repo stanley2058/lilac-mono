@@ -1,3 +1,5 @@
+import { REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
+
 type PrefixToken = {
   readonly text: string;
   readonly isNumber: boolean;
@@ -9,8 +11,15 @@ type PrefixToken = {
 type HeaderPrefix = {
   readonly text: string;
   readonly tokens: readonly PrefixToken[];
+};
+
+/** A number before a line's text, and where the number ends. */
+type LineNumber = { readonly value: number; readonly end: number };
+
+type NumberedLine = {
   readonly line: string;
   readonly lineIndex: number;
+  readonly numbers: readonly LineNumber[];
 };
 
 /** A header whose value reaches the end of its line, so the next lines can continue it. */
@@ -19,7 +28,7 @@ type OpenHeader = {
   readonly isQuoted: boolean;
   readonly lacksCredential: boolean;
   readonly lineEnd: string;
-  readonly hasByteOffsets: boolean;
+  readonly lastNumbered: NumberedLine;
   /** `+` or `-` when only the other side of a diff can still continue this header. */
   readonly endedSide: string;
 };
@@ -94,20 +103,21 @@ function openHeader(
   const name = /(?:proxy-|x-)?authorization\s*:/i.exec(line.slice(unquotedAt));
   if (!name) return null;
   const nameAt = unquotedAt + name.index;
+  const prefix = wrappedPrefix ?? headerPrefix(line, nameAt);
   return {
-    prefix: wrappedPrefix ?? headerPrefix(line, lineIndex, nameAt),
+    prefix,
     isQuoted: unquotedAt > 0 && name.index === 0,
     lacksCredential: lacksCredential(line.slice(nameAt + name[0].length)),
     lineEnd: line.slice(-LINE_END_LENGTH),
-    hasByteOffsets: false,
+    lastNumbered: { line, lineIndex, numbers: findDivergence(prefix, line).numbers },
     endedSide: "",
   };
 }
 
-function headerPrefix(line: string, lineIndex: number, nameAt: number): HeaderPrefix {
+function headerPrefix(line: string, nameAt: number): HeaderPrefix {
   // `@@ -1 +1 @@` can be followed by an unchanged line of the file, which has a space for its sign.
   const text = line.slice(0, nameAt).replace(/(@@+) [-+,\d ]+ \1 ?/, " ");
-  return { text, tokens: [...prefixTokens(text)], line, lineIndex };
+  return { text, tokens: [...prefixTokens(text)] };
 }
 
 /** True for nothing, a scheme such as `Bearer`, or a YAML block marker. */
@@ -126,18 +136,16 @@ function continuesFullRow(lineEnd: string, line: string, text: string): boolean 
 }
 
 function continueHeader(open: OpenHeader, line: string, lineIndex: number): HeaderStep {
-  const { expected, actual, atBoundary, afterIndent, numberGap, numberEnd } = findDivergence(
-    open.prefix,
-    line,
-  );
+  const { expected, actual, atBoundary, afterIndent, numbers } = findDivergence(open.prefix, line);
   const continuesRow = continuesFullRow(open.lineEnd, line, actual);
-  const hasNumberGap = numberGap > lineIndex - open.prefix.lineIndex;
-  const hasByteOffsets =
-    open.hasByteOffsets ||
-    (hasNumberGap && isLineLength(numberGap, open.prefix.line.slice(numberEnd)));
-  if (hasNumberGap && !hasByteOffsets && !continuesRow) return { isWrapped: false, header: null };
+  const numbered = { line, lineIndex, numbers };
+  // The missing lines can hold the end of the value, unless it has not started yet.
+  const endsAtGap = !continuesRow && (!open.lacksCredential || isField(actual));
+  if (endsAtGap && skipsLines(open.lastNumbered, numbered)) {
+    return { isWrapped: false, header: null };
+  }
 
-  const header = hasByteOffsets ? { ...open, hasByteOffsets } : open;
+  const header = numbers.length > 0 ? { ...open, lastNumbered: numbered } : open;
 
   // Git prints `\ No newline at end of file` between the two sides of a diff.
   if (actual.startsWith("\\ ")) return { isWrapped: false, header };
@@ -179,10 +187,24 @@ function continueHeader(open: OpenHeader, line: string, lineIndex: number): Head
   return { isWrapped, header: { ...header, lacksCredential: stillLacks, lineEnd } };
 }
 
-/** `grep -b` numbers lines by byte offset, so the number grows by the length of each line. */
-function isLineLength(numberGap: number, line: string): boolean {
-  const length = Buffer.byteLength(line);
-  return numberGap === length + "\n".length || numberGap === length + "\r\n".length;
+/** True when the numbers show that lines are missing between two lines. */
+function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
+  let gap = 0;
+  let textAt = 0;
+  for (const [index, number] of next.numbers.entries()) {
+    const before = previous.numbers[index];
+    if (!before || number.value - before.value <= gap) continue;
+    gap = number.value - before.value;
+    textAt = before.end;
+  }
+  if (gap <= next.lineIndex - previous.lineIndex) return false;
+
+  // `grep -b` prints byte offsets, which grow by the length of the line and its break. With `-T`,
+  // the tab before the text is not part of the line. A masked secret has an unknown length.
+  const text = previous.line.slice(textAt);
+  const unmasked = text.replaceAll(REDACTION_PLACEHOLDER, "");
+  const length = Buffer.byteLength(unmasked);
+  return gap < length || (unmasked === text && gap > length + "\r\n".length);
 }
 
 function isIndentedDeeper(text: string, headerText: string): boolean {
@@ -193,27 +215,27 @@ function isIndentedDeeper(text: string, headerText: string): boolean {
 
 /** A line of unknown indentation has a gap where the indentation can be, and is not a field. */
 function mayHoldCredential(text: string): boolean {
-  return /\s\s|\t/.test(text) && !/\w:(?:\s|$)/.test(text);
+  return /\s\s|\t/.test(text) && !isField(text);
+}
+
+function isField(text: string): boolean {
+  return /\w:(?:\s|$)/.test(text);
 }
 
 /** Finds where a line stops repeating the text before the header. */
 function findDivergence(prefix: HeaderPrefix, line: string) {
   const lineTokens = prefixTokens(line);
+  const numbers: LineNumber[] = [];
   let expectedAt = 0;
   let actualAt = 0;
   let atBoundary = true;
   let afterIndent = false;
-  let numberGap = 0;
-  let numberEnd = 0;
   for (const expected of prefix.tokens) {
     const actual = lineTokens.next().value;
     if (!actual || !isSameToken(expected, actual)) break;
     expectedAt += expected.text.length;
     actualAt += actual.text.length;
-    if (actual.lineNumber - expected.lineNumber > numberGap) {
-      numberGap = actual.lineNumber - expected.lineNumber;
-      numberEnd = expectedAt;
-    }
+    if (actual.isNumber) numbers.push({ value: actual.lineNumber, end: actualAt });
     afterIndent = atBoundary && !actual.isNumber && /^\s/.test(actual.text);
     atBoundary = actual.isNumber || /\W$/.test(actual.text);
   }
@@ -222,8 +244,7 @@ function findDivergence(prefix: HeaderPrefix, line: string) {
     actual: line.slice(actualAt),
     atBoundary,
     afterIndent,
-    numberGap,
-    numberEnd,
+    numbers,
   };
 }
 

@@ -214,8 +214,32 @@ describe("bash output redaction", () => {
       "9:  Authorization: <redacted>\n<redacted>\n47-  Host: x",
     ],
     [
-      "a.http:0:Authorization: Digest a=b,\na.http-28-  c=é,\na.http-36-  d=wrapped-value\na.http-54-Host: x",
-      "a.http:0:Authorization: <redacted>\n<redacted>\n<redacted>\na.http-54-Host: x",
+      "a.http:0:Authorization: Digest a=b,\na.http-27-  c=é,\na.http-35-  d=wrapped-value\na.http-53-Host: x",
+      "a.http:0:Authorization: <redacted>\n<redacted>\n<redacted>\na.http-53-Host: x",
+    ],
+    [
+      "0:  Authorization: >-\n20:    wrapped-value\n58:    port: 443",
+      "0:  Authorization: <redacted>\n<redacted>\n58:    port: 443",
+    ],
+    [
+      " 0:\t  Authorization: >-\n20-\t    wrapped-value\n38-\t  Host: x",
+      " 0:\t  Authorization: <redacted>\n<redacted>\n38-\t  Host: x",
+    ],
+    [
+      "0:curl -H 'Authorization: Bearer\n31:  first-value' -H 'Authorization: Bearer\n72-  second-value' \\\n90-  https://example.test",
+      "0:curl -H 'Authorization: <redacted>\n<redacted>' -H 'Authorization: <redacted>\n<redacted>' \\\n90-  https://example.test",
+    ],
+    [
+      "0:Authorization: OAuth key=consumer-value,\n41-  signature=wrapped-value\n67-Host: x",
+      "0:Authorization: <redacted>\n<redacted>\n67-Host: x",
+    ],
+    [
+      "2:Authorization: Bearer\n4:  wrapped-value\n5:Host: x",
+      "2:Authorization: <redacted>\n<redacted>\n5:Host: x",
+    ],
+    [
+      "^4e5e989 (A B 1) Authorization: Bearer\n7b5bdeab (A B 2) \n^4e5e989 (A B 3)   wrapped-value\n^4e5e989 (A B 4) Host: x",
+      "^4e5e989 (A B 1) Authorization: <redacted>\n7b5bdeab (A B 2) \n<redacted>\n^4e5e989 (A B 4) Host: x",
     ],
     [
       `curl -H "Authorization: Bearer first-\\\nsecond-\\\nthird" \\\n  -H "Accept: json"`,
@@ -252,6 +276,7 @@ describe("bash output redaction", () => {
     "2:  authorization: string;\n4:    return token;\nlast",
     "a.ts:2:5:  authorization: string;\na.ts:9:7:    return token;\nlast",
     "  Authorization: Bearer\n--\n    ready\nlast",
+    "1:  authorization: required\n9:      port: 443\nlast",
     `004d: Authorization: Bearer ${"a".repeat(42)}\n008f: Host: x\nlast`,
     `Authorization: Basic ${"a".repeat(76)}\nHost: example.test\nlast`,
     "@@ -3,2 +3,3 @@ Authorization: Bearer header-value\n Accept: json\n+Host: x\nlast",
