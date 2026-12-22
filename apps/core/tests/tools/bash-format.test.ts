@@ -206,6 +206,18 @@ describe("bash output redaction", () => {
       "004d: Authorization: <redacted>\n<redacted>\n<redacted>\n00d2: Host: x",
     ],
     [
+      `9:004d: Authorization: Bearer ${"a".repeat(42)}\n10-008d: ccc\n11-0092: Host: x`,
+      "9:004d: Authorization: <redacted>\n<redacted>\n11-0092: Host: x",
+    ],
+    [
+      `curl -H "Authorization: Bearer first-\\\nsecond-\\\nthird" \\\n  -H "Accept: json"`,
+      `curl -H "Authorization: <redacted>\n<redacted>\n<redacted>" \\\n  -H "Accept: json"`,
+    ],
+    [
+      " Authorization: >-\n-  old-value\n\\ No newline at end of file\n+  new-value\n\\ No newline at end of file",
+      " Authorization: <redacted>\n<redacted>\n\\ No newline at end of file\n<redacted>\n\\ No newline at end of file",
+    ],
+    [
       `Authorization: Basic ${"a".repeat(76)}\nbbb=\nHost: x`,
       "Authorization: <redacted>\n<redacted>\nHost: x",
     ],
@@ -229,11 +241,24 @@ describe("bash output redaction", () => {
     "  - Authorization: Bearer header-value\n    Accept: json\n  - next",
     "-    Authorization: Bearer\n+    Accept: json\n     ready\nlast",
     "-Authorization: Bearer header-value\n\\ No newline at end of file\n+Accept: json",
+    "2:  authorization: string;\n4:    return token;\nlast",
+    "a.ts:2:5:  authorization: string;\na.ts:9:7:    return token;\nlast",
+    "  Authorization: Bearer\n--\n    ready\nlast",
+    `004d: Authorization: Bearer ${"a".repeat(42)}\n008f: Host: x\nlast`,
+    `Authorization: Basic ${"a".repeat(76)}\nHost: example.test\nlast`,
     "@@ -3,2 +3,3 @@ Authorization: Bearer header-value\n Accept: json\n+Host: x\nlast",
     "  send(authorization: string) {\n  status: ready\nlast",
     "Authorization: Bearer header-value\n\n  status: ready\nlast",
   ])("keeps the lines after the authorization header in %j", (input) => {
     expect(redactSecrets(input).split("\n").slice(1)).toEqual(input.split("\n").slice(1));
+  });
+
+  it("reads a long chain of numbers before an authorization header in linear time", () => {
+    const chain = "1T1-".repeat(100_000);
+
+    expect(redactSecrets(`${chain}Authorization: Bearer header-value`)).toBe(
+      `${chain}Authorization: <redacted>`,
+    );
   });
 
   it.each(["\n", "\u2028"])("redacts text with long runs of %j in linear time", (lineBreak) => {

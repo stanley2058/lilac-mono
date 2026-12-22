@@ -2,6 +2,7 @@
 type HeaderPrefix = {
   readonly text: string;
   readonly tokens: readonly RegExpExecArray[];
+  readonly lineIndex: number;
 };
 
 /** A header whose value reaches the end of its line, so the next lines can continue it. */
@@ -9,16 +10,23 @@ type OpenHeader = {
   readonly prefix: HeaderPrefix;
   readonly isQuoted: boolean;
   readonly lacksCredential: boolean;
-  readonly isCutOff: boolean;
+  /** The last characters of the latest line of the value. */
+  readonly lineEnd: string;
   /** `+` or `-` when only the other side of a diff can still continue this header. */
   readonly endedSide: string;
 };
 
 type HeaderStep = { readonly isWrapped: boolean; readonly header: OpenHeader | null };
 
-/** Line numbers and clock times change from line to line, so all `number` tokens count as equal. */
+/**
+ * Line numbers and clock times change from line to line, so all `number` tokens count as equal.
+ * An offset of `curl --trace-ascii`, such as `0119:`, is not part of the line number before it.
+ */
 const PREFIX_TOKEN =
-  /(?<number>\s*(?:\d+[:T-])*\d\d:\d\d:\d\d(?:[.,]\d+)?Z?|\s*\d+(?:[:-]\d+)*[:)-]|^\s*\d+(?=\s))|\s+|\w[\w.]*|[^\w\s]/g;
+  /(?<number>\s*(?:\d+[:T-]){0,6}\d\d:\d\d:\d\d(?:[.,]\d+)?Z?|\s*\d+(?:[:-](?!0\d{3}:)\d+)*[:)-]|^\s*\d+(?=\s))|\s+|\w[\w.]*|[^\w\s]/g;
+
+/** Enough to recognize a full row of `curl --trace-ascii` or `base64`. */
+const LINE_END_LENGTH = 80;
 
 /**
  * Redacts authorization header values, including the lines that continue a value.
@@ -36,7 +44,9 @@ export function redactAuthorizationHeaders(text: string): string {
     const line = linesAndBreaks[index] ?? "";
     signColumns = diffSignColumns(line, signColumns);
     const shown = comparableLine(line, signColumns);
-    const steps = headers.map((header) => continueHeader(header, shown));
+    // grep prints `--` between groups of lines that are not next to each other in the file.
+    if (line === "--") headers = [];
+    const steps = headers.map((header) => continueHeader(header, shown, index / 2));
     const wrappedIn = headers.find((_, at) => steps[at]?.isWrapped);
     const wrappedValue = wrappedIn ? (/^[^'"]*/.exec(line)?.[0] ?? "") : "";
     linesAndBreaks[index] =
@@ -45,7 +55,7 @@ export function redactAuthorizationHeaders(text: string): string {
 
     const open = steps.flatMap((step) => step.header ?? []);
     const isAllWrapped = wrappedIn !== undefined && wrappedValue === line;
-    const opened = isAllWrapped ? null : openHeader(shown, wrappedIn?.prefix);
+    const opened = isAllWrapped ? null : openHeader(shown, index / 2, wrappedIn?.prefix);
     // A diff can have one open header on each side.
     headers = opened ? [...open, opened].slice(-2) : open;
   }
@@ -56,35 +66,39 @@ export function redactAuthorizationHeaders(text: string): string {
 function diffSignColumns(line: string, current: number): number {
   const hunk = /^@@+(?= )/.exec(line);
   if (hunk) return hunk[0].length - 1;
-  return /^[ +-]*$/.test(line.slice(0, current)) ? current : 1;
+  return /^(?:[ +-]*$|\\)/.test(line.slice(0, current)) ? current : 1;
 }
 
 /** The line without `cat -A` marks, and with one sign column if it belongs to the diff of a merge. */
 function comparableLine(line: string, signColumns: number): string {
   // `cat -A` prints a tab as `^I` and ends each line with `$`, or `^M$` after a carriage return.
   if (line.endsWith("$")) return line.replace(/(?:\^M)?\$$/, "").replaceAll("^I", "\t");
-  if (signColumns === 1) return line;
+  if (signColumns === 1 || line.startsWith("\\")) return line;
   return (/[+-]/.exec(line.slice(0, signColumns))?.[0] ?? " ") + line.slice(signColumns);
 }
 
-function openHeader(line: string, wrappedPrefix: HeaderPrefix | undefined): OpenHeader | null {
+function openHeader(
+  line: string,
+  lineIndex: number,
+  wrappedPrefix: HeaderPrefix | undefined,
+): OpenHeader | null {
   const unquotedAt = Math.max(line.lastIndexOf("'"), line.lastIndexOf('"')) + 1;
   const name = /(?:proxy-|x-)?authorization\s*:/i.exec(line.slice(unquotedAt));
   if (!name) return null;
   const nameAt = unquotedAt + name.index;
   return {
-    prefix: wrappedPrefix ?? headerPrefix(line.slice(0, nameAt)),
+    prefix: wrappedPrefix ?? headerPrefix(line.slice(0, nameAt), lineIndex),
     isQuoted: unquotedAt > 0 && name.index === 0,
     lacksCredential: lacksCredential(line.slice(nameAt + name[0].length)),
-    isCutOff: isCutOff(line),
+    lineEnd: line.slice(-LINE_END_LENGTH),
     endedSide: "",
   };
 }
 
-function headerPrefix(before: string): HeaderPrefix {
+function headerPrefix(before: string, lineIndex: number): HeaderPrefix {
   // `@@ -1 +1 @@` can be followed by an unchanged line of the file, which has a space for its sign.
   const text = before.replace(/(@@+) [-+,\d ]+ \1 ?/, " ");
-  return { text, tokens: [...text.matchAll(PREFIX_TOKEN)] };
+  return { text, tokens: [...text.matchAll(PREFIX_TOKEN)], lineIndex };
 }
 
 /** True for nothing, a scheme such as `Bearer`, or a YAML block marker. */
@@ -93,12 +107,27 @@ function lacksCredential(value: string): boolean {
 }
 
 /** `curl --trace-ascii` cuts lines after 64 characters and `base64` after 76, without indentation. */
-function isCutOff(line: string): boolean {
-  return /^[\da-f]{4,}: .{64}$|(?:^|\s)[\w+/]{76}$/.test(line);
+function continuesFullRow(lineEnd: string, line: string, text: string): boolean {
+  const offset = /(?<!\w)([\da-f]{4,8}): .{64}$/.exec(lineEnd)?.[1];
+  if (offset) {
+    const nextOffset = (Number.parseInt(offset, 16) + 64).toString(16).padStart(4, "0");
+    return new RegExp(`(?<!\\w)${nextOffset}: `).test(line);
+  }
+  return /(?<![\w/])[\w+/]{76}$/.test(lineEnd) && /^[\w+/]{1,76}={0,2}$/.test(text);
 }
 
-function continueHeader(header: OpenHeader, line: string): HeaderStep {
-  const { expected, actual, atBoundary, afterIndent } = findDivergence(header.prefix, line);
+function continueHeader(header: OpenHeader, line: string, lineIndex: number): HeaderStep {
+  const { expected, actual, atBoundary, afterIndent, numberGap } = findDivergence(
+    header.prefix,
+    line,
+  );
+  const continuesRow = continuesFullRow(header.lineEnd, line, actual);
+  const skipsLines = numberGap > lineIndex - header.prefix.lineIndex;
+  if (skipsLines && !continuesRow) return { isWrapped: false, header: null };
+
+  // Git prints `\ No newline at end of file` between the two sides of a diff.
+  if (actual.startsWith("\\ ")) return { isWrapped: false, header };
+
   const side = /^[+-]/.exec(actual)?.[0] ?? "";
   const isOtherSide = /^[+-]/.test(expected) && !expected.startsWith(side);
   if (side && (isOtherSide || side === header.endedSide)) return { isWrapped: false, header };
@@ -118,20 +147,22 @@ function continueHeader(header: OpenHeader, line: string): HeaderStep {
   }
 
   const isInsideQuotes =
-    header.isQuoted && (header.lacksCredential || afterIndent || /^\s/.test(text));
+    header.isQuoted &&
+    (header.lacksCredential || header.lineEnd.endsWith("\\") || afterIndent || /^\s/.test(text));
   // After another prefix the indentation is unknown.
   const hasOtherPrefix = !hasSignColumn && expected !== "" && !/^[<>|*@+-]/.test(actual);
   const isUnclear = header.lacksCredential && hasOtherPrefix;
   const mayBeWrapped = isUnclear && mayHoldCredential(text);
-  if (isDeeper || isInsideQuotes || mayBeWrapped || header.isCutOff) {
-    if (/['"]/.test(text)) return { isWrapped: true, header: ended };
-    const stillLacks = mayBeWrapped || (header.lacksCredential && lacksCredential(text));
-    const open = { ...header, lacksCredential: stillLacks, isCutOff: isCutOff(line) };
-    return { isWrapped: true, header: open };
+  const isWrapped = isDeeper || isInsideQuotes || mayBeWrapped || continuesRow;
+  if (!isWrapped) {
+    const isBlankAfterPrefix = isUnclear && /\s$/.test(text);
+    return { isWrapped, header: isBlankAfterPrefix ? header : ended };
   }
+  if (/['"]/.test(text)) return { isWrapped, header: ended };
 
-  const isBlankAfterPrefix = isUnclear && /\s$/.test(text);
-  return { isWrapped: false, header: isBlankAfterPrefix ? header : ended };
+  const stillLacks = mayBeWrapped || (header.lacksCredential && lacksCredential(text));
+  const lineEnd = line.slice(-LINE_END_LENGTH);
+  return { isWrapped, header: { ...header, lacksCredential: stillLacks, lineEnd } };
 }
 
 function isIndentedDeeper(text: string, headerText: string): boolean {
@@ -152,11 +183,13 @@ function findDivergence(prefix: HeaderPrefix, line: string) {
   let actualAt = 0;
   let atBoundary = true;
   let afterIndent = false;
+  let numberGap = 0;
   for (const expected of prefix.tokens) {
     const actual = lineTokens.next().value;
     if (!actual || !isSameToken(expected, actual)) break;
     expectedAt += expected[0].length;
     actualAt += actual[0].length;
+    numberGap = Math.max(numberGap, lineNumber(actual) - lineNumber(expected));
     const isNumber = actual.groups?.number !== undefined;
     afterIndent = atBoundary && !isNumber && /^\s/.test(actual[0]);
     atBoundary = isNumber || /\W$/.test(actual[0]);
@@ -166,7 +199,13 @@ function findDivergence(prefix: HeaderPrefix, line: string) {
     actual: line.slice(actualAt),
     atBoundary,
     afterIndent,
+    numberGap,
   };
+}
+
+function lineNumber(token: RegExpExecArray): number {
+  if (!token.groups?.number || /\d:\d\d:\d/.test(token[0])) return 0;
+  return Number.parseInt(token[0], 10);
 }
 
 function isSameToken(left: RegExpExecArray, right: RegExpExecArray): boolean {
