@@ -1,0 +1,27 @@
+[package]
+name = "lilac-workflow-parser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Parses and checks workflow sources for Lilac Core, which loads it with bun:ffi."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The compiler crates expose internals, so they move together with tsrs in the root package.json.
+tsrs_ast = "=7.1.0"
+# The default allocator reserves 32 GB of address space and aborts the process when it cannot.
+tsrs_core = { version = "=7.1.0", features = ["plain-ptrs"] }
+tsrs_diagnostics = "=7.1.0"
+tsrs_parser = "=7.1.0"
+tsrs_scanner = "=7.1.0"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "unwind"

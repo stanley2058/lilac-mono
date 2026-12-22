@@ -46,7 +46,7 @@ Apply the repository's flat-control-flow rule to fallible workflows.
 - In an async `Result.gen`, write `yield* Result.await(operation())` for `Promise<Result<T, E>>`. Do not
   write `yield* await operation()`.
 - For a short async continuation, use `andThenAsync` with a named async Result-returning function. Lilac's
-  syntax gate rejects inline async Result callbacks.
+  syntax rules reject inline async Result callbacks.
 - Use `Result.all` when every operation must succeed and `Result.partition` when all successes and errors
   must be retained. Use their async variants only with promises that resolve to Results.
 - Use object-form `Result.try` or `Result.tryPromise` at an external exception boundary. Its catch function

@@ -1,5 +1,3 @@
-import path from "node:path";
-
 export interface ProductionExclusion {
   readonly pattern: string;
   readonly reason: string;
@@ -28,27 +26,14 @@ export const PRODUCTION_FILE_EXCLUSIONS = [
   },
 ] as const satisfies readonly ProductionExclusion[];
 
-export type ProductionFileExclusionMatcher = (filePath: string) => boolean;
+/** Where tests may not wait for a fixed time. */
+export const TEST_FILES = {
+  roots: ["apps", "packages", "scripts", "examples", "__tests__"],
+  patterns: ["(?:^|/)(?:tests?|__tests__)/", "\\.(?:spec|test)\\.[cm]?[jt]sx?$"],
+  exclusions: ["(?:^|/)(?:node_modules|dist|generated|vendor|target)(?:/|$)"],
+} as const;
 
-export function createProductionFileExclusionMatcher(
-  exclusions: readonly Pick<ProductionExclusion, "pattern">[],
-): ProductionFileExclusionMatcher {
-  const patterns = exclusions.map((exclusion) => new RegExp(exclusion.pattern, "iu"));
-  return (filePath) => {
-    const normalized = filePath.replaceAll("\\", "/");
-    return patterns.some((pattern) => pattern.test(normalized));
-  };
-}
-
-const isExcludedProductionFile = createProductionFileExclusionMatcher(PRODUCTION_FILE_EXCLUSIONS);
-
-export function isProductionFileName(fileName: string, workspaceRoot: string): boolean {
-  const relative = path.relative(workspaceRoot, fileName).replaceAll("\\", "/");
-  if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) return false;
-  const scope = path.basename(path.dirname(workspaceRoot));
-  const scopedFileName =
-    scope === "apps" || scope === "packages"
-      ? `${scope}/${path.basename(workspaceRoot)}/${relative}`
-      : relative;
-  return !isExcludedProductionFile(scopedFileName);
-}
+/** The record guards that every workspace imports. */
+export const CANONICAL_RECORD_GUARDS = [
+  { workspace: "packages/utils", module: "runtime-utils", symbol: "isRecord" },
+] as const;

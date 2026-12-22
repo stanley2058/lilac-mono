@@ -37,16 +37,14 @@ import {
   FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES,
 } from "./manifest.ts";
 import type { ArchitectureDiagnostic, ArchitectureRule } from "./model.ts";
+import { buildAnalyzer, sourcesDigest } from "./build.ts";
 import {
   type AnalysisOptions,
   analyzeWorkspaces,
-  buildAnalyzer,
-  sourcesDigest,
   type WorkspaceAnalysis,
   type WorkspaceOutcome,
 } from "./native.ts";
 import { checkArchitecture, planWorkspaceAnalyses, reportOutcomes } from "./runner.ts";
-import { isProductionFileName } from "./source-policy.ts";
 import { workspaceRunnerFixtureManifest } from "./fixtures/workspace-runner/manifest.ts";
 import {
   assertWorkspaceInventoryMatches,
@@ -1292,18 +1290,6 @@ describe.concurrent("Stage 2 union rules", () => {
         ],
       }),
     ).toThrow("reason must be nonempty");
-  });
-
-  test("excludes tests and generated output but not sources", () => {
-    const root = path.join(REPOSITORY_ROOT, "apps/core");
-    expect(isProductionFileName(path.join(root, "src/ssh/ssh-exec.ts"), root)).toBeTrue();
-    expect(isProductionFileName(path.join(root, "test/support.ts"), root)).toBeFalse();
-    expect(isProductionFileName(path.join(root, "tests/support.ts"), root)).toBeFalse();
-    expect(isProductionFileName(path.join(root, "__tests__/support.ts"), root)).toBeFalse();
-    expect(isProductionFileName(path.join(root, "src/generated/output.ts"), root)).toBeFalse();
-    expect(isProductionFileName(path.join(root, "src/fixtures/production.ts"), root)).toBeTrue();
-    expect(isProductionFileName(path.join(root, "tests/fixtures/support.ts"), root)).toBeFalse();
-    expect(isProductionFileName(path.join(root, "src/vendor/library.ts"), root)).toBeFalse();
   });
 });
 
@@ -2890,10 +2876,17 @@ describe.concurrent("gate infrastructure", () => {
     const { devDependencies } = JSON.parse(
       readFileSync(path.join(REPOSITORY_ROOT, "package.json"), "utf8"),
     );
-    const crate = readFileSync(path.join(import.meta.dir, "native/Cargo.toml"), "utf8");
-    const versions = [...crate.matchAll(/^tsrs_\w+ = "(.*)"$/gmu)].map(([, version]) => version);
+    for (const crate of ["scripts/architecture/native", "apps/core/native/workflow-parser"]) {
+      const manifest = readFileSync(path.join(REPOSITORY_ROOT, crate, "Cargo.toml"), "utf8");
+      const { dependencies } = Bun.TOML.parse(manifest) as {
+        dependencies: Record<string, string | { version: string }>;
+      };
+      const versions = Object.entries(dependencies)
+        .filter(([name]) => name.startsWith("tsrs_"))
+        .map(([, found]) => (typeof found === "string" ? found : found.version));
 
-    expect(new Set(versions)).toEqual(new Set([`=${devDependencies.tsrs}`]));
+      expect(new Set(versions)).toEqual(new Set([`=${devDependencies.tsrs}`]));
+    }
   });
 
   test("requires the manifest to exactly match discovered Bun workspaces", () => {
@@ -3383,7 +3376,9 @@ describe.concurrent("gate infrastructure", () => {
         REPOSITORY_ROOT,
         planWorkspaceAnalyses(REPOSITORY_ROOT, manifest),
       );
-      const hasFindings = reportOutcomes(manifest, outcomes, (line) => lines.push(line));
+      const hasFindings = reportOutcomes(manifest, outcomes, { findings: [] }, (line) =>
+        lines.push(line),
+      );
       return { hasFindings, lines };
     };
 
@@ -3430,7 +3425,8 @@ describe.concurrent("gate infrastructure", () => {
     ).rejects.toThrow(
       "Architecture analysis of fixture-missing failed: TypeScript cannot safely analyze fixture-missing",
     );
-    expect(lines.length).toBeGreaterThan(50);
-    expect(lines.every((line) => line.startsWith("fixture-judged/"))).toBeTrue();
+    const judged = lines.filter((line) => line.includes(" error architecture/"));
+    expect(judged.length).toBeGreaterThan(50);
+    expect(judged.every((line) => line.startsWith("fixture-judged/"))).toBeTrue();
   });
 });

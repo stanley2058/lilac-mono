@@ -1,5 +1,5 @@
-//! Judges the architecture rules of the workspaces in the request on standard input, and writes
-//! one outcome per workspace to standard output. `../native.ts` is the only caller.
+//! Judges the architecture and syntax rules of the workspaces in the request on standard input, and
+//! writes the outcomes to standard output. `../native.ts` is the only caller.
 
 mod cache;
 mod calls;
@@ -31,6 +31,7 @@ mod result_matches;
 mod sqlite;
 mod survey;
 mod symbols;
+mod syntax;
 mod ts;
 mod types;
 mod union_maps;
@@ -45,7 +46,7 @@ use serde_json::value::RawValue;
 use cache::{Cache, Fresh};
 use disk::{Disk, WorkspaceDisk};
 use host::ParsedFiles;
-use model::{Analysis, Finding, Outcome, Policy, Request};
+use model::{Analysis, Finding, Outcome, Policy, Request, Response, SyntaxOutcome};
 
 #[global_allocator]
 static ALLOCATOR: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
@@ -79,9 +80,16 @@ fn main() {
         .as_deref()
         .map(Cache::read)
         .unwrap_or_default();
-    let judged = judge(&request, &cache, disk);
-    let outcomes: Vec<&Outcome> = judged.iter().map(|judged| &judged.outcome).collect();
-    let output = serde_json::to_vec(&outcomes).expect("outcomes are serializable");
+    let (judged, syntax) = std::thread::scope(|scope| {
+        let syntax = scope.spawn(|| scan_syntax(&request));
+        let judged = judge(&request, &cache, disk);
+        (judged, syntax.join().expect("the scan reports its panics"))
+    });
+    let response = Response {
+        outcomes: judged.iter().map(|judged| &judged.outcome).collect(),
+        syntax,
+    };
+    let output = serde_json::to_vec(&response).expect("outcomes are serializable");
     let mut stdout = std::io::stdout().lock();
     stdout
         .write_all(&output)
@@ -98,6 +106,15 @@ fn main() {
     }
     // Exiting here skips freeing the compiler's arenas.
     std::process::exit(0);
+}
+
+fn scan_syntax(request: &Request) -> Option<SyntaxOutcome> {
+    let policy = request.syntax.as_ref()?;
+    let root = std::path::Path::new(&request.repository_root);
+    Some(match syntax::scan(root, policy) {
+        Ok(findings) => SyntaxOutcome::Findings { findings },
+        Err(error) => SyntaxOutcome::Failure { error },
+    })
 }
 
 fn store(cache: &Cache, file: &std::path::Path, judged: &[Judged], disk: &Disk) {

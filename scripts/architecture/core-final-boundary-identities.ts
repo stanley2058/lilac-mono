@@ -98,10 +98,11 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["src/workflow/workflow-domain.ts", "normalizeWorkflowResourcePolicyResult"],
   ["src/workflow/workflow-domain.ts", "normalizeWorkflowResourcePolicy"],
   ["src/workflow/workflow-operation-policy.ts", "resolveWorkflowAgentOperationInputResult"],
-  ["src/workflow/workflow-definition.ts", "assertStaticHostCallArguments.assertStaticObject"],
-  ["src/workflow/workflow-definition.ts", "extractStaticMetadata"],
+  ["src/workflow/workflow-definition.ts", "assertHostCallOptions"],
   ["src/workflow/workflow-definition.ts", "validateWorkflowArgsUnchecked"],
   ["src/workflow/workflow-definition.ts", "validateWorkflowSourceUnchecked"],
+  ["src/workflow/workflow-parser.ts", "locateWorkflowCallSites"],
+  ["src/workflow/workflow-parser.ts", "parseWorkflowDefinition"],
   [
     "src/workflow/durable-workflow-store.ts",
     "DurableWorkflowStore.listMigrations.map.<callback@1>",

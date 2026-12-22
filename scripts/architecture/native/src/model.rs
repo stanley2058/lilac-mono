@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::syntax::SyntaxFinding;
 use crate::ts::Map;
 
 /// Policy and analyses stay text until a workspace has to be judged, and are part of its cache key.
@@ -19,6 +20,65 @@ pub struct Request<'a> {
     /// Checkers per workspace, in place of the number that suits its size.
     pub checkers: Option<usize>,
     pub cache_file: Option<PathBuf>,
+    /// Absent where only the types are judged.
+    pub syntax: Option<SyntaxPolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyntaxPolicy {
+    pub workspaces: Vec<Workspace>,
+    pub blob_storage: BlobStoragePolicy,
+    pub canonical_record_guards: Vec<CanonicalRecordGuard>,
+    pub production_file_exclusions: Vec<String>,
+    pub test_files: TestFiles,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlobStoragePolicy {
+    pub storage_workspace: String,
+    pub storage_package: String,
+    pub core_workspace: String,
+    pub event_schema_modules: Vec<WorkspaceModule>,
+    pub adapter_factory_exports: Vec<String>,
+    pub adapter_factory_owners: Vec<WorkspaceModule>,
+    pub close_owner_modules: Vec<WorkspaceModule>,
+    pub materialization_modules: Vec<WorkspaceModule>,
+    pub allowed_core_blob_columns: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct WorkspaceModule {
+    pub workspace: String,
+    pub module: String,
+}
+
+#[derive(Deserialize)]
+pub struct CanonicalRecordGuard {
+    pub workspace: String,
+    pub module: String,
+    pub symbol: String,
+}
+
+#[derive(Deserialize)]
+pub struct TestFiles {
+    pub roots: Vec<String>,
+    pub patterns: Vec<String>,
+    pub exclusions: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct Response<'a> {
+    pub outcomes: Vec<&'a Outcome>,
+    pub syntax: Option<SyntaxOutcome>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum SyntaxOutcome {
+    Findings { findings: Vec<SyntaxFinding> },
+    Failure { error: String },
 }
 
 #[derive(Deserialize)]

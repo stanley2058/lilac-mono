@@ -29,7 +29,7 @@ jobs:
       - name: Run static gates
         run: bun scripts/run-gates.ts ci --group=static
 
-  # The analyzer is a Rust build that no other static gate needs, so it gets its own runner.
+  # These gates need the analyzer crate, a Rust build that no static gate needs.
   architecture:
     name: Architecture lint
     runs-on: ubuntu-26.04
@@ -43,7 +43,7 @@ jobs:
         with:
           architecture-lint: "true"
 
-      - name: Run the architecture lint and its tests
+      - name: Run the architecture lint, its tests and the generated schema check
         run: bun scripts/run-gates.ts ci --group=architecture
 
   core-tests:

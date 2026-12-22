@@ -1,47 +1,67 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 
 import {
   BLOB_STORAGE_ARCHITECTURE_POLICY,
   architectureManifest,
-  type ArchitectureManifest,
   type BlobStorageArchitecturePolicy,
   type ExceptionAdapter,
-} from "../architecture/manifest.ts";
-import {
-  findBlobStorageSeamViolations,
-  findExceptionFlowViolations,
-  findExceptionFlowViolationsInSourceFile,
-  findDirectSqliteTransactionViolations,
-  findDirectSqliteTransactionViolationsInSourceFile,
-  findElseAfterTerminalViolations,
-  findElseAfterTerminalViolationsInSourceFile,
-  findInlineAsyncResultCallbackViolations,
-  findInlineAsyncResultCallbackViolationsInSourceFile,
-  findLocalRecordGuardViolations,
-  findPresentationDecoderImportViolations,
-  findPresentationDecoderImportViolationsInSourceFile,
-  findPreferSwitchTrueChainViolations,
-  findPreferSwitchTrueChainViolationsInSourceFile,
-  findRedundantBranchViolations,
-  findRedundantBranchViolationsInSourceFile,
-  findStoreInlineDecodingViolations,
-  findStoreInlineDecodingViolationsInSourceFile,
-} from "./production-syntax.mts";
-import { type SyntacticPolicy, SYNTACTIC_POLICY } from "./syntax-policy.mts";
-import { parseSyntaxSource } from "./syntax-rule-utils.mts";
+  type WorkspaceArchitecture,
+} from "./manifest.ts";
+import { buildAnalyzer } from "./build.ts";
+import { analyzeRepository, type SyntaxFinding } from "./native.ts";
+import { formatSyntaxFinding } from "./runner.ts";
 
-type FixtureArchitectureManifest = ArchitectureManifest & {
-  readonly approvedExceptionAdapters: readonly [];
-  readonly approvedExceptionAdapterCatalogSha256: string;
-};
-
-function policyWith(overrides: Partial<SyntacticPolicy> = {}): SyntacticPolicy {
-  return { ...SYNTACTIC_POLICY, ...overrides };
+/** The part of the architecture manifest that the syntax rules read. */
+interface Registrations {
+  readonly workspaces: readonly WorkspaceArchitecture[];
 }
 
-function manifestWithUnknownFreeModule(): FixtureArchitectureManifest {
+beforeAll(buildAnalyzer, 600_000);
+
+const MANIFEST: Registrations = {
+  workspaces: [...manifestWithAdapters([]).workspaces, ...architectureManifest.workspaces],
+};
+
+async function scan(
+  files: Readonly<Record<string, string>>,
+  { workspaces }: Registrations = MANIFEST,
+  blobStorage?: BlobStorageArchitecturePolicy,
+): Promise<readonly SyntaxFinding[]> {
+  const root = mkdtempSync(path.join(tmpdir(), "lilac-syntax-"));
+  try {
+    for (const workspace of workspaces) {
+      mkdirSync(path.join(root, workspace.root), { recursive: true });
+    }
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), text);
+    }
+    const { syntax } = await analyzeRepository(root, [], { workspaces, blobStorage });
+    if ("error" in syntax) throw new Error(syntax.error);
+    return syntax.findings;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function scanFor(
+  rule: string,
+  source: string,
+  file = rule === "lilac/no-fixed-test-wait"
+    ? "apps/example/tests/example.test.ts"
+    : "apps/example/src/example.ts",
+  manifest?: Registrations,
+  blobStorage?: BlobStorageArchitecturePolicy,
+): Promise<readonly SyntaxFinding[]> {
+  const findings = await scan({ [file]: source }, manifest, blobStorage);
+  return findings.filter((finding) => finding.rule === rule);
+}
+
+function manifestWithUnknownFreeModule(): Registrations {
   const manifest = manifestWithAdapters([]);
   const workspace = manifest.workspaces[0];
   if (!workspace) throw new Error("fixture workspace missing");
@@ -56,7 +76,7 @@ function manifestWithUnknownFreeModule(): FixtureArchitectureManifest {
   };
 }
 
-function manifestWithPresentationBoundaries(): FixtureArchitectureManifest {
+function manifestWithPresentationBoundaries(): Registrations {
   const manifest = manifestWithUnknownFreeModule();
   const workspace = manifest.workspaces[0];
   if (!workspace) throw new Error("fixture workspace missing");
@@ -105,11 +125,8 @@ function manifestWithPresentationBoundaries(): FixtureArchitectureManifest {
   };
 }
 
-function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): FixtureArchitectureManifest {
+function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): Registrations {
   return {
-    version: 1,
-    approvedExceptionAdapters: [],
-    approvedExceptionAdapterCatalogSha256: "fixture-catalog-digest",
     workspaces: [
       {
         name: "apps/example",
@@ -143,7 +160,7 @@ function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): FixtureArc
   };
 }
 
-function manifestWithStage6(): FixtureArchitectureManifest {
+function manifestWithStage6(): Registrations {
   const manifest = manifestWithAdapters([]);
   const workspace = manifest.workspaces[0];
   if (!workspace) throw new Error("fixture workspace missing");
@@ -199,89 +216,82 @@ function adapter(exportName: string, direction: ExceptionAdapter["direction"]): 
     reason: "Test exact adapter registration",
   };
 }
+describe("syntax scan", () => {
+  const THROW = 'export function fail() { throw new Error("fixture"); }\n';
+  const ELSE_AFTER_TERMINAL =
+    "export function pick(flag: boolean) {\n  if (flag) return 1;\n  else return 2;\n}\n";
+  const FIXED_WAIT = "await Bun.sleep(5);\nexport {};\n";
+  const S3_IMPORT = 'import { S3Client } from "bun";\n';
 
-describe("parsed production syntax finders", () => {
-  it("keeps all active SourceFile finders equivalent to the text wrappers", () => {
-    const exceptionSource = `export function fail() { throw new Error("bad"); }`;
-    const exceptionPath = "apps/example/src/service.ts";
-    expect(
-      findExceptionFlowViolationsInSourceFile(
-        parseSyntaxSource(exceptionSource, exceptionPath),
-        exceptionPath,
-      ),
-    ).toEqual(findExceptionFlowViolations(exceptionSource, exceptionPath));
+  it("applies production rules to workspace sources only", async () => {
+    const production = [
+      "apps/example/src/fixtures/runtime.ts",
+      "apps/example/src/node_modules-helper.ts",
+      "apps/example/src/script.mjs",
+      "apps/example/src/service.ts",
+      "packages/utils/src/service.tsx",
+    ];
+    const excluded = [
+      "apps/example/__tests__/support.ts",
+      "apps/example/dist/main.js",
+      "apps/example/node_modules/.vite/deps/react.js",
+      "apps/example/src/generated/output.ts",
+      "apps/example/src/node_modules/dependency/index.ts",
+      "apps/example/src/service.spec.mts",
+      "apps/example/src/service.test.ts",
+      "apps/example/src/vendor/library.ts",
+      "apps/example/test/support.ts",
+      "apps/example/tests/fixtures/support.ts",
+      "examples/service.ts",
+      "packages/unlisted/src/service.ts",
+      "scripts/service.ts",
+    ];
+    const files = [...production, ...excluded].map((file) => [file, THROW] as const);
+    const findings = await scan(Object.fromEntries(files));
 
-    const resultSource = `
-      import { Result } from "better-result";
-      Result.map(async (value) => value);
-    `;
-    const resultPath = "apps/example/src/result-flow.ts";
-    expect(
-      findInlineAsyncResultCallbackViolationsInSourceFile(
-        parseSyntaxSource(resultSource, resultPath),
-        resultPath,
-      ),
-    ).toEqual(findInlineAsyncResultCallbackViolations(resultSource, resultPath));
-
-    const controlFlowSource = `
-      function classify() {
-        if (a || b) return 1;
-        else if (c || d) return 2;
-        else if (e) return 3;
-      }
-    `;
-    const controlFlowPath = "apps/example/src/control-flow.ts";
-    const controlFlowSourceFile = parseSyntaxSource(controlFlowSource, controlFlowPath);
-    expect(
-      findPreferSwitchTrueChainViolationsInSourceFile(controlFlowSourceFile, controlFlowPath),
-    ).toEqual(findPreferSwitchTrueChainViolations(controlFlowSource, controlFlowPath));
-    expect(
-      findElseAfterTerminalViolationsInSourceFile(controlFlowSourceFile, controlFlowPath),
-    ).toEqual(findElseAfterTerminalViolations(controlFlowSource, controlFlowPath));
-    expect(
-      findRedundantBranchViolationsInSourceFile(controlFlowSourceFile, controlFlowPath),
-    ).toEqual(findRedundantBranchViolations(controlFlowSource, controlFlowPath));
-
-    const presentationSource = `import { z } from "zod"; z.string().parse("value");`;
-    const presentationPath = "apps/example/src/render.ts";
-    const presentationManifest = manifestWithUnknownFreeModule();
-    expect(
-      findPresentationDecoderImportViolationsInSourceFile(
-        parseSyntaxSource(presentationSource, presentationPath),
-        presentationPath,
-        presentationManifest,
-      ),
-    ).toEqual(
-      findPresentationDecoderImportViolations(
-        presentationSource,
-        presentationPath,
-        policyWith(),
-        presentationManifest,
-      ),
+    expect(findings.map(({ file, rule }) => `${file} ${rule}`)).toEqual(
+      production.map((file) => `${file} lilac/no-exception-flow`),
     );
+  });
 
-    const storeSource = `class Store { load(raw: string) { return JSON.parse(raw); } }`;
-    const storePath = "apps/example/src/store.ts";
-    const storeManifest = manifestWithStage6();
-    expect(
-      findStoreInlineDecodingViolationsInSourceFile(
-        parseSyntaxSource(storeSource, storePath),
-        storePath,
-        storeManifest,
-      ),
-    ).toEqual(
-      findStoreInlineDecodingViolations(storeSource, storePath, policyWith(), storeManifest),
-    );
+  it("applies the test wait rule to tests and the blob rule to scripts", async () => {
+    const findings = await scan({
+      "__tests__/wait.ts": FIXED_WAIT,
+      "apps/example/src/vendor/tests/wait.ts": FIXED_WAIT,
+      "apps/example/src/wait.ts": FIXED_WAIT,
+      "apps/example/tests/wait.ts": FIXED_WAIT,
+      "packages/unlisted/wait.test.ts": FIXED_WAIT,
+      "scripts/build.ts": S3_IMPORT + ELSE_AFTER_TERMINAL,
+    });
 
-    const sqliteSource = `class Store { save() { this.db.exec("BEGIN"); } }`;
+    expect(findings.map(({ file, rule }) => `${file} ${rule}`)).toEqual([
+      "scripts/build.ts lilac/blob-storage-seam",
+      "apps/example/tests/wait.ts lilac/no-fixed-test-wait",
+      "packages/unlisted/wait.test.ts lilac/no-fixed-test-wait",
+      "__tests__/wait.ts lilac/no-fixed-test-wait",
+    ]);
+  });
+
+  it("fails when it cannot read a workspace", async () => {
+    const { syntax } = await analyzeRepository(path.join(tmpdir(), "lilac-syntax-missing"), [], {
+      workspaces: MANIFEST.workspaces,
+    });
+    expect(syntax).toEqual({ error: expect.stringContaining("apps/example is not readable") });
+  });
+
+  it("formats a finding with its place, rule, and owner", () => {
     expect(
-      findDirectSqliteTransactionViolationsInSourceFile(
-        parseSyntaxSource(sqliteSource, storePath),
-        storePath,
-        storeManifest,
-      ),
-    ).toEqual(
-      findDirectSqliteTransactionViolations(sqliteSource, storePath, policyWith(), storeManifest),
+      formatSyntaxFinding({
+        file: "apps/example/src/service.ts",
+        symbol: "captureFailure",
+        kind: "try-statement",
+        rule: "lilac/no-exception-flow",
+        line: 12,
+        column: 5,
+        message: "Use object-form Result.try or Result.tryPromise",
+      }),
+    ).toBe(
+      "apps/example/src/service.ts:12:5 error lilac/no-exception-flow [captureFailure/try-statement] Use object-form Result.try or Result.tryPromise",
     );
   });
 });
@@ -289,8 +299,9 @@ describe("parsed production syntax finders", () => {
 describe("flat control flow syntax", () => {
   const filePath = "apps/example/src/control-flow.ts";
 
-  it("prefers switch true for ordered chains with multiple disjunctive arms", () => {
-    const violations = findPreferSwitchTrueChainViolations(
+  it("prefers switch true for ordered chains with multiple disjunctive arms", async () => {
+    const violations = await scanFor(
+      "lilac/prefer-switch-true-chain",
       `
         if (a || b || c) first();
         else if (d || e) second();
@@ -309,7 +320,6 @@ describe("flat control flow syntax", () => {
         else if (e) third();
       `,
       filePath,
-      policyWith(),
     );
 
     expect(violations.map(({ kind }) => kind)).toEqual([
@@ -318,8 +328,9 @@ describe("flat control flow syntax", () => {
     ]);
   });
 
-  it("rejects repeated chain bodies and repeated unchanged adjacent conditions", () => {
-    const violations = findRedundantBranchViolations(
+  it("rejects repeated chain bodies and repeated unchanged adjacent conditions", async () => {
+    const violations = await scanFor(
+      "lilac/no-redundant-branch",
       `
         if (a) i += 2;
         else if (b) i++;
@@ -340,7 +351,6 @@ describe("flat control flow syntax", () => {
         else third();
       `,
       filePath,
-      policyWith(),
     );
 
     expect(violations.map(({ kind, line }) => [kind, line])).toEqual([
@@ -349,8 +359,9 @@ describe("flat control flow syntax", () => {
     ]);
   });
 
-  it("keeps branches whose literals, condition effects, or writes make them differ", () => {
-    const violations = findRedundantBranchViolations(
+  it("keeps branches whose literals, condition effects, or writes make them differ", async () => {
+    const violations = await scanFor(
+      "lilac/no-redundant-branch",
       `
         function literals(kind: boolean) {
           if (kind) return "a b";
@@ -376,14 +387,14 @@ describe("flat control flow syntax", () => {
         }
       `,
       filePath,
-      policyWith(),
     );
 
     expect(violations.map(({ kind, line }) => [kind, line])).toEqual([["repeated-condition", 22]]);
   });
 
-  it("removes else branches after direct terminal statements", () => {
-    const violations = findElseAfterTerminalViolations(
+  it("removes else branches after direct terminal statements", async () => {
+    const violations = await scanFor(
+      "lilac/no-else-after-terminal",
       `
         function returned() {
           if (ready) return value;
@@ -407,7 +418,6 @@ describe("flat control flow syntax", () => {
         }
       `,
       filePath,
-      policyWith(),
     );
 
     expect(violations.map(({ kind }) => kind)).toEqual([
@@ -418,7 +428,7 @@ describe("flat control flow syntax", () => {
     ]);
   });
 
-  it("excludes test modules from production control-flow rules", () => {
+  it("excludes test modules from production control-flow rules", async () => {
     const source = `
       if (a || b) first();
       else if (c || d) second();
@@ -427,72 +437,89 @@ describe("flat control flow syntax", () => {
       else fallback();
     `;
     expect(
-      findPreferSwitchTrueChainViolations(source, "apps/example/tests/control-flow.test.ts"),
+      await scanFor(
+        "lilac/prefer-switch-true-chain",
+        source,
+        "apps/example/tests/control-flow.test.ts",
+      ),
     ).toEqual([]);
     expect(
-      findElseAfterTerminalViolations(source, "apps/example/tests/control-flow.test.ts"),
+      await scanFor(
+        "lilac/no-else-after-terminal",
+        source,
+        "apps/example/tests/control-flow.test.ts",
+      ),
     ).toEqual([]);
   });
 });
 
 describe("unified blob-storage seam syntax", () => {
-  const findings = (
-    source: string,
-    filePath: string,
-    policy: BlobStorageArchitecturePolicy = BLOB_STORAGE_ARCHITECTURE_POLICY,
-  ) => findBlobStorageSeamViolations(source, filePath, policyWith(), architectureManifest, policy);
+  const findings = (source: string, file: string, policy?: BlobStorageArchitecturePolicy) =>
+    scanFor("lilac/blob-storage-seam", source, file, architectureManifest, policy);
 
-  it("keeps Bun S3 operations and Lilac domain dependencies inside the storage package", () => {
+  it("keeps Bun S3 operations and Lilac domain dependencies inside the storage package", async () => {
     expect(
-      findings('import { S3Client } from "bun"; new S3Client({});', "apps/core/src/s3.ts").map(
-        ({ kind }) => kind,
-      ),
+      (
+        await findings('import { S3Client } from "bun"; new S3Client({});', "apps/core/src/s3.ts")
+      ).map(({ kind }) => kind),
     ).toEqual(["s3-storage-import", "s3-storage-import"]);
     expect(
-      findings(
-        'import { RedisStreamsBus } from "@stanley2058/lilac-event-bus";',
-        "packages/blob-storage/src/adapter.ts",
+      (
+        await findings(
+          'import { RedisStreamsBus } from "@stanley2058/lilac-event-bus";',
+          "packages/blob-storage/src/adapter.ts",
+        )
       ).map(({ kind }) => kind),
     ).toEqual(["blob-domain-import"]);
     expect(
-      findings(
-        'import { secret } from "../../../apps/core/src/runtime/private";',
-        "packages/blob-storage/src/adapter.ts",
+      (
+        await findings(
+          'import { secret } from "../../../apps/core/src/runtime/private";',
+          "packages/blob-storage/src/adapter.ts",
+        )
       ).map(({ kind }) => kind),
     ).toEqual(["blob-domain-import"]);
     expect(
-      findings(
+      await findings(
         'import { S3Client } from "bun"; new S3Client({});',
         "packages/blob-storage/src/s3.ts",
       ),
     ).toEqual([]);
   });
 
-  it("allows adapter construction only at composition and rejects current inline wire bytes", () => {
+  it("allows adapter construction only at composition and rejects current inline wire bytes", async () => {
     const factoryImport = 'import { createLocalBlobStore } from "@stanley2058/lilac-blob-storage";';
     expect(
-      findings(factoryImport, "apps/core/src/surface/leaf.ts").map(({ kind }) => kind),
+      (await findings(factoryImport, "apps/core/src/surface/leaf.ts")).map(({ kind }) => kind),
     ).toEqual(["adapter-construction-import"]);
-    expect(findings(factoryImport, "apps/core/src/runtime/create-core-blob-store.ts")).toEqual([]);
     expect(
-      findings(
-        'import * as blobs from "@stanley2058/lilac-blob-storage"; blobs.createLocalBlobStore({});',
-        "apps/core/src/surface/leaf.ts",
+      await findings(factoryImport, "apps/core/src/runtime/create-core-blob-store.ts"),
+    ).toEqual([]);
+    expect(
+      (
+        await findings(
+          'import * as blobs from "@stanley2058/lilac-blob-storage"; blobs.createLocalBlobStore({});',
+          "apps/core/src/surface/leaf.ts",
+        )
       ).map(({ kind }) => kind),
     ).toEqual(["adapter-construction-import"]);
     expect(
-      findings(
-        "const binarySchema = z.strictObject({ dataBase64: z.string() });",
-        "packages/event-bus/lilac-spec.ts",
+      (
+        await findings(
+          "const binarySchema = z.strictObject({ dataBase64: z.string() });",
+          "packages/event-bus/lilac-spec.ts",
+        )
       ).map(({ kind }) => kind),
     ).toEqual(["current-inline-blob-value"]);
   });
 
-  it("rejects managed SQLite BLOB columns but keeps structured embeddings", () => {
+  it("rejects managed SQLite BLOB columns but keeps structured embeddings", async () => {
     expect(
-      findings(
-        "db.exec(`CREATE TABLE artifacts (payload BLOB NOT NULL, embedding BLOB NOT NULL)`);",
-        "apps/core/src/workflow/store.ts",
+      (
+        await findings(
+          "db.exec(`CREATE TABLE artifacts (payload BLOB NOT NULL, embedding BLOB NOT NULL)`);",
+          "apps/core/src/workflow/store.ts",
+        )
       ).map(({ kind, message }) => ({ kind, message })),
     ).toEqual([
       {
@@ -502,7 +529,7 @@ describe("unified blob-storage seam syntax", () => {
     ]);
   });
 
-  it("localizes BlobStore open and close ownership and legacy decoder imports", () => {
+  it("localizes BlobStore open and close ownership and legacy decoder imports", async () => {
     const blobCalls = `
       import type { BlobStore } from "@stanley2058/lilac-blob-storage";
       export async function leaf(blobStore: BlobStore) {
@@ -510,16 +537,15 @@ describe("unified blob-storage seam syntax", () => {
         await blobStore.close({ deadlineAtMs: Date.now() });
       }
     `;
-    expect(findings(blobCalls, "apps/core/src/surface/leaf.ts").map(({ kind }) => kind)).toEqual([
-      "blob-materialization-locality",
-      "blob-store-close-ownership",
-    ]);
+    expect(
+      (await findings(blobCalls, "apps/core/src/surface/leaf.ts")).map(({ kind }) => kind),
+    ).toEqual(["blob-materialization-locality", "blob-store-close-ownership"]);
     const materializationPolicy = {
       ...BLOB_STORAGE_ARCHITECTURE_POLICY,
       materializationModules: [{ workspace: "apps/core", module: "src/surface/blob-materializer" }],
     } satisfies BlobStorageArchitecturePolicy;
     expect(
-      findings(
+      await findings(
         blobCalls.replace("await blobStore.close({ deadlineAtMs: Date.now() });", ""),
         "apps/core/src/surface/blob-materializer.ts",
         materializationPolicy,
@@ -527,18 +553,21 @@ describe("unified blob-storage seam syntax", () => {
     ).toEqual([]);
 
     const legacyImport = 'import { decodeLegacyBlobRow } from "./legacy-blob-codec";';
-    expect(findings(legacyImport, "apps/core/src/runtime/main.ts").map(({ kind }) => kind)).toEqual(
-      ["legacy-blob-decoder-import"],
-    );
     expect(
-      findings(legacyImport, "apps/core/scripts/migrate-blob-storage.ts").map(({ kind }) => kind),
+      (await findings(legacyImport, "apps/core/src/runtime/main.ts")).map(({ kind }) => kind),
+    ).toEqual(["legacy-blob-decoder-import"]);
+    expect(
+      (await findings(legacyImport, "apps/core/scripts/migrate-blob-storage.ts")).map(
+        ({ kind }) => kind,
+      ),
     ).toEqual(["legacy-blob-decoder-import"]);
   });
 });
 
 describe("production exception syntax", () => {
-  it("detects only syntactically proven Promise rejection channels and aliases", () => {
-    const violations = findExceptionFlowViolations(
+  it("detects only syntactically proven Promise rejection channels and aliases", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         const P = globalThis.Promise;
         const rejectPromise = P.reject;
@@ -556,7 +585,6 @@ describe("production exception syntax", () => {
         new Promise((resolve, reject) => { const fail = reject; fail(error); });
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -571,8 +599,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("detects global fetch, promise-only standard imports, local async calls, and wrapped reject", () => {
-    const violations = findExceptionFlowViolations(
+  it("detects global fetch, promise-only standard imports, local async calls, and wrapped reject", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import fsp from "node:fs/promises";
         import { readFile as read } from "fs/promises";
@@ -594,7 +623,6 @@ describe("production exception syntax", () => {
         (Promise.reject as typeof Promise.reject)(error);
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -612,8 +640,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("treats every catch method and non-nullish then rejection callback as exception flow", () => {
-    const violations = findExceptionFlowViolations(
+  it("treats every catch method and non-nullish then rejection callback as exception flow", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         cache.catch(handleMiss);
         query.then(useValue, handleRejected);
@@ -625,7 +654,6 @@ describe("production exception syntax", () => {
         controller.error(error);
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -634,8 +662,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("detects spread arguments that can occupy the then rejection callback slot", () => {
-    const violations = findExceptionFlowViolations(
+  it("detects spread arguments that can occupy the then rejection callback slot", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         task.then(...callbacks);
         task.then(useValue, ...rejectionCallbacks);
@@ -643,7 +672,6 @@ describe("production exception syntax", () => {
         task.then(useValue, null, ...laterCallbacks);
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -652,8 +680,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("does not require Promise provenance for catch methods", () => {
-    const violations = findExceptionFlowViolations(
+  it("does not require Promise provenance for catch methods", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import { readFile } from "node:fs";
         import { createInterface } from "node:readline/promises";
@@ -667,7 +696,6 @@ describe("production exception syntax", () => {
         local().catch(handleRejected);
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -679,8 +707,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("detects throws, catches, and explicit host stream/error signals", () => {
-    const violations = findExceptionFlowViolations(
+  it("detects throws, catches, and explicit host stream/error signals", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         function run() { try { throw new Error("bad"); } catch (error) { return error; } }
         new ReadableStream({ start(controller) { controller.error(error); } });
@@ -688,7 +717,6 @@ describe("production exception syntax", () => {
         socket.destroy(error);
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -700,8 +728,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("exempts only throws inside object captures proven from better-result imports", () => {
-    const violations = findExceptionFlowViolations(
+  it("exempts only throws inside object captures proven from better-result imports", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import { Result as R } from "better-result";
         import * as Better from "better-result";
@@ -716,7 +745,6 @@ describe("production exception syntax", () => {
         }
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map(({ kind, symbol }) => [kind, symbol])).toEqual([
@@ -725,8 +753,9 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("does not trust mutated better-result bindings or aliases", () => {
-    const violations = findExceptionFlowViolations(
+  it("does not trust mutated better-result bindings or aliases", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import { Result } from "better-result";
         const Alias = Result;
@@ -736,14 +765,14 @@ describe("production exception syntax", () => {
         Result.try({ try: () => { throw new Error("mutated root"); }, catch: String });
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map(({ kind }) => kind)).toEqual(["throw", "throw"]);
   });
 
-  it("does not trust better-result aliases mutated through reflective object operations", () => {
-    const violations = findExceptionFlowViolations(
+  it("does not trust better-result aliases mutated through reflective object operations", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import { Result } from "better-result";
         const Assigned = Result;
@@ -758,14 +787,14 @@ describe("production exception syntax", () => {
         capture({ try: () => { throw new Error("defined"); }, catch: String });
       `,
       "apps/example/src/service.ts",
-      policyWith(),
     );
 
     expect(violations.map(({ kind }) => kind)).toEqual(["throw", "throw", "throw"]);
   });
 
-  it("owns Stage 1 TaggedError throws, broad catches, and rejected Result promises", () => {
-    const violations = findExceptionFlowViolations(
+  it("owns Stage 1 TaggedError throws, broad catches, and rejected Result promises", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         import { TaggedError, type Result } from "better-result";
         class Failure extends TaggedError("Failure") {}
@@ -780,7 +809,6 @@ describe("production exception syntax", () => {
         }
       `,
       "apps/example/src/stage1.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.kind)).toEqual([
@@ -795,7 +823,7 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("uses exact adapter identities and permissions from the shared architecture manifest", () => {
+  it("uses exact adapter identities and permissions from the shared architecture manifest", async () => {
     const code = `
       export function captureExternal() { try { return operation(); } catch (error) { throw error; } }
       export function signalHost() { throw new Error("host"); }
@@ -807,7 +835,7 @@ describe("production exception syntax", () => {
     ]);
 
     expect(
-      findExceptionFlowViolations(code, "apps/example/src/adapter.ts", policyWith(), manifest).map(
+      (await scanFor("lilac/no-exception-flow", code, "apps/example/src/adapter.ts", manifest)).map(
         (violation) => [violation.symbol, violation.kind],
       ),
     ).toEqual([
@@ -816,7 +844,7 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("allows exact observe-panic throws but never exempts a try statement", () => {
+  it("allows exact observe-panic throws but never exempts a try statement", async () => {
     const code = `
       export function observePanic() {
         try { return operation(); } catch (cause) {
@@ -837,13 +865,13 @@ describe("production exception syntax", () => {
     ]);
 
     expect(
-      findExceptionFlowViolations(code, "apps/example/src/adapter.ts", policyWith(), manifest).map(
+      (await scanFor("lilac/no-exception-flow", code, "apps/example/src/adapter.ts", manifest)).map(
         ({ symbol, kind }) => [symbol, kind],
       ),
     ).toEqual([["observePanic", "try-statement"]]);
   });
 
-  it("does not let observe-panic authorize signaling forms or sibling callables", () => {
+  it("does not let observe-panic authorize signaling forms or sibling callables", async () => {
     const code = `
       export function observePanic() { return Promise.reject(error); }
       export function sibling() {
@@ -859,7 +887,7 @@ describe("production exception syntax", () => {
     ]);
 
     expect(
-      findExceptionFlowViolations(code, "apps/example/src/adapter.ts", policyWith(), manifest).map(
+      (await scanFor("lilac/no-exception-flow", code, "apps/example/src/adapter.ts", manifest)).map(
         ({ symbol, kind }) => [symbol, kind],
       ),
     ).toEqual([
@@ -870,7 +898,7 @@ describe("production exception syntax", () => {
     ]);
   });
 
-  it("attributes rejection handlers to named and inline callback identities", () => {
+  it("attributes rejection handlers to named and inline callback identities", async () => {
     const code = `
       function namedRejection(cause: unknown) { return cause; }
       function outer() {
@@ -880,15 +908,15 @@ describe("production exception syntax", () => {
     `;
 
     expect(
-      findExceptionFlowViolations(code, "apps/example/src/adapter.ts", policyWith()).map(
+      (await scanFor("lilac/no-exception-flow", code, "apps/example/src/adapter.ts")).map(
         (violation) => violation.symbol,
       ),
     ).toEqual(["namedRejection", "outer.catch.<callback@1>"]);
     expect(
-      findExceptionFlowViolations(
+      await scanFor(
+        "lilac/no-exception-flow",
         code,
         "apps/example/src/adapter.ts",
-        policyWith(),
         manifestWithAdapters([
           adapter("namedRejection", "signal-host"),
           adapter("outer.catch.<callback@1>", "signal-host"),
@@ -896,41 +924,44 @@ describe("production exception syntax", () => {
       ),
     ).toEqual([]);
     expect(
-      findExceptionFlowViolations(
-        code,
-        "apps/example/src/adapter.ts",
-        policyWith(),
-        manifestWithAdapters([adapter("outer", "signal-host")]),
+      (
+        await scanFor(
+          "lilac/no-exception-flow",
+          code,
+          "apps/example/src/adapter.ts",
+          manifestWithAdapters([adapter("outer", "signal-host")]),
+        )
       ).map((violation) => violation.symbol),
     ).toEqual(["namedRejection", "outer.catch.<callback@1>"]);
   });
 
-  it("disambiguates repeated callback identities instead of allowing one registration to own both", () => {
+  it("disambiguates repeated callback identities instead of allowing one registration to own both", async () => {
     const code = `
       function repeated() {
         void Promise.resolve().catch((first) => first);
         void Promise.resolve().catch((second) => second);
       }
     `;
-    const identities = findExceptionFlowViolations(
-      code,
-      "apps/example/src/adapter.ts",
-      policyWith(),
+    const identities = (
+      await scanFor("lilac/no-exception-flow", code, "apps/example/src/adapter.ts")
     ).map((violation) => violation.symbol);
 
     expect(identities).toEqual(["repeated.catch.<callback@1>@1", "repeated.catch.<callback@1>@2"]);
     expect(
-      findExceptionFlowViolations(
-        code,
-        "apps/example/src/adapter.ts",
-        policyWith(),
-        manifestWithAdapters([adapter("repeated.catch.<callback@1>@1", "signal-host")]),
+      (
+        await scanFor(
+          "lilac/no-exception-flow",
+          code,
+          "apps/example/src/adapter.ts",
+          manifestWithAdapters([adapter("repeated.catch.<callback@1>@1", "signal-host")]),
+        )
       ).map((violation) => violation.symbol),
     ).toEqual(["repeated.catch.<callback@1>@2"]);
   });
 
-  it("builds exact class and property-arrow symbol paths", () => {
-    const violations = findExceptionFlowViolations(
+  it("builds exact class and property-arrow symbol paths", async () => {
+    const violations = await scanFor(
+      "lilac/no-exception-flow",
       `
         class Runner {
           capture = () => { throw new Error("capture"); };
@@ -941,7 +972,6 @@ describe("production exception syntax", () => {
         function outer() { values.map(() => { throw new Error("callback"); }); }
       `,
       "apps/example/src/symbols.ts",
-      policyWith(),
     );
 
     expect(violations.map((violation) => violation.symbol)).toEqual([
@@ -951,73 +981,78 @@ describe("production exception syntax", () => {
       "handlers.fail",
       "outer.map.<callback@1>",
     ]);
-    expect(violations.every((violation) => violation.digest.length === 64)).toBe(true);
   });
 
-  it("uses exact test/generated exclusions without excluding arbitrary fixture directories", () => {
+  it("uses exact test/generated exclusions without excluding arbitrary fixture directories", async () => {
     const code = `throw new Error("fixture");`;
     expect(
-      findExceptionFlowViolations(code, "apps/example/src/fixtures/production.ts", policyWith()),
+      await scanFor("lilac/no-exception-flow", code, "apps/example/src/fixtures/production.ts"),
     ).toHaveLength(1);
-    expect(
-      findExceptionFlowViolations(code, "apps/example/tests/support.ts", policyWith()),
-    ).toEqual([]);
-    expect(findExceptionFlowViolations(code, "apps/example/test/support.ts", policyWith())).toEqual(
+    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/tests/support.ts")).toEqual(
+      [],
+    );
+    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/test/support.ts")).toEqual(
       [],
     );
     expect(
-      findExceptionFlowViolations(code, "apps/example/__tests__/support.ts", policyWith()),
+      await scanFor("lilac/no-exception-flow", code, "apps/example/__tests__/support.ts"),
     ).toEqual([]);
-    expect(findExceptionFlowViolations(code, "apps/example/dist/output.js", policyWith())).toEqual(
+    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/dist/output.js")).toEqual(
       [],
     );
     expect(
-      findExceptionFlowViolations(code, "apps/example/generated/output.js", policyWith()),
+      await scanFor("lilac/no-exception-flow", code, "apps/example/generated/output.js"),
     ).toEqual([]);
     expect(
-      findExceptionFlowViolations(code, "apps/core/src/ssh/ssh-exec.ts", policyWith()),
+      await scanFor("lilac/no-exception-flow", code, "apps/core/src/ssh/ssh-exec.ts"),
     ).toHaveLength(1);
   });
 });
 
 describe("Stage 5 presentation syntax", () => {
-  it("forbids runtime Zod imports in an exact unknown-free module", () => {
+  it("forbids runtime Zod imports in an exact unknown-free module", async () => {
     const source = `
       import { z } from "zod";
       import type { ZodType } from "zod";
       export function render(value: string) { return z.string().parse(value); }
     `;
     expect(
-      findPresentationDecoderImportViolations(
-        source,
-        "apps/example/src/render.ts",
-        policyWith(),
-        manifestWithUnknownFreeModule(),
+      (
+        await scanFor(
+          "lilac/no-presentation-decoder-import",
+          source,
+          "apps/example/src/render.ts",
+          manifestWithUnknownFreeModule(),
+        )
       ).map((finding) => finding.kind),
     ).toEqual(["presentation-decoder-import"]);
     expect(
-      findPresentationDecoderImportViolations(
+      await scanFor(
+        "lilac/no-presentation-decoder-import",
         source,
         "apps/example/src/other.ts",
-        policyWith(),
         manifestWithUnknownFreeModule(),
       ),
     ).toEqual([]);
   });
 
-  it("allows type-only Zod imports in an enforced unknown-free module", () => {
-    expect(
-      findPresentationDecoderImportViolations(
-        'import type { ZodType } from "zod";',
-        "apps/example/src/render.ts",
-        policyWith(),
-        manifestWithUnknownFreeModule(),
-      ),
-    ).toEqual([]);
-  });
+  it.each(['import type { ZodType } from "zod";', 'import {} from "zod";'])(
+    "allows %s in an enforced unknown-free module",
+    async (source) => {
+      expect(
+        await scanFor(
+          "lilac/no-presentation-decoder-import",
+          source,
+          "apps/example/src/render.ts",
+          manifestWithUnknownFreeModule(),
+        ),
+      ).toEqual([]);
+    },
+  );
 
-  it("forbids registered projection and decoder value imports and calls but allows projection types", () => {
-    const findings = findPresentationDecoderImportViolations(
+  it("forbids registered projection and decoder value imports and calls but allows projection types", async () => {
+    const findings = await scanFor(
+      "lilac/no-presentation-decoder-import",
       `
         import {
           type ToolProjection,
@@ -1035,7 +1070,6 @@ describe("Stage 5 presentation syntax", () => {
         projection.projectToolObservation(value);
       `,
       "apps/example/src/render.ts",
-      policyWith(),
       manifestWithPresentationBoundaries(),
     );
 
@@ -1052,8 +1086,9 @@ describe("Stage 5 presentation syntax", () => {
     ]);
   });
 
-  it("tracks tool codec registries through direct, renamed, namespace, and local aliases", () => {
-    const findings = findPresentationDecoderImportViolations(
+  it("tracks tool codec registries through direct, renamed, namespace, and local aliases", async () => {
+    const findings = await scanFor(
+      "lilac/no-presentation-decoder-import",
       `
         import {
           type ToolProjection,
@@ -1071,7 +1106,6 @@ describe("Stage 5 presentation syntax", () => {
         projection.knownToolCodecRegistry.bash.decode(raw);
       `,
       "apps/example/src/render.ts",
-      policyWith(),
       manifestWithPresentationBoundaries(),
     );
 
@@ -1080,12 +1114,12 @@ describe("Stage 5 presentation syntax", () => {
     expect(findings.filter(({ message }) => message.includes("cannot invoke"))).toHaveLength(3);
   });
 
-  it("allows type-only ToolProjection imports from a registered boundary module", () => {
+  it("allows type-only ToolProjection imports from a registered boundary module", async () => {
     expect(
-      findPresentationDecoderImportViolations(
+      await scanFor(
+        "lilac/no-presentation-decoder-import",
         'import type { ToolProjection } from "./projection";',
         "apps/example/src/render.ts",
-        policyWith(),
         manifestWithPresentationBoundaries(),
       ),
     ).toEqual([]);
@@ -1093,8 +1127,9 @@ describe("Stage 5 presentation syntax", () => {
 });
 
 describe("Result callback syntax", () => {
-  it("tracks imports, namespaces, aliases, assignments, and typed Result values", () => {
-    const violations = findInlineAsyncResultCallbackViolations(
+  it("tracks imports, namespaces, aliases, assignments, and typed Result values", async () => {
+    const violations = await scanFor(
+      "lilac/no-inline-async-result-callback",
       `
         import { Result as R, ok as makeOk } from "better-result";
         import * as Better from "better-result";
@@ -1116,14 +1151,14 @@ describe("Result callback syntax", () => {
         }
       `,
       "apps/example/src/result-flow.ts",
-      policyWith(),
     );
 
     expect(violations).toHaveLength(7);
   });
 
-  it("does not infer Result provenance from variable names or unrelated methods", () => {
-    const violations = findInlineAsyncResultCallbackViolations(
+  it("does not infer Result provenance from variable names or unrelated methods", async () => {
+    const violations = await scanFor(
+      "lilac/no-inline-async-result-callback",
       `
         import { Result as R } from "better-result";
         values.map(async (value) => value);
@@ -1134,7 +1169,6 @@ describe("Result callback syntax", () => {
         later = R.ok(1);
       `,
       "apps/example/src/result-flow.ts",
-      policyWith(),
     );
 
     expect(violations).toEqual([]);
@@ -1142,7 +1176,7 @@ describe("Result callback syntax", () => {
 });
 
 describe("Stage 6 persistence and SQLite syntax", () => {
-  it("blocks inline JSON and schema decoding only in exact registered store scopes", () => {
+  it("blocks inline JSON and schema decoding only in exact registered store scopes", async () => {
     const source = `
       class Store {
         load(raw: string) {
@@ -1158,10 +1192,10 @@ describe("Stage 6 persistence and SQLite syntax", () => {
         }
       }
     `;
-    const findings = findStoreInlineDecodingViolations(
+    const findings = await scanFor(
+      "lilac/no-store-inline-decoding",
       source,
       "apps/example/src/store.ts",
-      policyWith(),
       manifestWithStage6(),
     );
     expect(findings.map(({ kind, symbol }) => [kind, symbol])).toEqual([
@@ -1172,8 +1206,9 @@ describe("Stage 6 persistence and SQLite syntax", () => {
     ]);
   });
 
-  it("blocks direct transaction APIs and manual control in consumers and descendants", () => {
-    const findings = findDirectSqliteTransactionViolations(
+  it("blocks direct transaction APIs and manual control in consumers and descendants", async () => {
+    const findings = await scanFor(
+      "lilac/no-direct-sqlite-transaction",
       `
         class Store {
           save() {
@@ -1192,7 +1227,6 @@ describe("Stage 6 persistence and SQLite syntax", () => {
         }
       `,
       "apps/example/src/store.ts",
-      policyWith(),
       manifestWithStage6(),
     );
     expect(findings.map(({ kind, symbol }) => [kind, symbol])).toEqual([
@@ -1204,9 +1238,54 @@ describe("Stage 6 persistence and SQLite syntax", () => {
   });
 });
 
+describe("JSDoc this parameters", () => {
+  it("does not shift the parameters of a Promise executor or a record guard", async () => {
+    const executor = await scanFor(
+      "lilac/no-exception-flow",
+      `new Promise(/** @this {object} */ function (resolve, reject) { reject(error); });`,
+      "apps/example/src/service.js",
+    );
+    expect(executor.map((finding) => finding.kind)).toEqual(["rejection-callback"]);
+
+    const guard = await scanFor(
+      "lilac/no-local-is-record",
+      `/** @this {object} */
+       function isRecord(value) {
+         return typeof value === "object" && value !== null && !Array.isArray(value);
+       }`,
+      "apps/example/src/guard.js",
+    );
+    expect(guard).toHaveLength(1);
+  });
+});
+
+describe("JSDoc casts", () => {
+  it("does not hide a fixed wait or a Result capture", async () => {
+    const waits = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      await Bun.sleep(/** @type {number} */ (100));
+      const nap = (ms) => Bun.sleep(/** @type {number} */ (ms));
+      await nap(5);
+    `,
+      "apps/example/tests/example.test.js",
+    );
+    expect(waits.map((finding) => finding.line)).toEqual([2, 4]);
+
+    const captured = await scanFor(
+      "lilac/no-exception-flow",
+      `
+      import { Result } from "better-result";
+      Result.try(/** @type {any} */ ({ try: () => { throw new Error(); }, catch: String }));
+    `,
+      "apps/example/src/service.js",
+    );
+    expect(captured).toEqual([]);
+  });
+});
+
 describe("local record guard syntax", () => {
-  it("detects canonical record guards regardless of name except the canonical utility", () => {
-    const policy = policyWith();
+  it("detects canonical record guards regardless of name except the canonical utility", async () => {
     const code = `
       function asRecord(value: unknown) {
         return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1214,21 +1293,21 @@ describe("local record guard syntax", () => {
       const objectLike = (candidate: unknown) =>
         !Array.isArray(candidate) && candidate !== null && typeof candidate === "object";
     `;
-    expect(findLocalRecordGuardViolations(code, "apps/example/src/guards.ts", policy)).toHaveLength(
-      2,
-    );
     expect(
-      findLocalRecordGuardViolations(
+      await scanFor("lilac/no-local-is-record", code, "apps/example/src/guards.ts"),
+    ).toHaveLength(2);
+    expect(
+      await scanFor(
+        "lilac/no-local-is-record",
         `export function isRecord(value: unknown) {
           return typeof value === "object" && value !== null && !Array.isArray(value);
         }`,
         "packages/utils/runtime-utils.ts",
-        policy,
       ),
     ).toEqual([]);
   });
 
-  it("detects multi-return guards in functions, class fields, and object properties", () => {
+  it("detects multi-return guards in functions, class fields, and object properties", async () => {
     const code = `
       function asRecord(value: unknown): Record<string, unknown> | undefined {
         if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
@@ -1249,11 +1328,11 @@ describe("local record guard syntax", () => {
       };
     `;
     expect(
-      findLocalRecordGuardViolations(code, "apps/example/src/multi-return-guards.ts", policyWith()),
+      await scanFor("lilac/no-local-is-record", code, "apps/example/src/multi-return-guards.ts"),
     ).toHaveLength(3);
   });
 
-  it("allows complete decoders, capability checks, and wrappers around canonical isRecord", () => {
+  it("allows complete decoders, capability checks, and wrappers around canonical isRecord", async () => {
     const code = `
       import { isRecord } from "@stanley2058/lilac-utils";
       function decodeService(value: unknown): value is { id: string } {
@@ -1279,22 +1358,22 @@ describe("local record guard syntax", () => {
         },
       };
     `;
-    expect(
-      findLocalRecordGuardViolations(code, "apps/example/src/decoders.ts", policyWith()),
-    ).toEqual([]);
+    expect(await scanFor("lilac/no-local-is-record", code, "apps/example/src/decoders.ts")).toEqual(
+      [],
+    );
   });
 });
 
-describe("Oxlint production syntax activation", () => {
-  it("enables production-only syntax rules and preserves generated exclusions", () => {
+describe("Oxlint configuration", () => {
+  it("limits production-only rules to production files", () => {
     const config = JSON.parse(
       readFileSync(new URL("../../.oxlintrc.json", import.meta.url), "utf8"),
     );
     const productionOverride = config.overrides.find((override: { files?: string[] }) =>
       override.files?.includes("apps/**/*.{js,jsx,cjs,mjs,ts,tsx}"),
     );
-    const testOverride = config.overrides.find((override: { rules?: Record<string, string> }) =>
-      Object.hasOwn(override.rules ?? {}, "lilac/no-fixed-test-wait"),
+    const testOverride = config.overrides.find((override: { files?: string[] }) =>
+      override.files?.some((pattern) => pattern.startsWith("**/tests/")),
     );
 
     expect(config.ignorePatterns).toEqual(
@@ -1304,11 +1383,7 @@ describe("Oxlint production syntax activation", () => {
       files: expect.arrayContaining(["packages/**/*.{js,jsx,cjs,mjs,ts,tsx}"]),
       rules: {
         "@typescript-eslint/no-explicit-any": "error",
-        "lilac/no-else-after-terminal": "error",
-        "lilac/prefer-switch-true-chain": "error",
         "no-nested-ternary": "error",
-        "lilac/no-local-is-record": "error",
-        "lilac/no-redundant-branch": "error",
         "max-depth": ["error", { max: 4 }],
         "max-nested-callbacks": ["error", { max: 4 }],
         "no-lone-blocks": "error",
@@ -1318,12 +1393,220 @@ describe("Oxlint production syntax activation", () => {
     expect(testOverride).toMatchObject({
       rules: {
         "@typescript-eslint/no-explicit-any": "off",
-        "lilac/no-fixed-test-wait": "error",
         "no-nested-ternary": "off",
-        "lilac/no-local-is-record": "off",
         "max-depth": "off",
         "max-nested-callbacks": "off",
       },
+    });
+  });
+});
+describe("test wait policy", () => {
+  it("flags fixed Bun.sleep delays, including aliases and zero-duration yields", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      const runtime = Bun;
+      const { sleep: originalWait } = runtime;
+      const wait = originalWait;
+      const FIXED_DELAY = 2 * 5;
+      await Bun.sleep(0);
+      await wait(FIXED_DELAY);
+      await Bun.sleep(-1);
+      await Bun.sleep(variableDelay);
+    `,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual(["bun-sleep", "bun-sleep"]);
+  });
+
+  it("flags a timer name spelled with any escape", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      String.raw`await Bun["s\leep"](5); await Bun["\x73leep"](5); await Bun["\u0073leep"](5);`,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "bun-sleep",
+      "bun-sleep",
+      "bun-sleep",
+    ]);
+  });
+
+  it("flags direct, namespace, require, and chained aliases of node promise timers", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      import { setTimeout as delay } from "node:timers/promises";
+      import * as timers from "timers/promises";
+      const { setTimeout: namespacedDelay } = timers;
+      const promisedTimers = require("node:timers/promises");
+      const pause = delay;
+      await pause(1);
+      return timers.setTimeout(2);
+      await promisedTimers.setTimeout(3);
+      await namespacedDelay(4);
+    `,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "node-timer-promise",
+      "node-timer-promise",
+      "node-timer-promise",
+      "node-timer-promise",
+    ]);
+  });
+
+  it("flags awaited Promises resolved by direct and aliased callback timers", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      import { setTimeout as schedule } from "node:timers";
+      const later = setTimeout;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((done) => later(() => done("ready"), 5));
+      await new Promise((resolve) => schedule(resolve, 10));
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 15));
+    `,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "promise-timeout",
+      "promise-timeout",
+      "promise-timeout",
+      "promise-timeout",
+    ]);
+  });
+
+  it("flags fixed calls through one-level local sleep and wait wrappers", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      import { setTimeout as timerDelay } from "node:timers/promises";
+      async function sleep(ms: number): Promise<void> {
+        await new Promise<void>((resolve) => setTimeout(resolve, ms));
+      }
+      const wait = (duration: number) => Bun.sleep(duration);
+      function pause(duration: number) {
+        return timerDelay(duration);
+      }
+      const indirect = (duration: number) => sleep(duration);
+      const FIXED_DELAY = 2 * 5;
+      await sleep(25);
+      await wait(FIXED_DELAY);
+      await pause(0);
+      await sleep(variableDelay);
+      await wait(-1);
+      await indirect(5);
+    `,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "promise-timeout",
+      "bun-sleep",
+      "node-timer-promise",
+    ]);
+  });
+
+  it("flags fixed callback timers using split Promise.withResolvers resolvers", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      const deferred = Promise.withResolvers<void>();
+      const { resolve: finish } = deferred;
+      const direct = Promise.withResolvers<void>();
+      const FIXED_DELAY = 2 * 5;
+      setTimeout(finish, 0);
+      globalThis.setTimeout(direct.resolve, FIXED_DELAY);
+      setTimeout(() => direct.resolve(), 5);
+      setTimeout(finish, dynamicDelay);
+      setTimeout(direct.resolve, -1);
+    `,
+    );
+
+    expect(violations.map((violation) => violation.kind)).toEqual([
+      "promise-timeout",
+      "promise-timeout",
+      "promise-timeout",
+    ]);
+  });
+
+  it("accepts only a nonempty justification immediately before the containing statement", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      // test-wait-justification: verifies the real debounce deadline fires
+      await Bun.sleep(5);
+      // test-wait-justification:
+      await Bun.sleep(5);
+      // test-wait-justification: separated comments do not authorize a wait
+
+      await Bun.sleep(5);
+      // test-wait-justification: authorizes the whole statement
+      await expect(Bun.sleep(5).then(() => "ready")).resolves.toBe("ready");
+    `,
+    );
+
+    expect(violations).toHaveLength(2);
+    expect(violations.map((violation) => violation.line)).toEqual([5, 8]);
+  });
+
+  it("never accepts a justification for zero-duration progression timers", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      import { setTimeout as delay } from "node:timers/promises";
+      // test-wait-justification: a zero timer used to be accepted as an event-loop yield
+      await Bun.sleep(0);
+      // test-wait-justification: a callback timer is still a zero-duration progression wait
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // test-wait-justification: promise timers have the same scheduling race
+      await delay(0);
+      // test-wait-justification: a longer timer does not excuse the zero timer after it
+      await new Promise((resolve) => { setTimeout(resolve, 5); setTimeout(resolve, 0); });
+    `,
+    );
+
+    expect(violations).toHaveLength(4);
+    expect(violations.map((violation) => violation.message)).toEqual([
+      expect.stringContaining("cannot be justified"),
+      expect.stringContaining("cannot be justified"),
+      expect.stringContaining("cannot be justified"),
+      expect.stringContaining("cannot be justified"),
+    ]);
+  });
+
+  it("does not flag rejection guards, abort timers, dynamic waits, or fixture text", async () => {
+    const violations = await scanFor(
+      "lilac/no-fixed-test-wait",
+      `
+      await Promise.race([
+        operation,
+        Bun.sleep(100).then(() => { throw new Error("timeout"); }),
+        Bun.sleep(100).then(() => { return Promise.reject(new Error("timeout")); }),
+      ]);
+      await new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 100));
+      await new Promise((resolve) => setTimeout(() => controller.abort(), 100));
+      await new Promise((resolve) => setTimeout(resolve, duration));
+      const fixture = "await Bun.sleep(100); setTimeout(resolve, 5)";
+    `,
+    );
+
+    expect(violations).toEqual([]);
+  });
+
+  it("reports source locations and actionable diagnostics", async () => {
+    const [violation] = await scanFor(
+      "lilac/no-fixed-test-wait",
+      "\nawait Bun.sleep(0);",
+      "apps/example/sample.test.ts",
+    );
+
+    expect(violation).toMatchObject({
+      file: "apps/example/sample.test.ts",
+      line: 2,
+      column: 7,
+      kind: "bun-sleep",
+      message: expect.stringContaining("fixed Bun.sleep progression delay"),
     });
   });
 });

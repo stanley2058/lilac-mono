@@ -109,6 +109,7 @@ import { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import { startWorkflowActionResolver } from "../workflow/workflow-action-resolver";
 import { WorkflowProgressProjector } from "../workflow/workflow-progress-projector";
 import { WorkflowEngine } from "../workflow/workflow-engine";
+import { checkWorkflowParser } from "../workflow/workflow-parser";
 import { WorkflowWaitResolver } from "../workflow/workflow-wait-resolver";
 import { WorkflowTriggerScheduler } from "../workflow/workflow-trigger-scheduler";
 import { shouldSuppressRouterForWorkflowReply } from "../workflow/workflow-router-suppression";
@@ -321,6 +322,7 @@ class CoreRuntimeExternalFailure extends TaggedError("CoreRuntimeExternalFailure
 
 export class CoreRuntimeCreateFailed extends TaggedError("CoreRuntimeCreateFailed")<{
   readonly operation:
+    | "workflow-parser"
     | "config"
     | "blob-storage"
     | "request-delivery"
@@ -608,6 +610,22 @@ export async function createCoreRuntime(
     toolServerPort,
     subscriptionPrefix,
   });
+
+  // Opening and recovering the stores changes workflow runs, and without the parser every run fails.
+  const parser = checkWorkflowParser();
+  if (parser.isErr()) {
+    logger.error("Workflow parser is unavailable", { errorMessage: parser.error });
+    return {
+      kind: "result",
+      result: Result.err(
+        new CoreRuntimeCreateFailed({
+          operation: "workflow-parser",
+          cause: new Error(parser.error),
+          message: parser.error,
+        }),
+      ),
+    };
+  }
 
   const loadedCoreConfig = (
     await Result.tryPromise({

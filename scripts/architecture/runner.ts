@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { buildAnalyzer } from "./build.ts";
 import type { ArchitectureManifest } from "./manifest.ts";
 import {
   APPROVED_EXCEPTION_ADAPTER_CATALOG,
@@ -9,9 +10,10 @@ import {
 import type { ArchitectureDiagnostic } from "./model.ts";
 import {
   type AnalysisOptions,
-  analyzeWorkspacesUntilOutput,
-  buildAnalyzer,
+  analyzeRepository,
   FINDINGS_CACHE,
+  type SyntaxFinding,
+  type SyntaxOutcome,
   type WorkspaceAnalysis,
   type WorkspaceOutcome,
 } from "./native.ts";
@@ -59,21 +61,30 @@ function formatDiagnostic(diagnostic: ArchitectureDiagnostic): string {
   return `${location} ${diagnostic.severity} ${diagnostic.rule}: ${diagnostic.message} ${diagnostic.suggestion} [${diagnostic.fingerprint}]`;
 }
 
-/** Fails if a workspace could not be judged. */
+export function formatSyntaxFinding(finding: SyntaxFinding): string {
+  const { file, line, column, rule, symbol, kind, message } = finding;
+  return `${file}:${line}:${column} error ${rule} [${symbol}/${kind}] ${message}`;
+}
+
+/** Fails if a workspace could not be judged or the scan could not finish. */
 export function reportOutcomes(
   manifest: ArchitectureManifest,
   outcomes: readonly WorkspaceOutcome[],
+  syntax: SyntaxOutcome,
   write: (line: string) => void,
 ): boolean {
   const findings = outcomes.flatMap((outcome) => ("findings" in outcome ? outcome.findings : []));
+  const syntaxFindings = "findings" in syntax ? syntax.findings : [];
   for (const finding of findings) write(formatDiagnostic(finding));
+  for (const finding of syntaxFindings) write(formatSyntaxFinding(finding));
   const failures = outcomes.flatMap((outcome, index) =>
     "error" in outcome
       ? [`Architecture analysis of ${manifest.workspaces[index]?.name} failed: ${outcome.error}`]
       : [],
   );
+  if ("error" in syntax) failures.push(`The syntax scan failed: ${syntax.error}`);
   if (failures.length > 0) throw new Error(failures.join("\n"));
-  return findings.length > 0;
+  return findings.length + syntaxFindings.length > 0;
 }
 
 /** Whether the manifest's workspaces break a rule. */
@@ -85,12 +96,13 @@ export async function checkArchitecture(
 ): Promise<boolean> {
   assertArchitectureManifestIntegrity(manifest);
   buildAnalyzer();
-  const outcomes = await analyzeWorkspacesUntilOutput(
+  const { outcomes, syntax } = await analyzeRepository(
     repositoryRoot,
     planWorkspaceAnalyses(repositoryRoot, manifest),
+    { workspaces: manifest.workspaces },
     options,
   );
-  return reportOutcomes(manifest, outcomes, write);
+  return reportOutcomes(manifest, outcomes, syntax, write);
 }
 
 async function main(): Promise<void> {

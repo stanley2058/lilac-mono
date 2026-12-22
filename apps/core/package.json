@@ -13,10 +13,13 @@
   "scripts": {
     "bench:blob-storage": "bun scripts/bench-blob-storage.ts",
     "bench:fs-search": "bun scripts/bench-fs-search.ts",
+    "build:native": "bun run build:remote-runner && bun run build:workflow-parser",
     "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
-    "test": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json",
-    "test:isolated": "bun run build:remote-runner && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json",
-    "test:update-timings": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json --update-timings"
+    "build:workflow-parser": "bun ../../scripts/build-workflow-parser.ts",
+    "fmt:native:check": "cd native/workflow-parser && cargo fmt --check",
+    "test": "bun run fmt:native:check && bun run build:native && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json",
+    "test:isolated": "bun run fmt:native:check && bun run build:native && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json",
+    "test:update-timings": "bun run build:native && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json --update-timings"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
@@ -80,7 +83,6 @@
     "sqlite-vec": "0.1.9",
     "superjson": "^2.2.6",
     "turndown": "^7.2.4",
-    "typescript-codegen": "npm:typescript@6.0.3",
     "web-push": "^3.6.7",
     "zod": "^4.3.6"
   }

@@ -1,27 +1,26 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { ANALYZER_BINARY, ANALYZER_TARGET } from "./build.ts";
 import type {
   ApprovedExceptionAdapter,
+  BlobStorageArchitecturePolicy,
   SymbolIdentity,
   WorkspaceArchitecture,
 } from "./manifest.ts";
-import { PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
+import { BLOB_STORAGE_ARCHITECTURE_POLICY, PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
 import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 import {
   CORE_FATAL_SIGNAL_IDENTITIES,
   CORE_REVIEWED_PANIC_IDENTITIES,
   PRECISE_EXCEPTION_IDENTITIES,
 } from "./precise-exception-identities.ts";
-import { PRODUCTION_FILE_EXCLUSIONS } from "./source-policy.ts";
+import {
+  CANONICAL_RECORD_GUARDS,
+  PRODUCTION_FILE_EXCLUSIONS,
+  TEST_FILES,
+} from "./source-policy.ts";
 
-const CRATE = path.join(import.meta.dir, "native");
-const TARGET = path.join(CRATE, "target");
-const BINARY = path.join(TARGET, "release/lilac-architecture");
-const BUILT_FROM = `${BINARY}.built-from`;
-// Bun matches nothing when one brace group holds both plain names and a path with `**`.
-const CRATE_SOURCES = ["*.{toml,lock}", "src/**/*.rs"];
-export const FINDINGS_CACHE = path.join(TARGET, "findings.json");
+export const FINDINGS_CACHE = path.join(ANALYZER_TARGET, "findings.json");
 
 export interface WorkspacePackageRoot {
   readonly packageName: string;
@@ -51,6 +50,31 @@ export type WorkspaceOutcome =
   | { readonly findings: readonly ArchitectureDiagnostic[] }
   | { readonly error: string };
 
+export interface SyntaxFinding {
+  readonly rule: string;
+  readonly kind: string;
+  readonly symbol: string;
+  readonly message: string;
+  /** Relative to the repository. */
+  readonly file: string;
+  readonly line: number;
+  readonly column: number;
+}
+
+export interface SyntaxScan {
+  readonly workspaces: readonly WorkspaceArchitecture[];
+  readonly blobStorage?: BlobStorageArchitecturePolicy;
+}
+
+export type SyntaxOutcome =
+  | { readonly findings: readonly SyntaxFinding[] }
+  | { readonly error: string };
+
+interface AnalyzerResponse {
+  readonly outcomes: readonly WorkspaceOutcome[];
+  readonly syntax: SyntaxOutcome | null;
+}
+
 type CoreIdentity = readonly [module: string, exportName: string, ...details: unknown[]];
 
 export interface AnalysisOptions {
@@ -62,48 +86,6 @@ export interface AnalysisOptions {
   readonly coreFatalSignalIdentities?: readonly CoreIdentity[];
 }
 
-export function buildAnalyzer(): void {
-  const sources = sourcesDigest();
-  if (readIfPresent(BUILT_FROM) === buildRecord(sources)) return;
-  if (!Bun.which("cargo")) {
-    throw new Error(
-      "The architecture lint needs 'cargo' on PATH. Install Rust with rustup; scripts/architecture/native/rust-toolchain.toml selects the version.",
-    );
-  }
-  const build = Bun.spawnSync({
-    cmd: ["cargo", "build", "--release", "--locked", "--quiet", "--target-dir", TARGET],
-    // The toolchain file applies to commands that run in its directory.
-    cwd: CRATE,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  if (build.exitCode !== 0) throw new Error("The architecture analyzer did not build.");
-  // A source that changed during the build no longer has the digest taken before it.
-  writeFileSync(BUILT_FROM, buildRecord(sources));
-}
-
-export function sourcesDigest(crate = CRATE): string {
-  const files = CRATE_SOURCES.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync(crate)]);
-  const hash = new Bun.CryptoHasher("sha256");
-  for (const file of files.toSorted()) {
-    hash
-      .update(`${file}\0`)
-      .update(readFileSync(path.join(crate, file)))
-      .update("\0");
-  }
-  return hash.digest("hex");
-}
-
-/** Names the sources and the binary, so that a replaced binary does not pass for their build. */
-function buildRecord(sources: string): string {
-  const binary = statSync(BINARY, { bigint: true, throwIfNoEntry: false });
-  return `${sources} ${binary?.ino}:${binary?.mtimeNs}:${binary?.size}`;
-}
-
-function readIfPresent(file: string): string | undefined {
-  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
-}
-
 /** Answers in the order of the workspaces. Uses the analyzer as built. */
 export async function analyzeWorkspaces(
   repositoryRoot: string,
@@ -111,7 +93,7 @@ export async function analyzeWorkspaces(
   options: AnalysisOptions = {},
 ): Promise<readonly WorkspaceOutcome[]> {
   const analyzer = Bun.spawn({
-    cmd: [BINARY],
+    cmd: [ANALYZER_BINARY],
     stdin: encodeRequest(repositoryRoot, analyses, options),
     stdout: "pipe",
     stderr: "inherit",
@@ -121,27 +103,31 @@ export async function analyzeWorkspaces(
     analyzer.exited,
   ]);
   if (exitCode !== 0) throw analyzerStopped(analyzer);
-  return decodeOutcomes(output, analyses.length);
+  return decodeResponse(output, analyses.length).outcomes;
 }
 
-/** Does not wait while the analyzer saves its findings and exits. */
-export async function analyzeWorkspacesUntilOutput(
+/** Judges the workspaces and scans for the syntax rules. */
+export async function analyzeRepository(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
+  scan: SyntaxScan,
   options: AnalysisOptions = {},
-): Promise<readonly WorkspaceOutcome[]> {
-  const request = encodeRequest(repositoryRoot, analyses, options);
-  return readOutcomes(startAnalyzer(request), analyses.length);
+): Promise<{ readonly outcomes: readonly WorkspaceOutcome[]; readonly syntax: SyntaxOutcome }> {
+  const request = encodeRequest(repositoryRoot, analyses, options, scan);
+  const { outcomes, syntax } = await readResponse(startAnalyzer(request), analyses.length);
+  if (!syntax) throw new Error("The architecture analyzer did not scan for the syntax rules.");
+  return { outcomes, syntax };
 }
 
 function startAnalyzer(request: Buffer) {
-  return Bun.spawn({ cmd: [BINARY], stdin: request, stdout: "pipe", stderr: "pipe" });
+  return Bun.spawn({ cmd: [ANALYZER_BINARY], stdin: request, stdout: "pipe", stderr: "pipe" });
 }
 
-async function readOutcomes(
+/** Does not wait while the analyzer saves its findings and exits. */
+async function readResponse(
   analyzer: ReturnType<typeof startAnalyzer>,
   expected: number,
-): Promise<readonly WorkspaceOutcome[]> {
+): Promise<AnalyzerResponse> {
   const [output, errors] = await Promise.all([
     new Response(analyzer.stdout).text(),
     new Response(analyzer.stderr).text(),
@@ -153,7 +139,7 @@ async function readOutcomes(
   }
   // The output is complete. The process saves its findings and frees its memory.
   analyzer.unref();
-  return decodeOutcomes(output, expected);
+  return decodeResponse(output, expected);
 }
 
 function analyzerStopped({
@@ -172,14 +158,16 @@ function encodeRequest(
   repositoryRoot: string,
   analyses: readonly WorkspaceAnalysis[],
   options: AnalysisOptions,
+  scan?: SyntaxScan,
 ): Buffer {
+  const productionFileExclusions = PRODUCTION_FILE_EXCLUSIONS.map(({ pattern }) => pattern);
   const request = {
     repositoryRoot,
     checkers: options.checkers,
     cacheFile: options.cacheFile,
     policy: {
       architectureRules: ARCHITECTURE_RULES,
-      productionFileExclusions: PRODUCTION_FILE_EXCLUSIONS.map(({ pattern }) => pattern),
+      productionFileExclusions,
       persistedCodecFixtureCases: PERSISTED_CODEC_FIXTURE_CASES,
       coreSignalIdentities: identityPairs(
         options.coreSignalIdentities ?? PRECISE_EXCEPTION_IDENTITIES["apps/core"],
@@ -192,19 +180,25 @@ function encodeRequest(
       ),
     },
     analyses,
+    syntax: scan && {
+      workspaces: scan.workspaces,
+      blobStorage: scan.blobStorage ?? BLOB_STORAGE_ARCHITECTURE_POLICY,
+      canonicalRecordGuards: CANONICAL_RECORD_GUARDS,
+      productionFileExclusions,
+      testFiles: TEST_FILES,
+    },
   };
   return Buffer.from(JSON.stringify(request));
 }
 
 /** Output that a crash cut short does not parse. */
-function decodeOutcomes(output: string, expected: number): readonly WorkspaceOutcome[] {
-  const outcomes: readonly WorkspaceOutcome[] = JSON.parse(output);
-  if (outcomes.length !== expected) {
-    throw new Error(
-      `The architecture analyzer judged ${outcomes.length} of ${expected} workspaces.`,
-    );
+function decodeResponse(output: string, expected: number): AnalyzerResponse {
+  const response: AnalyzerResponse = JSON.parse(output);
+  const judged = response.outcomes.length;
+  if (judged !== expected) {
+    throw new Error(`The architecture analyzer judged ${judged} of ${expected} workspaces.`);
   }
-  return outcomes;
+  return response;
 }
 
 function identityPairs(

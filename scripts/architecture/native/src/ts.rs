@@ -134,6 +134,18 @@ pub fn each_written_node(node: Node, visit: &mut dyn FnMut(Node)) {
     each_child(node, |child| each_written_node(child, visit));
 }
 
+/// Whether the compiler made this cast from a JSDoc comment, as in `/** @type {number} */ (value)`.
+pub fn is_jsdoc_cast(node: Node) -> bool {
+    matches!(node.kind(), Kind::AsExpression | Kind::SatisfiesExpression)
+        && node.type_node().is_some_and(NodeExt::is_from_jsdoc)
+}
+
+/// Leaves out the `this` parameter that a JSDoc comment adds.
+pub fn written_parameters(function: Node) -> impl Iterator<Item = Node> {
+    let parameters = function.get().parameters().iter().copied();
+    parameters.filter(|parameter| !parameter.is_from_jsdoc())
+}
+
 /// TypeScript 7 represents an array-pattern hole as a binding element without a name.
 pub fn is_binding_element(node: Node) -> bool {
     ast::is_binding_element(node) && node.name().is_some()

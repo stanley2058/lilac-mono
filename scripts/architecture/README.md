@@ -2,13 +2,13 @@
 
 The permanent architecture gate combines type-aware analysis with focused production-syntax
 checks. It analyzes one TypeScript `Program` per active Bun workspace and reports every finding as an error
-with an exact workspace, source location, rule, owning symbol, remediation, and fingerprint.
+with an exact source location, rule, owning symbol, and remediation. Type-aware findings also carry a
+fingerprint.
 
 ```sh
 # Standalone subsets for focused development
 bun scripts/architecture/runner.ts check
-bun scripts/oxlint-plugins/check-production-syntax.mts
-bun test scripts/architecture/architecture.test.ts
+bun test ./scripts/architecture/architecture.test.ts ./scripts/architecture/syntax.test.ts
 
 # Full permanent gate, concurrent local check, then conservative repository CI
 bun run lint
@@ -98,15 +98,16 @@ than throw, reject, or signal a host;
 exported and operational Result error contracts cannot contain `Panic` or `unknown`. Function-form capture
 remains invalid because it exposes `UnhandledException`.
 
-The syntax gate rejects every production `TryStatement` without a manifest exemption, as well as
+The syntax rules (`lilac/*`) reject every production `TryStatement`, which no registration can exempt, as well as
 unregistered host exception flow, inline async Result callbacks, presentation decoder imports,
 store-owned inline decoding, direct SQLite transactions, `else` branches after terminal statements,
 ordered disjunctive `if`/`else if` chains that should use `switch (true)`, redundant branches (a chain arm
 that repeats an earlier arm's body, or an `if` that repeats the previous `if`'s condition when the first
-body writes nothing the condition reads), and violations of the unified managed-blob seam. Oxlint also
-applies the permanent package-wide nested-ternary, local-record-guard, `max-depth` (4),
-`max-nested-callbacks` (4; immediately invoked functions count), `no-lone-blocks`, and `no-dupe-else-if`
-rules to production code. Syntax registrations use the same exact manifest identities as semantic analysis; there is no
+body writes nothing the condition reads), record guards declared outside their canonical modules, and
+violations of the unified managed-blob seam. `lilac/no-fixed-test-wait` rejects fixed waits in test files.
+Oxlint also applies the permanent package-wide nested-ternary, `max-depth` (4), `max-nested-callbacks` (4;
+immediately invoked functions count), `no-lone-blocks`, and `no-dupe-else-if` rules to production code.
+Syntax registrations use the same exact manifest identities as semantic analysis; there is no
 separate syntax exception catalog.
 
 `no-unused-private-class-members` is off because Oxlint does not follow `this` into a bound
@@ -117,7 +118,7 @@ Turn it on once Oxlint resolves an explicit `this` parameter.
 
 `BLOB_STORAGE_ARCHITECTURE_POLICY` registers the storage workspace, adapter construction owners, Core
 close owner, materialization modules, current event schema, and benchmark target modules. The syntax
-gate enforces these contracts:
+rules enforce these contracts:
 
 - only `packages/blob-storage` imports Bun S3 storage operations;
 - `packages/blob-storage` does not import another Lilac workspace domain;
@@ -190,8 +191,8 @@ the only rollback exception boundary.
 For either contract, land focused real compatibility or atomicity tests before registration, register
 every public or operational Result consumer, and add every owned module to the exact semantic zone.
 Manifest integrity rejects broad, missing, extra, and stale zones. Run `bun run test:architecture`,
-`bun run test:lint-rules`, `bun run typecheck:architecture`, `bun run typecheck:lint-plugins`, the
-architecture runner, `bun run lint`, and `bun run fmt:check` after changing these registrations.
+`bun run typecheck:architecture`, the architecture runner, `bun run lint`, and `bun run fmt:check` after
+changing these registrations.
 
 The real-library fixtures use installed `better-result` 3.0 and `bun:sqlite` to exercise all six
 persistence outcomes plus commit, logical-Err rollback, recognized driver failure mapping, and exact
@@ -228,6 +229,13 @@ not depend on the number of checkers; tests compare several counts.
 TypeScript 7 adds types and casts from JSDoc to the syntax tree of a JavaScript file. Rules judge the written
 code, so they read a declared type with `written_type` and walk a file with `each_written_node`.
 
+The syntax rules (`native/src/syntax/`) need no types. They parse every source file of the workspaces in
+parallel with the analysis and free each tree before the next file. The request names the files that count as
+production and test code, so `source-policy.ts` stays the one definition.
+
+The crate also builds `provider-option-schema`, which resolves the AI SDK option types for
+`scripts/generate-provider-option-schema.ts`.
+
 Cross-workspace rules read the package-root, event-delivery, persistence, and approved-exception catalogs that
 `runner.ts` derives from the whole manifest. A workspace that cannot be judged fails the command after the
 findings of the other workspaces are printed.
@@ -249,7 +257,8 @@ compare the findings before and after in two more runs: one with the registratio
 applied to `**`. The repository has almost no JavaScript, so test JavaScript input separately.
 
 Commit `76b5a102` holds the last TypeScript analyzer, which can serve as a reference. For JavaScript files, use
-`63679e68`, which ran on TypeScript 6 and does not put JSDoc types in the syntax tree.
+`63679e68`, which ran on TypeScript 6 and does not put JSDoc types in the syntax tree. Commit `2c8566ae` holds
+the last TypeScript version of the syntax rules, in `scripts/oxlint-plugins`.
 
 Copies of the crate that share a cargo target directory can return the old binary. Run
 `cargo clean -p lilac-architecture` and compare binary hashes before you trust a result.

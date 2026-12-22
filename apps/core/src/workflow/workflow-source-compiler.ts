@@ -1,12 +1,10 @@
-import type ts from "typescript-codegen";
-import { typescript } from "./typescript-compiler";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { sha256 } from "./workflow-definition";
 import { compareCodeUnits } from "./workflow-domain";
+import { locateWorkflowCallSites, type WorkflowCallSites } from "./workflow-parser";
 
 const HOST_CALLS = new Set(["agent", "parallel", "pipeline", "phase", "waitForReply", "sleep"]);
-const CONTEXT_NAMES = new Set(["args", ...HOST_CALLS]);
 
 type SourceEdit = { start: number; end: number; text: string };
 
@@ -78,90 +76,39 @@ export function parseWorkflowCallSiteManifestUnchecked(
   return Result.ok(entries);
 }
 
-function propertyName(name: ts.PropertyName): string | null {
-  return typescript.isIdentifier(name) || typescript.isStringLiteral(name) ? name.text : null;
-}
-
 export function compileWorkflowSourceResult(
   source: string,
   sourceSha256: string,
 ): ResultType<string, WorkflowSourceCompileFailed> {
-  const invalid = (message: string): ResultType<never, WorkflowSourceCompileFailed> =>
-    Result.err(new WorkflowSourceCompileFailed({ message }));
-  if (sha256(source) !== sourceSha256) return invalid("Workflow compiler source hash mismatch");
-  const sourceFile = typescript.createSourceFile(
-    "workflow.js",
-    source,
-    typescript.ScriptTarget.ESNext,
-    true,
-    typescript.ScriptKind.JS,
-  );
-  const importStatement = sourceFile.statements[0];
-  const exportStatement = sourceFile.statements[sourceFile.statements.length - 1];
-  if (!importStatement || !typescript.isImportDeclaration(importStatement)) {
-    return invalid("Workflow compiler expected the validated virtual import");
+  const failed = (message: string) => new WorkflowSourceCompileFailed({ message });
+  if (sha256(source) !== sourceSha256) {
+    return Result.err(failed("Workflow compiler source hash mismatch"));
   }
-  if (!exportStatement || !typescript.isExportAssignment(exportStatement)) {
-    return invalid("Workflow compiler expected the validated default export");
-  }
-  const definitionCall = exportStatement.expression;
-  if (!typescript.isCallExpression(definitionCall))
-    return invalid("Workflow definition call is missing");
-  const definition = definitionCall.arguments[0];
-  if (!definition || !typescript.isObjectLiteralExpression(definition)) {
-    return invalid("Workflow definition object is missing");
-  }
-  const run = definition.properties.find(
-    (property): property is ts.MethodDeclaration =>
-      typescript.isMethodDeclaration(property) &&
-      property.name !== undefined &&
-      propertyName(property.name) === "run",
-  );
-  const parameter = run?.parameters[0];
-  if (!run?.body || !parameter || !typescript.isObjectBindingPattern(parameter.name)) {
-    return invalid("Workflow run context must use object destructuring");
-  }
-  for (const element of parameter.name.elements) {
-    if (
-      element.dotDotDotToken ||
-      element.initializer ||
-      !typescript.isIdentifier(element.name) ||
-      (element.propertyName !== undefined &&
-        propertyName(element.propertyName) !== element.name.text) ||
-      !CONTEXT_NAMES.has(element.name.text)
-    ) {
-      return invalid("Workflow run context may destructure only unaliased declared workflow APIs");
-    }
-  }
+  return locateWorkflowCallSites(source)
+    .mapError(failed)
+    .map((callSites) => rewriteWorkflowSource(source, sourceSha256, callSites));
+}
 
+function rewriteWorkflowSource(
+  source: string,
+  sourceSha256: string,
+  callSites: WorkflowCallSites,
+): string {
   const edits: SourceEdit[] = [
-    { start: importStatement.getStart(sourceFile), end: importStatement.end, text: "" },
-    {
-      start: exportStatement.getStart(sourceFile),
-      end: definition.getStart(sourceFile),
-      text: "globalThis.__lilacWorkflow = ",
-    },
-    { start: definition.end, end: definitionCall.end, text: "" },
+    { ...callSites.import, text: "" },
+    { ...callSites.export, text: "globalThis.__lilacWorkflow = " },
+    { ...callSites.exportEnd, text: "" },
   ];
   const manifest: WorkflowCallSiteManifestEntry[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      typescript.isCallExpression(node) &&
-      typescript.isIdentifier(node.expression) &&
-      isHostCallKind(node.expression.text)
-    ) {
-      const kind = node.expression.text;
-      const callSiteId = `wfcs:${sha256(`${sourceSha256}:${kind}:${node.getStart(sourceFile)}`).slice(0, 32)}`;
-      manifest.push({ kind, callSiteId });
-      edits.push({
-        start: node.arguments.pos,
-        end: node.arguments.pos,
-        text: `${JSON.stringify(callSiteId)}${node.arguments.length > 0 ? ", " : ""}`,
-      });
-    }
-    typescript.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  for (const { kind, start, argumentsStart, hasArguments } of callSites.hostCalls) {
+    const callSiteId = `wfcs:${sha256(`${sourceSha256}:${kind}:${start}`).slice(0, 32)}`;
+    manifest.push({ kind, callSiteId });
+    edits.push({
+      start: argumentsStart,
+      end: argumentsStart,
+      text: `${JSON.stringify(callSiteId)}${hasArguments ? ", " : ""}`,
+    });
+  }
 
   let compiled = source;
   for (const edit of edits.sort(
@@ -171,5 +118,5 @@ export function compileWorkflowSourceResult(
   }
   manifest.sort((left, right) => compareCodeUnits(left.callSiteId, right.callSiteId));
   const encodedManifest = Buffer.from(JSON.stringify(manifest), "utf8").toString("base64url");
-  return Result.ok(`${MANIFEST_PREFIX}${encodedManifest}*/\n${compiled}`);
+  return `${MANIFEST_PREFIX}${encodedManifest}*/\n${compiled}`;
 }

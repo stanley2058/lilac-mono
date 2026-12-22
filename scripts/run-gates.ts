@@ -124,7 +124,7 @@ export function buildGates(
   const gates: Gate[] = [
     script("codegen client-protocol-compat", "static", "codegen:client-protocol-compat:check", 9),
     script("codegen config-schemas", "static", "codegen:config-schemas:check", 2),
-    script("codegen model-options", "static", "codegen:model-options:check", 2),
+    script("codegen model-options", "architecture", "codegen:model-options:check", 2),
     script("codegen design-tool-activities", "static", "codegen:design-tool-activities:check", 1),
     { ...script("lint oxlint", "static", "lint:oxlint", 30), cpus: 4 },
     {
@@ -133,39 +133,14 @@ export function buildGates(
       command: ["bun", "scripts/architecture/runner.ts", "check"],
       weight: 10,
     },
-    script("lint architecture syntax", "static", "lint:architecture:syntax", 8),
     script("typecheck root", "static", "typecheck:root", 2),
     script("typecheck codegen", "static", "typecheck:codegen", 1),
-    script("typecheck lint-plugins", "static", "typecheck:lint-plugins", 1),
     script("typecheck architecture", "static", "typecheck:architecture", 10),
     script("format", "static", "fmt:check", 2),
     {
       id: "test root",
       group: "static",
       command: ["bun", "run", "test:root", "--", "--only-failures"],
-      weight: 1,
-    },
-    {
-      id: "test lint-rules",
-      group: "static",
-      command: [
-        "bun",
-        "test",
-        "--only-failures",
-        ...[...new Bun.Glob("scripts/oxlint-plugins/*.test.mts").scanSync(ROOT)]
-          .toSorted()
-          .map((file) => `./${file}`),
-      ],
-      weight: 1,
-    },
-    {
-      id: "test lint-rule waits",
-      group: "static",
-      command: [
-        "node",
-        "--experimental-strip-types",
-        "scripts/oxlint-plugins/test-waits.rule-test.mts",
-      ],
       weight: 1,
     },
     {

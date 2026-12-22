@@ -50,6 +50,13 @@ Discord channel/server allowlists before starting Core. The
 [configuration guide](docs/core-config.md) explains editor hover documentation and completion;
 [config migrations](docs/core-config-migrations.md) documents version changes.
 
+Build the library that parses workflow scripts. Core does not start without it. This needs `cargo`.
+Build it again after you pull a change to `apps/core/native`:
+
+```sh
+bun run build:workflow-parser
+```
+
 Start the runtime:
 
 ```sh
@@ -147,7 +154,7 @@ Use the root scripts for repository checks:
 bun run check              # every repository gate, concurrently, reusing unchanged passes
 bun run ci                 # the same gates without reuse; CI splits them with --group and --shard
 bun run test:core          # Core, Tool Bridge, and shared dependencies
-bun run test:all           # all tests, including architecture and lint rules
+bun run test:all           # all tests, including the architecture and syntax rules
 bun run lint
 bun run typecheck
 bun run fmt:check
@@ -170,11 +177,12 @@ as do the tests of `apps/web`, `apps/installer`, `packages/utils`, `packages/fs`
 handles it changes. CI runs `test:isolated`, which loads modules afresh for every Core test file, so a
 test that depends on an earlier file passes locally and fails there.
 
-`lint:oxlint` runs only oxlint's own rules. The `lilac/*` rules run in `lint:architecture:syntax`, so use
+`lint:oxlint` runs only oxlint's own rules. The `lilac/*` rules run in `lint:architecture`, so use
 `bun run lint` to get both.
 
-The architecture lint is a Rust crate in `scripts/architecture/native`, so `bun run lint` and
-`bun run check` need `cargo` on `PATH`. The first run in a checkout builds it, which takes about a minute.
+The architecture lint is a Rust crate in `scripts/architecture/native`. It also resolves the provider
+option types for `codegen:model-options`. `bun run lint` and `bun run check` therefore need `cargo` on
+`PATH`. The first run in a checkout builds the crate, which takes about a minute.
 
 ### Bus contract tests
 
@@ -313,6 +321,16 @@ version bump or compatibility window. `apps/core/tests/ssh/remote-filesystem-par
 every file operation locally and through the runner on the same fixtures and expects identical
 results. It catches behavior changes in the cases it covers; `plan/remote-runner.md` lists known
 differences outside them.
+
+### Workflow parser
+
+`apps/core/native/workflow-parser` is a Rust crate that builds the shared library Core loads through
+`bun:ffi` to check workflow scripts and find their host calls. `bun run build:workflow-parser` builds it
+into the crate's `dist` directory. Core's test script, `test:e2e` and the Docker image build it too. The library and
+`apps/core/src/workflow/workflow-parser.ts` ship together, so their JSON answers need no version.
+
+The crate and the architecture lint both use the `tsrs` crates. When you upgrade `tsrs` in the root
+`package.json`, change the versions in both `Cargo.toml` files.
 
 Read [MIGRATIONS.md](MIGRATIONS.md) before changing stored data or versioned contracts. Active
 implementation plans are indexed in [plan/README.md](plan/README.md).

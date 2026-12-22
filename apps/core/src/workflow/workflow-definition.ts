@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import type ts from "typescript-codegen";
-import { typescript } from "./typescript-compiler";
 import { z } from "zod";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -22,6 +20,7 @@ import {
   workflowRequestedAgentOptionsSchema,
   workflowWaitForReplyOptionsSchema,
 } from "./workflow-operation-policy";
+import { parseWorkflowDefinition, type WorkflowHostCallOptions } from "./workflow-parser";
 
 export const WORKFLOW_RUNTIME_VERSION = "lilac-workflow-js-v4";
 export const MAX_WORKFLOW_SOURCE_BYTES = 256 * 1024;
@@ -33,15 +32,6 @@ const MAX_SCHEMA_DEPTH = 16;
 const MAX_SCHEMA_PROPERTIES = 256;
 const MAX_SCHEMA_ENUM_VALUES = 256;
 const MAX_SCHEMA_STRING_LENGTH = 16_384;
-const WORKFLOW_HOST_CALL_NAMES = new Set([
-  "agent",
-  "parallel",
-  "pipeline",
-  "phase",
-  "waitForReply",
-  "sleep",
-]);
-const WORKFLOW_RUN_CONTEXT_NAMES = new Set(["args", ...WORKFLOW_HOST_CALL_NAMES]);
 const REMOVED_REVISION_AGENT_FIELDS = [
   "profiles",
   "models",
@@ -238,950 +228,82 @@ function failValidation(state: WorkflowValidationState, message: string): void {
   state.error ??= message;
 }
 
-function propertyName(node: ts.PropertyName, state: WorkflowValidationState): string | undefined {
-  if (
-    typescript.isIdentifier(node) ||
-    typescript.isStringLiteral(node) ||
-    typescript.isNumericLiteral(node)
-  ) {
-    return node.text;
-  }
-  failValidation(state, "Workflow metadata cannot use computed property names");
-  return undefined;
-}
-
-function literalValue(
-  node: ts.Expression,
-  state: WorkflowValidationState,
-  depth = 0,
-): JsonValue | undefined {
-  if (depth > MAX_SCHEMA_DEPTH + 4) {
-    failValidation(state, "Workflow metadata exceeds maximum depth");
-    return undefined;
-  }
-  if (typescript.isStringLiteral(node) || typescript.isNoSubstitutionTemplateLiteral(node))
-    return node.text;
-  if (typescript.isNumericLiteral(node)) {
-    const value = Number(node.text);
-    if (!Number.isFinite(value)) {
-      failValidation(state, "Workflow numeric literals must be finite");
-      return undefined;
-    }
-    return value;
-  }
-  if (node.kind === typescript.SyntaxKind.TrueKeyword) return true;
-  if (node.kind === typescript.SyntaxKind.FalseKeyword) return false;
-  if (node.kind === typescript.SyntaxKind.NullKeyword) return null;
-  if (
-    typescript.isPrefixUnaryExpression(node) &&
-    (node.operator === typescript.SyntaxKind.MinusToken ||
-      node.operator === typescript.SyntaxKind.PlusToken) &&
-    typescript.isNumericLiteral(node.operand)
-  ) {
-    const value = Number(node.operand.text);
-    if (!Number.isFinite(value)) {
-      failValidation(state, "Workflow numeric literals must be finite");
-      return undefined;
-    }
-    return node.operator === typescript.SyntaxKind.MinusToken ? -value : value;
-  }
-  if (typescript.isArrayLiteralExpression(node)) {
-    const output: JsonValue[] = [];
-    for (const element of node.elements) {
-      if (typescript.isSpreadElement(element) || typescript.isOmittedExpression(element)) {
-        failValidation(state, "Workflow metadata arrays cannot contain spreads or holes");
-        return undefined;
-      }
-      const value = literalValue(element, state, depth + 1);
-      if (state.error) return undefined;
-      output.push(value!);
-    }
-    return output;
-  }
-  if (typescript.isObjectLiteralExpression(node)) {
-    const output: Record<string, JsonValue> = {};
-    for (const property of node.properties) {
-      if (!typescript.isPropertyAssignment(property)) {
-        failValidation(state, "Workflow metadata objects require explicit literal properties");
-        return undefined;
-      }
-      const name = propertyName(property.name, state);
-      if (name === undefined) return undefined;
-      if (FORBIDDEN_KEYS.has(name)) {
-        failValidation(state, `Forbidden workflow metadata key: ${name}`);
-        return undefined;
-      }
-      if (Object.hasOwn(output, name)) {
-        failValidation(state, `Duplicate workflow metadata key: ${name}`);
-        return undefined;
-      }
-      const value = literalValue(property.initializer, state, depth + 1);
-      if (state.error) return undefined;
-      output[name] = value!;
-    }
-    return output;
-  }
-  failValidation(state, "Workflow metadata must be composed only of static JSON literals");
-  return undefined;
-}
-
-function syntaxError(source: string): string | null {
-  const result = typescript.transpileModule(source, {
-    fileName: "workflow.js",
-    reportDiagnostics: true,
-    compilerOptions: {
-      allowJs: true,
-      checkJs: false,
-      module: typescript.ModuleKind.ESNext,
-      target: typescript.ScriptTarget.ESNext,
-    },
-  });
-  const diagnostic = result.diagnostics?.find(
-    (item) => item.category === typescript.DiagnosticCategory.Error,
-  );
-  return diagnostic ? typescript.flattenDiagnosticMessageText(diagnostic.messageText, "\n") : null;
-}
-
-function assertNoForbiddenSyntax(
-  sourceFile: ts.SourceFile,
-  source: string,
-  state: WorkflowValidationState,
-): void {
-  if (/[#@]\s*sourceMappingURL\s*=/u.test(source)) {
-    failValidation(state, "Workflow source-map indirection is not allowed");
-    return;
-  }
-
-  const visit = (node: ts.Node): void => {
-    if (state.error) return;
-    if (typescript.isNumericLiteral(node) && !Number.isFinite(Number(node.text))) {
-      failValidation(state, "Workflow numeric literals must be finite");
-      return;
-    }
-    if (typescript.isCallExpression(node)) {
-      if (node.expression.kind === typescript.SyntaxKind.ImportKeyword) {
-        failValidation(state, "Dynamic import is not allowed in workflows");
-        return;
-      }
-      if (
-        typescript.isIdentifier(node.expression) &&
-        ["require", "eval", "Function"].includes(node.expression.text)
-      ) {
-        failValidation(state, `${node.expression.text} is not allowed in workflows`);
-        return;
-      }
-    }
-    if (
-      typescript.isNewExpression(node) &&
-      typescript.isIdentifier(node.expression) &&
-      node.expression.text === "Function"
-    ) {
-      failValidation(state, "Function constructor is not allowed in workflows");
-      return;
-    }
-    typescript.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-}
-
-function assertHelperParameters(
-  parameters: ts.NodeArray<ts.ParameterDeclaration>,
-  state: WorkflowValidationState,
-): void {
-  const seen = new Set<string>();
-  for (const parameter of parameters) {
-    if (
-      parameter.dotDotDotToken ||
-      parameter.initializer ||
-      parameter.questionToken ||
-      !typescript.isIdentifier(parameter.name)
-    ) {
-      failValidation(state, "Workflow helper parameters must be plain identifiers");
-      return;
-    }
-    if (seen.has(parameter.name.text)) {
-      failValidation(state, `Duplicate workflow helper parameter: ${parameter.name.text}`);
-      return;
-    }
-    seen.add(parameter.name.text);
-  }
-}
-
-function assertHelperFunction(
-  helper: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction,
-  state: WorkflowValidationState,
-): void {
-  if (!helper.body) {
-    failValidation(state, "Workflow helper functions require a body");
-    return;
-  }
-  if (
-    (typescript.isFunctionDeclaration(helper) || typescript.isFunctionExpression(helper)) &&
-    helper.name &&
-    (helper.name.text === "defineWorkflow" || WORKFLOW_RUN_CONTEXT_NAMES.has(helper.name.text))
-  ) {
-    failValidation(state, `Workflow helper cannot use reserved binding: ${helper.name.text}`);
-    return;
-  }
-  assertHelperParameters(helper.parameters, state);
-  if (state.error) return;
-  const parameters = new Set(helper.parameters.map((parameter) => parameter.name.getText()));
-  const assertInstrumentableHostCalls = (node: ts.Node): void => {
-    if (state.error) return;
-    if (
-      typescript.isCallExpression(node) &&
-      typescript.isIdentifier(node.expression) &&
-      WORKFLOW_HOST_CALL_NAMES.has(node.expression.text) &&
-      !parameters.has(node.expression.text)
-    ) {
-      failValidation(
-        state,
-        `Workflow helper must receive host API ${node.expression.text} as a same-named parameter`,
-      );
-      return;
-    }
-    typescript.forEachChild(node, assertInstrumentableHostCalls);
-  };
-  assertInstrumentableHostCalls(helper.body);
-  assertNoShadowedWorkflowBindings(helper.body, state);
-}
-
-function assertTopLevelHelpers(
-  statements: readonly ts.Statement[],
-  state: WorkflowValidationState,
-): void {
-  const bindings = new Set<string>(["defineWorkflow"]);
-  for (const statement of statements) {
-    if (typescript.isFunctionDeclaration(statement)) {
-      if (!statement.name) {
-        failValidation(state, "Workflow helper function declarations must be named");
-        return;
-      }
-      const name = statement.name.text;
-      if (bindings.has(name) || WORKFLOW_RUN_CONTEXT_NAMES.has(name)) {
-        failValidation(state, `Workflow helper cannot use reserved or duplicate binding: ${name}`);
-        return;
-      }
-      bindings.add(name);
-      assertHelperFunction(statement, state);
-      if (state.error) return;
-      continue;
-    }
-    if (
-      !typescript.isVariableStatement(statement) ||
-      !(statement.declarationList.flags & typescript.NodeFlags.Const)
-    ) {
-      failValidation(
-        state,
-        "Workflow top level may contain only pure function declarations and const declarations",
-      );
-      return;
-    }
-    for (const declaration of statement.declarationList.declarations) {
-      if (!typescript.isIdentifier(declaration.name) || !declaration.initializer) {
-        failValidation(state, "Workflow top-level constants require an identifier and initializer");
-        return;
-      }
-      const name = declaration.name.text;
-      if (bindings.has(name) || WORKFLOW_RUN_CONTEXT_NAMES.has(name)) {
-        failValidation(state, `Workflow helper cannot use reserved or duplicate binding: ${name}`);
-        return;
-      }
-      bindings.add(name);
-      if (
-        typescript.isArrowFunction(declaration.initializer) ||
-        typescript.isFunctionExpression(declaration.initializer)
-      ) {
-        assertHelperFunction(declaration.initializer, state);
-        if (state.error) return;
-      } else {
-        literalValue(declaration.initializer, state);
-        if (state.error) {
-          state.error = `Workflow top-level constant ${name} must be a static JSON literal or function`;
-          return;
-        }
-      }
-    }
-  }
-}
-
-type WorkflowHelperInfo = {
-  parameters: readonly string[];
-  body: ts.ConciseBody;
+type HostCallOptionRules = {
+  readonly allowed: ReadonlySet<string>;
+  readonly removed: ReadonlySet<string>;
+  readonly required: readonly string[];
+  readonly schema: z.ZodType;
+  readonly partialSchema: z.ZodType;
 };
 
-function insideUnscopedCallback(node: ts.Node, body: ts.Node): boolean {
-  let current: ts.Node = node;
-  while (current.parent && current.parent !== body) {
-    current = current.parent;
-    if (!typescript.isFunctionLike(current)) continue;
-    if ("body" in current && current.body === body) return false;
-    const callback = current;
-    const parentCall = callback.parent;
-    return !(
-      typescript.isCallExpression(parentCall) &&
-      typescript.isIdentifier(parentCall.expression) &&
-      (parentCall.expression.text === "pipeline" || parentCall.expression.text === "phase") &&
-      parentCall.arguments.some((argument) => argument === callback)
-    );
-  }
-  return false;
-}
+const HOST_CALL_OPTION_RULES: Record<WorkflowHostCallOptions["call"], HostCallOptionRules> = {
+  agent: {
+    allowed: new Set(["profile", "model", "reasoning", "options", "cwd", "label"]),
+    removed: new Set(REMOVED_AGENT_OPTIONS),
+    required: ["profile"],
+    schema: workflowRequestedAgentOptionsSchema,
+    partialSchema: workflowRequestedAgentOptionsSchema.partial(),
+  },
+  pipeline: {
+    allowed: new Set(["concurrency"]),
+    removed: new Set(),
+    required: [],
+    schema: workflowPipelineOptionsSchema,
+    partialSchema: workflowPipelineOptionsSchema,
+  },
+  waitForReply: {
+    allowed: new Set(["prompt", "platform", "channelId", "messageId", "fromUserId", "timeoutMs"]),
+    removed: new Set(),
+    required: [],
+    schema: workflowWaitForReplyOptionsSchema,
+    partialSchema: workflowWaitForReplyOptionsSchema,
+  },
+};
 
-function assertBindingSafeHostCalls(
-  sourceFile: ts.SourceFile,
-  definition: ts.ObjectLiteralExpression,
+function assertHostCallOptions(
+  options: WorkflowHostCallOptions,
   state: WorkflowValidationState,
 ): void {
-  const helpers = new Map<string, WorkflowHelperInfo>();
-  for (const statement of sourceFile.statements.slice(1, -1)) {
-    if (typescript.isFunctionDeclaration(statement) && statement.name && statement.body) {
-      helpers.set(statement.name.text, {
-        parameters: statement.parameters.map((parameter) => parameter.name.getText(sourceFile)),
-        body: statement.body,
-      });
-    } else if (typescript.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (
-          typescript.isIdentifier(declaration.name) &&
-          declaration.initializer &&
-          (typescript.isArrowFunction(declaration.initializer) ||
-            typescript.isFunctionExpression(declaration.initializer))
-        ) {
-          helpers.set(declaration.name.text, {
-            parameters: declaration.initializer.parameters.map((parameter) =>
-              parameter.name.getText(sourceFile),
-            ),
-            body: declaration.initializer.body,
-          });
-        }
-      }
-    }
-  }
-
-  const run = definition.properties.find(
-    (property): property is ts.MethodDeclaration =>
-      typescript.isMethodDeclaration(property) &&
-      property.name !== undefined &&
-      propertyName(property.name, state) === "run",
-  );
-  if (state.error) return;
-  if (
-    !run?.body ||
-    !run.parameters[0] ||
-    !typescript.isObjectBindingPattern(run.parameters[0].name)
-  )
-    return;
-
-  const assertBody = (body: ts.Node, hostBindings: ReadonlySet<string>): void => {
-    const visit = (node: ts.Node): void => {
-      if (state.error) return;
-      if (typescript.isCallExpression(node)) {
-        if (typescript.isPropertyAccessExpression(node.expression)) {
-          if (WORKFLOW_HOST_CALL_NAMES.has(node.expression.name.text)) {
-            failValidation(
-              state,
-              `Workflow host API ${node.expression.name.text} must be called directly`,
-            );
-            return;
-          }
-        } else if (typescript.isElementAccessExpression(node.expression)) {
-          const key = node.expression.argumentExpression;
-          if (
-            (typescript.isStringLiteral(key) && WORKFLOW_HOST_CALL_NAMES.has(key.text)) ||
-            (typescript.isIdentifier(key) && WORKFLOW_HOST_CALL_NAMES.has(key.text))
-          ) {
-            failValidation(state, "Workflow host APIs cannot be called through computed members");
-            return;
-          }
-        }
-
-        const directHost =
-          typescript.isIdentifier(node.expression) &&
-          WORKFLOW_HOST_CALL_NAMES.has(node.expression.text);
-        if (directHost && !hostBindings.has(node.expression.text)) {
-          failValidation(
-            state,
-            `Workflow host API ${node.expression.text} is not bound in this scope`,
-          );
-          return;
-        }
-        if (directHost && insideUnscopedCallback(node, body)) {
-          failValidation(
-            state,
-            `Workflow host API ${node.expression.text} cannot be called from an unscoped callback`,
-          );
-          return;
-        }
-        const helper = typescript.isIdentifier(node.expression)
-          ? helpers.get(node.expression.text)
-          : undefined;
-        helper?.parameters.forEach((parameter, index) => {
-          if (!WORKFLOW_HOST_CALL_NAMES.has(parameter)) return;
-          const argument = node.arguments[index];
-          if (
-            !argument ||
-            !typescript.isIdentifier(argument) ||
-            argument.text !== parameter ||
-            !hostBindings.has(parameter)
-          ) {
-            failValidation(
-              state,
-              `Workflow helper ${node.expression.getText(sourceFile)} requires same-named host binding ${parameter}`,
-            );
-          }
-        });
-        node.arguments.forEach((argument, index) => {
-          if (typescript.isIdentifier(argument) && WORKFLOW_HOST_CALL_NAMES.has(argument.text)) {
-            if (!hostBindings.has(argument.text) || helper?.parameters[index] !== argument.text) {
-              failValidation(
-                state,
-                `Workflow host API ${argument.text} may only be forwarded to a same-named helper parameter`,
-              );
-            }
-            return;
-          }
-          visit(argument);
-        });
-        if (!directHost) visit(node.expression);
-        return;
-      }
-      if (typescript.isIdentifier(node) && WORKFLOW_HOST_CALL_NAMES.has(node.text)) {
-        const parent = node.parent;
-        const isPropertyName =
-          (typescript.isPropertyAccessExpression(parent) && parent.name === node) ||
-          ((typescript.isPropertyAssignment(parent) || typescript.isMethodDeclaration(parent)) &&
-            parent.name === node);
-        if (!isPropertyName) {
-          failValidation(
-            state,
-            `Workflow host API ${node.text} may only be called directly or forwarded unchanged`,
-          );
-          return;
-        }
-      }
-      typescript.forEachChild(node, visit);
-    };
-    visit(body);
-  };
-
-  const runBindings = new Set(
-    run.parameters[0].name.elements.flatMap((element) =>
-      typescript.isIdentifier(element.name) && WORKFLOW_HOST_CALL_NAMES.has(element.name.text)
-        ? [element.name.text]
-        : [],
-    ),
-  );
-  assertBody(run.body, runBindings);
-  if (state.error) return;
-  for (const helper of helpers.values()) {
-    assertBody(
-      helper.body,
-      new Set(helper.parameters.filter((parameter) => WORKFLOW_HOST_CALL_NAMES.has(parameter))),
-    );
-    if (state.error) return;
-  }
-
-  const directlyHostCalling = new Set<string>();
-  const callsByHelper = new Map<string, Set<string>>();
-  for (const [name, helper] of helpers) {
-    const called = new Set<string>();
-    const visit = (node: ts.Node): void => {
-      if (typescript.isCallExpression(node) && typescript.isIdentifier(node.expression)) {
-        if (WORKFLOW_HOST_CALL_NAMES.has(node.expression.text)) directlyHostCalling.add(name);
-        if (helpers.has(node.expression.text)) called.add(node.expression.text);
-      }
-      typescript.forEachChild(node, visit);
-    };
-    visit(helper.body);
-    callsByHelper.set(name, called);
-  }
-  const hostCalling = new Set(directlyHostCalling);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const [name, called] of callsByHelper) {
-      if (!hostCalling.has(name) && [...called].some((callee) => hostCalling.has(callee))) {
-        hostCalling.add(name);
-        changed = true;
-      }
-    }
-  }
-  for (const helperName of hostCalling) {
-    const invocations: ts.CallExpression[] = [];
-    const collect = (node: ts.Node): void => {
-      if (
-        typescript.isCallExpression(node) &&
-        typescript.isIdentifier(node.expression) &&
-        node.expression.text === helperName
-      ) {
-        invocations.push(node);
-      }
-      typescript.forEachChild(node, collect);
-    };
-    collect(run.body);
-    for (const helper of helpers.values()) collect(helper.body);
-    if (invocations.length > 1) {
+  const rules = HOST_CALL_OPTION_RULES[options.call];
+  for (const name of options.names) {
+    if (rules.removed.has(name)) {
       failValidation(
         state,
-        `Workflow helper ${helperName} contains host calls and cannot be invoked from multiple call sites`,
+        `Workflow agent option '${name}' was removed; migrate to profile-native agent() options`,
       );
       return;
     }
-    for (const invocation of invocations) {
-      let current: ts.Node = invocation;
-      while (current.parent && !typescript.isFunctionLike(current.parent)) {
-        current = current.parent;
-        if (
-          typescript.isForStatement(current) ||
-          typescript.isForInStatement(current) ||
-          typescript.isForOfStatement(current) ||
-          typescript.isWhileStatement(current) ||
-          typescript.isDoStatement(current)
-        ) {
-          failValidation(
-            state,
-            `Workflow helper ${helperName} contains host calls and cannot be invoked from a loop`,
-          );
-          return;
-        }
-      }
-      const container = current.parent;
-      const containerBody = container && "body" in container ? container.body : undefined;
-      if (
-        container &&
-        typescript.isFunctionLike(container) &&
-        !typescript.isMethodDeclaration(container) &&
-        ![...helpers.values()].some((helper) => helper.body === containerBody)
-      ) {
-        const parentCall = container.parent;
-        const callbackIsDeterministicallyScoped =
-          typescript.isCallExpression(parentCall) &&
-          typescript.isIdentifier(parentCall.expression) &&
-          (parentCall.expression.text === "pipeline" || parentCall.expression.text === "phase") &&
-          parentCall.arguments.some((argument) => argument === container);
-        if (!callbackIsDeterministicallyScoped) {
-          failValidation(
-            state,
-            `Workflow helper ${helperName} contains host calls and cannot be invoked from an unscoped callback`,
-          );
-          return;
-        }
-      }
+    if (!rules.allowed.has(name)) {
+      failValidation(state, `Unknown workflow ${options.call} option: ${name}`);
+      return;
     }
-    const assertDirectReference = (node: ts.Node): void => {
-      if (state.error) return;
-      if (typescript.isIdentifier(node) && node.text === helperName) {
-        const parent = node.parent;
-        const declarationName =
-          (typescript.isFunctionDeclaration(parent) || typescript.isVariableDeclaration(parent)) &&
-          parent.name === node;
-        const directCall = typescript.isCallExpression(parent) && parent.expression === node;
-        if (!declarationName && !directCall) {
-          failValidation(
-            state,
-            `Workflow helper ${helperName} contains host calls and must be invoked directly`,
-          );
-          return;
-        }
-      }
-      typescript.forEachChild(node, assertDirectReference);
-    };
-    assertDirectReference(run.body);
-    if (state.error) return;
-    for (const helper of helpers.values()) assertDirectReference(helper.body);
-    if (state.error) return;
   }
+  const missing = rules.required.find((name) => !options.names.includes(name));
+  if (missing && !options.hasDynamicShape) {
+    failValidation(state, `Workflow ${options.call} options require '${missing}'`);
+    return;
+  }
+  const isPartial = options.hasDynamicShape || options.hasDynamicValue;
+  const parsed = (isPartial ? rules.partialSchema : rules.schema).safeParse(options.values);
+  if (parsed.success) return;
+  const issue = parsed.error.issues[0];
+  const path = issue?.path.length ? ` at ${issue.path.join(".")}` : "";
+  failValidation(state, `Invalid workflow ${options.call} options${path}: ${issue?.message}`);
 }
 
-function assertStaticHostCallArguments(
-  sourceFile: ts.SourceFile,
-  state: WorkflowValidationState,
-): void {
-  const agentOptionKeys = new Set(["profile", "model", "reasoning", "options", "cwd", "label"]);
-
-  const assertStaticObject = (input: {
-    node: ts.Expression;
-    label: string;
-    allowedKeys: ReadonlySet<string>;
-    schema: z.ZodType;
-    partialSchema: z.ZodType;
-    requiredKeys?: ReadonlySet<string>;
-    removedKeys?: ReadonlySet<string>;
-  }): void => {
-    if (!typescript.isObjectLiteralExpression(input.node)) return;
-    let hasDynamicShape = false;
-    let hasDynamicValue = false;
-    const keys = new Set<string>();
-    const staticValues: Record<string, JsonValue> = {};
-    for (const property of input.node.properties) {
-      if (typescript.isSpreadAssignment(property)) {
-        hasDynamicShape = true;
-        continue;
-      }
-      let name: string;
-      if (typescript.isShorthandPropertyAssignment(property)) {
-        name = property.name.text;
-        hasDynamicValue = true;
-      } else if (typescript.isPropertyAssignment(property)) {
-        if (
-          typescript.isComputedPropertyName(property.name) &&
-          (typescript.isStringLiteral(property.name.expression) ||
-            typescript.isNumericLiteral(property.name.expression))
-        ) {
-          name = property.name.expression.text;
-        } else {
-          const staticName = propertyName(property.name, state);
-          if (staticName === undefined) {
-            state.error = null;
-            hasDynamicShape = true;
-            continue;
-          }
-          name = staticName;
-        }
-        const staticValue = literalValue(property.initializer, state);
-        if (state.error) {
-          state.error = null;
-          hasDynamicValue = true;
-        } else {
-          staticValues[name] = staticValue!;
-        }
-      } else {
-        hasDynamicShape = true;
-        continue;
-      }
-      if (input.removedKeys?.has(name)) {
-        failValidation(
-          state,
-          `Workflow agent option '${name}' was removed; migrate to profile-native agent() options`,
-        );
-        return;
-      }
-      if (!input.allowedKeys.has(name)) {
-        failValidation(state, `Unknown workflow ${input.label} option: ${name}`);
-        return;
-      }
-      keys.add(name);
-    }
-    if (!hasDynamicShape) {
-      for (const required of input.requiredKeys ?? []) {
-        if (!keys.has(required)) {
-          failValidation(state, `Workflow ${input.label} options require '${required}'`);
-          return;
-        }
-      }
-    }
-    const parsed = (
-      hasDynamicShape || hasDynamicValue ? input.partialSchema : input.schema
-    ).safeParse(staticValues);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const path = issue?.path.length ? ` at ${issue.path.join(".")}` : "";
-      failValidation(state, `Invalid workflow ${input.label} options${path}: ${issue?.message}`);
-    }
-  };
-
-  const visit = (node: ts.Node): void => {
-    if (state.error) return;
-    if (typescript.isCallExpression(node) && typescript.isIdentifier(node.expression)) {
-      const name = node.expression.text;
-      if (name === "agent") {
-        if (node.arguments.length < 2) {
-          failValidation(state, "Workflow agent() requires options with a profile");
-          return;
-        }
-        if (node.arguments.length > 2) {
-          failValidation(state, "Workflow agent() accepts exactly a prompt and options");
-          return;
-        }
-        const options = node.arguments[1];
-        if (options) {
-          assertStaticObject({
-            node: options,
-            label: "agent",
-            allowedKeys: agentOptionKeys,
-            requiredKeys: new Set(["profile"]),
-            removedKeys: new Set(REMOVED_AGENT_OPTIONS),
-            schema: workflowRequestedAgentOptionsSchema,
-            partialSchema: workflowRequestedAgentOptionsSchema.partial(),
-          });
-        }
-      } else if (name === "parallel") {
-        if (node.arguments.length !== 1) {
-          failValidation(state, "Workflow parallel() accepts only an array of promises");
-          return;
-        }
-      } else if (name === "pipeline") {
-        if (node.arguments.length > 3) {
-          failValidation(
-            state,
-            "Workflow pipeline() accepts items, a callback, and optional options",
-          );
-          return;
-        }
-        const options = node.arguments[2];
-        if (options) {
-          assertStaticObject({
-            node: options,
-            label: "pipeline",
-            allowedKeys: new Set(["concurrency"]),
-            schema: workflowPipelineOptionsSchema,
-            partialSchema: workflowPipelineOptionsSchema,
-          });
-        }
-      } else if (name === "waitForReply") {
-        if (node.arguments.length > 1) {
-          failValidation(state, "Workflow waitForReply() accepts one optional options object");
-          return;
-        }
-        const options = node.arguments[0];
-        if (options) {
-          assertStaticObject({
-            node: options,
-            label: "waitForReply",
-            allowedKeys: new Set([
-              "prompt",
-              "platform",
-              "channelId",
-              "messageId",
-              "fromUserId",
-              "timeoutMs",
-            ]),
-            schema: workflowWaitForReplyOptionsSchema,
-            partialSchema: workflowWaitForReplyOptionsSchema,
-          });
-        }
-      }
-    }
-    typescript.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-}
-
-function extractDefinitionObject(
-  source: string,
-  state: WorkflowValidationState,
-): ts.ObjectLiteralExpression | undefined {
-  const parseError = syntaxError(source);
-  if (parseError) {
-    failValidation(state, `Invalid workflow JavaScript syntax: ${parseError}`);
-    return undefined;
+function readStaticMetadata(source: string): ResultType<JsonObject, WorkflowDefinitionInvalid> {
+  const invalid = (message: string) => new WorkflowDefinitionInvalid({ message });
+  const parsed = parseWorkflowDefinition(source);
+  if (parsed.isErr()) return Result.err(invalid(parsed.error));
+  const { hostCallOptions, metadata, error } = parsed.value;
+  const state: WorkflowValidationState = { error: null };
+  for (const options of hostCallOptions) {
+    assertHostCallOptions(options, state);
+    if (state.error) return Result.err(invalid(state.error));
   }
-
-  const sourceFile = typescript.createSourceFile(
-    "workflow.js",
-    source,
-    typescript.ScriptTarget.ESNext,
-    true,
-    typescript.ScriptKind.JS,
-  );
-  assertNoForbiddenSyntax(sourceFile, source, state);
-  if (state.error) return undefined;
-  const importStatement = sourceFile.statements[0];
-  if (!importStatement || !typescript.isImportDeclaration(importStatement)) {
-    failValidation(state, "Workflow first statement must import defineWorkflow");
-    return undefined;
-  }
-  if (
-    !typescript.isStringLiteral(importStatement.moduleSpecifier) ||
-    importStatement.moduleSpecifier.text !== "@lilac/workflow"
-  ) {
-    failValidation(state, 'Workflow may import only from "@lilac/workflow"');
-    return undefined;
-  }
-  if (importStatement.attributes) {
-    failValidation(state, "Workflow import attributes are not allowed");
-    return undefined;
-  }
-  const clause = importStatement.importClause;
-  if (
-    !clause ||
-    clause.phaseModifier === typescript.SyntaxKind.TypeKeyword ||
-    clause.name ||
-    !clause.namedBindings ||
-    !typescript.isNamedImports(clause.namedBindings) ||
-    clause.namedBindings.elements.length !== 1
-  ) {
-    failValidation(
-      state,
-      'Workflow import must be exactly: import { defineWorkflow } from "@lilac/workflow"',
-    );
-    return undefined;
-  }
-  const imported = clause.namedBindings.elements[0];
-  if (
-    !imported ||
-    imported.propertyName ||
-    imported.name.text !== "defineWorkflow" ||
-    imported.isTypeOnly
-  ) {
-    failValidation(state, "defineWorkflow cannot be aliased or imported as a type");
-    return undefined;
-  }
-
-  const exportStatement = sourceFile.statements[sourceFile.statements.length - 1];
-  if (
-    !exportStatement ||
-    !typescript.isExportAssignment(exportStatement) ||
-    exportStatement.isExportEquals
-  ) {
-    failValidation(state, "Workflow last statement must be the default defineWorkflow export");
-    return undefined;
-  }
-  assertTopLevelHelpers(sourceFile.statements.slice(1, -1), state);
-  if (state.error) return undefined;
-  const call = exportStatement.expression;
-  if (
-    !typescript.isCallExpression(call) ||
-    !typescript.isIdentifier(call.expression) ||
-    call.expression.text !== "defineWorkflow" ||
-    call.arguments.length !== 1
-  ) {
-    failValidation(state, "Default export must be defineWorkflow({...})");
-    return undefined;
-  }
-  const definition = call.arguments[0];
-  if (!definition || !typescript.isObjectLiteralExpression(definition)) {
-    failValidation(state, "defineWorkflow requires one object literal");
-    return undefined;
-  }
-  assertBindingSafeHostCalls(sourceFile, definition, state);
-  if (state.error) return undefined;
-  assertStaticHostCallArguments(sourceFile, state);
-  if (state.error) return undefined;
-  return definition;
-}
-
-function extractStaticMetadata(
-  definition: ts.ObjectLiteralExpression,
-  state: WorkflowValidationState,
-): JsonObject | undefined {
-  const allowed = new Set(["name", "description", "input", "resources", "limits", "run"]);
-  const output: Record<string, JsonValue> = {};
-  const seen = new Set<string>();
-  let hasRun = false;
-
-  for (const property of definition.properties) {
-    if (!property.name) {
-      failValidation(state, "Workflow definition properties must be named");
-      return undefined;
-    }
-    const name = propertyName(property.name, state);
-    if (name === undefined) return undefined;
-    if (name === "capabilities") {
-      failValidation(
-        state,
-        "Workflow definition property 'capabilities' was removed; rename resource bounds to 'resources'",
-      );
-      return undefined;
-    }
-    if (!allowed.has(name)) {
-      failValidation(state, `Unknown workflow definition property: ${name}`);
-      return undefined;
-    }
-    if (seen.has(name)) {
-      failValidation(state, `Duplicate workflow definition property: ${name}`);
-      return undefined;
-    }
-    seen.add(name);
-    if (name === "run") {
-      if (!typescript.isMethodDeclaration(property)) {
-        failValidation(state, "Workflow run must use async method syntax");
-        return undefined;
-      }
-      const isAsync = property.modifiers?.some(
-        (modifier) => modifier.kind === typescript.SyntaxKind.AsyncKeyword,
-      );
-      if (!isAsync || !property.body || property.parameters.length !== 1) {
-        failValidation(
-          state,
-          "Workflow run must be an async method with exactly one context parameter",
-        );
-        return undefined;
-      }
-      const parameter = property.parameters[0];
-      if (!parameter || !typescript.isObjectBindingPattern(parameter.name)) {
-        failValidation(state, "Workflow run context must use object destructuring");
-        return undefined;
-      }
-      for (const element of parameter.name.elements) {
-        if (
-          element.dotDotDotToken ||
-          element.initializer ||
-          !typescript.isIdentifier(element.name) ||
-          (element.propertyName !== undefined &&
-            propertyName(element.propertyName, state) !== element.name.text) ||
-          !WORKFLOW_RUN_CONTEXT_NAMES.has(element.name.text)
-        ) {
-          failValidation(
-            state,
-            "Workflow run context may destructure only unaliased declared workflow APIs",
-          );
-          return undefined;
-        }
-      }
-      assertNoShadowedWorkflowBindings(property.body, state);
-      if (state.error) return undefined;
-      hasRun = true;
-      continue;
-    }
-    if (!typescript.isPropertyAssignment(property)) {
-      failValidation(state, `Workflow ${name} must be an explicit static property`);
-      return undefined;
-    }
-    const value = literalValue(property.initializer, state);
-    if (state.error) return undefined;
-    output[name] = value!;
-  }
-  if (!hasRun) {
-    failValidation(state, "Workflow definition requires an async run method");
-    return undefined;
-  }
-  const parsed = jsonObjectSchema.safeParse(output);
-  if (!parsed.success) {
-    failValidation(state, parsed.error.issues[0]?.message ?? "Workflow metadata is invalid");
-    return undefined;
-  }
-  return parsed.data;
-}
-
-function bindingNames(name: ts.BindingName): string[] {
-  if (typescript.isIdentifier(name)) return [name.text];
-  return name.elements.flatMap((element) =>
-    typescript.isOmittedExpression(element) ? [] : bindingNames(element.name),
-  );
-}
-
-function assertNoShadowedWorkflowBindings(body: ts.Node, state: WorkflowValidationState): void {
-  const reserved = WORKFLOW_RUN_CONTEXT_NAMES;
-  const visit = (node: ts.Node): void => {
-    if (state.error) return;
-    let names: string[];
-    if (
-      typescript.isVariableDeclaration(node) ||
-      typescript.isParameter(node) ||
-      typescript.isBindingElement(node)
-    ) {
-      names = bindingNames(node.name);
-    } else if (
-      typescript.isFunctionDeclaration(node) ||
-      typescript.isClassDeclaration(node) ||
-      typescript.isFunctionExpression(node) ||
-      typescript.isClassExpression(node)
-    ) {
-      names = node.name ? [node.name.text] : [];
-    } else {
-      names = [];
-    }
-    for (const name of names) {
-      if (reserved.has(name)) {
-        failValidation(state, `Workflow code cannot shadow reserved host API binding: ${name}`);
-        return;
-      }
-    }
-    typescript.forEachChild(node, visit);
-  };
-  visit(body);
+  return metadata
+    ? Result.ok(metadata)
+    : Result.err(invalid(error ?? "Workflow metadata is invalid"));
 }
 
 function matchesWorkflowSchemaType(type: WorkflowJsonSchema["type"], value: JsonValue): boolean {
@@ -1491,10 +613,7 @@ export function validateWorkflowSourceUnchecked(params: {
       return invalid(`Workflow source exceeds ${MAX_WORKFLOW_SOURCE_BYTES} bytes`);
     }
     const state: WorkflowValidationState = { error: null };
-    const definition = extractDefinitionObject(params.source, state);
-    if (!definition || state.error) return invalid(state.error ?? "Workflow definition is invalid");
-    const raw = extractStaticMetadata(definition, state);
-    if (!raw || state.error) return invalid(state.error ?? "Workflow metadata is invalid");
+    const raw = yield* readStaticMetadata(params.source);
     const parsedMetadata = workflowMetadataSchema.safeParse({
       name: raw.name,
       description: raw.description,

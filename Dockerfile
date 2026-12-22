@@ -238,6 +238,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/apps/remote-runner/target \
     bun scripts/build-remote-runner.ts --all
 
+# The library Core loads to check and compile workflow scripts. This image and the runtime image
+# share a Debian release, so the library finds the glibc it was linked with.
+FROM rust:1.100-slim-trixie AS workflow-parser
+WORKDIR /build
+COPY apps/core/native/workflow-parser/Cargo.toml apps/core/native/workflow-parser/Cargo.lock ./
+COPY apps/core/native/workflow-parser/src src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked \
+  && install -D -m 0755 target/release/liblilac_workflow_parser.so dist/liblilac_workflow_parser.so
+
 FROM deps AS web
 WORKDIR /app
 COPY apps/web/package.json apps/web/package.json
@@ -281,6 +292,7 @@ COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools
 COPY --from=tool-worker /app/apps/tool-bridge/dist/ /app/apps/tool-bridge/dist/
 COPY --from=remote-runner /build/apps/remote-runner/dist/ /app/apps/remote-runner/dist/
+COPY --from=workflow-parser /build/dist/ /app/apps/core/native/workflow-parser/dist/
 
 # Keep the launcher and resident worker outside the lilac-writable application build tree.
 COPY --from=native-launcher --chmod=0755 /build/tools /usr/local/bin/tools

@@ -3,7 +3,7 @@ description: Install Bun dependencies and the toolchains a CI job's gates need.
 
 inputs:
   rust:
-    description: Install the pinned Rust toolchain for the remote runner build.
+    description: Install the pinned Rust toolchains for the remote runner and workflow parser builds.
     default: "false"
   architecture-lint:
     description: Install the pinned Rust toolchain for the architecture analyzer build.
@@ -32,19 +32,27 @@ runs:
         # the standard library for every launcher target.
         cache-dependency-path: apps/tool-bridge/*.go
 
-    # apps/remote-runner/rust-toolchain.toml pins the compiler, rustfmt and targets.
+    # Each crate's rust-toolchain.toml pins the compiler, rustfmt and targets.
     - name: Setup Rust for the remote runner
       if: inputs.rust == 'true'
       shell: bash
       run: rustup toolchain install
       working-directory: apps/remote-runner
 
-    - name: Cache the remote runner build
+    - name: Setup Rust for the workflow parser
+      if: inputs.rust == 'true'
+      shell: bash
+      run: rustup toolchain install
+      working-directory: apps/core/native/workflow-parser
+
+    - name: Cache the remote runner and workflow parser builds
       if: inputs.rust == 'true'
       uses: Swatinem/rust-cache@v2
       with:
-        workspaces: apps/remote-runner
-        shared-key: remote-runner
+        workspaces: |
+          apps/remote-runner
+          apps/core/native/workflow-parser
+        shared-key: core-native
 
     # scripts/architecture/native/rust-toolchain.toml pins the compiler and rustfmt.
     - name: Setup Rust for the architecture analyzer
