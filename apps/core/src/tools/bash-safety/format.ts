@@ -41,38 +41,51 @@ function excerpt(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen)}...` : text;
 }
 
-type AuthorizationHeader = { readonly prefix: string; readonly indent: string };
+/** A header whose value reaches the end of its line, so the next line can continue it. */
+type OpenAuthorizationHeader = { readonly line: string; readonly quoted: boolean };
 
 function redactAuthorizationHeaders(text: string): string {
   if (!/authorization/i.test(text)) return text;
 
-  let header: AuthorizationHeader | null = null;
   const linesAndBreaks = text.split(/(\r\n|[\r\n\u2028\u2029])/);
+  let header: OpenAuthorizationHeader | null = null;
   for (let index = 0; index < linesAndBreaks.length; index += 2) {
     const line = linesAndBreaks[index] ?? "";
-    if (header && continuesAuthorizationHeader(line, header)) {
-      linesAndBreaks[index] = line.replace(/[^\s'"][^'"]*/, "<redacted>");
-      if (/['"]/.test(line)) header = null;
-      continue;
-    }
+    const continued = header && continuesAuthorizationHeader(line, header) ? header : null;
+    const wrapped = continued ? (/^[^'"]*/.exec(line)?.[0] ?? "") : "";
+    const rest = line.slice(wrapped.length);
+    const redacted = rest.replace(/(authorization\s*:\s*)[^'"]+/gi, "$1<redacted>");
+    linesAndBreaks[index] = wrapped.replace(/\S.*/, "<redacted>") + redacted;
+    if (continued && rest === "") continue;
 
-    const redacted = line.replace(/(authorization\s*:\s*)[^'"]+/gi, "$1<redacted>");
-    linesAndBreaks[index] = redacted;
-    header = /authorization\s*:[^'"]*$/i.test(redacted) ? authorizationHeader(line) : null;
+    header = openAuthorizationHeader(redacted, continued?.line ?? line);
   }
   return linesAndBreaks.join("");
 }
 
-function authorizationHeader(line: string): AuthorizationHeader {
-  const prefix = /^[^\w'"]*/.exec(line)?.[0] ?? "";
-  return { prefix, indent: prefix.replace(/\S/g, " ") };
+function openAuthorizationHeader(text: string, line: string): OpenAuthorizationHeader | null {
+  const opened = /(['"]?)(?:proxy-|x-)?authorization\s*:[^'"]*$/i.exec(text);
+  return opened ? { line, quoted: opened[1] !== "" } : null;
 }
 
-/** A wrapped value is indented deeper than its header, after the `> ` that `curl -v` puts on both. */
-function continuesAuthorizationHeader(line: string, header: AuthorizationHeader): boolean {
-  const indent = /^\s*/.exec(line)?.[0] ?? "";
-  if (!header.indent.startsWith(indent)) return true;
-  return line.startsWith(header.prefix) && /\s/.test(line.charAt(header.prefix.length));
+/**
+ * A wrapped value is indented deeper than its header's line, or stays inside the header's quotes.
+ * Both lines can start with the same marker, such as `> `, or with different line numbers or diff signs.
+ */
+function continuesAuthorizationHeader(line: string, header: OpenAuthorizationHeader): boolean {
+  if (header.quoted && /^\s/.test(line)) return true;
+
+  let column = 0;
+  while (column < line.length && isSameMarker(line.charAt(column), header.line.charAt(column))) {
+    column += 1;
+  }
+  const startsHeaderText =
+    !/[a-z]$/i.test(header.line.slice(0, column)) && !/[<>|*]/.test(header.line.charAt(column));
+  return startsHeaderText && /\s/.test(line.charAt(column));
+}
+
+function isSameMarker(left: string, right: string): boolean {
+  return left === right || (/[\s\d:+-]/.test(left) && /[\s\d:+-]/.test(right));
 }
 
 export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {

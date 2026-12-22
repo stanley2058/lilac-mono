@@ -86,12 +86,36 @@ describe("bash output redaction", () => {
       "> Authorization: <redacted>\r\n<redacted>\r\n> Host: x",
     ],
     [
+      " Authorization: Bearer\n-  old-value\n+  new-value\n-Accept: json\n+Accept: text",
+      " Authorization: <redacted>\n<redacted>\n<redacted>\n-Accept: json\n+Accept: text",
+    ],
+    [
+      "     9\tAuthorization: Bearer\n    10\t  wrapped-value\n    11\tHost: x",
+      "     9\tAuthorization: <redacted>\n    <redacted>\n    11\tHost: x",
+    ],
+    [
+      "a.http:12:Authorization: Bearer\na.http-13-  wrapped-value\na.http-14-Host: x",
+      "a.http:12:Authorization: <redacted>\n<redacted>\na.http-14-Host: x",
+    ],
+    [
+      "12:$ curl -H 'Authorization: Bearer\n13-  wrapped-value' https://x.test\n14-next",
+      "12:$ curl -H 'Authorization: <redacted>\n<redacted>' https://x.test\n14-next",
+    ],
+    [
+      "> curl -H 'Authorization: Bearer\n>   first-value' -H 'Proxy-Authorization: Basic\n>   second-value' https://x.test",
+      "> curl -H 'Authorization: <redacted>\n<redacted>' -H 'Proxy-Authorization: <redacted>\n<redacted>' https://x.test",
+    ],
+    [
       "- Authorization: >-\n    Bearer wrapped-value\n  Accept: json",
       "- Authorization: <redacted>\n    <redacted>\n  Accept: json",
     ],
     [
       "curl -H 'Authorization: Bearer\n  wrapped-value' https://x.test\n  next",
       "curl -H 'Authorization: <redacted>\n  <redacted>' https://x.test\n  next",
+    ],
+    [
+      "curl -H 'Authorization: Bearer\n  first-value\n  ' -H 'Proxy-Authorization: Basic second-value' https://x.test",
+      "curl -H 'Authorization: <redacted>\n  <redacted>\n  ' -H 'Proxy-Authorization: <redacted>' https://x.test",
     ],
     [
       "> Authorization: Basic abc=\r\n> Host: x\r\n",
@@ -105,8 +129,11 @@ describe("bash output redaction", () => {
     "Authorization:\nstatus: ready\nlast",
     "Authorization:\n\nstatus: ready\nlast",
     "Authorization: Bearer\nstatus: ready\nlast",
+    "Authorization: Bearer\nA line\nlast",
+    "Authorization: Bearer\n- item\n200 OK\nlast",
     "  Authorization: Bearer header-value\n  Accept: json\nlast",
     "> Authorization: Bearer header-value\n  status: ready\nlast",
+    "  send(authorization: string) {\n  status: ready\nlast",
     "Authorization: Bearer header-value\n\n  status: ready\nlast",
   ])("keeps the lines after the authorization header in %j", (input) => {
     expect(redactSecrets(input).split("\n").slice(1)).toEqual(input.split("\n").slice(1));
