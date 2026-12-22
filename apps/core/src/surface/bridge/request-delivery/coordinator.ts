@@ -42,6 +42,7 @@ export type PreparedPublicationRecoverySummary = {
 /** A process that dies while it publishes leaves its claim behind until the claim expires. */
 export type PublicationClaimWait = {
   readonly timeoutMs: number;
+  readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly onWait?: (contendedCount: number) => void;
 };
@@ -506,29 +507,32 @@ export class RequestDeliveryCoordinator<
     let ambiguous = 0;
     let terminalized = 0;
     const failures: Error[] = [];
-    let contended: PreparedRequestDelivery<TEnvelope>[] = [];
-    const recover = async (
-      record: PreparedRequestDelivery<TEnvelope>,
-      canWaitForClaim: boolean,
-    ): Promise<void> => {
-      const recovery = await this.#publishPrepared(record, publisher);
-      recovery.match({
-        err: (error) => failures.push(error),
-        ok: (outcome) => {
-          if (canWaitForClaim && isContendedClaim(outcome.publicationError)) {
-            contended.push(record);
-            return;
-          }
-          if (outcome.status === "published") published += 1;
-          if (outcome.status === "already-published") alreadyPublished += 1;
-          if (outcome.status === "terminalized") terminalized += 1;
-          if (outcome.status === "ambiguous") ambiguous += 1;
-          if (outcome.publicationError) failures.push(outcome.publicationError);
-        },
-      });
-    };
     const claimWait = input?.claimWait;
-    let claimPolls = claimWait ? Math.ceil(claimWait.timeoutMs / PUBLICATION_CLAIM_POLL_MS) : 0;
+    const claimDeadline = claimWait ? claimWait.now() + claimWait.timeoutMs : 0;
+    let contended: {
+      readonly record: PreparedRequestDelivery<TEnvelope>;
+      readonly outcome: PrepareAndPublishOutcome<TEnvelope, TWork>;
+    }[] = [];
+    const count = (outcome: PrepareAndPublishOutcome<TEnvelope, TWork>): void => {
+      if (outcome.status === "published") published += 1;
+      if (outcome.status === "already-published") alreadyPublished += 1;
+      if (outcome.status === "terminalized") terminalized += 1;
+      if (outcome.status === "ambiguous") ambiguous += 1;
+      if (outcome.publicationError) failures.push(outcome.publicationError);
+    };
+    const recover = async (record: PreparedRequestDelivery<TEnvelope>): Promise<void> => {
+      const recovery = await this.#publishPrepared(record, publisher);
+      if (recovery.isErr()) {
+        failures.push(recovery.error);
+        return;
+      }
+      const outcome = recovery.value;
+      if (claimWait && isContendedClaim(outcome.publicationError)) {
+        contended.push({ record, outcome });
+        return;
+      }
+      count(outcome);
+    };
     const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
     let after: { readonly createdAt: number; readonly requestDeliveryId: string } | undefined;
     for (;;) {
@@ -547,7 +551,7 @@ export class RequestDeliveryCoordinator<
         err: (error) => ({ kind: "error", error }),
       });
       if (page.kind === "error") return Result.err(page.error);
-      for (const record of page.records) await recover(record, claimPolls > 0);
+      for (const record of page.records) await recover(record);
       const last = page.records.at(-1);
       if (!last || page.records.length < limit) break;
       after = {
@@ -556,13 +560,19 @@ export class RequestDeliveryCoordinator<
       };
     }
     if (claimWait && contended.length > 0) claimWait.onWait?.(contended.length);
-    while (claimWait && contended.length > 0) {
-      await claimWait.sleep(PUBLICATION_CLAIM_POLL_MS);
-      claimPolls -= 1;
+    while (claimWait && contended.length > 0 && claimWait.now() < claimDeadline) {
+      await claimWait.sleep(Math.min(PUBLICATION_CLAIM_POLL_MS, claimDeadline - claimWait.now()));
       const waiting = contended;
       contended = [];
-      for (const record of waiting) await recover(record, claimPolls > 0);
+      for (const entry of waiting) {
+        if (claimWait.now() >= claimDeadline) {
+          contended.push(entry);
+          continue;
+        }
+        await recover(entry.record);
+      }
     }
+    for (const { outcome } of contended) count(outcome);
     return Result.ok({
       published,
       alreadyPublished,

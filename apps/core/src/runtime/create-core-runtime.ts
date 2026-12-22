@@ -1801,6 +1801,7 @@ export async function createCoreRuntime(
             {
               claimWait: {
                 timeoutMs: REQUEST_PUBLICATION_CLAIM_TTL_MS + 5_000,
+                now: () => performance.now(),
                 sleep: Bun.sleep,
                 onWait: (count) =>
                   logger.info("Waiting for publication claims left by the previous process", {

@@ -616,9 +616,15 @@ describe("durable request delivery", () => {
   });
 
   test("waits for publication claims that a killed process left behind", async () => {
-    const recoverAfterPolls = async (expiresAfterPolls: number) => {
+    const recoverAfterPolls = async (expiresAfterPolls: number, acquireMs = 0) => {
       const store = createStore();
       const blobs = await memoryBlobStore();
+      await using _handles = {
+        async [Symbol.asyncDispose]() {
+          store.close();
+          await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+        },
+      };
       const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
       for (const requestId of ["request-1", "request-2"]) {
         const requestDeliveryId = crypto.randomUUID();
@@ -635,21 +641,26 @@ describe("durable request delivery", () => {
       const claims = publicationClaimMethods();
       const waits: number[] = [];
       let polls = 0;
+      let elapsedMs = 0;
       const summary = value(
         await delivery.recoverPreparedPublications(
           {
             ...claims,
-            acquire: async (input) =>
-              polls < expiresAfterPolls
+            acquire: async (input) => {
+              elapsedMs += acquireMs;
+              return polls < expiresAfterPolls
                 ? Result.ok({ status: "contended" as const })
-                : claims.acquire(input),
+                : claims.acquire(input);
+            },
             publish: async () => Result.ok({ streamId: "100-0" }),
             classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
           },
           {
             claimWait: {
               timeoutMs: 2_000,
-              sleep: async () => {
+              now: () => elapsedMs,
+              sleep: async (ms) => {
+                elapsedMs += ms;
                 polls += 1;
               },
               onWait: (count) => waits.push(count),
@@ -657,9 +668,7 @@ describe("durable request delivery", () => {
           },
         ),
       );
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
-      return { summary, waits, polls };
+      return { summary, waits, polls, elapsedMs };
     };
 
     expect(await recoverAfterPolls(0)).toMatchObject({
@@ -675,6 +684,10 @@ describe("durable request delivery", () => {
     const stuck = await recoverAfterPolls(Number.POSITIVE_INFINITY);
     expect(stuck).toMatchObject({ summary: { published: 0, ambiguous: 2 }, polls: 4 });
     expect(stuck.summary.failures).toHaveLength(2);
+    expect(await recoverAfterPolls(Number.POSITIVE_INFINITY, 350)).toMatchObject({
+      summary: { published: 0, ambiguous: 2 },
+      elapsedMs: 2_000,
+    });
   });
 
   test("reconciles a publication receipt after delivery wins the accept or terminal race", async () => {
