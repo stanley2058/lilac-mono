@@ -891,7 +891,7 @@ export const coreManifest: Manifest<P> = {
             {
               path: "agent.transcriptRetention.maxRequests",
               label: "Keep at most",
-              help: "Maximum completed request transcripts to keep. Applies independently of Keep for; use no limit to remove the count cap.",
+              help: "Maximum completed request transcripts to keep. Transcripts that a conversation still uses are always kept and do not count. Applies independently of Keep for; use no limit to remove the count cap.",
             },
           ],
         },

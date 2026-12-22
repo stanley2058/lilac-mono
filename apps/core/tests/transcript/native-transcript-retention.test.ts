@@ -133,6 +133,35 @@ test("pinned native history does not push other requests out of the count limit"
   f.store.close();
 });
 
+test("count pruning also removes the requests that a pruned request released", async () => {
+  const f = await fixture();
+  f.save("used", "discord");
+  f.save("user", "discord");
+  f.store.close();
+  const db = new Database(f.path);
+  db.run("INSERT INTO core_primary_lineage_manifests VALUES ('user', 2, '{}', 0)");
+  db.run(
+    "INSERT INTO core_lineage_request_refs VALUES ('user', 0, 0, 'request', 'used', 'digest')",
+  );
+  db.close();
+
+  const limited = new SqliteTranscriptStore(f.path, undefined, undefined, {
+    retention: { maxAgeMs: { kind: "unlimited" }, maxRequests: { kind: "bounded", value: 1 } },
+  });
+  value(
+    limited.saveRequestTranscript({
+      requestId: "newest",
+      requestClient: "discord",
+      sessionId: "discord:channel",
+      messages: [{ role: "user", content: "newest" }],
+    }),
+  );
+  expect(value(limited.getRequestTranscript({ requestId: "user" }))).toBeNull();
+  expect(value(limited.getRequestTranscript({ requestId: "used" }))).toBeNull();
+  expect(value(limited.getRequestTranscript({ requestId: "newest" }))).not.toBeNull();
+  limited.close();
+});
+
 test("schema 12 migration pins existing native transcripts before the next global prune", async () => {
   const f = await fixture();
   f.save("existing");

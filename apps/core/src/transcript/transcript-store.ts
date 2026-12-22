@@ -5857,9 +5857,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const count = typeof countRow?.c === "number" ? countRow.c : 0;
       if (count > retention.maxRequests.value) {
         // Referenced rows cannot be deleted, so counting them would push out every other request.
-        const victims = this.db
-          .query<{ request_id: string }, [number]>(
-            `SELECT request_id FROM request_transcripts
+        const selectVictims = this.db.query<{ request_id: string }, [number]>(
+          `SELECT request_id FROM request_transcripts
              WHERE NOT EXISTS (
                SELECT 1 FROM core_lineage_request_refs lineage_ref
                WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
@@ -5868,11 +5867,14 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
                WHERE native_ref.request_id = request_transcripts.request_id
              )
              ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?`,
-          )
-          .all(retention.maxRequests.value);
-
-        for (const v of victims) {
-          this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [v.request_id]);
+        );
+        // Deleting a request releases the requests it used, which can put more of them over the limit.
+        for (;;) {
+          const victims = selectVictims.all(retention.maxRequests.value);
+          if (victims.length === 0) break;
+          for (const v of victims) {
+            this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [v.request_id]);
+          }
         }
       }
     }
