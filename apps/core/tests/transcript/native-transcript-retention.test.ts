@@ -140,8 +140,8 @@ test("count pruning also removes the requests that a pruned request released", a
   const f = await fixture({
     retention: { maxAgeMs: { kind: "unlimited" }, maxRequests: { kind: "bounded", value: 1 } },
   });
-  using db = new Database(f.path);
   try {
+    using db = new Database(f.path);
     f.save("used");
     f.save("user", "discord");
     db.run("INSERT INTO core_primary_lineage_manifests VALUES ('user', 2, '{}', 0)");
