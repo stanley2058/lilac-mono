@@ -295,10 +295,16 @@ Each lane is one file, and the last command runs one of them:
 | `faults` | A slow or lost Redis, a full disk, a large provider error |
 | `tools` | Output, files, searches, jobs, and edits |
 | `history` | Long threads, compaction, images, and steering |
+| `fanout` | Wide workflows, many threads at once, and agents after many old requests |
+| `memory` | Search, summaries, and discovery over old threads and Discord messages |
+| `storage` | Attachments, cut-off uploads, and slow S3 |
+| `browser` | The web app in a headless browser: long answers, lost connections, and a full browser store |
 
-All of them take about 5 minutes, or 7 at the full sizes. They run four lanes at a time. None runs in CI. They need
-Linux with a systemd user session, `bwrap`, `unshare`, and Docker. Core runs under a 4 GiB memory limit with its own
-Redis, data directory, home, and `/tmp`. With `perf` installed, growth is also measured in instructions.
+All of them take about 9 minutes with four lanes at a time, or 25 at the full sizes with two. None runs in CI. They
+keep the disk busy, which slows other work on the machine. They need Linux with a systemd user session, `bwrap`,
+`unshare`, and Docker. `storage` also needs `openssl`, and `browser` needs Chrome or Chromium, from `PATH` or
+`CHROMIUM_PATH`. Core runs under a 4 GiB memory limit with its own Redis, data directory, home, and `/tmp`. With `perf`
+installed, growth is also measured in instructions.
 
 `random-crash` prints its seed. Set `LILAC_STRESS_SEED` to run the same moments again. `LILAC_STRESS_ROOT` runs
 the Core of another checkout, which shows whether a case still finds a bug that is fixed here. That checkout

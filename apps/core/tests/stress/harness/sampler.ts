@@ -11,7 +11,14 @@ function record(sample: Sample): void {
 
 export type Sample =
   | { readonly kind: "probe"; readonly from: number; readonly to: number; readonly ok: boolean }
-  | { readonly kind: "process"; readonly at: number; readonly rss: number; readonly cpuMs: number };
+  | {
+      readonly kind: "process";
+      readonly at: number;
+      readonly rss: number;
+      readonly cpuMs: number;
+      /** The main thread waits for the disk. */
+      readonly onDisk: boolean;
+    };
 
 function readProcess(): void {
   let stat: string;
@@ -28,6 +35,7 @@ function readProcess(): void {
     at: Date.now(),
     rss: Number(statm.split(" ")[1]) * PAGE_BYTES,
     cpuMs: ((Number(fields[11]) + Number(fields[12])) * 1_000) / TICKS_PER_SECOND,
+    onDisk: fields[0] === "D",
   });
 }
 

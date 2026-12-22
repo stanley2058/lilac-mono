@@ -1,5 +1,6 @@
 import path from "node:path";
 import { Database, type SQLQueryBindings } from "bun:sqlite";
+import type { Lane } from "./audit";
 import type { StressCore } from "./core";
 
 export type Row = Record<string, SQLQueryBindings>;
@@ -58,6 +59,16 @@ function rowKey({ file, name, keys }: Table, row: Row): string {
 async function quiet(core: StressCore): Promise<void> {
   const left = await core.unhandled(30_000);
   if (left) throw new Error(`Core did not become idle: ${left}`);
+}
+
+/** Runs one small turn to its end, with a tool call, as template for stored history. */
+export async function seedTurn(lane: Lane, thread: string): Promise<void> {
+  const tag = lane.core.model.script("seed", (_request, model) =>
+    model.step === 0
+      ? { text: "Looking.", toolCalls: [{ name: "bash", args: { command: "echo done" } }] }
+      : { text: "An old answer.\n\nWith two paragraphs." },
+  );
+  await lane.ask(thread, `${tag} An old question.`, 120_000);
 }
 
 export type CopyOptions = {

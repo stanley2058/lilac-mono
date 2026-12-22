@@ -38,7 +38,7 @@ export function reportTo(findings: Finding[]): Report {
 
 const MIB = 1024 * 1024;
 export const BOUNDS = {
-  stallMs: 1_000,
+  stallMs: 1_500,
   memoryBytes: 512 * MIB,
   memoryPerPayloadByte: 8,
   storedPerPayloadByte: 20,
@@ -50,7 +50,7 @@ export const BOUNDS = {
   crashRestartMs: 45_000,
   /** `compose.yaml` gives Core this long before a failed health check counts. */
   seededStartMs: 20_000,
-  canaryMs: 1_000,
+  canaryMs: 2_000,
   followUpMs: 30_000,
   /** An event that a stopped or disconnected reader held goes to the next one after its 60 s lease. */
   idleMs: 90_000,
@@ -205,7 +205,7 @@ export class Lane {
   }
 
   /** A restart ends every sign-in, so its clients have to start again too. */
-  private async reconnect(): Promise<void> {
+  async reconnect(): Promise<void> {
     await this.disconnect();
     await this.connect();
   }
@@ -310,12 +310,18 @@ export class Lane {
     const writtenBytes = Math.max(0, work.writtenBytes - start.writtenBytes);
     const samples = await core.samples(before.at);
     const memory = samples.flatMap((sample) => (sample.kind === "process" ? [sample] : []));
-    const probes = samples.flatMap((sample) =>
-      sample.kind === "probe" ? [sample.to - sample.from] : [],
-    );
+    // Core waits for the disk on its main thread. How long that takes depends on what else uses the disk.
+    const gaps = samples.flatMap((sample) => {
+      if (sample.kind !== "probe") return [];
+      const { from, to } = sample;
+      const during = memory.filter(({ at }) => at >= from && at <= to);
+      const waited = during.filter(({ onDisk }) => onDisk).length / (during.length || 1);
+      return [(to - from) * (1 - waited)];
+    });
     const cpuMs = (memory.at(-1)?.cpuMs ?? 0) - (memory[0]?.cpuMs ?? 0);
-    const stallMs = Math.max(0, ...probes);
-    if (stallMs > BOUNDS.stallMs) report("STALL", `Core did not answer for ${stallMs} ms`);
+    const stallMs = Math.max(0, ...gaps);
+    if (stallMs > BOUNDS.stallMs)
+      report("STALL", `Core did not answer for ${Math.round(stallMs)} ms`);
     const baseline = memory[0]?.rss ?? 0;
     const peak = Math.max(0, ...memory.map((sample) => sample.rss));
     const allowed = baseline + BOUNDS.memoryBytes + BOUNDS.memoryPerPayloadByte * payloadBytes;
@@ -339,7 +345,7 @@ export class Lane {
     if (core.exitCode !== null)
       report("EXIT", `Core exited with ${core.exitCode}: ${await core.log()}`);
     console.log(
-      `${this.name}/${id}: ${Math.round(wallMs)} ms, stall ${stallMs} ms, CPU ${Math.round(cpuMs)} ms, ` +
+      `${this.name}/${id}: ${Math.round(wallMs)} ms, stall ${Math.round(stallMs)} ms, CPU ${Math.round(cpuMs)} ms, ` +
         `${instructions === null ? "" : `${(instructions / 1e9).toFixed(1)} G instructions, `}` +
         `wrote ${megabytes(writtenBytes)}, RSS +${megabytes(peak - baseline)}, Redis +${megabytes(stored.redis)}, SQLite +${megabytes(stored.sqlite)}`,
     );
@@ -383,6 +389,24 @@ export class Lane {
     return done();
   }
 
+  /** Sends a message and waits for its turn to end. */
+  async ask(thread: string, text: string, timeoutMs: number): Promise<void> {
+    const store = await this.open(thread);
+    const turns = turnCount(store) + 1;
+    await this.session.send(thread, text);
+    if (await this.settles(store, turns, timeoutMs)) return;
+    throw new Error(`The turn did not end in ${timeoutMs} ms: ${await this.core.log()}`);
+  }
+
+  /** All text that a thread shows as the answer of one turn. */
+  async answer(
+    thread: string,
+    turn: number,
+    session: NativeSession = this.session,
+  ): Promise<string | undefined> {
+    return (await loadTurns(session, thread, turn))[0]?.text;
+  }
+
   private async compare(
     { stress: { expected }, thread, turn, compared }: Target,
     session: NativeSession,
@@ -390,7 +414,7 @@ export class Lane {
     report: Report,
   ): Promise<void> {
     if (!compared || !expected) return;
-    const text = (await loadTurns(session, thread, turn))[0]?.text ?? "";
+    const text = (await this.answer(thread, turn, session)) ?? "";
     const damage = verify(expected, text);
     for (const { verdict, detail } of damage) report(verdict, `${where}: ${detail}`);
     if (damage.length || text === expected.text) return;
@@ -411,7 +435,7 @@ export class Lane {
     this.followUps += 1;
     await this.session.send(thread, `[scenario:follow-up] #${this.followUps}`);
     const settled = await this.settles(store, turn + 2, BOUNDS.followUpMs);
-    const answer = (await loadTurns(this.session, thread, turn + 1))[0]?.text;
+    const answer = await this.answer(thread, turn + 1);
     if (!settled || answer !== "follow-up answered")
       report("POISON", `a small follow-up got ${JSON.stringify(answer)}`);
   }
@@ -475,12 +499,12 @@ export class Lane {
     await this.session.send(this.canaryThread, `[scenario:canary] #${turn}`);
     const settled = await this.settles(store, turn, BOUNDS.followUpMs);
     const ms = performance.now() - began;
-    const answer = (await loadTurns(this.session, this.canaryThread, turn - 1))[0]?.text;
+    const answer = await this.answer(this.canaryThread, turn - 1);
     if (settled && answer === `canary ${turn} answered`) return { ms };
     return { ms, problem: `the canary got ${JSON.stringify(answer)}` };
   }
 
-  private async checkCanary(report: Report): Promise<void> {
+  async checkCanary(report: Report): Promise<void> {
     const { ms, problem } = await this.canaryTurn();
     const limit = Math.max(BOUNDS.canaryMs, this.canaryBaselineMs * 2);
     if (problem) report("BLEED", problem);

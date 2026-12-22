@@ -96,9 +96,9 @@ afterAll(async () => {
 
 function split(sent: Payload, parts: number): string[] {
   const lines = sent.text.split("\n");
-  const size = Math.ceil(lines.length / parts);
+  const start = (part: number) => Math.floor((part * lines.length) / parts);
   return Array.from({ length: parts }, (_, part) =>
-    lines.slice(part * size, (part + 1) * size).join("\n"),
+    lines.slice(start(part), start(part + 1)).join("\n"),
   );
 }
 
@@ -319,7 +319,9 @@ test("an image that the provider refuses", async () => {
 
 test("many messages sent while the model works", async () => {
   const id = "steers";
-  const sent = payload("lines", (FULL ? 200 : 50) * KIB);
+  // Core takes 128 messages that wait in one thread.
+  const steers = FULL ? 120 : 50;
+  const sent = payload("lines", steers * KIB);
   const thread = await lane.session.createThread(id);
   const gate = lane.core.model.hold(id);
   let seen = "";
@@ -336,7 +338,7 @@ test("many messages sent while the model works", async () => {
     },
     fault: async (core) => {
       await gate.reached;
-      for (const text of split(sent, sent.text.length / KIB))
+      for (const text of split(sent, steers))
         await lane.session.send(thread, text, { mode: "steer" });
       // A message that comes after the run's last request starts a turn of its own.
       const delivered = async () =>

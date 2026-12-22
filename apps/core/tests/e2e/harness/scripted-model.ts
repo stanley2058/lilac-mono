@@ -41,6 +41,8 @@ export type ModelReply = {
   reasoning?: string;
   pace?: ModelPacing;
   toolCalls?: { name: string; args: unknown; id?: string }[];
+  /** Says that the model used up its output tokens. Chat completions only. */
+  cutOff?: boolean;
   fault?:
     | { kind: "error"; status: number; message: string; code?: string }
     /** WebSocket transports only. */
@@ -186,6 +188,11 @@ function normalizeChat(body: Record<string, unknown>): ModelRequest {
   };
 }
 
+function finishReason(reply: ModelReply): string {
+  if (reply.cutOff) return "length";
+  return reply.toolCalls?.length ? "tool_calls" : "stop";
+}
+
 function chatChunks(reply: ModelReply, callIds: string[], promptTokens: number): unknown[] {
   const base = {
     id: `chatcmpl-${crypto.randomUUID()}`,
@@ -223,9 +230,7 @@ function chatChunks(reply: ModelReply, callIds: string[], promptTokens: number):
   }
   chunks.push({
     ...base,
-    choices: [
-      { index: 0, delta: {}, finish_reason: reply.toolCalls?.length ? "tool_calls" : "stop" },
-    ],
+    choices: [{ index: 0, delta: {}, finish_reason: finishReason(reply) }],
     usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 },
   });
   return chunks;
@@ -276,7 +281,7 @@ function pacedResponse(
         let batch = "";
         for (let next = pieces.next(); ; next = pieces.next()) {
           if (next.done) {
-            const tail = chatChunks({ toolCalls: reply.toolCalls }, callIds, promptTokens)
+            const tail = chatChunks({ ...reply, text: undefined }, callIds, promptTokens)
               .map(event)
               .join("");
             controller.enqueue(encoder.encode(`${batch}${tail}data: [DONE]\n\n`));
@@ -329,7 +334,7 @@ function chatResponse(reply: ModelReply, stream: boolean, promptTokens: number):
               }
             : {}),
         },
-        finish_reason: reply.toolCalls?.length ? "tool_calls" : "stop",
+        finish_reason: finishReason(reply),
       },
     ],
     usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 },

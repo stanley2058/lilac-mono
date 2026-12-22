@@ -5,15 +5,24 @@ import { withinRedisDeadline } from "../../../../../packages/event-bus/tests/hel
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../../..");
 
+/**
+ * Core uses the port seconds later, and again after each restart. The system gives out ports from 32768 up
+ * for connections and for listeners without a port of their own, so this one stays below.
+ */
 export async function unusedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test listener address");
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  return address.port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const server = createServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    return port;
+  }
 }
 
 export type CoreLayout = {

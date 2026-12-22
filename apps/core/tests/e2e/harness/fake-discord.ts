@@ -243,6 +243,7 @@ export class FakeDiscord {
     content: string;
     mentionBot?: boolean;
     replyTo?: string;
+    files?: { name: string; url: string; size: number }[];
   }): APIMessage {
     const channelId = input.channelId;
     const referenced = input.replyTo ? this.messages.get(input.replyTo) : undefined;
@@ -269,6 +270,13 @@ export class FakeDiscord {
           }
         : {}),
     });
+    message.attachments = (input.files ?? []).map(({ name, url, size }) => ({
+      id: snowflake(),
+      filename: name,
+      size,
+      url,
+      proxy_url: url,
+    }));
     this.dispatch(GatewayDispatchEvents.MessageCreate, this.gatewayMessage(message));
     return message;
   }

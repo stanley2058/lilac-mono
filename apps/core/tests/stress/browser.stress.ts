@@ -1,0 +1,284 @@
+import { afterAll, beforeAll, test } from "bun:test";
+import { BOUNDS, Lane, reportTo, type Report } from "./harness/audit";
+import { Browser, type Measured, type Tab } from "./harness/browser";
+import { poll } from "./harness/core";
+import { check } from "./harness/known";
+import { payload, verify, type Payload } from "./harness/payload";
+import { Template, seedTurn } from "./harness/seed";
+
+const KIB = 1024;
+/** How long the page may take to show what Core has sent. */
+const SHOWN_MS = 5_000;
+
+let browser: Browser;
+let lane: Lane;
+beforeAll(async () => {
+  browser = await Browser.start();
+  lane = await Lane.open("browser", { webRoot: browser.webRoot });
+}, 120_000);
+
+afterAll(async () => {
+  await browser?.close();
+  if (lane) check("close", await lane.close());
+}, 120_000);
+
+async function measure(id: string, tab: Tab): Promise<Measured> {
+  const measured = await tab.measure();
+  const { frozenMs, receivedBytes, calls } = measured;
+  const most = Object.entries(calls)
+    .toSorted((one, other) => other[1] - one[1])
+    .slice(0, 3)
+    .map(([method, count]) => `${count} ${method}`);
+  console.log(
+    `browser/${id}: page frozen for ${frozenMs} ms, received ${Math.round(receivedBytes / KIB)} KiB, most calls ${most.join(", ") || "none"}`,
+  );
+  return measured;
+}
+
+/** Checks that the page shows all of an answer that Core has, and what that took. */
+async function checkPage(
+  id: string,
+  tab: Tab,
+  sent: { readonly end: string; readonly records?: Payload },
+  report: Report,
+): Promise<void> {
+  const began = performance.now();
+  const shown = await poll(async () => {
+    if (await tab.shows(sent.end, 1_000)) return true;
+    // The page shows the first 224 KiB of an answer, and the rest on request.
+    const more = tab.page.getByRole("button", { name: "Load more of this turn" });
+    if (await more.isVisible()) await more.click();
+    return false;
+  }, 60_000);
+  const waitedMs = performance.now() - began;
+  if (!shown) report("STUCK", "the page does not show the end of the answer");
+  else if (waitedMs > SHOWN_MS)
+    report("STALL", `the page showed the end ${Math.round(waitedMs)} ms after Core had it`);
+  for (const { verdict, detail } of sent.records ? verify(sent.records, await tab.text()) : [])
+    report(verdict, `the page: ${detail}`);
+  const { frozenMs, closes } = await measure(id, tab);
+  if (frozenMs > BOUNDS.stallMs) report("STALL", `the page was frozen for ${frozenMs} ms`);
+  const refused = closes.filter((code) => code >= 4_000);
+  if (refused.length) report("FAILED", `Core closed the connection with ${refused.join(", ")}`);
+}
+
+/** The page shows the whole of `records` when it shows this. */
+function whole(records: Payload) {
+  return { end: `[r${String(records.records - 1).padStart(7, "0")} `, records };
+}
+
+/** Waits until Core has the whole answer, which the lane checks by itself. */
+async function answered(id: string, thread: string): Promise<void> {
+  await poll(() => lane.core.model.forScenario(id).length > 0, 10_000);
+  const store = lane.session.watch(thread);
+  await poll(() => {
+    const slot = store.get(store.slotIds.at(-1) ?? "");
+    return slot?.kind === "ready" && slot.state !== "running" && slot.state !== "pending";
+  }, 120_000);
+}
+
+/** Runs one turn with an answer that an open page shows. */
+async function answerTest(
+  id: string,
+  text: string,
+  options: {
+    readonly records?: Payload;
+    readonly end: string;
+    readonly durationMs?: number;
+    readonly during?: (tab: Tab) => Promise<void>;
+    readonly after?: (tab: Tab, report: Report) => Promise<void>;
+  },
+): Promise<void> {
+  const { records, durationMs, during } = options;
+  const thread = await lane.session.createThread(id);
+  const tab = await browser.open(lane, thread);
+  const { findings } = await lane.run({
+    id,
+    thread,
+    payloadBytes: text.length,
+    expected: records?.text === text ? records : undefined,
+    modelCalls: 1,
+    script: () => ({ text, pace: durationMs ? { delta: 64, durationMs } : undefined }),
+    fault: async (_core, report) => {
+      await during?.(tab);
+      await answered(id, thread);
+      await checkPage(id, tab, options, report);
+      await options.after?.(tab, report);
+      await tab.page.close();
+    },
+  });
+  check(id, findings);
+}
+
+test("a long answer that streams", async () => {
+  const records = payload("paragraphs", 220 * KIB);
+  await answerTest("browser-stream", records.text, { ...whole(records), durationMs: 15_000 });
+});
+
+test("a page that loses its connection while an answer streams", async () => {
+  const records = payload("paragraphs", 48 * KIB);
+  await answerTest("browser-reconnect", records.text, {
+    ...whole(records),
+    durationMs: 10_000,
+    during: async (tab) => {
+      await tab.shows("[r0000100 ", 20_000);
+      await tab.offline();
+      // test-wait-justification: this is how long the network is gone
+      await Bun.sleep(4_000);
+      if ((await tab.text()).includes("[r0000400 ")) throw new Error("The page was not offline");
+      await tab.online();
+    },
+  });
+});
+
+test("an answer with a large table", async () => {
+  const records = payload("lines", 240 * KIB);
+  const rows = records.text.replaceAll(/^.+$/gmu, "| $& | note |");
+  await answerTest("browser-table", `| Record | Note |\n| --- | --- |\n${rows}`, whole(records));
+});
+
+test("an answer with a large code block", async () => {
+  const records = payload("lines", 160 * KIB);
+  const text = `\`\`\`text\n${records.text}\n\`\`\``;
+  await answerTest("browser-code", text, whole(records));
+});
+
+test("an answer with emphasis that never closes", async () => {
+  const text = `${"*a_".repeat(8_000)}\n\nThe end.`;
+  await answerTest("browser-emphasis", text, { end: "The end." });
+});
+
+test("an answer with many links to conversations", async () => {
+  const threads: string[] = [];
+  for (let index = 0; index < 200; index++)
+    threads.push(await lane.session.createThread(`Linked ${index}`));
+  const text = threads
+    .map((thread, index) => `- [Linked ${index}](/?ref=native:${thread})`)
+    .join("\n");
+  await answerTest("browser-links", `${text}\n\nThe end.`, { end: "The end." });
+});
+
+test("a page that opens while other threads stream", async () => {
+  const id = "browser-open-busy";
+  const opened = await lane.session.createThread("Opened thread");
+  const expected = payload("paragraphs", 128 * KIB);
+  const script = () => ({ text: expected.text, pace: { delta: 64, durationMs: 10_000 } });
+  const others = lane.core.model.script("others", script);
+  const { findings } = await lane.run({
+    id,
+    expected,
+    modelCalls: 1,
+    payloadBytes: 5 * expected.text.length,
+    script,
+    fault: async (_core, report) => {
+      // With one thread, the page sometimes gets everything between two changes.
+      const answers = Array.from({ length: 4 }, async (_, index) =>
+        lane.ask(await lane.session.createThread(`Other ${index}`), `${others} go`, 60_000),
+      );
+      await poll(() => lane.core.model.forScenario("others").length === answers.length, 10_000);
+      const tab = await browser.open(lane, opened);
+      // test-wait-justification: this is how long the page is watched
+      await Bun.sleep(5_000);
+      const loads = (await measure(id, tab)).calls["/bootstrap/get"] ?? 0;
+      if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
+      await tab.page.close();
+      await Promise.all(answers);
+    },
+  });
+  check(id, findings);
+});
+
+test("a page that opens in the middle of a long turn", async () => {
+  const id = "browser-open-long-turn";
+  const thread = await lane.session.createThread(id);
+  const steps = { before: 140, after: 60 };
+  const caughtUp = Promise.withResolvers<void>();
+  const { findings } = await lane.run({
+    id,
+    thread,
+    payloadBytes: 200 * KIB,
+    modelCalls: steps.before + steps.after + 1,
+    budgetMs: 120_000,
+    script: async (_request, model) => {
+      if (model.step === steps.before) await caughtUp.promise;
+      // test-wait-justification: the turn must go on while the page loads it
+      if (model.step > steps.before) await Bun.sleep(200);
+      return model.step < steps.before + steps.after
+        ? { toolCalls: [{ name: "bash", args: { command: "true" } }] }
+        : { text: "done" };
+    },
+    fault: async (_core, report) => {
+      const store = lane.session.watch(thread);
+      const stored = await poll(() => {
+        const slot = store.get(store.slotIds.at(-1) ?? "");
+        return slot?.kind === "ready" && slot.messages.length >= steps.before;
+      }, 60_000);
+      if (!stored) report("STUCK", "Core did not store the tool calls");
+      const tab = await browser.open(lane, thread);
+      caughtUp.resolve();
+      await answered(id, thread);
+      const { calls, receivedBytes } = await measure(id, tab);
+      const loads = calls["/streams/sync"] ?? 0;
+      if (loads > 5)
+        report(
+          "AMPLIFY",
+          `${steps.after} tool calls made the page load the thread ${loads} times, ${Math.round(receivedBytes / KIB)} KiB`,
+        );
+      await tab.page.close();
+    },
+  });
+  check(id, findings);
+});
+
+test("a draft in a browser without space", async () => {
+  const id = "browser-no-space";
+  const records = payload("paragraphs", 64 * KIB);
+  const draft = "A draft to keep";
+  await answerTest(id, records.text, {
+    ...whole(records),
+    during: async (tab) => {
+      await tab.page.getByLabel("Message", { exact: true }).click();
+      await tab.page.keyboard.type(draft);
+      // test-wait-justification: the page stores a draft 400 ms after the last key
+      await Bun.sleep(1_000);
+      await tab.page.reload();
+      if (!(await tab.shows(draft, 10_000))) throw new Error("The page did not store the draft");
+      await tab.fillStorage();
+    },
+    after: async (tab, report) => {
+      await tab.page.reload();
+      await tab.shows(whole(records).end, 20_000);
+      if (!(await tab.shows(draft, 5_000))) report("LOSS", "the page lost the draft");
+    },
+  });
+});
+
+test("a scroll back through a long thread", async () => {
+  const id = "browser-scroll-back";
+  const report = reportTo([]);
+  const thread = await lane.session.createThread(id);
+  const tag = lane.core.model.script("first", () => ({ text: "The first answer." }));
+  await lane.ask(thread, `${tag} The first question.`, 30_000);
+  const template = await Template.record(lane.core, () => seedTurn(lane, thread));
+  await lane.stop(report);
+  await template.extend(thread, 300);
+  await lane.start(report);
+  const { findings } = await lane.observe({
+    id,
+    payloadBytes: 0,
+    action: async (found) => {
+      const tab = await browser.open(lane, thread);
+      await tab.shows("An old answer.", 20_000);
+      await tab.page.mouse.move(640, 400);
+      const reached = await poll(async () => {
+        await tab.page.mouse.wheel(0, -5_000);
+        return (await tab.text()).includes("The first question.");
+      }, 60_000);
+      if (!reached) found("LOSS", "the page never shows the first question");
+      await measure(id, tab);
+      await tab.page.close();
+      return true;
+    },
+  });
+  check(id, findings);
+});

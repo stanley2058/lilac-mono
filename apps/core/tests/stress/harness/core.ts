@@ -22,6 +22,15 @@ import type { Sample } from "./sampler";
 export const REPO_ROOT = path.resolve(import.meta.dir, "../../../../..");
 const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
+const WEB_BUILD = "apps/web/dist";
+
+/** A directory for one case. Its name starts with the process ID, which shows who left it behind. */
+export async function caseDirectory(cleanup: AsyncDisposableStack): Promise<string> {
+  const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
+  await mkdir(directory, { recursive: true });
+  cleanup.defer(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
 
 export async function poll(
   check: () => boolean | Promise<boolean>,
@@ -57,6 +66,8 @@ export type StressOptions = Omit<CoreConfigOptions, "modelUrl"> & {
   readonly root?: string;
   /** Puts the data directory on its own disk of this size. */
   readonly diskBytes?: number;
+  /** A build of the web app that Core serves instead of the one in the checkout. */
+  readonly webRoot?: string;
 };
 
 /** The production entry point, with its own Redis, data directory, home, and /tmp. */
@@ -82,6 +93,7 @@ export class StressCore {
     readonly model: ScriptedModel,
     readonly disk: SmallDisk | undefined,
     root: string,
+    private readonly webRoot: string | undefined,
   ) {
     this.root = root;
     this.samplesPath = path.join(directory, "samples.ndjson");
@@ -91,9 +103,8 @@ export class StressCore {
     requireIsolation();
     const cleanup = new AsyncDisposableStack();
     try {
-      const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
-      await mkdir(path.join(directory, "tmp"), { recursive: true });
-      cleanup.defer(() => rm(directory, { recursive: true, force: true }));
+      const directory = await caseDirectory(cleanup);
+      await mkdir(path.join(directory, "tmp"));
       const server = await createIsolatedRedis();
       cleanup.defer(() => server.close());
       const proxy = await createRedisFaultProxy(server.url);
@@ -103,12 +114,28 @@ export class StressCore {
       cleanup.defer(() => redis.disconnect());
       const model = new ScriptedModel().start();
       cleanup.defer(() => model.stop());
-      const { root = process.env.LILAC_STRESS_ROOT ?? REPO_ROOT, diskBytes, ...config } = options;
+      const {
+        root = process.env.LILAC_STRESS_ROOT ?? REPO_ROOT,
+        diskBytes,
+        webRoot,
+        ...config
+      } = options;
       const layout = await prepareCore(directory, { ...config, modelUrl: model.url });
       await writeToolsShim(layout, root);
       const disk = diskBytes ? await mountSmallDisk(layout.dataDir, diskBytes) : undefined;
       if (disk) cleanup.defer(() => disk.close());
-      const core = new StressCore(directory, layout, server, proxy, redis, model, disk, root);
+      if (webRoot) await mkdir(path.join(root, WEB_BUILD), { recursive: true });
+      const core = new StressCore(
+        directory,
+        layout,
+        server,
+        proxy,
+        redis,
+        model,
+        disk,
+        root,
+        webRoot,
+      );
       cleanup.defer(() => core.kill());
       if (!(await core.launch(30_000)))
         throw new Error(`Core did not become ready:\n${await core.log()}`);
@@ -170,6 +197,7 @@ export class StressCore {
         "--bind",
         path.join(this.directory, "tmp"),
         "/tmp",
+        ...(this.webRoot ? ["--ro-bind", this.webRoot, path.join(this.root, WEB_BUILD)] : []),
         "--unsetenv",
         "DBUS_SESSION_BUS_ADDRESS",
         "--unsetenv",

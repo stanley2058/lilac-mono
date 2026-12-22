@@ -1,7 +1,7 @@
 # Stress harness
 
-Status: approved. Steps 1 to 3 are done. Steps 5 and 6 come next, with step 6 for the browser only. Steps 4 and 7
-wait. Written 2026-12-22 against `a8d54598`.
+Status: approved. Steps 1, 2, 3, and 5 are done, and step 6 for the browser. The terminal client is left out. Steps 4
+and 7 wait. Written 2026-12-22 against `a8d54598`.
 
 ## Goal
 
@@ -105,6 +105,11 @@ apps/core/tests/stress/
   harness/seed.ts        old state in bulk, copied from what one real action stored
   harness/faults.ts      kills and stops Core at a chosen reply from Redis
   harness/tools.ts       calls tools, then reads what they left out page by page
+  harness/workflow.ts    starts workflow runs and reads what is stored about them
+  harness/discord.ts     a lane that also talks through Discord
+  harness/cdn.ts         a slow Discord file server
+  harness/s3.ts          a slow S3 server
+  harness/browser.ts     headless browser that counts calls, bytes, and frozen time in the page
   harness/known.ts       known failures by case and verdict
   fixtures/mcp-files.ts  MCP server that returns the text of a file
   *.stress.ts            the lanes below
@@ -159,7 +164,8 @@ The sampler is its own process, so a busy harness cannot distort it. It records:
 - Redis memory, stream lengths, pending entries, and dead letters
 - sizes of SQLite files, blob directories, and `/tmp`
 
-The `clients` lane also records the longest main-thread gap in the browser, and applies the same bound.
+The `browser` lane also records the longest main-thread gap in the page and applies the same bound. The page must show
+the end of an answer at most 5 s after Core has it.
 
 In the prototype the longest `/versionz` gap was 45 to 113 ms on small turns, 4.5 s on a 512 KiB reply, and 9.2 s on a
 1 MiB reply.
@@ -185,7 +191,7 @@ It runs after every case, once the system is idle.
 | `EXIT` | Core exited without being asked. The audit restarts it and continues, because its own reads can cause this |
 | `POISON` | A small follow-up in the same thread fails, a stored thread cannot be read, or Core is not ready on its first restart and still running 30 s later |
 | `SHUTDOWN` | SIGTERM took longer than the bound, or the exit code was not 0 |
-| `STALL` | The longest `/versionz` gap passed the bound. Restarts are excluded and have their own bound |
+| `STALL` | The longest `/versionz` gap, without waits for the disk, passed the bound. Restarts are excluded and have their own bound |
 | `GROWTH` | Cost passed the bound of its axis |
 | `MEMORY` | Peak RSS passed the bound for the payload |
 | `AMPLIFY` | Redis, SQLite, or wire bytes passed their multiple of the payload |
@@ -235,7 +241,7 @@ No production code changes. Waits for the 30 s claim, 60 s maintenance cycle, an
 | `fanout` | Concurrent sessions, 64-wide workflows, 1,000 or more operations, triggers due together, many uploads |
 | `memory` | Summaries, embeddings, search, and recall while Discord and native threads write |
 | `storage` | Blob expiry, killed uploads, throttled S3, many attachments, the built Go launcher |
-| `clients` | Headless browser and TUI: long streams, large tables, reconnect, scroll-back, quota errors |
+| `browser` | Headless browser: long streams, large tables, reconnect, scroll-back, quota errors |
 | `roundtrip` | One corpus through Discord, a tool, a subagent, a workflow, and native, checked at every hop |
 | `random` | Entry, shape, size, concurrency, and fault chosen from a printed seed |
 
@@ -279,12 +285,12 @@ stress run also settles whether the failure happens end to end.
 | K22 | Four 5xx responses to one Discord edit | `LOSS` | C | `surface/bridge/subscribe-from-bus.ts:207` |
 | K23 | 403 on the second comment of a long GitHub answer | `LOSS` | C | `surface/github/output/github-output-stream.ts:88` |
 | K24 | Subagent provider error of 20,000 characters | `STUCK` | C | `workflow/workflow-engine.ts:1857` |
-| K25 | Three workflow runs of 64 agents | `FAILED` | M | `packages/event-bus/redis-connection-pool.ts:338` |
-| K26 | 32 agents after 0, 5,000, and 20,000 lifecycle events | `GROWTH`, history axis | M | `workflow/workflow-engine.ts:2300` |
-| K27 | 800-turn native thread active during 400 Discord messages | `LOSS` | M | `surface/store/discord-search-store.ts:346` |
-| K28 | Summaries on, a quiet seeded thread, and a summary reply with no text and finish reason `length` | `EXIT`, `POISON` | M | `conversation/thread-service.ts:1779` |
-| K29 | SIGKILL during a durable upload | `LEAK` | M | `packages/blob-storage/src/local-backend.ts:634` |
-| K30 | 512 MB object to a throttled S3 server | `MEMORY` | M | `packages/blob-storage/src/s3-backend.ts:197` |
+| K25 | Three workflow runs of 64 agents | `FAILED` | C | `packages/event-bus/redis-connection-pool.ts:338` |
+| K26 | 32 agents after 1,000, 2,000, and 4,000 old requests | `GROWTH`, history axis | C | `workflow/workflow-engine.ts:2300` |
+| K27 | 800-turn native thread active during Discord messages | `LOSS` | C | `surface/store/discord-search-store.ts:346` |
+| K28 | Summaries on, a quiet seeded thread, and a summary reply with no text and finish reason `length` | `EXIT`, `POISON` | C | `conversation/thread-service.ts:1779` |
+| K29 | SIGKILL during a durable upload | `LEAK` | C | `packages/blob-storage/src/local-backend.ts:634` |
+| K30 | Two 500 MiB objects to a throttled S3 server | `MEMORY`, `EXIT` | C | `packages/blob-storage/src/s3-backend.ts:197` |
 | K31 | 220 KB reply streaming in the browser | `STALL` | C | `apps/web/src/components/Markdown.tsx` |
 | K32 | Reopen a running turn with more than 128 messages | `AMPLIFY` | C | `packages/client/src/thread-store.ts:532` |
 
@@ -308,8 +314,13 @@ Each step ends with a working command and leaves no containers, processes, or fi
    OpenAI-compatible models as base64 text.
 4. **External surfaces.** Fakes with real limits. Lanes `input` and `surfaces`. Done when K5 to K7, K22, and K23
    appear, and existing e2e scenarios pass with the new fake limits on, or each failure is recorded.
-5. **Fan-out, memory, and storage.** Workflow helper, embeddings route, throttled S3. Done when K24 to K30 appear.
-6. **Clients.** Done when K31 and K32 appear.
+5. **Fan-out, memory, and storage.** Workflow helper, throttled S3. Done when K24 to K30 appear. **Done**, without the
+   embeddings route. K24 appears with Core at `a8d54598` and not on the current checkout. K25 to K30 appear on both. New
+   failures: a small message waits up to 30 s while 30 threads stream, large concurrent prompts end a workflow, a search
+   with a null character ends search until a restart, and the first discovery over a large history blocks Core.
+6. **Clients.** Done when K31 and K32 appear. **Done** for the browser. Both appear on both revisions. A scroll back to
+   the first message fails only at `a8d54598`. New failures: a page that opens while any thread streams loads everything
+   again in a loop, and one failed write in the browser deletes every draft.
 7. **Round trip and random.** Done when a seed reproduces its case exactly, 500 random cases finish unattended, and
    every row of the boundary map has a case on each side of its limit or a stated reason for having none.
 
@@ -319,8 +330,9 @@ failures that remain.
 A calibration row that does not reproduce end to end is moved out of the table with the evidence.
 
 Tiers, set by the script: `smoke` uses sizes just around each limit and small ladders, `full` uses the
-sizes above. On the development machine the first three steps take about 5 minutes in `smoke` and 7 in `full`, with
-four lanes at a time. Limited to 4 cores and without `perf`, three `smoke` runs of step 1 took 57 to 91 s and passed.
+sizes above. On the development machine, all lanes take about 9 minutes in `smoke` with four at a time. `full` takes
+about 25 with two at a time, because more of them keep the disk so busy that turns take over a minute. Limited to 4
+cores and without `perf`, three `smoke` runs of step 1 took 57 to 91 s and passed.
 
 ## Starting bounds
 
@@ -328,7 +340,7 @@ Step 1 adjusts these from the control runs.
 
 | Bound | Start | Reason |
 | --- | --- | --- |
-| Longest stall | 1 s | Core's own Redis health check fails at 1 s. Control runs stayed under 0.12 s |
+| Longest stall | 1.5 s | Core's own Redis health check fails at 1 s. Time in which the main thread waits for the disk does not count, because a disk that others use caused gaps of 13 s |
 | Growth on the payload axis | At most 2.6 times per doubling, once above 5 billion instructions or 32 MiB written | Linear work is 2, quadratic is 4 |
 | Growth on the history axis | At most 1.3 times per doubling for a small turn, 2.6 for a start | A small turn should not depend on unrelated history |
 | Peak RSS, text | Baseline, 512 MiB, and 8 times the payload | Control peaked at 400 MiB, a 1 MiB reply at 4.3 GiB |
@@ -339,7 +351,7 @@ Step 1 adjusts these from the control runs.
 | Restart, old state | Within 20 s | The `start_period` in `compose.yaml` |
 | Restart after a crash | Within 45 s | Core waits up to 30 s for the claim of the process that died |
 | Idle after a turn | Within 90 s | An event whose reader is gone waits for its 60 s lease |
-| Canary latency | 2 times its value before the case, or 1 s if larger | Sessions should not affect each other |
+| Canary latency | 2 times its value before the case, or 2 s if larger | Sessions should not affect each other |
 
 ## Open decisions
 

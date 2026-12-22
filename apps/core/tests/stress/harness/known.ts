@@ -77,6 +77,48 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "small-context-turns": ["AMPLIFY"],
   "small-context-prompt": ["LOSS"],
   "smaller-context": ["FAILED"],
+  // One reader applies the text of all threads, about 11 ms for each paragraph.
+  "many-threads": ["BLEED"],
+  // The child process of a run does not wait for a write to end before it starts the next one.
+  "large-prompts": ["FAILED"],
+  // Each agent holds two of the 256 connections that wait for events.
+  "wide-workflows": ["FAILED"],
+  // Each agent reads the lifecycle events of all requests since the deployment began, twice.
+  "agents-after-history": ["GROWTH"],
+  // The index of a native thread is written anew after each turn. A Discord message that comes meanwhile
+  // finds the database locked, does not wait, and is dropped.
+  "index-while-active": ["LOSS"],
+  // A run of Chinese characters is one word to the full-text index.
+  "chinese-search": ["LOSS"],
+  // A search that fails stops the search workers for good.
+  "bad-search": ["POISON"],
+  // The reply without text throws where nothing catches it. The thread counts as not tried.
+  "empty-summary": ["EXIT", "POISON"],
+  // The first search copies all messages into its own index in one step.
+  "first-discovery": ["STALL"],
+  // The cleanup treats an upload that was cut off as one that still runs.
+  "crash-download": ["LEAK"],
+  // The cleanup of a cut off upload needs a directory that only a complete one creates, and fails again
+  // every minute.
+  "crash-artifact": ["LEAK"],
+  // The output that a command had written so far stays in /tmp.
+  "crash-artifact-close": ["LEAK"],
+  // The S3 writer takes everything at once and holds what the connection has not sent.
+  "s3-large-upload": ["MEMORY"],
+  // The same. When that lasts for three memory checks, Core ends itself.
+  "s3-slow-upload": ["EXIT", "MEMORY"],
+  // The page renders the whole answer again for each piece of it.
+  "browser-stream": ["STALL"],
+  // The page puts each row of a table in the document.
+  "browser-table": ["STALL"],
+  // The Markdown parser takes quadratic time for this.
+  "browser-emphasis": ["STALL"],
+  // The page asks Core about each link by itself, and Core allows 120 calls at once.
+  "browser-links": ["FAILED"],
+  // A page that has only a part of the turn cannot add a message to it, and loads the thread again.
+  "browser-open-long-turn": ["AMPLIFY"],
+  // One failed write makes the page delete its database, with all drafts.
+  "browser-no-space": ["LOSS"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
@@ -87,9 +129,26 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   // Each step decodes, hashes, copies, and stores the whole history again. With 1,000 turns, that takes
   // about 0.6 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],
-  // The next cycle can come while the canary runs.
-  "old-threads-maintenance": ["BLEED"],
-  "old-turns-maintenance": ["BLEED"],
+  // Each new message makes Core read the delivery of every one that waits. It takes over 100 to notice.
+  steers: ["STALL"],
+  "wide-workflows": ["BLEED"],
+  // The cause of `agents-after-history`, where each agent adds to what the others read. Small runs hide it.
+  "many-agents": ["BLEED", "GROWTH"],
+  // While the agents read, three health checks of Redis in a row can take over 1 s. Core then ends itself.
+  "agents-after-history": ["EXIT", "POISON", "SHUTDOWN", "STUCK"],
+  "many-threads": ["STALL"],
+  // Turns and maintenance block Core, as in `turn-in-long-thread` and `old-turns-maintenance`.
+  "index-while-active": ["SHUTDOWN", "STALL"],
+  // A change in any thread between two calls of the page makes it load everything again. Now and then the
+  // page gets through on its first try.
+  "browser-open-busy": ["AMPLIFY"],
+  // Core already refuses connections while it ends itself.
+  "s3-slow-upload": ["BLEED"],
+  // Reading 1,000 MiB back from memory gives other work few turns.
+  "s3-large": ["STALL"],
+  // The next cycle can come while the canary runs, or while Core stops.
+  "old-threads-maintenance": ["BLEED", "SHUTDOWN"],
+  "old-turns-maintenance": ["BLEED", "SHUTDOWN"],
 };
 
 export function check(id: string, findings: readonly Finding[]): void {

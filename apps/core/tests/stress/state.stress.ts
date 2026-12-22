@@ -3,10 +3,11 @@ import { previousRelease } from "../e2e/harness/previous-release";
 import { FakeDiscord } from "../e2e/harness/fake-discord";
 import { BOUNDS, Lane, reportTo, withLane, type Finding, type StressCase } from "./harness/audit";
 import { REPO_ROOT, poll, type StressOptions } from "./harness/core";
+import { askOnDiscord, withDiscord } from "./harness/discord";
 import { check } from "./harness/known";
 import { MAX_HISTORY_GROWTH_PER_DOUBLING, growth } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
-import { Template } from "./harness/seed";
+import { Template, seedTurn } from "./harness/seed";
 
 const KIB = 1024;
 const FULL = process.env.LILAC_STRESS_TIER === "full";
@@ -24,20 +25,6 @@ function smallTurn(id: string, thread?: string): StressCase {
         ? { toolCalls: [{ name: "bash", args: { command: "echo done" } }] }
         : { text: expected.text },
   };
-}
-
-/** Runs one small turn to its end, with a tool call, as template for stored history. */
-async function seedTurn(lane: Lane, thread: string): Promise<void> {
-  const tag = lane.core.model.script("seed", (_request, model) =>
-    model.step === 0
-      ? { text: "Looking.", toolCalls: [{ name: "bash", args: { command: "echo done" } }] }
-      : { text: "An old answer.\n\nWith two paragraphs." },
-  );
-  const store = lane.session.watch(thread);
-  await poll(() => store.checkpoint !== undefined, 10_000);
-  const turns = store.slotIds.length;
-  await lane.session.send(thread, `${tag} An old question.`);
-  await lane.session.settled(store, turns + 1);
 }
 
 /** These stay open so that one wait covers a maintenance cycle in all of them. */
@@ -199,60 +186,38 @@ test("state that the previous release wrote", async () => {
 
 test("a Discord thread whose transcript competes with native turns", async () => {
   const id = "retention";
-  const discord = new FakeDiscord(["main"]).start();
-  const options = {
-    config: {
-      surface: { discord: discord.coreConfig() },
-      agent: { transcriptRetention: { maxRequests: 20 } },
-    },
-    env: discord.coreEnv(),
-  };
-  try {
-    const findings = await withLane(id, options, async (lane, findings) => {
-      const { core } = lane;
-      await discord.identifiedClient();
-      const thread = await lane.session.createThread("Native history");
-      for (let turn = 0; turn < 20; turn++) await seedTurn(lane, thread);
-      const records = payload("lines", 2 * KIB);
-      await Bun.write(`${core.layout.workspace}/records.txt`, records.text);
-      const tag = core.model.script(id, (_request, model) => {
-        if (model.lastUserText.includes("second question")) return { text: "second answer" };
-        return model.step === 0
-          ? { toolCalls: [{ name: "bash", args: { command: "cat records.txt" } }] }
-          : { text: "first answer" };
-      });
-      const ask = async (content: string, answer: string, replyTo?: string) => {
-        const channelId = discord.channel("main");
-        discord.userMessage({ channelId, content, mentionBot: true, replyTo });
-        return discord.waitFor(
-          () =>
-            discord
-              .botMessages(channelId)
-              .find((message) => !message.embeds.length && message.content.includes(answer)),
-          answer,
-        );
-      };
-      const observed = await lane.observe({
-        id,
-        payloadBytes: Buffer.byteLength(records.text),
-        action: async (found) => {
-          const first = await ask(`${tag} first question`, "first answer");
-          await ask("second question", "second answer", first.id);
-          const seen = core.model.forScenario(id).at(-1)!.request.messages;
-          const outputs = seen.flatMap((message) =>
-            message.role === "tool" ? [message.output] : [],
-          );
-          for (const { verdict, detail } of verify(records, outputs.join("\n")))
-            found(verdict, `tool output of the first turn: ${detail}`);
-          return true;
-        },
-      });
-      findings.push(...observed.findings);
+  const config = { agent: { transcriptRetention: { maxRequests: 20 } } };
+  const findings = await withDiscord(id, { config }, async (lane, discord, findings) => {
+    const { core } = lane;
+    const thread = await lane.session.createThread("Native history");
+    for (let turn = 0; turn < 20; turn++) await seedTurn(lane, thread);
+    const records = payload("lines", 2 * KIB);
+    await Bun.write(`${core.layout.workspace}/records.txt`, records.text);
+    const tag = core.model.script(id, (_request, model) => {
+      if (model.lastUserText.includes("second question")) return { text: "second answer" };
+      return model.step === 0
+        ? { toolCalls: [{ name: "bash", args: { command: "cat records.txt" } }] }
+        : { text: "first answer" };
     });
-    check(id, findings);
-  } finally {
-    await discord.stop();
-  }
+    const observed = await lane.observe({
+      id,
+      payloadBytes: Buffer.byteLength(records.text),
+      action: async (found) => {
+        const content = `${tag} first question`;
+        const { id: replyTo } = await askOnDiscord(discord, { content }, "first answer");
+        await askOnDiscord(discord, { content: "second question", replyTo }, "second answer");
+        const seen = core.model.forScenario(id).at(-1)!.request.messages;
+        const outputs = seen.flatMap((message) =>
+          message.role === "tool" ? [message.output] : [],
+        );
+        for (const { verdict, detail } of verify(records, outputs.join("\n")))
+          found(verdict, `tool output of the first turn: ${detail}`);
+        return true;
+      },
+    });
+    findings.push(...observed.findings);
+  });
+  check(id, findings);
 });
 
 test("a direct message answered with empty lines", async () => {

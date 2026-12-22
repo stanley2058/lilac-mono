@@ -1,5 +1,5 @@
 import type { ModelRequest, ScenarioScript } from "../../e2e/harness";
-import type { Finding } from "./audit";
+import type { Finding, Lane } from "./audit";
 import { SECRET, verify, type Payload } from "./payload";
 
 type Call = { readonly name: string; readonly args: Record<string, unknown> };
@@ -7,6 +7,7 @@ type Call = { readonly name: string; readonly args: Record<string, unknown> };
 /** A call whose result has to hold all of `sent`, in the result itself or behind its link. */
 export type Delivery = { readonly label: string; readonly call: Call; readonly sent: Payload };
 
+const COMMAND_MS = 300_000;
 const LINK = /(?:resource|tool-result):\/\/[\w-]+/u;
 
 function parsed(output: string): unknown {
@@ -91,4 +92,17 @@ export function deliver(deliveries: readonly Delivery[]): {
         return findings.map(({ verdict, detail }) => ({ verdict, detail: `${label}: ${detail}` }));
       }),
   };
+}
+
+/** Lets an agent run a command, and returns what the command printed. */
+export async function agentRuns(lane: Lane, id: string, command: string): Promise<string> {
+  let output = "";
+  const tag = lane.core.model.script(id, (_request, model) => {
+    if (model.step === 0)
+      return { toolCalls: [{ name: "bash", args: { command, timeoutMs: COMMAND_MS } }] };
+    output = model.result("bash");
+    return { text: "done" };
+  });
+  await lane.ask(await lane.session.createThread(id), `${tag} go`, COMMAND_MS + 30_000);
+  return output;
 }
