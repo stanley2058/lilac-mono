@@ -1,7 +1,6 @@
 import { useEventCallback } from "../use-event-callback";
 import { useImageFailure } from "../image-retry";
-import { fullImageUrl } from "../attachment-image";
-import { displayImageUrl } from "../http";
+import { fullImageUrl, isHeicImage, thumbnailImageUrl } from "../attachment-image";
 import { FileIcon } from "./FileIcon";
 import { FileActions } from "./FileActions";
 import type { FileTarget } from "../file-target";
@@ -30,6 +29,7 @@ import {
   ZoomOut,
   X,
 } from "lucide-react";
+import { cn } from "cn";
 import { copyPreviewImage } from "../image-clipboard";
 import { loadResourcePreview } from "../resource-preview";
 import { Button } from "./ui/button";
@@ -43,6 +43,9 @@ import { IconButton } from "./ui";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import "./message-presentation.css";
 import "./resource-preview.css";
+
+// Matches DISPLAY_IMAGE_EDGE in Core, which never enlarges a smaller image.
+const THUMBNAIL_EDGE = 1024;
 
 type ResourceData = Extract<DisplayPart, { type: "data-resource" }>["data"];
 export type AttachmentKind = "image" | "video" | "audio" | "text" | "pdf";
@@ -65,6 +68,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
   const failed = data.state === "failed" || !!imageFailed;
   const [preview, setPreview] = useState(false);
   const kind = attachmentKind(data.mediaType, data.name, href);
+  const thumbnailSrc = thumbnailImageUrl(href, data.mediaType);
   return (
     <FileActions
       target={{
@@ -102,7 +106,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
               </span>
             ) : (
               <img
-                src={displayImageUrl(href)}
+                src={thumbnailSrc}
                 alt={data.name}
                 loading="lazy"
                 decoding="async"
@@ -166,6 +170,7 @@ export function ReadyAttachment({ data, href }: { data: ResourceData; href: stri
             name={data.name}
             href={href}
             kind={kind}
+            thumbnailSrc={failed ? undefined : thumbnailSrc}
             target={{
               type: "resource",
               href,
@@ -287,6 +292,7 @@ function TextAttachmentPreview({
 
 export function AttachmentPreviewBody({
   mediaType,
+  thumbnailSrc,
   line,
   endLine,
   actions,
@@ -297,6 +303,8 @@ export function AttachmentPreviewBody({
   fill = false,
 }: {
   mediaType?: string;
+  /** The smaller copy already on screen, shown until the original loads. */
+  thumbnailSrc?: string;
   name: string;
   href: string;
   kind: AttachmentKind;
@@ -351,18 +359,43 @@ export function AttachmentPreviewBody({
     setDragging(false);
   }
   const previewImage = useRef<HTMLImageElement>(null);
-  const [fitScale, setFitScale] = useState(1);
+  const placeholderImage = useRef<HTMLImageElement>(null);
+  const fullSrc = fullImageUrl(href, mediaType, name) ?? href;
+  const placeholder = kind === "image" && !!thumbnailSrc && thumbnailSrc !== fullSrc && !loaded;
+  const [thumbnailLoaded, setThumbnailLoaded] = useState(false);
+  const [fitScale, setFitScale] = useState<number>();
+  const thumbnailShown = placeholder && thumbnailLoaded && fitScale !== undefined;
   const measureFit = useEventCallback(() => {
     const image = previewImage.current;
+    const thumbnail = placeholderImage.current;
+    setThumbnailLoaded(!!thumbnail?.complete && thumbnail.naturalWidth > 0);
     const element = viewport.current;
-    if (!image?.naturalWidth || !element?.clientWidth) return;
-    setFitScale(
-      imageFitScale(
-        { width: image.naturalWidth, height: image.naturalHeight },
-        { width: element.clientWidth, height: element.clientHeight },
-      ),
+    if (!element?.clientWidth) return;
+    const bounds = { width: element.clientWidth, height: element.clientHeight };
+    if (image?.naturalWidth) {
+      setFitScale(
+        imageFitScale({ width: image.naturalWidth, height: image.naturalHeight }, bounds),
+      );
+      return;
+    }
+    if (!thumbnail?.naturalWidth) return;
+    const scale = thumbnailFitScale(
+      { width: thumbnail.naturalWidth, height: thumbnail.naturalHeight },
+      bounds,
     );
+    // The server converts HEIC before its first byte, and camera photos fill the preview anyway.
+    setFitScale(scale ?? (isHeicImage(mediaType, name) ? 1 : undefined));
   });
+  useLayoutEffect(() => {
+    if (!placeholder || failed) return;
+    measureFit();
+    // The browser knows an image's size once its header arrives, but fires no event for it.
+    let frame = requestAnimationFrame(function awaitOriginalSize() {
+      if (previewImage.current?.naturalWidth) return measureFit();
+      frame = requestAnimationFrame(awaitOriginalSize);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [placeholder, measureFit, failed]);
   useEffect(() => {
     const element = viewport.current;
     if (!element || kind !== "image") return;
@@ -563,21 +596,41 @@ export function AttachmentPreviewBody({
       >
         <div
           ref={content}
-          className="media-preview-content min-w-0 [flex:0_0_auto] flex items-center justify-center m-auto"
-          style={{ width: `${zoom * fitScale * 100}%`, height: `${zoom * fitScale * 100}%` }}
+          className="media-preview-content relative min-w-0 [flex:0_0_auto] flex items-center justify-center m-auto"
+          style={{
+            width: `${zoom * (fitScale ?? 1) * 100}%`,
+            height: `${zoom * (fitScale ?? 1) * 100}%`,
+          }}
         >
           {kind === "image" ? (
-            <img
-              ref={previewImage}
-              src={fullImageUrl(href, mediaType, name) ?? href}
-              alt={name}
-              draggable={false}
-              onLoad={() => {
-                setLoaded(true);
-                measureFit();
-              }}
-              onError={() => fail(true)}
-            />
+            <>
+              {placeholder ? (
+                <img
+                  ref={placeholderImage}
+                  data-shown={thumbnailShown}
+                  className={cn("absolute inset-0", !thumbnailShown && "invisible")}
+                  src={thumbnailSrc}
+                  alt=""
+                  decoding="sync"
+                  draggable={false}
+                  onLoad={measureFit}
+                />
+              ) : null}
+              <img
+                ref={previewImage}
+                data-shown={!thumbnailShown}
+                className={thumbnailShown ? "opacity-0" : undefined}
+                src={fullSrc}
+                alt={name}
+                decoding="sync"
+                draggable={false}
+                onLoad={() => {
+                  setLoaded(true);
+                  measureFit();
+                }}
+                onError={() => fail(true)}
+              />
+            </>
           ) : (
             <video
               src={href}
@@ -603,6 +656,16 @@ export function imageFitScale(
   return Math.min(1, Math.max(image.width / viewport.width, image.height / viewport.height));
 }
 
+/** Undefined when the original could be larger than its thumbnail and still not fill the preview. */
+export function thumbnailFitScale(
+  thumbnail: { width: number; height: number },
+  viewport: { width: number; height: number },
+): number | undefined {
+  const scale = imageFitScale(thumbnail, viewport);
+  const downscaled = Math.max(thumbnail.width, thumbnail.height) >= THUMBNAIL_EDGE;
+  return downscaled && scale < 1 ? undefined : scale;
+}
+
 export function isWithinContainedImage(
   point: { x: number; y: number },
   bounds: { left: number; top: number; width: number; height: number },
@@ -625,7 +688,9 @@ function isPreviewBackdrop(target: EventTarget, x: number, y: number): boolean {
     )
   )
     return false;
-  const image = target.closest("[data-ui=media-preview-viewport]")?.querySelector("img");
+  const image = target
+    .closest("[data-ui=media-preview-viewport]")
+    ?.querySelector<HTMLImageElement>("img[data-shown=true]");
   if (!image) return true;
   return !isWithinContainedImage({ x, y }, image.getBoundingClientRect(), {
     width: image.naturalWidth,
@@ -659,6 +724,7 @@ export function useResourcePreviewText(
 
 export function ResourcePreview({
   target,
+  thumbnailSrc,
   textState,
   line,
   endLine,
@@ -674,6 +740,7 @@ export function ResourcePreview({
   line?: number;
   endLine?: number;
   target?: FileTarget;
+  thumbnailSrc?: string;
   textState?: TextPreviewState;
 }) {
   const viewer = useFileViewer();
@@ -779,6 +846,7 @@ export function ResourcePreview({
             ) : null
           }
           key={href}
+          thumbnailSrc={thumbnailSrc}
           mediaType={target?.type === "resource" ? target.mediaType : undefined}
           name={name}
           href={href}

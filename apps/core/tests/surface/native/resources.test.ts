@@ -370,7 +370,9 @@ describe("native resources", () => {
     value(await f.service.upload("alice", reserved.id, f.source()));
     f.publish(reserved.id);
     const response = (await f.service.handle(
-      new Request(`http://local/api/resources/${reserved.id}`, { headers: { range: "bytes=1-4" } }),
+      new Request(`http://local/api/resources/${reserved.id}`, {
+        headers: { range: "bytes=1-4", "if-range": '"unknown"' },
+      }),
       "bob",
     ))!;
     expect(response.status).toBe(206);
@@ -638,13 +640,35 @@ describe("native display images", () => {
     expect((await f.service.handle(request({ "if-none-match": etag }), "bob"))!.status).toBe(403);
   });
 
+  test("original images revalidate by digest and keep access checks", async () => {
+    const f = await fixture();
+    const { id, bytes } = await ingestPng(f, 2400, 600);
+    const request = async (headers?: HeadersInit) =>
+      (await f.service.handle(
+        new Request(`http://native/api/resources/${id}`, { headers }),
+        "bob",
+      ))!;
+    const response = await request();
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
+    expect(await response.bytes()).toEqual(new Uint8Array(bytes));
+    const etag = response.headers.get("etag")!;
+    const unchanged = await request({ "if-none-match": etag, range: "bytes=0-3" });
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("etag")).toBe(etag);
+    expect((await request({ "if-none-match": '"other"' })).status).toBe(200);
+    expect((await request({ "if-range": etag, range: "bytes=0-3" })).status).toBe(206);
+    const changed = await request({ "if-range": '"other"', range: "bytes=0-3" });
+    expect(changed.status).toBe(200);
+    expect(await changed.bytes()).toEqual(new Uint8Array(bytes));
+    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    expect((await request({ "if-none-match": etag })).status).toBe(403);
+  });
+
   test("serves the original for small images and other media", async () => {
     const f = await fixture();
     const small = await ingestPng(f, 300, 200);
     const response = (await f.service.handle(
-      new Request(`http://native/api/resources/${small.id}/display`, {
-        headers: { "if-none-match": "*" },
-      }),
+      new Request(`http://native/api/resources/${small.id}/display`),
       "bob",
     ))!;
     expect(response.status).toBe(200);

@@ -53,6 +53,7 @@ type NativeStateResult<T> = ResultType<T, NativeResourceStateError>;
 type HttpResourceRead = {
   stream: ReadableStream<Uint8Array>;
   completion: Promise<NativeStateResult<void>>;
+  sha256: string;
   size: number;
   mediaType: string;
   filename: string;
@@ -797,6 +798,7 @@ export class NativeResourceService {
             controller.close();
           },
         }),
+        sha256: blob.sha256,
         size: bytes.byteLength,
         mediaType: classification.mediaType ?? "application/octet-stream",
         filename: file.filename ?? "attachment",
@@ -820,6 +822,7 @@ export class NativeResourceService {
             .mapError(() => nativeFailure("invalid", "File integrity verification failed")),
         ),
         stream: read.stream,
+        sha256: read.blob.sha256,
         size: read.blob.byteLength,
         mediaType: read.classification.mediaType ?? "application/octet-stream",
         filename: read.descriptor.filename ?? "attachment",
@@ -967,13 +970,26 @@ export class NativeResourceService {
             ),
         });
     }
+    const mediaType = read.mediaType;
+    const etag = mediaType.startsWith("image/") ? `"${read.sha256}"` : undefined;
+    const sharedHeaders = {
+      "Cache-Control": etag ? "private, no-cache" : "private, no-store",
+      ...(etag ? { ETag: etag } : {}),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
+    };
+    if (etag && matchesEntityTag(request.headers.get("if-none-match"), etag)) {
+      await read.stream.cancel();
+      return new Response(null, { status: 304, headers: sharedHeaders });
+    }
     const size = read.size;
-    const range = parseByteRange(request.headers.get("range"), size);
+    const ifRange = request.headers.get("if-range");
+    const rangeHeader = etag && ifRange && ifRange !== etag ? null : request.headers.get("range");
+    const range = parseByteRange(rangeHeader, size);
     if (range === "invalid") {
       await read.stream.cancel();
       return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
     }
-    const mediaType = read.mediaType;
     const safeInline = [
       "image/png",
       "image/jpeg",
@@ -984,12 +1000,10 @@ export class NativeResourceService {
     ].includes(mediaType);
     const filename = read.filename;
     const headers = new Headers({
+      ...sharedHeaders,
       "Content-Type": mediaType,
       "Content-Length": String(range ? range.end - range.start + 1 : size),
       "Accept-Ranges": "bytes",
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "sandbox; default-src 'none'",
       "Content-Disposition": `${safeInline && url.searchParams.get("download") !== "1" ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(filename).replaceAll("'", "%27")}`,
     });
     if (range) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`);

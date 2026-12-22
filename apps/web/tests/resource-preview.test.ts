@@ -5,7 +5,7 @@ import {
   loadHtmlFile,
   previewUrl,
 } from "../src/resource-preview";
-import { imageFitScale } from "../src/components/ResourcePreview";
+import { imageFitScale, thumbnailFitScale } from "../src/components/ResourcePreview";
 
 const originalFetch = globalThis.fetch;
 const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -100,4 +100,11 @@ test("a small image previews at its natural size and a large one fits the previe
   expect(imageFitScale({ width: 1600, height: 300 }, viewport)).toBe(1);
   expect(imageFitScale({ width: 400, height: 1200 }, viewport)).toBe(1);
   expect(imageFitScale({ width: 0, height: 0 }, viewport)).toBe(1);
+});
+
+test("a thumbnail takes the original's size, or waits when that size is unknown", () => {
+  const viewport = { width: 1600, height: 1200 };
+  expect(thumbnailFitScale({ width: 400, height: 300 }, viewport)).toBe(0.25);
+  expect(thumbnailFitScale({ width: 1024, height: 576 }, viewport)).toBeUndefined();
+  expect(thumbnailFitScale({ width: 1024, height: 576 }, { width: 800, height: 600 })).toBe(1);
 });

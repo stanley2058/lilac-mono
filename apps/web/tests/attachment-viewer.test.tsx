@@ -1,4 +1,4 @@
-import { fullImageUrl, localImagePreview } from "../src/attachment-image";
+import { fullImageUrl, localImagePreview, thumbnailImageUrl } from "../src/attachment-image";
 import { RightPanelTabs } from "../src/components/FileViewer";
 import { describe, expect, test } from "bun:test";
 import { defaultPanelTabs } from "../src/panel-store";
@@ -28,6 +28,25 @@ describe("attachment viewer", () => {
       <AttachmentPreviewBody name="photo.png" mediaType="image/png" href={href} kind="image" />,
     );
     expect(png).toContain(`src="${href}"`);
+  });
+
+  test("an image requests a thumbnail only when its caller already shows one", () => {
+    const href = "/api/resources/photo";
+    const sources = (thumbnailSrc?: string) =>
+      [
+        ...renderToStaticMarkup(
+          <AttachmentPreviewBody
+            name="photo.png"
+            mediaType="image/png"
+            href={href}
+            thumbnailSrc={thumbnailSrc}
+            kind="image"
+          />,
+        ).matchAll(/<img[^>]* src="([^"]+)"/gu),
+      ].map((match) => match[1]);
+    expect(sources()).toEqual([href]);
+    expect(sources(thumbnailImageUrl(href, "image/gif"))).toEqual([href]);
+    expect(sources(thumbnailImageUrl(href, "image/png"))).toEqual([`${href}/display`, href]);
   });
 
   test("external HEIC files with generic metadata keep the attachment reference copy path", () => {

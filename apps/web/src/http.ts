@@ -364,7 +364,8 @@ const uploadIdPattern = z.regexes.uuid();
 /** Other URLs, such as local previews and demo assets, pass through unchanged. */
 export function displayImageUrl(href: string, size: "thumbnail" | "full" = "thumbnail"): string {
   const id = /\/api\/resources\/([^/?#]+)$/u.exec(href)?.[1];
-  if (!id) return href;
+  // Core serves these external files unresized, so a second URL would only download them again.
+  if (!id || /^x[fo]_/u.test(id)) return href;
   if (size === "thumbnail") return `${href}/display`;
   return uploadIdPattern.test(id) ? `${href}/display?size=full` : href;
 }

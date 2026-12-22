@@ -295,4 +295,6 @@ test("display image URLs only rewrite server resource paths", () => {
     "/api/resources/upload-1?download=1",
   );
   expect(displayImageUrl("/assets/logo.svg")).toBe("/assets/logo.svg");
+  for (const href of ["/api/resources/xf_file", "/api/resources/xo_file"])
+    expect(displayImageUrl(href)).toBe(href);
 });
