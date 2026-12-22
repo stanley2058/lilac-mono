@@ -754,6 +754,30 @@ export default defineWorkflow({
     expect(calls).toEqual(["waitForReply", "sleep"]);
   });
 
+  it("cuts a long host error so the workflow can handle or rethrow it", async () => {
+    const failure = "x".repeat(40_000);
+    const run = (body: string) => {
+      const workflowSource = source(body);
+      return startWorkflowSandboxResult({
+        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        args: {},
+        onCall: async () => Result.err(new Error(failure)),
+      });
+    };
+    const agentCall = 'await agent("work", { profile: "general" });';
+
+    await expect(
+      sandboxResult(
+        run(`try { ${agentCall} } catch (error) { return error.message.length; } return null;`),
+      ),
+    ).resolves.toBe(16_384);
+    await expect(
+      sandboxResult(
+        run(`try { ${agentCall} } catch (error) { throw new Error("wrapped " + error.message); }`),
+      ),
+    ).rejects.toThrow(/^wrapped x+$/u);
+  });
+
   it("hides process/runtime/dynamic-code globals and denies randomness", async () => {
     const { result } = await execute(`
       const constructor = Object.getPrototypeOf(async function() {}).constructor;

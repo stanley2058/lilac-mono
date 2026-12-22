@@ -33,7 +33,14 @@ export const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
 export type JsonObject = z.infer<typeof jsonObjectSchema>;
 
 const idSchema = z.string().min(1).max(200);
-const boundedTextSchema = z.string().max(16_384);
+const WORKFLOW_TEXT_MAX_CHARS = 16_384;
+
+export function boundWorkflowText(text: string): string {
+  return text.slice(0, WORKFLOW_TEXT_MAX_CHARS);
+}
+
+// Cuts instead of rejecting. A long provider error must not make its run or operation unreadable.
+const boundedTextSchema = z.string().overwrite(boundWorkflowText);
 const timestampSchema = z.number().int().nonnegative();
 const nullableTimestampSchema = timestampSchema.nullable();
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);

@@ -7,7 +7,12 @@ import { opaqueErrorMessage } from "@stanley2058/lilac-utils";
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
 import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
-import { jsonValueSchema, type JsonObject, type JsonValue } from "./workflow-domain";
+import {
+  boundWorkflowText,
+  jsonValueSchema,
+  type JsonObject,
+  type JsonValue,
+} from "./workflow-domain";
 import {
   parseWorkflowCallSiteManifestUnchecked,
   type WorkflowCallSiteManifestEntry,
@@ -412,7 +417,7 @@ export function startWorkflowSandbox(input: {
     }
     const payload = response.match<JsonObject>({
       ok: (value) => ({ type: "resolve", id: message.id, value }),
-      err: (error) => ({ type: "reject", id: message.id, error: error.message }),
+      err: (error) => ({ type: "reject", id: message.id, error: boundWorkflowText(error.message) }),
     });
     return Result.gen(async function* () {
       const encoded = yield* boundedJsonLine(payload);

@@ -3,6 +3,7 @@ import { Result } from "better-result";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024;
+const MAX_ERROR_CHARS = 16_384;
 const MANIFEST_PREFIX = "/*lilac-workflow-call-sites:";
 const HOST_KINDS = new Set(["agent", "parallel", "pipeline", "phase", "waitForReply", "sleep"]);
 const bunRuntime = Bun;
@@ -117,7 +118,7 @@ function decodeInputMessage(value) {
     Number.isSafeInteger(value.id) &&
     value.id > 0 &&
     typeof value.error === "string" &&
-    value.error.length <= 16_384
+    value.error.length <= MAX_ERROR_CHARS
   ) {
     return value;
   }
@@ -403,7 +404,10 @@ async function observeStart(message) {
   if (!failure) return;
   const error = failure.cause;
   const projected = Result.try({
-    try: () => (error instanceof Error ? error.message : "Workflow execution failed"),
+    try: () =>
+      error instanceof Error
+        ? stringSlice(error.message, 0, MAX_ERROR_CHARS)
+        : "Workflow execution failed",
     catch: () => "Workflow execution failed",
   });
   const errorMessage = projected.match({ ok: (value) => value, err: (value) => value });

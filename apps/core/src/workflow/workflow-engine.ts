@@ -41,6 +41,7 @@ import {
   WORKFLOW_RUNTIME_VERSION,
 } from "./workflow-definition";
 import {
+  boundWorkflowText,
   type JsonValue,
   type WorkflowOperation,
   type WorkflowArtifactReference,
@@ -106,7 +107,7 @@ class WorkflowExecutionFailed extends TaggedError("WorkflowExecutionFailed")<{
 type WorkflowExecutionResult<T> = ResultType<T, WorkflowExecutionFailed>;
 
 function workflowExecutionFailure(message: string): WorkflowExecutionFailed {
-  return new WorkflowExecutionFailed({ message });
+  return new WorkflowExecutionFailed({ message: boundWorkflowText(message) });
 }
 
 function signalWorkflowExecutionFailureToHost(result: WorkflowExecutionResult<void>): void {
@@ -415,7 +416,7 @@ export function workflowAgentRequestId(
 }
 
 function boundedError(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 16_384);
+  return boundWorkflowText(error instanceof Error ? error.message : String(error));
 }
 
 export class WorkflowEngine {
@@ -1854,7 +1855,8 @@ export class WorkflowEngine {
         now: this.now(),
         output: resultArtifact ? null : result.output || null,
         resultArtifact,
-        error: result.state === "resolved" ? null : (result.detail ?? result.state),
+        error:
+          result.state === "resolved" ? null : boundWorkflowText(result.detail ?? result.state),
         usage: result.usage,
       });
       if (!terminalized) {

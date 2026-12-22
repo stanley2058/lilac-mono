@@ -271,6 +271,44 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("records a readable failure when an agent error is longer than the text limit", async () => {
+    const dbPath = join(tmpdir(), `workflow-long-error-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const bus = createLilacBus(new CapturingRawBus());
+    createApprovedRun(store);
+    const longError = `provider rejected the request: ${"x".repeat(40_000)}`;
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "long-agent-error",
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+      dispatchAgentRequest: async () => ({
+        state: "failed",
+        output: "",
+        detail: longError,
+        usage: null,
+      }),
+    });
+    try {
+      await engine.start();
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+      const cut = longError.slice(0, 16_384);
+      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(cut);
+      expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+        state: "failed",
+        error: cut,
+      });
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("durably fails a run when its initial publication fails without leaking the run rejection", async () => {
     const dbPath = join(tmpdir(), `workflow-initial-publish-failure-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));

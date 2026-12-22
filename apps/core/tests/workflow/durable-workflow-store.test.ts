@@ -591,6 +591,28 @@ describe("durable workflow store minimal dispatch schema", () => {
       rmSync(file, { force: true });
     }
   });
+  it("reads and cancels a run whose stored error text is longer than the limit", () => {
+    const file = dbPath("overlong-error-text");
+    const store = new DurableWorkflowStore(file);
+    const raw = new Database(file);
+    try {
+      store.createInvocation({ revision: revision(), run: run() });
+      raw.run("UPDATE workflow_runs SET terminal_detail = ? WHERE run_id = ?", [
+        "x".repeat(40_000),
+        "run-1",
+      ]);
+
+      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe("x".repeat(16_384));
+      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+      expect(
+        store.cancelRunAndChildren({ runId: "run-1", now: 20, detail: "y".repeat(40_000) }),
+      ).toMatchObject({ state: "cancelled", terminalDetail: "y".repeat(16_384) });
+    } finally {
+      raw.close();
+      store.close();
+      rmSync(file, { force: true });
+    }
+  });
   it("bounds reconciliation to active runs and terminal runs missing bindings", () => {
     const file = dbPath("active-progress-targets");
     const store = new DurableWorkflowStore(file);
