@@ -137,6 +137,78 @@ describe("bash output redaction", () => {
       "> Authorization: Basic abc=\r\n> Host: x\r\n",
       "> Authorization: <redacted>\r\n> Host: x\r\n",
     ],
+    [
+      "my a.http:12:Authorization: Bearer\nmy a.http-13-  wrapped-value\nmy a.http-14-Host: x",
+      "my a.http:12:Authorization: <redacted>\n<redacted>\nmy a.http-14-Host: x",
+    ],
+    [
+      "a.http:     2:\tAuthorization: Bearer\na.http-     3-\t  wrapped-value\na.http-     4-\tHost: x",
+      "a.http:     2:\tAuthorization: <redacted>\n<redacted>\na.http-     4-\tHost: x",
+    ],
+    [
+      "a.http:2:5:    Authorization: Bearer\na.http-3-      wrapped-value\na.http-4-    Host: x",
+      "a.http:2:5:    Authorization: <redacted>\n<redacted>\na.http-4-    Host: x",
+    ],
+    [
+      "9 Authorization: Bearer\n10   wrapped-value\n11 Host: x",
+      "9 Authorization: <redacted>\n<redacted>\n11 Host: x",
+    ],
+    [
+      "10:00:59.1Z Authorization: Bearer\n10:01:00.2Z   wrapped-value\n10:01:00.3Z Host: x",
+      "10:00:59.1Z Authorization: <redacted>\n<redacted>\n10:01:00.3Z Host: x",
+    ],
+    [
+      "a5720abb (A 2026-12-22 9) Authorization: Bearer\n5ca96455 (B 2026-12-20 10)   wrapped-value\na5720abb (A 2026-12-22 11) Host: x",
+      "a5720abb (A 2026-12-22 9) Authorization: <redacted>\n<redacted>\na5720abb (A 2026-12-22 11) Host: x",
+    ],
+    [
+      "Authorization: Bearer$\n^Iwrapped-value$\nHost: x$",
+      "Authorization: <redacted>\n<redacted>\nHost: x$",
+    ],
+    [
+      "-Authorization: Bearer\n+X-Internal: Bearer\n   shared-value\n Host: x",
+      "-Authorization: <redacted>\n+X-Internal: Bearer\n   <redacted>\n Host: x",
+    ],
+    [
+      "7:-Authorization: Bearer\n8-+X-Internal: Bearer\n9-   shared-value\n10- Host: x",
+      "7:-Authorization: <redacted>\n8-+X-Internal: Bearer\n<redacted>\n10- Host: x",
+    ],
+    [
+      "   Authorization: >-\n+\n     shared-value\n   Host: x",
+      "   Authorization: <redacted>\n+\n     <redacted>\n   Host: x",
+    ],
+    [
+      " Authorization: Digest a=b,\n+Accept: json\n   c=shared-value\n Host: x",
+      " Authorization: <redacted>\n+Accept: json\n   <redacted>\n Host: x",
+    ],
+    [
+      ` -H "Authorization: Bearer\n-  old-value" https://x.test\n+  new-value" https://x.test\n next`,
+      ` -H "Authorization: <redacted>\n<redacted>" https://x.test\n<redacted>" https://x.test\n next`,
+    ],
+    [
+      "@@ -3,2 +3,2 @@ Authorization: Bearer\n-  old-value\n+  new-value\n Host: x",
+      "@@ -3,2 +3,2 @@ Authorization: <redacted>\n<redacted>\n<redacted>\n Host: x",
+    ],
+    [
+      "@@@ -1,3 -1,3 +1,3 @@@\n  Authorization: Bearer\n-   first-value\n -  second-value\n++  new-value\n  Host: x",
+      "@@@ -1,3 -1,3 +1,3 @@@\n  Authorization: <redacted>\n<redacted>\n <redacted>\n<redacted>\n  Host: x",
+    ],
+    [
+      "! Authorization: Bearer\n    wrapped-value\n  Host: x",
+      "! Authorization: <redacted>\n    <redacted>\n  Host: x",
+    ],
+    [
+      `-H "Authorization: Bearer \\\nwrapped-value" https://x.test\nnext`,
+      `-H "Authorization: <redacted>\n<redacted>" https://x.test\nnext`,
+    ],
+    [
+      `004d: Authorization: Bearer ${"a".repeat(42)}\n008d: ${"b".repeat(64)}\n00cd: ccc\n00d2: Host: x`,
+      "004d: Authorization: <redacted>\n<redacted>\n<redacted>\n00d2: Host: x",
+    ],
+    [
+      `Authorization: Basic ${"a".repeat(76)}\nbbb=\nHost: x`,
+      "Authorization: <redacted>\n<redacted>\nHost: x",
+    ],
   ])("redacts the whole authorization value in %j", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
   });
@@ -151,6 +223,13 @@ describe("bash output redaction", () => {
     "Authorization: Bearer\n- item\n200 OK\nlast",
     "  Authorization: Bearer header-value\n  Accept: json\nlast",
     "> Authorization: Bearer header-value\n  status: ready\nlast",
+    "a.http:1:Authorization: Bearer\nb.http:7:    status: ready\nlast",
+    "step-1.http:1:Authorization: Bearer header-value\nstep-2.http:2:  ready\nlast",
+    "web-1  | Authorization: Bearer header-value\nweb-2  |   ready\nlast",
+    "  - Authorization: Bearer header-value\n    Accept: json\n  - next",
+    "-    Authorization: Bearer\n+    Accept: json\n     ready\nlast",
+    "-Authorization: Bearer header-value\n\\ No newline at end of file\n+Accept: json",
+    "@@ -3,2 +3,3 @@ Authorization: Bearer header-value\n Accept: json\n+Host: x\nlast",
     "  send(authorization: string) {\n  status: ready\nlast",
     "Authorization: Bearer header-value\n\n  status: ready\nlast",
   ])("keeps the lines after the authorization header in %j", (input) => {
