@@ -115,6 +115,10 @@ export async function createRedisFaultProxy(targetUrl: string) {
   let closed = false;
   let offline = false;
   let suppressReplies = false;
+  let delayMs = 0;
+  let trap:
+    | { matches: (reply: string) => boolean; act: "cut" | "hold"; sprung: () => void }
+    | undefined;
   const server = createServer((client) => {
     if (offline) {
       client.destroy();
@@ -131,8 +135,24 @@ export async function createRedisFaultProxy(targetUrl: string) {
       });
     }
     client.pipe(upstream);
+    let sent = Promise.resolve();
+    let held = false;
     upstream.on("data", (chunk: Buffer) => {
-      if (!suppressReplies) client.write(chunk);
+      if (suppressReplies || held) return;
+      if (trap?.matches(chunk.toString())) {
+        held = true;
+        if (trap.act === "cut") client.destroy();
+        trap.sprung();
+        trap = undefined;
+        return;
+      }
+      const due = performance.now() + delayMs;
+      // Each reply waits for the one before it, so a shorter delay cannot reorder them.
+      sent = sent.then(async () => {
+        const wait = due - performance.now();
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        client.write(chunk);
+      });
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -145,6 +165,18 @@ export async function createRedisFaultProxy(targetUrl: string) {
     url: `redis://127.0.0.1:${address.port}`,
     blockReplies() {
       suppressReplies = true;
+    },
+    delayReplies(ms: number) {
+      delayMs = ms;
+    },
+    /**
+     * Keeps back the first reply that matches, and either closes its connection or leaves it open
+     * and silent. Resolves when that happens.
+     */
+    onReply(matches: (reply: string) => boolean, act: "cut" | "hold"): Promise<void> {
+      return new Promise((sprung) => {
+        trap = { matches, act, sprung };
+      });
     },
     disconnect() {
       offline = true;

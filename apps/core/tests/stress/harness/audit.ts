@@ -1,6 +1,6 @@
 import type { NativeThreadStore } from "../../../../../packages/client/src/index";
 import type { NativeSession, ScenarioScript } from "../../e2e/harness";
-import { StressCore, poll } from "./core";
+import { StressCore, poll, type StressOptions } from "./core";
 import { verify, type Payload } from "./payload";
 
 export type Verdict =
@@ -21,11 +21,20 @@ export type Verdict =
   | "GROWTH"
   | "MEMORY"
   | "AMPLIFY"
+  /** A process or file outlived its use, or a credential reached the model. */
   | "LEAK"
+  /** An input over a limit was refused without a word about its size. */
+  | "OPAQUE"
   /** A thread that the case did not touch changed or slowed. */
   | "BLEED";
 
 export type Finding = { readonly verdict: Verdict; readonly detail: string };
+export type Report = (verdict: Verdict, detail: string) => void;
+
+export function reportTo(findings: Finding[]): Report {
+  return (verdict, detail) =>
+    void findings.push({ verdict, detail: detail.replace(/\s+/gu, " ").slice(0, 600) });
+}
 
 const MIB = 1024 * 1024;
 export const BOUNDS = {
@@ -37,19 +46,36 @@ export const BOUNDS = {
   storedBytes: 256 * 1024,
   shutdownMs: 5_000,
   restartMs: 10_000,
+  /** A killed Core leaves a publication claim that lives for 30 s, and the next one waits for it. */
+  crashRestartMs: 45_000,
+  /** `compose.yaml` gives Core this long before a failed health check counts. */
+  seededStartMs: 20_000,
   canaryMs: 1_000,
   followUpMs: 30_000,
+  /** An event that a stopped or disconnected reader held goes to the next one after its 60 s lease. */
+  idleMs: 90_000,
 } as const;
 
 export type StressCase = {
   readonly id: string;
   readonly script: ScenarioScript;
-  /** What the thread must show, once and in order. */
-  readonly expected: Payload;
+  /** What the user says. */
+  readonly prompt?: string;
+  readonly attachmentIds?: string[];
+  /** What the thread must show, once and in order. Left out when only the turn's end matters. */
+  readonly expected?: Payload;
   /** Everything the model sent, when that is more than `expected`. */
   readonly payloadBytes?: number;
   readonly modelCalls: number;
   readonly budgetMs?: number;
+  /** Uses this thread instead of a new one. */
+  readonly thread?: string;
+  /** Runs while the request is in flight. */
+  readonly fault?: (core: StressCore, report: Report) => Promise<void>;
+  /** The fault may end the turn in an error, or refuse it. It must still end. */
+  readonly mayFail?: boolean;
+  /** Restarts Core afterwards and reads everything again. */
+  readonly restart?: boolean;
 };
 
 export type Outcome = {
@@ -76,27 +102,37 @@ function loadedStates(store: NativeThreadStore): (string | undefined)[] {
   });
 }
 
-/** A deferred slot stands for every turn in its range. */
-function turnCount(store: NativeThreadStore): number {
-  return store.slotIds.reduce((count, id) => {
-    const slot = store.get(id);
-    return count + (slot && slot.kind !== "ready" ? slot.endPosition - slot.position : 1);
-  }, 0);
+/** How many turns a slot stands for. A deferred one covers every turn in its range. */
+function turnsIn(slot: ReturnType<NativeThreadStore["get"]>): number {
+  return slot && slot.kind !== "ready" ? slot.endPosition - slot.position : 1;
 }
 
-/** Loads what the first page left out, as a client does when its user scrolls back. */
-async function loadTurns(session: NativeSession, thread: string): Promise<Turn[]> {
+function turnCount(store: NativeThreadStore): number {
+  return store.slotIds.reduce((count, id) => count + turnsIn(store.get(id)), 0);
+}
+
+/**
+ * Loads the turns from number `from` on that the first page left out, as a client does when its user
+ * scrolls back. Loading a long thread to its start would pass the request limit of a connection.
+ */
+async function loadTurns(session: NativeSession, thread: string, from = 0): Promise<Turn[]> {
   const store = session.client.thread(thread);
+  const wanted = () => {
+    let end = 0;
+    return store.slotIds.flatMap((id) => {
+      const slot = store.get(id);
+      end += turnsIn(slot);
+      return end > from ? [slot] : [];
+    });
+  };
   for (let requests = 0; requests < 10_000; requests++) {
-    const slots = store.slotIds.map((id) => store.get(id));
-    const partial = slots.find((slot) => slot?.kind !== "ready" || slot.partsCursor);
+    const partial = wanted().find((slot) => slot?.kind !== "ready" || slot.partsCursor);
     if (!partial) break;
     if (partial.kind === "ready") await session.client.loadTurnPage(thread, partial.slotId);
     else await session.client.hydrate(thread, partial.slotId);
     if (partial.kind === "failed") break;
   }
-  return store.slotIds.map((id) => {
-    const slot = store.get(id);
+  return wanted().map((slot) => {
     if (slot?.kind !== "ready") return { state: slot?.kind, text: "" };
     const parts = slot.messages.flatMap((message) =>
       message.role === "assistant" ? message.parts : [],
@@ -108,28 +144,43 @@ async function loadTurns(session: NativeSession, thread: string): Promise<Turn[]
   });
 }
 
+/** The turn that a case added to a thread. */
+type Target = {
+  readonly stress: StressCase;
+  readonly thread: string;
+  readonly turn: number;
+  /** Whether the turn has to show the whole payload. */
+  compared: boolean;
+};
+
 const megabytes = (bytes: number) => `${(bytes / MIB).toFixed(2)} MiB`;
 
 export class Lane {
-  private session!: NativeSession;
+  session!: NativeSession;
+  /** Stays connected without opening the threads that cases use, as another device would. */
+  private bystander!: NativeSession;
+  /** Core cannot start again or accept a client, so no other case can run. */
+  dead = false;
+  /** How long Core may take to start on what this lane has stored. */
+  restartMs: number = BOUNDS.restartMs;
   private canaryThread = "";
   private canaryCount = 0;
   private canaryBaselineMs = 0;
   private followUps = 0;
 
   private constructor(
-    private readonly core: StressCore,
+    readonly core: StressCore,
     readonly name: string,
   ) {}
 
-  static async open(name: string): Promise<Lane> {
-    const lane = new Lane(await StressCore.start(), name);
+  static async open(name: string, options?: StressOptions): Promise<Lane> {
+    const lane = new Lane(await StressCore.start(options), name);
     try {
       lane.core.model.script("canary", (_request, model) => ({
         text: `canary ${/#(\d+)/u.exec(model.lastUserText)?.[1]} answered`,
       }));
       lane.core.model.script("follow-up", () => ({ text: "follow-up answered" }));
-      lane.session = await lane.core.openSession();
+      await lane.connect();
       lane.canaryThread = await lane.session.createThread("Canary");
       const warmUp = [];
       for (let turn = 0; turn < 3; turn++) warmUp.push(await lane.canaryTurn());
@@ -142,43 +193,121 @@ export class Lane {
     }
   }
 
+  private async open(thread: string): Promise<NativeThreadStore> {
+    const store = this.session.watch(thread);
+    await poll(() => store.checkpoint !== undefined, 10_000);
+    return store;
+  }
+
+  private async disconnect(): Promise<void> {
+    for (const session of [this.session, this.bystander])
+      await session.close().catch(() => undefined);
+  }
+
+  /** A restart ends every sign-in, so its clients have to start again too. */
+  private async reconnect(): Promise<void> {
+    await this.disconnect();
+    await this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    this.session = await this.core.openSession();
+    this.bystander = await this.core.openSession();
+  }
+
   async run(stress: StressCase): Promise<Outcome> {
     const { core } = this;
-    const findings: Finding[] = [];
-    const report = (verdict: Verdict, detail: string) => findings.push({ verdict, detail });
-    const payloadBytes = stress.payloadBytes ?? Buffer.byteLength(stress.expected.text);
     const tag = core.model.script(stress.id, stress.script);
-    const thread = await this.session.createThread(stress.id);
+    const thread = stress.thread ?? (await this.session.createThread(stress.id));
+    let store = await this.open(thread);
+    const turn = turnCount(store);
+    const target: Target = { stress, thread, turn, compared: true };
+    const budgetMs = stress.budgetMs ?? 60_000;
+    return this.observe({
+      id: stress.id,
+      payloadBytes: stress.payloadBytes ?? Buffer.byteLength(stress.expected?.text ?? ""),
+      restart: stress.restart,
+      action: async (report) => {
+        const { launches } = core;
+        const restarted = () => core.exitCode !== null || core.launches !== launches;
+        let refusal: string | undefined;
+        const { prompt = "go", attachmentIds = [] } = stress;
+        const sent = this.session.send(thread, `${tag} ${prompt}`, { attachmentIds }).then(
+          () => undefined,
+          (error: Error) => {
+            refusal = error.message;
+          },
+        );
+        await stress.fault?.(core, report);
+        if (core.exitCode === null && core.launches !== launches) {
+          await this.reconnect();
+          store = await this.open(thread);
+        }
+        await sent;
+        // Core can exit while the request is in flight, which is reported later.
+        if (refusal) await poll(restarted, 5_000);
+        if (refusal && turnCount(store) === turn) {
+          if (!stress.mayFail && !restarted()) report("FAILED", refusal);
+          return false;
+        }
+        const settled = await this.settles(store, turn + 1, budgetMs);
+        const state = loadedStates(store).at(-1);
+        if (!settled && core.exitCode === null)
+          report("STUCK", `the turn is ${state} after ${budgetMs} ms`);
+        const failed = state === "failed" || state === "canceled";
+        if (failed && !stress.mayFail) report("FAILED", `the turn ended ${state}`);
+        target.compared = !(failed && (stress.mayFail || !stress.expected?.records));
+        // Core can still apply late events to a turn that has ended.
+        if (settled) await this.idle(report);
+        if (settled) await this.compare(target, this.session, "live client", report);
+        const calls = core.model.forScenario(stress.id).length;
+        if (calls > stress.modelCalls)
+          report("REPEAT", `the model was called ${calls} times instead of ${stress.modelCalls}`);
+        return settled;
+      },
+      aftermath: async (report) => {
+        await this.followUp(target, store, report);
+        await this.readAgain(target, report);
+      },
+      reread: (report) => this.readAgain(target, report),
+    });
+  }
+
+  /** Measures `action`, then checks that Core and what it stores survived. */
+  async observe(observed: {
+    readonly id: string;
+    readonly payloadBytes: number;
+    readonly restart?: boolean;
+    /** Returns whether the work ended, so that what it left can be checked. */
+    readonly action: (report: Report) => Promise<boolean>;
+    readonly aftermath?: (report: Report) => Promise<void>;
+    readonly reread?: (report: Report) => Promise<void>;
+  }): Promise<Outcome> {
+    const { core } = this;
+    const { id, payloadBytes } = observed;
+    const findings: Finding[] = [];
+    const report = reportTo(findings);
     const before = {
       at: Date.now(),
+      launches: core.launches,
       redis: await core.redisBytes(),
       sqlite: await core.sqliteBytes(),
       deadLetters: await core.deadLetters(),
       work: await core.work(),
     };
 
-    const store = this.session.watch(thread);
     const began = performance.now();
-    await this.session.send(thread, `${tag} go`).catch(async (error: Error) => {
-      // Core can exit while the request is in flight, which is reported below.
-      if (!(await poll(() => core.exitCode !== null, 5_000))) report("FAILED", error.message);
-    });
-    const budgetMs = stress.budgetMs ?? 60_000;
-    const settled = await this.settles(store, 1, budgetMs);
+    const settled = await observed.action(report);
     const wallMs = performance.now() - began;
-    const state = loadedStates(store)[0];
-    if (!settled && core.exitCode === null)
-      report("STUCK", `the turn is ${state} after ${budgetMs} ms`);
-    if (state === "failed" || state === "canceled") report("FAILED", `the turn ended ${state}`);
-    if (settled) await this.compare(stress, this.session, thread, "live client", report);
-    if (settled) await this.idle(report);
-
     const work = await core.work();
+    // The counters start again with each process.
+    const start =
+      core.launches === before.launches ? before.work : { instructions: 0, writtenBytes: 0 };
     const instructions =
-      work.instructions === null || before.work.instructions === null
+      work.instructions === null || start.instructions === null
         ? null
-        : work.instructions - before.work.instructions;
-    const writtenBytes = Math.max(0, work.writtenBytes - before.work.writtenBytes);
+        : work.instructions - start.instructions;
+    const writtenBytes = Math.max(0, work.writtenBytes - start.writtenBytes);
     const samples = await core.samples(before.at);
     const memory = samples.flatMap((sample) => (sample.kind === "process" ? [sample] : []));
     const probes = samples.flatMap((sample) =>
@@ -203,31 +332,31 @@ export class Lane {
         report("AMPLIFY", `${megabytes(payloadBytes)} became ${megabytes(bytes)} in ${where}`);
     const deadLetters = (await core.deadLetters()) - before.deadLetters;
     if (deadLetters > 0) report("DEADLETTER", `${deadLetters} new dead letters`);
-    const calls = core.model.forScenario(stress.id).length;
-    if (calls > stress.modelCalls)
-      report("REPEAT", `the model was called ${calls} times instead of ${stress.modelCalls}`);
 
+    if (core.exitCode === null) await this.checkBystander(report);
+    if (core.exitCode === null && settled) await observed.aftermath?.(report);
+    if (core.exitCode === null) await this.checkCanary(report);
     if (core.exitCode !== null)
       report("EXIT", `Core exited with ${core.exitCode}: ${await core.log()}`);
-    if (core.exitCode === null && settled) {
-      await this.followUp(thread, store, report);
-      await this.readAgain(stress, thread, report);
-      await this.checkCanary(report);
-    }
     console.log(
-      `${this.name}/${stress.id}: ${Math.round(wallMs)} ms, stall ${stallMs} ms, CPU ${Math.round(cpuMs)} ms, ` +
+      `${this.name}/${id}: ${Math.round(wallMs)} ms, stall ${stallMs} ms, CPU ${Math.round(cpuMs)} ms, ` +
         `${instructions === null ? "" : `${(instructions / 1e9).toFixed(1)} G instructions, `}` +
         `wrote ${megabytes(writtenBytes)}, RSS +${megabytes(peak - baseline)}, Redis +${megabytes(stored.redis)}, SQLite +${megabytes(stored.sqlite)}`,
     );
     for (const finding of findings) console.log(`  ${finding.verdict}: ${finding.detail}`);
     // A bad case leaves a large heap or a broken process behind, which would hide the next case.
-    if (findings.length > 0) await this.restart(stress, report);
+    if (findings.length === 0 && !observed.restart) return { findings, instructions, writtenBytes };
+    const known = findings.length;
+    await this.restart(id, report);
+    if (!this.dead && observed.restart && settled) await observed.reread?.(report);
+    for (const finding of findings.slice(known))
+      console.log(`  ${finding.verdict} after the restart: ${finding.detail}`);
     return { findings, instructions, writtenBytes };
   }
 
   async close(): Promise<Finding[]> {
     const findings: Finding[] = [];
-    const report = (verdict: Verdict, detail: string) => findings.push({ verdict, detail });
+    const report = reportTo(findings);
     try {
       await this.stop(report);
       const processes = await this.core.leftoverProcesses();
@@ -255,62 +384,62 @@ export class Lane {
   }
 
   private async compare(
-    stress: StressCase,
+    { stress: { expected }, thread, turn, compared }: Target,
     session: NativeSession,
-    thread: string,
     where: string,
-    report: (verdict: Verdict, detail: string) => void,
+    report: Report,
   ): Promise<void> {
-    const [turn] = await loadTurns(session, thread);
-    const text = turn?.text ?? "";
-    const damage = verify(stress.expected, text);
+    if (!compared || !expected) return;
+    const text = (await loadTurns(session, thread, turn))[0]?.text ?? "";
+    const damage = verify(expected, text);
     for (const { verdict, detail } of damage) report(verdict, `${where}: ${detail}`);
-    if (damage.length || text === stress.expected.text) return;
-    const at = [...text].findIndex((character, index) => character !== stress.expected.text[index]);
+    if (damage.length || text === expected.text) return;
+    const at = [...text].findIndex((character, index) => character !== expected.text[index]);
     report("CORRUPT", `${where}: the text between records differs from character ${at}`);
   }
 
-  private async idle(report: (verdict: Verdict, detail: string) => void): Promise<void> {
-    let pending: string[] = [];
-    const finished = await poll(async () => {
-      if (this.core.exitCode !== null) return true;
-      pending = await this.core.pendingEntries();
-      return pending.length === 0 && this.core.unfinishedRequests() === 0;
-    }, 30_000);
-    if (!finished)
-      report(
-        "STUCK",
-        `${this.core.unfinishedRequests()} unfinished requests, pending ${pending.join(", ") || "none"}`,
-      );
+  private async idle(report: Report): Promise<void> {
+    const left = await this.core.unhandled(BOUNDS.idleMs);
+    if (left) report("STUCK", left);
   }
 
   private async followUp(
-    thread: string,
+    { thread, turn }: Target,
     store: NativeThreadStore,
-    report: (verdict: Verdict, detail: string) => void,
+    report: Report,
   ): Promise<void> {
     this.followUps += 1;
     await this.session.send(thread, `[scenario:follow-up] #${this.followUps}`);
-    const settled = await this.settles(store, 2, BOUNDS.followUpMs);
-    const answer = (await loadTurns(this.session, thread))[1]?.text;
+    const settled = await this.settles(store, turn + 2, BOUNDS.followUpMs);
+    const answer = (await loadTurns(this.session, thread, turn + 1))[0]?.text;
     if (!settled || answer !== "follow-up answered")
       report("POISON", `a small follow-up got ${JSON.stringify(answer)}`);
   }
 
   /** A client that connects later must see what the live client saw. */
-  private async readAgain(
-    stress: StressCase,
-    thread: string,
-    report: (verdict: Verdict, detail: string) => void,
-  ): Promise<void> {
-    const fresh = await this.core.openSession();
+  private async readAgain(target: Target, report: Report): Promise<void> {
+    const { thread, turn } = target;
+    const fresh = await this.core.openSession().catch((error: Error) => {
+      report("POISON", `a new client cannot connect: ${error.message}`);
+    });
+    if (!fresh) return;
     try {
       const store = fresh.watch(thread);
-      if (!(await this.settles(store, 2, BOUNDS.followUpMs))) {
-        report("POISON", `a new client sees turns ${JSON.stringify(loadedStates(store))}`);
+      if (!(await this.settles(store, turn + 2, BOUNDS.followUpMs))) {
+        report(
+          "POISON",
+          `a new client sees turns ${JSON.stringify(loadedStates(store).slice(-4))}`,
+        );
         return;
       }
-      await this.compare(stress, fresh, thread, "new client", report);
+      await this.compare(target, fresh, "new client", report);
+      for (const read of [
+        () => fresh.rpc.threads.get({ threadId: thread }),
+        () => fresh.rpc.bootstrap.get({ threadId: thread }),
+      ])
+        await read().catch((error: Error) => {
+          report("POISON", `a stored thread cannot be read: ${error.message}`);
+        });
       const canary = fresh.watch(this.canaryThread);
       await this.settles(canary, this.canaryCount, BOUNDS.followUpMs);
       const texts = (await loadTurns(fresh, this.canaryThread)).map((turn) => turn.text);
@@ -325,6 +454,20 @@ export class Lane {
     }
   }
 
+  private async checkBystander(report: Report): Promise<void> {
+    // After a network fault the client connects again by itself.
+    const connected = await poll(() => this.bystander.client.rpc !== undefined, 10_000);
+    const problem = connected
+      ? await this.bystander.rpc.bootstrap.get({}).then(
+          () => undefined,
+          (error: Error) => error.message,
+        )
+      : "it stays offline";
+    if (problem) report("BLEED", `a client on another thread cannot load: ${problem}`);
+    // Core stops after it answered.
+    if (problem) await poll(() => this.core.exitCode !== null, 5_000);
+  }
+
   private async canaryTurn(): Promise<{ ms: number; problem?: string }> {
     const store = this.session.watch(this.canaryThread);
     const turn = ++this.canaryCount;
@@ -332,12 +475,12 @@ export class Lane {
     await this.session.send(this.canaryThread, `[scenario:canary] #${turn}`);
     const settled = await this.settles(store, turn, BOUNDS.followUpMs);
     const ms = performance.now() - began;
-    const answer = (await loadTurns(this.session, this.canaryThread))[turn - 1]?.text;
+    const answer = (await loadTurns(this.session, this.canaryThread, turn - 1))[0]?.text;
     if (settled && answer === `canary ${turn} answered`) return { ms };
     return { ms, problem: `the canary got ${JSON.stringify(answer)}` };
   }
 
-  private async checkCanary(report: (verdict: Verdict, detail: string) => void): Promise<void> {
+  private async checkCanary(report: Report): Promise<void> {
     const { ms, problem } = await this.canaryTurn();
     const limit = Math.max(BOUNDS.canaryMs, this.canaryBaselineMs * 2);
     if (problem) report("BLEED", problem);
@@ -348,8 +491,10 @@ export class Lane {
       );
   }
 
-  private async stop(report: (verdict: Verdict, detail: string) => void): Promise<void> {
-    await this.session.close().catch(() => undefined);
+  async stop(report: Report): Promise<void> {
+    await this.disconnect();
+    // An event that is cut off here would keep the next case waiting for its lease.
+    await this.core.unhandled(5_000);
     if (this.core.exitCode !== null) return;
     const { ms, code } = await this.core.terminate();
     if (ms > BOUNDS.shutdownMs || code !== 0)
@@ -357,19 +502,44 @@ export class Lane {
     if (code === null) await this.core.kill();
   }
 
-  private async restart(
-    stress: StressCase,
-    report: (verdict: Verdict, detail: string) => void,
-  ): Promise<void> {
+  private async restart(id: string, report: Report): Promise<void> {
     await this.stop(report);
     // Core runs unfinished requests again, so this lets the case end before the next one starts.
-    this.core.model.script(stress.id, () => ({ text: "ended by the harness" }));
-    if (!(await this.core.launch(BOUNDS.restartMs))) {
-      report("POISON", `Core did not restart: ${await this.core.log()}`);
-      await this.core.kill();
-      if (!(await this.core.launch(60_000))) throw new Error("Core did not start again");
-    }
-    this.session = await this.core.openSession();
-    await this.idle(report);
+    this.core.model.script(id, () => ({ text: "ended by the harness" }));
+    await this.start(report);
+    if (!this.dead) await this.idle(report);
   }
+
+  /** Starts Core on what it stored so far. */
+  async start(report: Report): Promise<void> {
+    if (!(await this.core.launch(this.restartMs))) {
+      report("POISON", `Core was not ready after ${this.restartMs} ms: ${await this.core.log()}`);
+      await this.core.kill();
+      this.dead = !(await this.core.launch(60_000));
+      if (this.dead) {
+        report("POISON", "Core did not start again");
+        return;
+      }
+    }
+    await this.connect().catch((error: Error) => {
+      report("POISON", `no client can connect: ${error.message}`);
+      this.dead = true;
+    });
+  }
+}
+
+/** Gives a case its own Core, for one that needs other settings or leaves Core broken. */
+export async function withLane(
+  name: string,
+  options: StressOptions,
+  use: (lane: Lane, findings: Finding[]) => Promise<void>,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const lane = await Lane.open(name, options);
+  try {
+    await use(lane, findings);
+  } finally {
+    findings.push(...(await lane.close()));
+  }
+  return findings;
 }

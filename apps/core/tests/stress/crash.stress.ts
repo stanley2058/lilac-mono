@@ -1,0 +1,147 @@
+import { test } from "bun:test";
+import { withLane, type Finding, type Lane } from "./harness/audit";
+import { poll } from "./harness/core";
+import { crash, letsPieceStart, start, stop, work } from "./harness/faults";
+import { check } from "./harness/known";
+import { payload } from "./harness/payload";
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+const FULL = process.env.LILAC_STRESS_TIER === "full";
+const SEED = Number(process.env.LILAC_STRESS_SEED ?? Date.now() % 1_000_000);
+
+/** Each case has its own Core, and all run at once, because most of the time is a lease of 60 s. */
+function crashTest(name: string, id: string, use: (lane: Lane) => Promise<Finding[]>): void {
+  test.concurrent(name, async () => {
+    const findings = await withLane(id, {}, async (lane, found) => {
+      found.push(...(await use(lane)));
+    });
+    check(id, findings);
+  });
+}
+
+crashTest("a crash while the request is published", "crash-publication", async (lane) => {
+  const { findings } = await lane.run({
+    ...work(lane.name, 0),
+    restart: true,
+    fault: async (core, report) => {
+      core.redisProxy.blockReplies();
+      await poll(() => core.unfinishedRequests() > 0, 10_000);
+      await core.kill();
+      core.redisProxy.reconnect();
+      await start(core, report);
+    },
+  });
+  return findings;
+});
+
+crashTest("a crash while the model has the request", "crash-model-call", async (lane) => {
+  const gate = lane.core.model.hold(lane.name);
+  const { findings } = await lane.run({
+    ...work(lane.name, 0),
+    fault: async (core, report) => {
+      await gate.reached;
+      await crash(core, report);
+      gate.release();
+    },
+  });
+  return findings;
+});
+
+crashTest("a crash while a tool runs", "crash-tool-call", async (lane) => {
+  const id = lane.name;
+  const expected = payload("paragraphs", 64 * KIB);
+  const effects = Bun.file(`${lane.core.layout.workspace}/${id}.txt`);
+  const command = `echo ran >> ${id}.txt; sleep 30`;
+  let crashed = false;
+  let told = false;
+  const { findings } = await lane.run({
+    id,
+    expected,
+    modelCalls: 2,
+    script: (request) => {
+      if (!crashed) return { toolCalls: [{ name: "bash", args: { command } }] };
+      told ||= JSON.stringify(request.messages).includes(command);
+      return { text: expected.text };
+    },
+    fault: async (core, report) => {
+      await poll(() => effects.exists(), 10_000);
+      crashed = true;
+      await crash(core, report);
+    },
+  });
+  const runs = (await effects.text()).trim().split("\n").length;
+  if (runs > 1) findings.push({ verdict: "REPEAT", detail: `the command ran ${runs} times` });
+  if (!told)
+    findings.push({
+      verdict: "LOSS",
+      detail: "the model does not see the command that had started",
+    });
+  return findings;
+});
+
+crashTest("a crash while a piece of the reply is applied", "crash-output", async (lane) => {
+  const { findings } = await lane.run({
+    ...work(lane.name, 3_000),
+    restart: true,
+    fault: async (core, report) => {
+      await core.redisProxy.onReply(letsPieceStart(), "hold");
+      await crash(core, report);
+    },
+  });
+  return findings;
+});
+
+crashTest("a stop while a piece of the reply is applied", "stop-output", async (lane) => {
+  const { findings } = await lane.run({
+    ...work(lane.name, 3_000),
+    fault: async (core, report) => {
+      await core.redisProxy.onReply(letsPieceStart(), "hold");
+      await stop(core, report);
+      await start(core, report);
+    },
+  });
+  return findings;
+});
+
+for (let part = 0; part < (FULL ? 5 : 3); part++)
+  crashTest(`crashes at random moments, part ${part}`, "random-crash", async (lane) => {
+    const findings: Finding[] = [];
+    for (let round = 0; round < (FULL ? 5 : 1); round++) {
+      const share = (Bun.hash.xxHash32(`${SEED}:${part}:${round}`) >>> 0) / 2 ** 32;
+      const delayMs = Math.round(share * 2_000);
+      const id = `random-crash-${part}-${round}`;
+      console.log(`${id}: seed ${SEED}, crash after ${delayMs} ms`);
+      const outcome = await lane.run({
+        ...work(id, 1_000),
+        fault: async (core, report) => {
+          // test-wait-justification: the crash comes after a time chosen from the seed
+          await Bun.sleep(delayMs);
+          await crash(core, report);
+        },
+      });
+      findings.push(...outcome.findings);
+    }
+    return findings;
+  });
+
+crashTest("a stop while a large reply keeps Core busy", "stop-while-busy", async (lane) => {
+  const id = lane.name;
+  const text = payload("lines", 16 * MIB).text;
+  let stopped = false;
+  const { findings } = await lane.run({
+    id,
+    payloadBytes: Buffer.byteLength(text),
+    modelCalls: 2,
+    script: () => (stopped ? { text: "the rest" } : { text, pace: { delta: 1 * KIB } }),
+    fault: async (core, report) => {
+      await poll(() => core.model.forScenario(id).length > 0, 10_000);
+      // test-wait-justification: the stop has to come once Core is behind with the reply
+      await Bun.sleep(6_000);
+      stopped = true;
+      await stop(core, report);
+      await start(core, report);
+    },
+  });
+  return findings;
+});

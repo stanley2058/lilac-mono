@@ -120,7 +120,7 @@ export async function prepareCore(
  * Agents reach Level 2 tools through the `tools` command, so it runs the client source of the
  * same checkout as Core, as the image ships them together.
  */
-async function writeToolsShim(layout: CoreLayout, root: string): Promise<void> {
+export async function writeToolsShim(layout: CoreLayout, root: string): Promise<void> {
   const shim = path.join(layout.directory, "bin", "tools");
   await writeFile(
     shim,

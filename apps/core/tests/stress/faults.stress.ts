@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, test } from "bun:test";
+import { Lane, withLane } from "./harness/audit";
+import { poll } from "./harness/core";
+import { handsOutPiece, replyRequested, start, work } from "./harness/faults";
+import { check } from "./harness/known";
+import { payload } from "./harness/payload";
+
+const MIB = 1024 * 1024;
+
+let lane: Lane;
+beforeAll(async () => {
+  lane = await Lane.open("faults");
+}, 90_000);
+
+afterAll(async () => {
+  if (lane) check("close", await lane.close());
+}, 120_000);
+
+test("slow Redis", async () => {
+  const id = "slow-redis";
+  const { findings } = await lane.run({
+    ...work(id, 2_000),
+    modelCalls: 2,
+    budgetMs: 120_000,
+    fault: async (core) => {
+      core.redisProxy.delayReplies(150);
+      await replyRequested(core, id);
+      // test-wait-justification: Redis stays slow for the whole paced reply and a while longer
+      await Bun.sleep(10_000);
+      core.redisProxy.delayReplies(0);
+    },
+  });
+  check(id, findings);
+});
+
+test("a Redis connection breaks with a piece of the reply on it", async () => {
+  const id = "lost-redis-reply";
+  const { findings } = await lane.run({
+    ...work(id, 3_000),
+    fault: (core) => core.redisProxy.onReply(handsOutPiece, "cut"),
+  });
+  check(id, findings);
+});
+
+test("Redis restarts while the model has the request", async () => {
+  const id = "redis-restart";
+  const gate = lane.core.model.hold(id);
+  const { findings } = await lane.run({
+    ...work(id, 0),
+    fault: async (core) => {
+      await gate.reached;
+      await core.redisServer.stop();
+      // test-wait-justification: an outage lasts for a time, not until an event
+      await Bun.sleep(3_000);
+      await core.redisServer.start();
+      gate.release();
+    },
+  });
+  check(id, findings);
+});
+
+test("the disk is full during a turn, then has space again", async () => {
+  const id = "full-disk";
+  const findings = await withLane(id, { diskBytes: 64 * MIB }, async (own, found) => {
+    const disk = own.core.disk!;
+    let free: (() => Promise<void>) | undefined;
+    const stress = work(id, 1_000);
+    const observed = await own.run({
+      ...stress,
+      // Neither step can be saved, so both are repeated.
+      modelCalls: 4,
+      mayFail: true,
+      restart: true,
+      script: async (request, model) => {
+        free ??= await disk.fill();
+        return stress.script(request, model);
+      },
+      fault: async (core, report) => {
+        await poll(() => core.model.forScenario(id).length > 0, 10_000);
+        // test-wait-justification: the disk stays full for a time, as it does until someone acts
+        await Bun.sleep(5_000);
+        await free?.();
+        if (core.exitCode === null) return;
+        report("EXIT", `Core exited with ${core.exitCode}: ${await core.log()}`);
+        await start(core, report);
+      },
+    });
+    found.push(...observed.findings);
+  });
+  check(id, findings);
+});
+
+test("a large provider error", async () => {
+  const id = "large-provider-error";
+  const message = payload("lines", 1 * MIB).text;
+  const { findings } = await lane.run({
+    id,
+    payloadBytes: Buffer.byteLength(message),
+    modelCalls: 1,
+    mayFail: true,
+    restart: true,
+    script: () => ({ fault: { kind: "error", status: 400, message } }),
+  });
+  check(id, findings);
+});

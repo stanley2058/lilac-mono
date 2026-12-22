@@ -28,6 +28,9 @@ function pick(random: Random, from: ArrayLike<string>, count: number): string {
   return text;
 }
 
+/** The value of a credential that tools have to hide. */
+export const SECRET = "c3RyZXNzLWhhcm5lc3Mtc2VjcmV0";
+
 /** `body` must not contain `]` or a newline. `between` returns what follows record `index`. */
 const SHAPES = {
   lines: { body: (random: Random) => pick(random, LETTERS, 40), between: () => "\n" },
@@ -57,6 +60,15 @@ const SHAPES = {
     body: (random: Random) => pick(random, LETTERS, 40),
     between: (index: number) => (index % 8 === 7 ? "\n```\n\n```ts\n" : "\n"),
   },
+  headers: {
+    body: (random: Random) => pick(random, LETTERS, 40),
+    between: (index: number) => (index % 8 === 7 ? `\nauthorization: Bearer ${SECRET}\n` : "\n"),
+  },
+  /** One line without a space, as minified files are. */
+  compact: {
+    body: (random: Random) => pick(random, LETTERS, 40),
+    between: (index: number) => (index % 1024 === 1023 ? `,access_token=${SECRET}&` : ","),
+  },
 } as const;
 
 function hash(index: number, body: string): string {
@@ -66,12 +78,13 @@ function hash(index: number, body: string): string {
 export function payload(shape: Shape, bytes: number, seed = 1): Payload {
   const random = seeded(seed);
   const { body: makeBody, between } = SHAPES[shape];
+  const gap = shape === "compact" ? "_" : " ";
   const pieces: string[] = [];
   let size = 0;
   let index = 0;
   while (size < bytes) {
     const body = makeBody(random);
-    const piece = `[r${String(index).padStart(7, "0")} ${hash(index, body)} ${body}]${between(index)}`;
+    const piece = `[r${String(index).padStart(7, "0")}${gap}${hash(index, body)}${gap}${body}]${between(index)}`;
     pieces.push(piece);
     size += Buffer.byteLength(piece);
     index += 1;
@@ -101,7 +114,7 @@ export function verify(sent: Payload, received: string): Damage[] {
   let reordered = 0;
   let previous = -1;
   for (const [, digits, digest, body] of received.matchAll(
-    /\[r(\d{7}) ([0-9a-f]{8}) ([^\]]*)\]/gu,
+    /\[r(\d{7})[ _]([0-9a-f]{8})[ _]([^\]]*)\]/gu,
   )) {
     const index = Number(digits);
     if (index >= sent.records || hash(index, body!) !== digest) {

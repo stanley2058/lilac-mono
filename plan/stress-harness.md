@@ -1,6 +1,7 @@
 # Stress harness
 
-Status: approved. Step 1 is done, steps 2 to 7 are open. Written 2026-12-22 against `a8d54598`.
+Status: approved. Steps 1 to 3 are done. Steps 5 and 6 come next, with step 6 for the browser only. Steps 4 and 7
+wait. Written 2026-12-22 against `a8d54598`.
 
 ## Goal
 
@@ -100,10 +101,12 @@ apps/core/tests/stress/
   harness/boundaries.ts  the limit table, and sizes around each limit
   harness/audit.ts       checks after every case, returned as verdicts
   harness/ladder.ts      one case at growing sizes, with stop rules
-  harness/faults.ts      kill points, slow Redis, full disk, throttled S3
-  harness/seed.ts        old state in bulk, with a reusable snapshot
+  harness/disk.ts        a small disk for the data directory
+  harness/seed.ts        old state in bulk, copied from what one real action stored
+  harness/faults.ts      kills and stops Core at a chosen reply from Redis
+  harness/tools.ts       calls tools, then reads what they left out page by page
   harness/known.ts       known failures by case and verdict
-  fixtures/emit.ts       command that prints numbered records
+  fixtures/mcp-files.ts  MCP server that returns the text of a file
   *.stress.ts            the lanes below
 ```
 
@@ -186,7 +189,7 @@ It runs after every case, once the system is idle.
 | `GROWTH` | Cost passed the bound of its axis |
 | `MEMORY` | Peak RSS passed the bound for the payload |
 | `AMPLIFY` | Redis, SQLite, or wire bytes passed their multiple of the payload |
-| `LEAK` | After one maintenance cycle, temporary files, children, descriptors, or expired rows stayed. Transcripts, lifecycle events, and output streams are kept by design, so they have an allowance per turn |
+| `LEAK` | A credential reached the model. After one maintenance cycle, temporary files, children, descriptors, or expired rows stayed. Transcripts, lifecycle events, and output streams are kept by design, so they have an allowance per turn |
 | `BLEED` | The canary changed or slowed |
 
 `LEAK` needs a 60 s maintenance cycle, so it runs once per lane and once per 25 random cases.
@@ -267,12 +270,12 @@ stress run also settles whether the failure happens end to end.
 | K13 | One 1 MB image and 10 tool steps | `STALL` | C | `surface/bridge/bus-agent-runner.ts:7312` |
 | K14 | Eight 36 KB CJK results at a 60,000-token limit | `POISON` | C | `packages/agent/auto-compaction.ts:705` |
 | K15 | 400 error whose text contains `5242880` | `REPEAT` | C | `packages/agent/transient-model-retry.ts:14` |
-| K16 | `maxRequests` of 20, 20 native turns, one Discord turn | `LOSS` | M | `transcript/transcript-store.ts:5855` |
-| K17 | Thread with 1,000 linked turns, then one maintenance cycle | `STALL` | M | `surface/native/runtime.ts:571` |
-| K18 | DM answer of `\n\n`, then reload | `EXIT`, `POISON` | C | `surface/native/store.ts:1036` |
+| K16 | `maxRequests` of 20, 20 native turns, one Discord turn | `LOSS` | C | `transcript/transcript-store.ts:5855` |
+| K17 | Thread with 1,000 linked turns, then one maintenance cycle | `STALL` | C | `surface/native/runtime.ts:571` |
+| K18 | DM answer of `\n\n`, then reload | `EXIT`, `POISON`, `STUCK`, `BLEED` | C | `surface/native/store.ts:1036` |
 | K19 | Attachment name of 513 characters, then restart | `STUCK`, `DEADLETTER`, `POISON` | C | `surface/native/output-projection.ts:331` |
 | K20 | SIGKILL during request publication | `POISON` | C | `surface/bridge/request-delivery/coordinator.ts:191` |
-| K21 | SIGTERM with 48 MiB of replies in flight | `SHUTDOWN` | C | `runtime/process-handlers.ts:61` |
+| K21 | SIGTERM during a 16 MiB reply without blank lines | `SHUTDOWN` | C | `runtime/process-handlers.ts:61` |
 | K22 | Four 5xx responses to one Discord edit | `LOSS` | C | `surface/bridge/subscribe-from-bus.ts:207` |
 | K23 | 403 on the second comment of a long GitHub answer | `LOSS` | C | `surface/github/output/github-output-stream.ts:88` |
 | K24 | Subagent provider error of 20,000 characters | `STUCK` | C | `workflow/workflow-engine.ts:1857` |
@@ -285,8 +288,7 @@ stress run also settles whether the failure happens end to end.
 | K31 | 220 KB reply streaming in the browser | `STALL` | C | `apps/web/src/components/Markdown.tsx` |
 | K32 | Reopen a running turn with more than 128 messages | `AMPLIFY` | C | `packages/client/src/thread-store.ts:532` |
 
-Paths without an `apps/` or `packages/` prefix are under `apps/core/src/`. In K16 the retention limit also removes the
-canary's old rows, so that case creates its canary last.
+Paths without an `apps/` or `packages/` prefix are under `apps/core/src/`.
 
 ## Steps
 
@@ -295,9 +297,15 @@ Each step ends with a working command and leaves no containers, processes, or fi
 1. **Vertical slice.** Launcher, sampler, payloads, audit, ladder, the known list, and the paced model. Lane `reply`
    on native only. Done when K1 to K4 appear and ten control runs in a row are clean. **Done.** K1 to K4 appeared in
    each of ten smoke runs, and the control cases were clean in all of them. Wire bytes are not measured yet.
-2. **State and faults.** Seeder with snapshots, restart audit, kill points, slow Redis, full disk. Done when K16 to
-   K21 appear.
-3. **Tools and history.** `emit`, the MCP fixture, context limits, compaction. Done when K8 to K15 appear.
+2. **State and faults.** Seeder, restart audit, kill points, slow Redis, full disk. Done when K16 to K21 appear.
+   **Done.** K16 and K20 appear with Core at `a8d54598` and not on the current checkout, which has their fixes. K17,
+   K18, K19, and K21 appear on both. The lanes also found three failures that the inventory had not. A crash, a normal
+   stop, or a broken Redis connection while an output event is in flight leaves a paragraph out of order. A crash
+   during a tool call hides the call from the model. A full disk ends the process.
+3. **Tools and history.** The MCP fixture, context limits, compaction. Done when K8 to K15 appear. **Done.** K8 appears
+   with Core at `a8d54598` and not on the current checkout. K9 to K15 appear on both. New failures: a search right after
+   a command misses what it wrote, a `read` of a named pipe never ends, and an image that a tool reads reaches
+   OpenAI-compatible models as base64 text.
 4. **External surfaces.** Fakes with real limits. Lanes `input` and `surfaces`. Done when K5 to K7, K22, and K23
    appear, and existing e2e scenarios pass with the new fake limits on, or each failure is recorded.
 5. **Fan-out, memory, and storage.** Workflow helper, embeddings route, throttled S3. Done when K24 to K30 appear.
@@ -311,8 +319,8 @@ failures that remain.
 A calibration row that does not reproduce end to end is moved out of the table with the evidence.
 
 Tiers, set by the script: `smoke` uses sizes just around each limit and small ladders, `full` uses the
-sizes above. On the development machine step 1 takes about 1 minute in `smoke` and 7 minutes in `full`. Limited to 4
-cores and without `perf`, three `smoke` runs took 57 to 91 s and passed.
+sizes above. On the development machine the first three steps take about 5 minutes in `smoke` and 7 in `full`, with
+four lanes at a time. Limited to 4 cores and without `perf`, three `smoke` runs of step 1 took 57 to 91 s and passed.
 
 ## Starting bounds
 
@@ -322,12 +330,15 @@ Step 1 adjusts these from the control runs.
 | --- | --- | --- |
 | Longest stall | 1 s | Core's own Redis health check fails at 1 s. Control runs stayed under 0.12 s |
 | Growth on the payload axis | At most 2.6 times per doubling, once above 5 billion instructions or 32 MiB written | Linear work is 2, quadratic is 4 |
-| Growth on the history axis | At most 1.3 times per doubling | A small turn should not depend on unrelated history |
+| Growth on the history axis | At most 1.3 times per doubling for a small turn, 2.6 for a start | A small turn should not depend on unrelated history |
 | Peak RSS, text | Baseline, 512 MiB, and 8 times the payload | Control peaked at 400 MiB, a 1 MiB reply at 4.3 GiB |
 | Peak RSS, files and blobs | Baseline and 128 MiB at any size | These paths are meant to stream |
 | Bytes stored or sent | 256 KiB and 20 times the payload in Redis, SQLite, and on the wire | Text measured 11 times in Redis, reasoning 276 times |
 | Shutdown | 5 s and exit code 0 | The product's own deadline |
 | Restart | Ready on the first start, within 10 s with no seeded state | The prototype was ready in 3 s |
+| Restart, old state | Within 20 s | The `start_period` in `compose.yaml` |
+| Restart after a crash | Within 45 s | Core waits up to 30 s for the claim of the process that died |
+| Idle after a turn | Within 90 s | An event whose reader is gone waits for its 60 s lease |
 | Canary latency | 2 times its value before the case, or 1 s if larger | Sessions should not affect each other |
 
 ## Open decisions

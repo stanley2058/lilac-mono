@@ -104,6 +104,21 @@ export class ModelView {
 
 const SCENARIO_TAG = /\[scenario:([a-z0-9-]+)\]/u;
 const TITLE_INSTRUCTION = "Name this conversation";
+const SUMMARY_INSTRUCTION = "context summarization assistant";
+/** About what providers count for one image. */
+const IMAGE_TOKENS = 1_000;
+
+/** One token per 4 ASCII characters and one per other character, which is close to real tokenizers. */
+export function inputTokens(request: ModelRequest): number {
+  let images = 0;
+  const text = JSON.stringify(request.raw, (_key, value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith("data:")) return value;
+    images += 1;
+    return "";
+  });
+  const other = text.match(/[^\0-\x7f]/gu)?.length ?? 0;
+  return Math.ceil((text.length - other) / 4) + other + images * IMAGE_TOKENS;
+}
 
 function textOf(content: unknown): { text: string; files: string[] } {
   if (typeof content === "string") return { text: content, files: [] };
@@ -171,7 +186,7 @@ function normalizeChat(body: Record<string, unknown>): ModelRequest {
   };
 }
 
-function chatChunks(reply: ModelReply, callIds: string[]): unknown[] {
+function chatChunks(reply: ModelReply, callIds: string[], promptTokens: number): unknown[] {
   const base = {
     id: `chatcmpl-${crypto.randomUUID()}`,
     object: "chat.completion.chunk",
@@ -211,7 +226,7 @@ function chatChunks(reply: ModelReply, callIds: string[]): unknown[] {
     choices: [
       { index: 0, delta: {}, finish_reason: reply.toolCalls?.length ? "tool_calls" : "stop" },
     ],
-    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 },
   });
   return chunks;
 }
@@ -227,7 +242,12 @@ function* deltas(text: string, size: number): Generator<string> {
   }
 }
 
-function pacedResponse(reply: ModelReply, pace: ModelPacing, callIds: string[]): Response {
+function pacedResponse(
+  reply: ModelReply,
+  pace: ModelPacing,
+  callIds: string[],
+  promptTokens: number,
+): Response {
   const encoder = new TextEncoder();
   const base = {
     id: "chatcmpl-paced",
@@ -256,7 +276,9 @@ function pacedResponse(reply: ModelReply, pace: ModelPacing, callIds: string[]):
         let batch = "";
         for (let next = pieces.next(); ; next = pieces.next()) {
           if (next.done) {
-            const tail = chatChunks({ toolCalls: reply.toolCalls }, callIds).map(event).join("");
+            const tail = chatChunks({ toolCalls: reply.toolCalls }, callIds, promptTokens)
+              .map(event)
+              .join("");
             controller.enqueue(encoder.encode(`${batch}${tail}data: [DONE]\n\n`));
             controller.close();
             return;
@@ -274,14 +296,14 @@ function pacedResponse(reply: ModelReply, pace: ModelPacing, callIds: string[]):
   );
 }
 
-function chatResponse(reply: ModelReply, stream: boolean): Response {
+function chatResponse(reply: ModelReply, stream: boolean, promptTokens: number): Response {
   const callIds = (reply.toolCalls ?? []).map(
     (call) => call.id ?? `call_${crypto.randomUUID().replaceAll("-", "")}`,
   );
-  if (stream && reply.pace) return pacedResponse(reply, reply.pace, callIds);
+  if (stream && reply.pace) return pacedResponse(reply, reply.pace, callIds, promptTokens);
   if (stream)
     return new Response(
-      `${chatChunks(reply, callIds)
+      `${chatChunks(reply, callIds, promptTokens)
         .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
         .join("")}data: [DONE]\n\n`,
       { headers: { "content-type": "text/event-stream" } },
@@ -310,7 +332,7 @@ function chatResponse(reply: ModelReply, stream: boolean): Response {
         finish_reason: reply.toolCalls?.length ? "tool_calls" : "stop",
       },
     ],
-    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 },
   });
 }
 
@@ -352,6 +374,13 @@ export class ScriptedModel {
   private readonly responses = new ResponsesStore();
   /** When true, WebSocket upgrades get 426, like a proxy that does not pass them through. */
   refuseUpgrades = false;
+  /**
+   * The context window. A request over it is refused as providers do, and chat completions report
+   * their real input tokens instead of 10.
+   */
+  contextTokens: number | undefined;
+  /** Answers requests that compact a history, because the text of those holds tags of old messages. */
+  summarize: ScenarioScript | undefined;
   readonly headers: Record<string, string>[] = [];
 
   get url(): string {
@@ -460,7 +489,8 @@ export class ScriptedModel {
         { error: { message: reply.fault.message, code: reply.fault.code } },
         { status: reply.fault.status },
       );
-    return chatResponse(reply, normalized.stream);
+    const promptTokens = this.contextTokens === undefined ? 10 : inputTokens(normalized);
+    return chatResponse(reply, normalized.stream, promptTokens);
   }
 
   private async handleResponses(
@@ -544,8 +574,28 @@ export class ScriptedModel {
     return SCENARIO_TAG.exec(request.instructions)?.[1];
   }
 
+  private refusal(request: ModelRequest): ModelReply | undefined {
+    if (this.contextTokens === undefined) return undefined;
+    const tokens = inputTokens(request);
+    if (tokens <= this.contextTokens) return undefined;
+    return {
+      fault: {
+        kind: "error",
+        status: 400,
+        code: "context_length_exceeded",
+        message: `This model's maximum context length is ${this.contextTokens} tokens. However, your messages resulted in ${tokens} tokens.`,
+      },
+    };
+  }
+
   private async reply(request: ModelRequest, signal: AbortSignal): Promise<ModelReply> {
-    const scenario = this.scenarioOf(request);
+    const summary = this.summarize && request.instructions.includes(SUMMARY_INSTRUCTION);
+    const scenario = summary ? "summary" : this.scenarioOf(request);
+    const refusal = this.refusal(request);
+    if (refusal) {
+      this.record({ scenario, request, reply: refusal });
+      return refusal;
+    }
     if (
       request.instructions.includes(TITLE_INSTRUCTION) ||
       request.messages.some((m) => m.role === "user" && m.text.includes(TITLE_INSTRUCTION))
@@ -556,7 +606,7 @@ export class ScriptedModel {
       this.record({ scenario: undefined, request, reply });
       return reply;
     }
-    const script = scenario ? this.scripts.get(scenario) : undefined;
+    const script = summary ? this.summarize : scenario ? this.scripts.get(scenario) : undefined;
     if (!scenario || !script) {
       const summary = `${request.model}: ${JSON.stringify(request.messages.at(-1)).slice(0, 400)}`;
       this.unhandled.push(summary);

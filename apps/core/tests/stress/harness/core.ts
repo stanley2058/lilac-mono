@@ -1,18 +1,25 @@
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import Redis from "ioredis";
-import { createIsolatedRedis } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
+import {
+  createIsolatedRedis,
+  createRedisFaultProxy,
+} from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
 import {
   NativeSession,
   ScriptedModel,
   login,
   prepareCore,
+  type CoreConfigOptions,
   type CoreLayout,
 } from "../../e2e/harness";
+import { writeToolsShim } from "../../e2e/harness/core-process";
+import { mountSmallDisk, type SmallDisk } from "./disk";
 import type { Sample } from "./sampler";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "../../../../..");
+export const REPO_ROOT = path.resolve(import.meta.dir, "../../../../..");
 const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
 
@@ -45,26 +52,42 @@ async function cgroupPids(cgroup: string): Promise<number[]> {
 
 type Launched = { child: Bun.Subprocess; pid: number; cgroup: string; startMs: number };
 
+export type StressOptions = Omit<CoreConfigOptions, "modelUrl"> & {
+  /** The checkout whose Core runs. */
+  readonly root?: string;
+  /** Puts the data directory on its own disk of this size. */
+  readonly diskBytes?: number;
+};
+
 /** The production entry point, with its own Redis, data directory, home, and /tmp. */
 export class StressCore {
+  root: string;
   private cleanup: AsyncDisposableStack | undefined;
   private launched: Launched | undefined;
   private sampler: Bun.Subprocess | undefined;
   private counter: { child: Bun.Subprocess; path: string } | undefined;
-  private launches = 0;
+  /** Core allows five logins a minute and forgets them when it stops, so each run of it has one. */
+  private credentials: Awaited<ReturnType<typeof login>> | undefined;
+  /** How often Core was started. */
+  launches = 0;
   private readonly samplesPath: string;
 
   private constructor(
     readonly directory: string,
     readonly layout: CoreLayout,
-    private readonly server: Awaited<ReturnType<typeof createIsolatedRedis>>,
+    readonly redisServer: Awaited<ReturnType<typeof createIsolatedRedis>>,
+    /** Between Core and Redis. The harness reads Redis directly. */
+    readonly redisProxy: Awaited<ReturnType<typeof createRedisFaultProxy>>,
     readonly redis: Redis,
     readonly model: ScriptedModel,
+    readonly disk: SmallDisk | undefined,
+    root: string,
   ) {
+    this.root = root;
     this.samplesPath = path.join(directory, "samples.ndjson");
   }
 
-  static async start(): Promise<StressCore> {
+  static async start(options: StressOptions = {}): Promise<StressCore> {
     requireIsolation();
     const cleanup = new AsyncDisposableStack();
     try {
@@ -73,12 +96,19 @@ export class StressCore {
       cleanup.defer(() => rm(directory, { recursive: true, force: true }));
       const server = await createIsolatedRedis();
       cleanup.defer(() => server.close());
+      const proxy = await createRedisFaultProxy(server.url);
+      cleanup.defer(() => proxy.close());
       const redis = new Redis(server.url, { maxRetriesPerRequest: null });
+      redis.on("error", () => {});
       cleanup.defer(() => redis.disconnect());
       const model = new ScriptedModel().start();
       cleanup.defer(() => model.stop());
-      const layout = await prepareCore(directory, { modelUrl: model.url });
-      const core = new StressCore(directory, layout, server, redis, model);
+      const { root = process.env.LILAC_STRESS_ROOT ?? REPO_ROOT, diskBytes, ...config } = options;
+      const layout = await prepareCore(directory, { ...config, modelUrl: model.url });
+      await writeToolsShim(layout, root);
+      const disk = diskBytes ? await mountSmallDisk(layout.dataDir, diskBytes) : undefined;
+      if (disk) cleanup.defer(() => disk.close());
+      const core = new StressCore(directory, layout, server, proxy, redis, model, disk, root);
       cleanup.defer(() => core.kill());
       if (!(await core.launch(30_000)))
         throw new Error(`Core did not become ready:\n${await core.log()}`);
@@ -119,6 +149,7 @@ export class StressCore {
   async launch(timeoutMs: number): Promise<boolean> {
     const began = performance.now();
     this.launches += 1;
+    this.credentials = undefined;
     const log = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
     const child = Bun.spawn(
       [
@@ -130,6 +161,7 @@ export class StressCore {
         `--unit=lilac-stress-${process.pid}-${crypto.randomUUID().slice(0, 8)}`,
         `--property=MemoryMax=${MEMORY_LIMIT}`,
         "--property=MemorySwapMax=0",
+        ...(this.disk?.enter ?? []),
         "bwrap",
         "--dev-bind",
         "/",
@@ -144,13 +176,16 @@ export class StressCore {
         "XDG_RUNTIME_DIR",
         process.execPath,
         "--no-env-file",
-        path.join(REPO_ROOT, "apps/core/src/runtime/main.ts"),
+        path.join(this.root, "apps/core/src/runtime/main.ts"),
       ],
       {
         cwd: this.directory,
         env: {
           ...this.layout.env,
-          REDIS_URL: this.server.url,
+          REDIS_URL: this.redisProxy.url,
+          // Without it, each probe of the sampler makes Core run git in this checkout. Core then waits
+          // for it, and a crash can leave the lock of the index behind.
+          LILAC_BUILD_COMMIT: "stress",
           DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
           XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
         },
@@ -159,6 +194,9 @@ export class StressCore {
       },
     );
     this.launched = { child, pid: child.pid, cgroup: "", startMs: 0 };
+    const { pid, cgroup } = await this.coreProcess(child);
+    this.launched = { child, pid, cgroup, startMs: 0 };
+    this.countInstructions(pid);
     const ready = await poll(async () => {
       if (child.exitCode !== null) return true;
       return fetch(`${this.layout.toolUrl}/readyz`).then(
@@ -167,8 +205,6 @@ export class StressCore {
       );
     }, timeoutMs);
     if (!ready || child.exitCode !== null) return false;
-    const cgroup = (await readFile(`/proc/${child.pid}/cgroup`, "utf8")).trim().slice("0::".length);
-    const pid = await this.corePid(cgroup);
     this.launched = { child, pid, cgroup, startMs: performance.now() - began };
     this.sampler?.kill();
     this.sampler = Bun.spawn([
@@ -178,7 +214,6 @@ export class StressCore {
       this.samplesPath,
       String(pid),
     ]);
-    this.countInstructions(pid);
     return true;
   }
 
@@ -222,13 +257,23 @@ export class StressCore {
     return { instructions: counts.reduce((total, count) => total + count, 0), writtenBytes };
   }
 
-  /** The spawned process is bwrap, which does not pass signals on. */
-  private async corePid(cgroup: string): Promise<number> {
-    for (const pid of await cgroupPids(cgroup)) {
-      const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
-      if (command.split("\0")[2]?.endsWith("runtime/main.ts")) return pid;
-    }
-    throw new Error("Core is ready but its process was not found");
+  /** The spawned process becomes bwrap, which does not pass signals on. */
+  private async coreProcess(child: Bun.Subprocess): Promise<{ pid: number; cgroup: string }> {
+    let found = { pid: child.pid, cgroup: "" };
+    await poll(async () => {
+      if (child.exitCode !== null) return true;
+      const listed = await readFile(`/proc/${child.pid}/cgroup`, "utf8").catch(() => "");
+      const cgroup = listed.trim().slice("0::".length);
+      if (!cgroup.includes("lilac-stress-")) return false;
+      for (const pid of await cgroupPids(cgroup)) {
+        const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+        if (!command.split("\0")[2]?.endsWith("runtime/main.ts")) continue;
+        found = { pid, cgroup };
+        return true;
+      }
+      return false;
+    }, 10_000);
+    return found;
   }
 
   /** Asks Core to stop, and returns how long it took and its exit code. */
@@ -256,7 +301,9 @@ export class StressCore {
   }
 
   async openSession(): Promise<NativeSession> {
-    return NativeSession.open(this.layout.nativeUrl, {}, await login(this.layout.nativeUrl));
+    const olderServer = this.root !== REPO_ROOT;
+    this.credentials ??= await login(this.layout.nativeUrl);
+    return NativeSession.open(this.layout.nativeUrl, { olderServer }, this.credentials);
   }
 
   /** Samples from `since` on, once a probe that started after this call has returned. */
@@ -291,22 +338,43 @@ export class StressCore {
     return (await this.redis.keys("lilac:event-bus:dead-letter*")).length;
   }
 
-  /** Stream entries that a consumer group took and did not acknowledge. */
-  async pendingEntries(): Promise<string[]> {
-    const pending: string[] = [];
-    for (const key of await this.redis.keys("lilac:event-bus:v2:*")) {
-      if ((await this.redis.type(key)) !== "stream") continue;
-      for (const group of (await this.redis.xinfo("GROUPS", key)) as unknown[][]) {
-        const field = (name: string) => group[group.indexOf(name) + 1];
-        if (Number(field("pending")) > 0)
-          pending.push(`${key} ${String(field("name"))}: ${String(field("pending"))}`);
-      }
-    }
-    return pending;
+  /** The consumer groups of a stream, with how many entries each took and did not acknowledge, or has not read. */
+  async groups(stream: string): Promise<{ name: string; pending: number; unread: number }[]> {
+    const groups = (await this.redis.xinfo("GROUPS", stream)) as unknown[][];
+    return groups.map((group) => {
+      const field = (name: string) => group[group.indexOf(name) + 1];
+      return {
+        name: String(field("name")),
+        pending: Number(field("pending")),
+        unread: Number(field("lag")),
+      };
+    });
   }
 
-  private read<T>(file: string, query: (db: Database) => T): T {
-    const db = new Database(file, { readonly: true });
+  private async pendingEntries(): Promise<string[]> {
+    const found: string[] = [];
+    for (const key of await this.redis.keys("lilac:event-bus:*")) {
+      if ((await this.redis.type(key)) !== "stream") continue;
+      for (const { name, pending } of await this.groups(key))
+        if (pending > 0) found.push(`${key} ${name}: ${pending}`);
+    }
+    return found;
+  }
+
+  /** Where this process sees Core's data directory. */
+  get dataDir(): string {
+    return this.disk?.path ?? this.layout.dataDir;
+  }
+
+  async databases(): Promise<string[]> {
+    const files = await Array.fromAsync(new Bun.Glob("**/*.{db,sqlite3}").scan(this.dataDir));
+    return files.toSorted();
+  }
+
+  read<T>(file: string, query: (db: Database) => T): T {
+    const db = this.disk
+      ? new Database(this.copyFromDisk(file))
+      : new Database(path.join(this.dataDir, file), { readonly: true });
     try {
       db.run("PRAGMA busy_timeout=20000");
       return query(db);
@@ -315,11 +383,22 @@ export class StressCore {
     }
   }
 
+  /** SQLite resolves the link to the other namespace and would open the directory under the disk. */
+  private copyFromDisk(file: string): string {
+    const target = path.join(this.directory, "copies", file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    for (const suffix of ["-shm", "-wal", ""]) {
+      rmSync(target + suffix, { force: true });
+      const source = path.join(this.dataDir, file) + suffix;
+      if (suffix !== "-shm" && existsSync(source)) copyFileSync(source, target + suffix);
+    }
+    return target;
+  }
+
   async sqliteBytes(): Promise<number> {
-    const files = await Array.fromAsync(new Bun.Glob("**/*.db").scan({ cwd: this.layout.dataDir }));
     let bytes = 0;
-    for (const file of files)
-      bytes += this.read(path.join(this.layout.dataDir, file), (db) => {
+    for (const file of await this.databases())
+      bytes += this.read(file, (db) => {
         const pragma = (name: string) =>
           Object.values(db.query<Record<string, number>, []>(`PRAGMA ${name}`).get() ?? {})[0] ?? 0;
         return (pragma("page_count") - pragma("freelist_count")) * pragma("page_size");
@@ -328,7 +407,7 @@ export class StressCore {
   }
 
   unfinishedRequests(): number {
-    return this.read(path.join(this.layout.dataDir, "request-delivery.db"), (db) =>
+    return this.read("request-delivery.db", (db) =>
       Number(
         db
           .query<{ count: number }, []>(
@@ -339,9 +418,34 @@ export class StressCore {
     );
   }
 
+  /** Waits until Core has handled every event. Returns what is left when the time is up. */
+  async unhandled(timeoutMs: number): Promise<string | undefined> {
+    let left = "";
+    // The last event of a request comes a moment after the client sees its end.
+    let quiet = 0;
+    const began = performance.now();
+    const finished = await poll(async () => {
+      if (this.exitCode !== null) return true;
+      const pending = await this.pendingEntries();
+      const requests = this.unfinishedRequests();
+      quiet = pending.length === 0 && requests === 0 ? quiet + 1 : 0;
+      if (quiet) return quiet > 5;
+      left = `${requests} unfinished requests, pending ${pending.join(", ") || "none"}`;
+      return false;
+    }, timeoutMs);
+    const waitedMs = performance.now() - began;
+    if (waitedMs > 5_000) console.log(`waited ${Math.round(waitedMs)} ms for ${left}`);
+    return finished ? undefined : left;
+  }
+
+  /** The last lines that Core logged, without stack traces. */
   async log(): Promise<string> {
     const file = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
-    return (await file.text().catch(() => "")).trimEnd().split("\n").slice(-12).join("\n");
+    const lines = (await file.text().catch(() => "")).trimEnd().split("\n");
+    return lines
+      .filter((line) => !/^\S+\s+\[\w+\]\s+\[[^\]]+\]\s{2,}/u.test(line))
+      .slice(-4)
+      .join("\n");
   }
 
   async kill(): Promise<void> {

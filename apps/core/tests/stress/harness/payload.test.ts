@@ -10,6 +10,8 @@ const SHAPES: readonly Shape[] = [
   "emoji",
   "markup",
   "fences",
+  "headers",
+  "compact",
 ];
 
 describe("stress payload verifier", () => {

@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import type { ModelPacing } from "../e2e/harness";
-import { Lane, verdicts, type Finding, type StressCase } from "./harness/audit";
-import { KNOWN } from "./harness/known";
+import { Lane, type StressCase } from "./harness/audit";
+import { check } from "./harness/known";
 import { ladder } from "./harness/ladder";
 import { payload, type Shape } from "./harness/payload";
 
@@ -14,10 +14,6 @@ let lane: Lane;
 beforeAll(async () => {
   lane = await Lane.open("reply");
 }, 90_000);
-
-function check(id: string, findings: readonly Finding[]): void {
-  expect({ id, verdicts: verdicts(findings) }).toEqual({ id, verdicts: [...(KNOWN[id] ?? [])] });
-}
 
 function reply(id: string, shape: Shape, bytes: number, pace: ModelPacing = FAST): StressCase {
   const expected = payload(shape, bytes);

@@ -282,11 +282,27 @@ to an unrelated thread, and whether Core stops cleanly.
 ```sh
 bun run test:stress
 bun run test:stress:full
+bun test --timeout=600000 ./apps/core/tests/stress/state.stress.ts
 ```
 
-The first command takes about a minute, the second about seven. Neither runs in CI. They need Linux with a
-systemd user session, `bwrap`, and Docker. Core runs under a 4 GiB memory limit with its own Redis, data
-directory, home, and `/tmp`. With `perf` installed, growth is also measured in instructions.
+Each lane is one file, and the last command runs one of them:
+
+| Lane | What it covers |
+| --- | --- |
+| `reply` | One model answer: size, shape, and reasoning |
+| `state` | Old data in bulk, then restarts |
+| `crash` | A crash or a stop at each point of a turn |
+| `faults` | A slow or lost Redis, a full disk, a large provider error |
+| `tools` | Output, files, searches, jobs, and edits |
+| `history` | Long threads, compaction, images, and steering |
+
+All of them take about 5 minutes, or 7 at the full sizes. They run four lanes at a time. None runs in CI. They need
+Linux with a systemd user session, `bwrap`, `unshare`, and Docker. Core runs under a 4 GiB memory limit with its own
+Redis, data directory, home, and `/tmp`. With `perf` installed, growth is also measured in instructions.
+
+`random-crash` prints its seed. Set `LILAC_STRESS_SEED` to run the same moments again. `LILAC_STRESS_ROOT` runs
+the Core of another checkout, which shows whether a case still finds a bug that is fixed here. That checkout
+must not be under `/tmp`.
 
 A case fails when its verdicts differ from its entry in `harness/known.ts`. Remove the entry when you fix
 the bug it names. The remaining lanes are planned in `plan/stress-harness.md`.
