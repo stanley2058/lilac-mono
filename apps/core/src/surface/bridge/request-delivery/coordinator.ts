@@ -509,17 +509,8 @@ export class RequestDeliveryCoordinator<
     const failures: Error[] = [];
     const claimWait = input?.claimWait;
     const claimDeadline = claimWait ? claimWait.now() + claimWait.timeoutMs : 0;
-    let contended: {
-      readonly record: PreparedRequestDelivery<TEnvelope>;
-      readonly outcome: PrepareAndPublishOutcome<TEnvelope, TWork>;
-    }[] = [];
-    const count = (outcome: PrepareAndPublishOutcome<TEnvelope, TWork>): void => {
-      if (outcome.status === "published") published += 1;
-      if (outcome.status === "already-published") alreadyPublished += 1;
-      if (outcome.status === "terminalized") terminalized += 1;
-      if (outcome.status === "ambiguous") ambiguous += 1;
-      if (outcome.publicationError) failures.push(outcome.publicationError);
-    };
+    let contended: PreparedRequestDelivery<TEnvelope>[] = [];
+    let lastAttempt = claimWait === undefined;
     const recover = async (record: PreparedRequestDelivery<TEnvelope>): Promise<void> => {
       const recovery = await this.#publishPrepared(record, publisher);
       if (recovery.isErr()) {
@@ -527,11 +518,15 @@ export class RequestDeliveryCoordinator<
         return;
       }
       const outcome = recovery.value;
-      if (claimWait && isContendedClaim(outcome.publicationError)) {
-        contended.push({ record, outcome });
+      if (!lastAttempt && isContendedClaim(outcome.publicationError)) {
+        contended.push(record);
         return;
       }
-      count(outcome);
+      if (outcome.status === "published") published += 1;
+      if (outcome.status === "already-published") alreadyPublished += 1;
+      if (outcome.status === "terminalized") terminalized += 1;
+      if (outcome.status === "ambiguous") ambiguous += 1;
+      if (outcome.publicationError) failures.push(outcome.publicationError);
     };
     const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
     let after: { readonly createdAt: number; readonly requestDeliveryId: string } | undefined;
@@ -560,19 +555,15 @@ export class RequestDeliveryCoordinator<
       };
     }
     if (claimWait && contended.length > 0) claimWait.onWait?.(contended.length);
-    while (claimWait && contended.length > 0 && claimWait.now() < claimDeadline) {
-      await claimWait.sleep(Math.min(PUBLICATION_CLAIM_POLL_MS, claimDeadline - claimWait.now()));
+    while (claimWait && contended.length > 0) {
+      const remainingMs = Math.max(0, claimDeadline - claimWait.now());
+      // The last attempt starts at the deadline or later, when a dead process's claim has expired.
+      lastAttempt = remainingMs <= PUBLICATION_CLAIM_POLL_MS;
+      await claimWait.sleep(Math.min(PUBLICATION_CLAIM_POLL_MS, remainingMs));
       const waiting = contended;
       contended = [];
-      for (const entry of waiting) {
-        if (claimWait.now() >= claimDeadline) {
-          contended.push(entry);
-          continue;
-        }
-        await recover(entry.record);
-      }
+      for (const record of waiting) await recover(record);
     }
-    for (const { outcome } of contended) count(outcome);
     return Result.ok({
       published,
       alreadyPublished,

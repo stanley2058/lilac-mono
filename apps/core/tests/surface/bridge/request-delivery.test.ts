@@ -616,7 +616,7 @@ describe("durable request delivery", () => {
   });
 
   test("waits for publication claims that a killed process left behind", async () => {
-    const recoverAfterPolls = async (expiresAfterPolls: number, acquireMs = 0) => {
+    const recoverWithClaims = async (claimsExpireAtMs: number, acquireMs = 0) => {
       const store = createStore();
       const blobs = await memoryBlobStore();
       await using _handles = {
@@ -648,7 +648,7 @@ describe("durable request delivery", () => {
             ...claims,
             acquire: async (input) => {
               elapsedMs += acquireMs;
-              return polls < expiresAfterPolls
+              return elapsedMs < claimsExpireAtMs
                 ? Result.ok({ status: "contended" as const })
                 : claims.acquire(input);
             },
@@ -671,22 +671,29 @@ describe("durable request delivery", () => {
       return { summary, waits, polls, elapsedMs };
     };
 
-    expect(await recoverAfterPolls(0)).toMatchObject({
+    expect(await recoverWithClaims(0)).toMatchObject({
       summary: { published: 2, ambiguous: 0, failures: [] },
       waits: [],
       polls: 0,
     });
-    expect(await recoverAfterPolls(3)).toMatchObject({
+    expect(await recoverWithClaims(1_400)).toMatchObject({
       summary: { published: 2, ambiguous: 0, failures: [] },
       waits: [2],
       polls: 3,
     });
-    const stuck = await recoverAfterPolls(Number.POSITIVE_INFINITY);
-    expect(stuck).toMatchObject({ summary: { published: 0, ambiguous: 2 }, polls: 4 });
-    expect(stuck.summary.failures).toHaveLength(2);
-    expect(await recoverAfterPolls(Number.POSITIVE_INFINITY, 350)).toMatchObject({
+    const stuck = await recoverWithClaims(Number.POSITIVE_INFINITY);
+    expect(stuck).toMatchObject({
       summary: { published: 0, ambiguous: 2 },
+      polls: 4,
       elapsedMs: 2_000,
+    });
+    expect(stuck.summary.failures).toHaveLength(2);
+    const slowAndStuck = await recoverWithClaims(Number.POSITIVE_INFINITY, 350);
+    expect(slowAndStuck).toMatchObject({ summary: { published: 0, ambiguous: 2 }, polls: 2 });
+    const expiredDuringFirstPass = await recoverWithClaims(1_900, 1_200);
+    expect(expiredDuringFirstPass).toMatchObject({
+      summary: { published: 2, ambiguous: 0, failures: [] },
+      waits: [1],
     });
   });
 
