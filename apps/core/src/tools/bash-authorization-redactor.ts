@@ -202,8 +202,8 @@ function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
   if (gap <= next.lineIndex - previous.lineIndex) return false;
 
   // `grep -b` prints byte offsets, which grow by the length of the line and its break. With `-T`,
-  // the tab before the text is not part of the line. A masked secret has an unknown length, and so
-  // does a byte that was not valid UTF-8.
+  // the tab before the text is not part of the line. The original length of a masked secret is
+  // unknown, and so is that of U+FFFD, which replaces bytes that are not valid UTF-8.
   const text = previous.line.slice(textAt);
   const known = text.replaceAll(REDACTION_PLACEHOLDER, "").replaceAll("\uFFFD", "");
   const length = Buffer.byteLength(known);
