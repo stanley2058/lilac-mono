@@ -561,7 +561,7 @@ const transcriptRetentionSchema = z
     maxRequests: retentionCountSchema
       .default(DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS)
       .describe(
-        "Maximum retained completed requests. Default: 10000. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
+        "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
       ),
   })
   .default({

@@ -97,10 +97,40 @@ test("native pins are saved before count pruning and persist across restart", as
       messages: [{ role: "user", content: "third" }],
     }),
   );
+  expect(value(restarted.getRequestTranscript({ requestId: "first" }))).not.toBeNull();
+  value(
+    restarted.saveRequestTranscript({
+      requestId: "unowned",
+      requestClient: "discord",
+      sessionId: "discord:channel",
+      messages: [{ role: "user", content: "unowned" }],
+    }),
+  );
   expect(value(restarted.getRequestTranscript({ requestId: "first" }))).toBeNull();
+  expect(value(restarted.getRequestTranscript({ requestId: "unowned" }))).not.toBeNull();
   expect(value(restarted.getRequestTranscript({ requestId: "second" }))).not.toBeNull();
   expect(value(restarted.getRequestTranscript({ requestId: "third" }))).not.toBeNull();
   restarted.close();
+});
+
+test("pinned native history does not push other requests out of the count limit", async () => {
+  const f = await fixture({
+    retention: { maxAgeMs: { kind: "unlimited" }, maxRequests: { kind: "bounded", value: 2 } },
+  });
+  const native = ["native-1", "native-2", "native-3", "native-4"];
+  for (const requestId of native) f.save(requestId);
+
+  f.save("discord-1", "discord");
+  f.save("discord-2", "discord");
+  expect(f.present("discord-1")).toBe(true);
+  expect(f.present("discord-2")).toBe(true);
+
+  f.save("discord-3", "discord");
+  expect(f.present("discord-1")).toBe(false);
+  expect(f.present("discord-2")).toBe(true);
+  expect(f.present("discord-3")).toBe(true);
+  expect(native.every(f.present)).toBe(true);
+  f.store.close();
 });
 
 test("schema 12 migration pins existing native transcripts before the next global prune", async () => {

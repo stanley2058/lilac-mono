@@ -5856,7 +5856,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         .get();
       const count = typeof countRow?.c === "number" ? countRow.c : 0;
       if (count > retention.maxRequests.value) {
-        const toDelete = count - retention.maxRequests.value;
+        // Referenced rows cannot be deleted, so counting them would push out every other request.
         const victims = this.db
           .query<{ request_id: string }, [number]>(
             `SELECT request_id FROM request_transcripts
@@ -5867,9 +5867,9 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
                SELECT 1 FROM core_native_transcript_refs native_ref
                WHERE native_ref.request_id = request_transcripts.request_id
              )
-             ORDER BY updated_ts ASC LIMIT ?`,
+             ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?`,
           )
-          .all(toDelete);
+          .all(retention.maxRequests.value);
 
         for (const v of victims) {
           this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [v.request_id]);

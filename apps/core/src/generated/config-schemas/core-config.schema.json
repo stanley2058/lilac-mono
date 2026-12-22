@@ -2890,12 +2890,12 @@
                 },
                 "maxRequests": {
                   "default": 10000,
-                  "description": "Maximum retained completed requests. Default: 10000. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
+                  "description": "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
                   "anyOf": [
                     { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
                     { "type": "string", "const": "unlimited" }
                   ],
-                  "markdownDescription": "Maximum retained completed requests. Default: 10000. Accepts a positive integer or `unlimited`; the age limit still applies independently."
+                  "markdownDescription": "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently."
                 }
               },
               "additionalProperties": false,
@@ -5568,12 +5568,12 @@
                 },
                 "maxRequests": {
                   "default": 10000,
-                  "description": "Maximum retained completed requests. Default: 10000. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
+                  "description": "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
                   "anyOf": [
                     { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
                     { "type": "string", "const": "unlimited" }
                   ],
-                  "markdownDescription": "Maximum retained completed requests. Default: 10000. Accepts a positive integer or `unlimited`; the age limit still applies independently."
+                  "markdownDescription": "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently."
                 }
               },
               "additionalProperties": false,
