@@ -273,6 +273,24 @@ To debug a failure, keep Core's output with `LILAC_E2E_LOG_DIR=<dir>` and raise 
 land as `test.failing` with a comment that names it; its fix flips the test back. Like the resilience
 cases, these need Docker and the `redis:7-alpine` image. CI runs them after the resilience cases.
 
+### Stress harness
+
+`apps/core/tests/stress` sends large and awkward data through the production entry point, then audits every
+case the same way: lost or altered text, stuck work, event-loop stalls, memory, stored bytes, growth, damage
+to an unrelated thread, and whether Core stops cleanly.
+
+```sh
+bun run test:stress
+bun run test:stress:full
+```
+
+The first command takes about a minute, the second about seven. Neither runs in CI. They need Linux with a
+systemd user session, `bwrap`, and Docker. Core runs under a 4 GiB memory limit with its own Redis, data
+directory, home, and `/tmp`. With `perf` installed, growth is also measured in instructions.
+
+A case fails when its verdicts differ from its entry in `harness/known.ts`. Remove the entry when you fix
+the bug it names. The remaining lanes are planned in `plan/stress-harness.md`.
+
 ### S3 blob storage against rustfs
 
 The S3 blob adapter tests in `packages/blob-storage/tests/s3-real-server.test.ts` run against a real

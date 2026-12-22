@@ -27,8 +27,19 @@ export type ModelRequest = {
   raw: unknown;
 };
 
+/** Sends a chat-completions reply piece by piece as Core reads it, instead of as one body. */
+export type ModelPacing = {
+  /** Characters per delta. */
+  delta: number;
+  /** Spreads the whole reply over this time. Omit it to send as fast as Core reads. */
+  durationMs?: number;
+};
+
 export type ModelReply = {
   text?: string;
+  /** Sent before the text. Chat completions with `pace` only. */
+  reasoning?: string;
+  pace?: ModelPacing;
   toolCalls?: { name: string; args: unknown; id?: string }[];
   fault?:
     | { kind: "error"; status: number; message: string; code?: string }
@@ -205,10 +216,69 @@ function chatChunks(reply: ModelReply, callIds: string[]): unknown[] {
   return chunks;
 }
 
+function* deltas(text: string, size: number): Generator<string> {
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + size);
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff && end < text.length) end += 1;
+    yield text.slice(start, end);
+    start = end;
+  }
+}
+
+function pacedResponse(reply: ModelReply, pace: ModelPacing, callIds: string[]): Response {
+  const encoder = new TextEncoder();
+  const base = {
+    id: "chatcmpl-paced",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "paced",
+  };
+  const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+  const delta = (value: Record<string, string>) =>
+    event({ ...base, choices: [{ index: 0, delta: value, finish_reason: null }] });
+  const pieces = (function* () {
+    for (const piece of deltas(reply.reasoning ?? "", pace.delta))
+      yield delta({ role: "assistant", reasoning_content: piece });
+    for (const piece of deltas(reply.text ?? "", pace.delta))
+      yield delta({ role: "assistant", content: piece });
+  })();
+  const total = ((reply.reasoning?.length ?? 0) + (reply.text?.length ?? 0)) / pace.delta;
+  const began = performance.now();
+  let sent = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const due = pace.durationMs
+          ? Math.ceil(((performance.now() - began) / pace.durationMs) * total)
+          : sent + 16;
+        let batch = "";
+        for (let next = pieces.next(); ; next = pieces.next()) {
+          if (next.done) {
+            const tail = chatChunks({ toolCalls: reply.toolCalls }, callIds).map(event).join("");
+            controller.enqueue(encoder.encode(`${batch}${tail}data: [DONE]\n\n`));
+            controller.close();
+            return;
+          }
+          batch += next.value;
+          sent += 1;
+          if (sent >= due) break;
+        }
+        controller.enqueue(encoder.encode(batch));
+        // test-wait-justification: the pause is the model's own speed, which is what the case tests
+        if (pace.durationMs) await Bun.sleep(10);
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
 function chatResponse(reply: ModelReply, stream: boolean): Response {
   const callIds = (reply.toolCalls ?? []).map(
     (call) => call.id ?? `call_${crypto.randomUUID().replaceAll("-", "")}`,
   );
+  if (stream && reply.pace) return pacedResponse(reply, reply.pace, callIds);
   if (stream)
     return new Response(
       `${chatChunks(reply, callIds)

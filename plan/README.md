@@ -9,6 +9,8 @@ facts are incorporated into those documents and remain available in Git history.
 
 - [Native remote runner](remote-runner.md): replace the JS SSH runners with a Rust binary that Core
   uploads, and make remote commands cancellable.
+- [Stress harness](stress-harness.md): send large data through a real Core and every surface, and report where
+  it loses data, stops, or cannot start again. The first lane has shipped.
 
 Only plans listed under **Active** are repository-wide implementation plans. A task-specific plan is
 authoritative only when the user explicitly approves it for that task.

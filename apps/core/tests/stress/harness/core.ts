@@ -1,0 +1,363 @@
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import { Database } from "bun:sqlite";
+import Redis from "ioredis";
+import { createIsolatedRedis } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
+import {
+  NativeSession,
+  ScriptedModel,
+  login,
+  prepareCore,
+  type CoreLayout,
+} from "../../e2e/harness";
+import type { Sample } from "./sampler";
+
+const REPO_ROOT = path.resolve(import.meta.dir, "../../../../..");
+const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
+const MEMORY_LIMIT = "4G";
+
+export async function poll(
+  check: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (!(await check())) {
+    if (performance.now() > deadline) return false;
+    // test-wait-justification: another process has no signal to await, so its state is polled
+    await Bun.sleep(20);
+  }
+  return true;
+}
+
+function requireIsolation(): void {
+  const missing = ["systemd-run", "bwrap"].filter((tool) => !Bun.which(tool));
+  if (missing.length === 0 && process.env.XDG_RUNTIME_DIR) return;
+  throw new Error(
+    `The stress harness needs ${missing.join(" and ") || "a systemd user session"}. Core runs under a ` +
+      "memory limit with a private /tmp, so a failing run cannot reach other processes.",
+  );
+}
+
+async function cgroupPids(cgroup: string): Promise<number[]> {
+  const listed = await readFile(`/sys/fs/cgroup${cgroup}/cgroup.procs`, "utf8").catch(() => "");
+  return listed.split("\n").filter(Boolean).map(Number);
+}
+
+type Launched = { child: Bun.Subprocess; pid: number; cgroup: string; startMs: number };
+
+/** The production entry point, with its own Redis, data directory, home, and /tmp. */
+export class StressCore {
+  private cleanup: AsyncDisposableStack | undefined;
+  private launched: Launched | undefined;
+  private sampler: Bun.Subprocess | undefined;
+  private counter: { child: Bun.Subprocess; path: string } | undefined;
+  private launches = 0;
+  private readonly samplesPath: string;
+
+  private constructor(
+    readonly directory: string,
+    readonly layout: CoreLayout,
+    private readonly server: Awaited<ReturnType<typeof createIsolatedRedis>>,
+    readonly redis: Redis,
+    readonly model: ScriptedModel,
+  ) {
+    this.samplesPath = path.join(directory, "samples.ndjson");
+  }
+
+  static async start(): Promise<StressCore> {
+    requireIsolation();
+    const cleanup = new AsyncDisposableStack();
+    try {
+      const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
+      await mkdir(path.join(directory, "tmp"), { recursive: true });
+      cleanup.defer(() => rm(directory, { recursive: true, force: true }));
+      const server = await createIsolatedRedis();
+      cleanup.defer(() => server.close());
+      const redis = new Redis(server.url, { maxRetriesPerRequest: null });
+      cleanup.defer(() => redis.disconnect());
+      const model = new ScriptedModel().start();
+      cleanup.defer(() => model.stop());
+      const layout = await prepareCore(directory, { modelUrl: model.url });
+      const core = new StressCore(directory, layout, server, redis, model);
+      cleanup.defer(() => core.kill());
+      if (!(await core.launch(30_000)))
+        throw new Error(`Core did not become ready:\n${await core.log()}`);
+      const owned = cleanup.move();
+      const interrupt = () => void owned.disposeAsync().finally(() => process.exit(130));
+      process.once("SIGINT", interrupt).once("SIGTERM", interrupt);
+      owned.defer(() => void process.off("SIGINT", interrupt).off("SIGTERM", interrupt));
+      core.cleanup = owned;
+      return core;
+    } catch (error) {
+      await cleanup.disposeAsync();
+      throw error;
+    }
+  }
+
+  get pid(): number {
+    return this.running.pid;
+  }
+
+  get startMs(): number {
+    return this.running.startMs;
+  }
+
+  get exitCode(): number | null {
+    return this.running.child.exitCode;
+  }
+
+  get exited(): Promise<number> {
+    return this.running.child.exited;
+  }
+
+  private get running(): Launched {
+    if (!this.launched) throw new Error("Core was not launched");
+    return this.launched;
+  }
+
+  /** Returns whether Core became ready. */
+  async launch(timeoutMs: number): Promise<boolean> {
+    const began = performance.now();
+    this.launches += 1;
+    const log = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
+    const child = Bun.spawn(
+      [
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        `--unit=lilac-stress-${process.pid}-${crypto.randomUUID().slice(0, 8)}`,
+        `--property=MemoryMax=${MEMORY_LIMIT}`,
+        "--property=MemorySwapMax=0",
+        "bwrap",
+        "--dev-bind",
+        "/",
+        "/",
+        "--die-with-parent",
+        "--bind",
+        path.join(this.directory, "tmp"),
+        "/tmp",
+        "--unsetenv",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "--unsetenv",
+        "XDG_RUNTIME_DIR",
+        process.execPath,
+        "--no-env-file",
+        path.join(REPO_ROOT, "apps/core/src/runtime/main.ts"),
+      ],
+      {
+        cwd: this.directory,
+        env: {
+          ...this.layout.env,
+          REDIS_URL: this.server.url,
+          DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+          XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+        },
+        stdout: log,
+        stderr: log,
+      },
+    );
+    this.launched = { child, pid: child.pid, cgroup: "", startMs: 0 };
+    const ready = await poll(async () => {
+      if (child.exitCode !== null) return true;
+      return fetch(`${this.layout.toolUrl}/readyz`).then(
+        (response) => response.ok,
+        () => false,
+      );
+    }, timeoutMs);
+    if (!ready || child.exitCode !== null) return false;
+    const cgroup = (await readFile(`/proc/${child.pid}/cgroup`, "utf8")).trim().slice("0::".length);
+    const pid = await this.corePid(cgroup);
+    this.launched = { child, pid, cgroup, startMs: performance.now() - began };
+    this.sampler?.kill();
+    this.sampler = Bun.spawn([
+      process.execPath,
+      path.join(import.meta.dir, "sampler.ts"),
+      `${this.layout.toolUrl}/versionz`,
+      this.samplesPath,
+      String(pid),
+    ]);
+    this.countInstructions(pid);
+    return true;
+  }
+
+  private countInstructions(pid: number): void {
+    this.counter?.child.kill();
+    this.counter = undefined;
+    if (!Bun.which("perf")) return;
+    const file = path.join(this.directory, `instructions-${this.launches}.csv`);
+    const events = ["-e", "instructions:u", "-I", "100", "-x", ",", "-o", file];
+    const child = Bun.spawn(["perf", "stat", ...events, "-p", String(pid)], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    this.counter = { child, path: file };
+  }
+
+  /**
+   * Work done so far. CPU time varies by more than 2 times on a busy machine, so growth uses
+   * instructions, and written bytes where the machine has no counters.
+   */
+  async work(): Promise<{ instructions: number | null; writtenBytes: number }> {
+    const io = await readFile(`/proc/${this.pid}/io`, "utf8").catch(() => "");
+    const writtenBytes = Number(/^wchar: (\d+)$/mu.exec(io)?.[1] ?? 0);
+    const { counter } = this;
+    if (!counter) return { instructions: null, writtenBytes };
+    const intervals = async () =>
+      (await readFile(counter.path, "utf8").catch(() => ""))
+        .split("\n")
+        .slice(0, -1)
+        .filter((line) => line && !line.startsWith("#"))
+        .map((line) => Number(line.split(",")[1]));
+    const { length } = await intervals();
+    let counts: number[] = [];
+    // The interval that is running now ends with the next line.
+    await poll(async () => {
+      counts = await intervals();
+      return counts.length > length + 1 || counter.child.exitCode !== null;
+    }, 5_000);
+    if (counts.length === 0 || counts.some(Number.isNaN))
+      return { instructions: null, writtenBytes };
+    return { instructions: counts.reduce((total, count) => total + count, 0), writtenBytes };
+  }
+
+  /** The spawned process is bwrap, which does not pass signals on. */
+  private async corePid(cgroup: string): Promise<number> {
+    for (const pid of await cgroupPids(cgroup)) {
+      const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+      if (command.split("\0")[2]?.endsWith("runtime/main.ts")) return pid;
+    }
+    throw new Error("Core is ready but its process was not found");
+  }
+
+  /** Asks Core to stop, and returns how long it took and its exit code. */
+  async terminate(timeoutMs = 60_000): Promise<{ ms: number; code: number | null }> {
+    const began = performance.now();
+    if (this.exitCode === null) process.kill(this.pid, "SIGTERM");
+    await poll(() => this.exitCode !== null, timeoutMs);
+    return { ms: performance.now() - began, code: this.exitCode };
+  }
+
+  async leftoverProcesses(): Promise<string[]> {
+    const pids = await cgroupPids(this.running.cgroup);
+    return Promise.all(
+      pids.map(async (pid) =>
+        (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => `${pid}`)).replaceAll(
+          "\0",
+          " ",
+        ),
+      ),
+    );
+  }
+
+  async leftoverTemporaryFiles(): Promise<string[]> {
+    return readdir(path.join(this.directory, "tmp"));
+  }
+
+  async openSession(): Promise<NativeSession> {
+    return NativeSession.open(this.layout.nativeUrl, {}, await login(this.layout.nativeUrl));
+  }
+
+  /** Samples from `since` on, once a probe that started after this call has returned. */
+  async samples(since: number): Promise<Sample[]> {
+    const now = Date.now();
+    let samples: Sample[] = [];
+    await poll(async () => {
+      const text = await readFile(this.samplesPath, "utf8").catch(() => "");
+      samples = text
+        .slice(0, text.lastIndexOf("\n") + 1)
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Sample)
+        .filter((sample) => (sample.kind === "probe" ? sample.to : sample.at) >= since);
+      return (
+        this.exitCode !== null ||
+        samples.some((sample) => sample.kind === "probe" && sample.from >= now)
+      );
+    }, 180_000);
+    return samples;
+  }
+
+  async redisBytes(): Promise<number> {
+    const keys = await this.redis.keys("lilac:*");
+    const pipeline = this.redis.pipeline();
+    for (const key of keys) pipeline.memory("USAGE", key, "SAMPLES", 0);
+    const sizes = (await pipeline.exec()) ?? [];
+    return sizes.reduce((total, [, size]) => total + Number(size ?? 0), 0);
+  }
+
+  async deadLetters(): Promise<number> {
+    return (await this.redis.keys("lilac:event-bus:dead-letter*")).length;
+  }
+
+  /** Stream entries that a consumer group took and did not acknowledge. */
+  async pendingEntries(): Promise<string[]> {
+    const pending: string[] = [];
+    for (const key of await this.redis.keys("lilac:event-bus:v2:*")) {
+      if ((await this.redis.type(key)) !== "stream") continue;
+      for (const group of (await this.redis.xinfo("GROUPS", key)) as unknown[][]) {
+        const field = (name: string) => group[group.indexOf(name) + 1];
+        if (Number(field("pending")) > 0)
+          pending.push(`${key} ${String(field("name"))}: ${String(field("pending"))}`);
+      }
+    }
+    return pending;
+  }
+
+  private read<T>(file: string, query: (db: Database) => T): T {
+    const db = new Database(file, { readonly: true });
+    try {
+      db.run("PRAGMA busy_timeout=20000");
+      return query(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  async sqliteBytes(): Promise<number> {
+    const files = await Array.fromAsync(new Bun.Glob("**/*.db").scan({ cwd: this.layout.dataDir }));
+    let bytes = 0;
+    for (const file of files)
+      bytes += this.read(path.join(this.layout.dataDir, file), (db) => {
+        const pragma = (name: string) =>
+          Object.values(db.query<Record<string, number>, []>(`PRAGMA ${name}`).get() ?? {})[0] ?? 0;
+        return (pragma("page_count") - pragma("freelist_count")) * pragma("page_size");
+      });
+    return bytes;
+  }
+
+  unfinishedRequests(): number {
+    return this.read(path.join(this.layout.dataDir, "request-delivery.db"), (db) =>
+      Number(
+        db
+          .query<{ count: number }, []>(
+            "SELECT count(*) AS count FROM request_delivery_records WHERE state <> 'terminal'",
+          )
+          .get()?.count,
+      ),
+    );
+  }
+
+  async log(): Promise<string> {
+    const file = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
+    return (await file.text().catch(() => "")).trimEnd().split("\n").slice(-12).join("\n");
+  }
+
+  async kill(): Promise<void> {
+    this.sampler?.kill();
+    this.counter?.child.kill();
+    if (!this.launched) return;
+    if (this.exitCode === null) process.kill(this.pid, "SIGKILL");
+    for (const pid of await cgroupPids(this.running.cgroup)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    await this.exited;
+  }
+
+  async close(): Promise<void> {
+    await this.cleanup?.disposeAsync();
+  }
+}
