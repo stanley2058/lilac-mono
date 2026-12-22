@@ -510,15 +510,17 @@ export class RequestDeliveryCoordinator<
     const claimWait = input?.claimWait;
     const claimDeadline = claimWait ? claimWait.now() + claimWait.timeoutMs : 0;
     let contended: PreparedRequestDelivery<TEnvelope>[] = [];
-    let lastAttempt = claimWait === undefined;
-    const recover = async (record: PreparedRequestDelivery<TEnvelope>): Promise<void> => {
+    const recover = async (
+      record: PreparedRequestDelivery<TEnvelope>,
+      retryContended: boolean,
+    ): Promise<void> => {
       const recovery = await this.#publishPrepared(record, publisher);
       if (recovery.isErr()) {
         failures.push(recovery.error);
         return;
       }
       const outcome = recovery.value;
-      if (!lastAttempt && isContendedClaim(outcome.publicationError)) {
+      if (retryContended && isContendedClaim(outcome.publicationError)) {
         contended.push(record);
         return;
       }
@@ -546,7 +548,7 @@ export class RequestDeliveryCoordinator<
         err: (error) => ({ kind: "error", error }),
       });
       if (page.kind === "error") return Result.err(page.error);
-      for (const record of page.records) await recover(record);
+      for (const record of page.records) await recover(record, claimWait !== undefined);
       const last = page.records.at(-1);
       if (!last || page.records.length < limit) break;
       after = {
@@ -557,12 +559,12 @@ export class RequestDeliveryCoordinator<
     if (claimWait && contended.length > 0) claimWait.onWait?.(contended.length);
     while (claimWait && contended.length > 0) {
       const remainingMs = Math.max(0, claimDeadline - claimWait.now());
-      // The last attempt starts at the deadline or later, when a dead process's claim has expired.
-      lastAttempt = remainingMs <= PUBLICATION_CLAIM_POLL_MS;
       await claimWait.sleep(Math.min(PUBLICATION_CLAIM_POLL_MS, remainingMs));
       const waiting = contended;
       contended = [];
-      for (const record of waiting) await recover(record);
+      // The last attempt starts at the deadline or later, when a dead process's claim has expired.
+      const retryContended = claimWait.now() < claimDeadline;
+      for (const record of waiting) await recover(record, retryContended);
     }
     return Result.ok({
       published,
