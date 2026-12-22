@@ -27,6 +27,7 @@ import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/err
 import { configureSqliteConnection } from "../shared/sqlite";
 import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
 import {
+  boundWorkflowText,
   canTransitionWorkflowOperation,
   canTransitionWorkflowRun,
   canTransitionWorkflowTrigger,
@@ -1630,6 +1631,7 @@ export class DurableWorkflowStore {
       });
       const run = readRun();
       if (!run || run.state !== input.from || run.claimedBy !== input.ownerId) return false;
+      const detail = boundWorkflowText(input.detail);
       const activeCount = this.db
         .query<{ count: number }, [string]>(
           `SELECT COUNT(*) AS count FROM workflow_operations
@@ -1641,7 +1643,7 @@ export class DurableWorkflowStore {
         this.db.run(
           `UPDATE workflow_operations SET state = 'cancelled', error = ?, terminal_at = ?,
            updated_at = ? WHERE run_id = ? AND state IN ('queued', 'dispatched', 'running', 'blocked')`,
-          [input.detail, input.now, input.now, input.runId],
+          [detail, input.now, input.now, input.runId],
         );
       }
       this.db.run(
@@ -1663,7 +1665,7 @@ export class DurableWorkflowStore {
         )
         .run(
           input.to,
-          input.detail,
+          detail,
           input.result === null ? null : JSON.stringify(input.result),
           input.resultArtifact === null
             ? null
@@ -1735,11 +1737,12 @@ export class DurableWorkflowStore {
     });
     const run = readRun();
     if (!run || ["succeeded", "failed", "cancelled"].includes(run.state)) return run;
+    const detail = boundWorkflowText(input.detail);
     this.db.run(
       `UPDATE workflow_operations SET state = 'cancelled', error = ?, terminal_at = ?,
        claimed_by = NULL, claimed_at = NULL, updated_at = ?
        WHERE run_id = ? AND state IN ('queued', 'dispatched', 'running', 'blocked')`,
-      [input.detail, input.now, input.now, input.runId],
+      [detail, input.now, input.now, input.runId],
     );
     this.db.run(
       `UPDATE workflow_waits SET state = 'cancelled', claimed_by = NULL, claimed_at = NULL,
@@ -1758,7 +1761,7 @@ export class DurableWorkflowStore {
          claimed_by = NULL, claimed_at = NULL, updated_at = ?
          WHERE run_id = ? AND state = ?`,
       )
-      .run(input.detail, input.now, input.now, input.runId, run.state);
+      .run(detail, input.now, input.now, input.runId, run.state);
     if (changed.changes !== 1) return null;
     const readUpdatedRun = this.getRun(input.runId).match({
       ok: (value) => () => value,
@@ -2847,6 +2850,7 @@ export class DurableWorkflowStore {
     } else {
       usageJson = JSON.stringify(input.usage);
     }
+    const error = input.error === undefined ? current.error : input.error;
     const result = this.db
       .query(
         `UPDATE workflow_operations SET state = ?, request_id = ?, output_json = ?,
@@ -2867,7 +2871,7 @@ export class DurableWorkflowStore {
         input.resultArtifact === undefined
           ? encodeNullableWorkflowArtifactReference(current.resultArtifact)
           : encodeNullableWorkflowArtifactReference(input.resultArtifact),
-        input.error === undefined ? current.error : input.error,
+        error === null ? null : boundWorkflowText(error),
         usageJson,
         input.to,
         input.now,
@@ -3874,10 +3878,15 @@ export class DurableWorkflowStore {
         JSON.stringify(binding.target),
         binding.messageRef === null ? null : JSON.stringify(binding.messageRef),
         binding.lastRenderedSha256,
-        binding.lastError,
+        binding.lastError === null ? null : boundWorkflowText(binding.lastError),
         binding.retryCount,
         binding.nextAttemptAt,
-        binding.permanentFailure === null ? null : JSON.stringify(binding.permanentFailure),
+        binding.permanentFailure === null
+          ? null
+          : JSON.stringify({
+              ...binding.permanentFailure,
+              message: boundWorkflowText(binding.permanentFailure.message),
+            }),
         binding.createdAt,
         binding.updatedAt,
       ],

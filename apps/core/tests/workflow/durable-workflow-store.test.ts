@@ -613,6 +613,90 @@ describe("durable workflow store minimal dispatch schema", () => {
       rmSync(file, { force: true });
     }
   });
+  it("stores error text within the limit so an older version can read it", () => {
+    const file = dbPath("bounded-error-writes");
+    const store = new DurableWorkflowStore(file);
+    const raw = new Database(file);
+    const long = "x".repeat(40_000);
+    const progressTarget = {
+      platform: "discord" as const,
+      channelId: "channel-1",
+      replyToMessageId: null,
+    };
+    try {
+      store.createInvocation({ revision: revision(), run: { ...run(), progressTarget } });
+      store.createRun({ ...run("run-2"), progressTarget });
+      for (const runId of ["run-1", "run-2"]) {
+        store.tryClaimRun({ runId, claimerId: "worker", now: 20 });
+        store.createOperation(operation(runId, "active"), "worker");
+      }
+      store.createOperation(operation("run-1", "failing"), "worker");
+      for (const [from, to] of [
+        ["queued", "dispatched"],
+        ["dispatched", "failed"],
+      ] as const) {
+        expect(
+          store.transitionOperation({
+            runId: "run-1",
+            operationId: "failing",
+            from,
+            to,
+            now: 21,
+            error: long,
+            runOwnerId: "worker",
+          }),
+        ).toBe(true);
+      }
+      expect(
+        store.terminalizeRun({
+          runId: "run-1",
+          from: "running",
+          to: "failed",
+          ownerId: "worker",
+          now: 22,
+          detail: long,
+          result: null,
+          resultArtifact: null,
+        }),
+      ).toBe(true);
+      store.cancelRunAndChildren({ runId: "run-2", now: 22, detail: long });
+      store.upsertSurfaceBinding({
+        runId: "run-1",
+        target: progressTarget,
+        messageRef: null,
+        lastRenderedSha256: null,
+        lastError: long,
+        retryCount: 0,
+        nextAttemptAt: null,
+        permanentFailure: {
+          operation: "send",
+          reason: "invalid-input",
+          configurationRevision: "test-config",
+          message: long,
+          failedAt: 22,
+        },
+        createdAt: 10,
+        updatedAt: 22,
+      });
+
+      expect(
+        raw
+          .query<{ length: number }, []>(
+            `SELECT length(terminal_detail) AS length FROM workflow_runs
+             UNION ALL SELECT length(error) FROM workflow_operations
+             UNION ALL SELECT length(last_error) FROM workflow_surface_bindings
+             UNION ALL SELECT length(json_extract(permanent_failure_json, '$.message'))
+               FROM workflow_surface_bindings`,
+          )
+          .all()
+          .map((row) => row.length),
+      ).toEqual(Array.from({ length: 7 }, () => 16_384));
+    } finally {
+      raw.close();
+      store.close();
+      rmSync(file, { force: true });
+    }
+  });
   it("bounds reconciliation to active runs and terminal runs missing bindings", () => {
     const file = dbPath("active-progress-targets");
     const store = new DurableWorkflowStore(file);
