@@ -39,6 +39,13 @@ export type PreparedPublicationRecoverySummary = {
   readonly failures: readonly Error[];
 };
 
+/** A process that dies while it publishes leaves its claim behind until the claim expires. */
+export type PublicationClaimWait = {
+  readonly timeoutMs: number;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly onWait?: (contendedCount: number) => void;
+};
+
 export type AcceptedRequestRecoveryFailure = {
   readonly requestDeliveryId: string;
   readonly error: Error;
@@ -74,6 +81,16 @@ export type RequestDeliveryLogger = {
 
 function taggedErrorName(error: Error): string {
   return error.name;
+}
+
+const PUBLICATION_CLAIM_POLL_MS = 500;
+
+function isContendedClaim(error: Error | undefined): boolean {
+  return (
+    error instanceof RequestDeliveryPublicationFenceRejected &&
+    error.stage === "claim" &&
+    error.outcome === "contended"
+  );
 }
 
 function defaultIsResolveTimeout(error: BlobResolveError): boolean {
@@ -482,13 +499,36 @@ export class RequestDeliveryCoordinator<
 
   async recoverPreparedPublications(
     publisher: RequestDeliveryPublisher<TEnvelope>,
-    input?: { readonly limit?: number },
+    input?: { readonly limit?: number; readonly claimWait?: PublicationClaimWait },
   ): Promise<ResultType<PreparedPublicationRecoverySummary, RequestDeliveryStoreError>> {
     let published = 0;
     let alreadyPublished = 0;
     let ambiguous = 0;
     let terminalized = 0;
     const failures: Error[] = [];
+    let contended: PreparedRequestDelivery<TEnvelope>[] = [];
+    const recover = async (
+      record: PreparedRequestDelivery<TEnvelope>,
+      canWaitForClaim: boolean,
+    ): Promise<void> => {
+      const recovery = await this.#publishPrepared(record, publisher);
+      recovery.match({
+        err: (error) => failures.push(error),
+        ok: (outcome) => {
+          if (canWaitForClaim && isContendedClaim(outcome.publicationError)) {
+            contended.push(record);
+            return;
+          }
+          if (outcome.status === "published") published += 1;
+          if (outcome.status === "already-published") alreadyPublished += 1;
+          if (outcome.status === "terminalized") terminalized += 1;
+          if (outcome.status === "ambiguous") ambiguous += 1;
+          if (outcome.publicationError) failures.push(outcome.publicationError);
+        },
+      });
+    };
+    const claimWait = input?.claimWait;
+    let claimPolls = claimWait ? Math.ceil(claimWait.timeoutMs / PUBLICATION_CLAIM_POLL_MS) : 0;
     const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
     let after: { readonly createdAt: number; readonly requestDeliveryId: string } | undefined;
     for (;;) {
@@ -507,25 +547,21 @@ export class RequestDeliveryCoordinator<
         err: (error) => ({ kind: "error", error }),
       });
       if (page.kind === "error") return Result.err(page.error);
-      for (const record of page.records) {
-        const recovery = await this.#publishPrepared(record, publisher);
-        recovery.match({
-          err: (error) => failures.push(error),
-          ok: (outcome) => {
-            if (outcome.status === "published") published += 1;
-            if (outcome.status === "already-published") alreadyPublished += 1;
-            if (outcome.status === "terminalized") terminalized += 1;
-            if (outcome.status === "ambiguous") ambiguous += 1;
-            if (outcome.publicationError) failures.push(outcome.publicationError);
-          },
-        });
-      }
+      for (const record of page.records) await recover(record, claimPolls > 0);
       const last = page.records.at(-1);
       if (!last || page.records.length < limit) break;
       after = {
         createdAt: last.createdAt,
         requestDeliveryId: last.requestDeliveryId,
       };
+    }
+    if (claimWait && contended.length > 0) claimWait.onWait?.(contended.length);
+    while (claimWait && contended.length > 0) {
+      await claimWait.sleep(PUBLICATION_CLAIM_POLL_MS);
+      claimPolls -= 1;
+      const waiting = contended;
+      contended = [];
+      for (const record of waiting) await recover(record, claimPolls > 0);
     }
     return Result.ok({
       published,

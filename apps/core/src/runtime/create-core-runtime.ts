@@ -40,7 +40,7 @@ import { watch, type FSWatcher } from "node:fs";
 import fs from "node:fs/promises";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
+import { lilacEventTypes, REQUEST_PUBLICATION_CLAIM_TTL_MS } from "@stanley2058/lilac-event-bus";
 
 import { DiscordAdapter } from "../surface/discord/discord-adapter";
 import { createDiscordResourceOriginAdapter } from "../surface/discord/discord-resource-origin";
@@ -1796,8 +1796,19 @@ export async function createCoreRuntime(
             coordinator: requestDeliveryCoordinator,
             publisher: requestDeliveryPublisher,
           });
-          const preparedRecovery =
-            await requestDeliveryCoordinator.recoverPreparedPublications(requestDeliveryPublisher);
+          const preparedRecovery = await requestDeliveryCoordinator.recoverPreparedPublications(
+            requestDeliveryPublisher,
+            {
+              claimWait: {
+                timeoutMs: REQUEST_PUBLICATION_CLAIM_TTL_MS + 5_000,
+                sleep: Bun.sleep,
+                onWait: (count) =>
+                  logger.info("Waiting for publication claims left by the previous process", {
+                    count,
+                  }),
+              },
+            },
+          );
           const preparedRecoveryFailure = preparedRecovery.match<Error | null>({
             err: (error) => error,
             ok: (summary) => summary.failures[0] ?? null,

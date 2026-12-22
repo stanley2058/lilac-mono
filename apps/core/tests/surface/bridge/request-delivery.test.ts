@@ -615,6 +615,68 @@ describe("durable request delivery", () => {
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });
 
+  test("waits for publication claims that a killed process left behind", async () => {
+    const recoverAfterPolls = async (expiresAfterPolls: number) => {
+      const store = createStore();
+      const blobs = await memoryBlobStore();
+      const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
+      for (const requestId of ["request-1", "request-2"]) {
+        const requestDeliveryId = crypto.randomUUID();
+        value(
+          store.prepare({
+            requestDeliveryId,
+            requestId,
+            envelope: envelope({ requestDeliveryId, requestId }),
+            inputHandles: [],
+            createdAt: 1,
+          }),
+        );
+      }
+      const claims = publicationClaimMethods();
+      const waits: number[] = [];
+      let polls = 0;
+      const summary = value(
+        await delivery.recoverPreparedPublications(
+          {
+            ...claims,
+            acquire: async (input) =>
+              polls < expiresAfterPolls
+                ? Result.ok({ status: "contended" as const })
+                : claims.acquire(input),
+            publish: async () => Result.ok({ streamId: "100-0" }),
+            classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+          },
+          {
+            claimWait: {
+              timeoutMs: 2_000,
+              sleep: async () => {
+                polls += 1;
+              },
+              onWait: (count) => waits.push(count),
+            },
+          },
+        ),
+      );
+      store.close();
+      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      return { summary, waits, polls };
+    };
+
+    expect(await recoverAfterPolls(0)).toMatchObject({
+      summary: { published: 2, ambiguous: 0, failures: [] },
+      waits: [],
+      polls: 0,
+    });
+    expect(await recoverAfterPolls(3)).toMatchObject({
+      summary: { published: 2, ambiguous: 0, failures: [] },
+      waits: [2],
+      polls: 3,
+    });
+    const stuck = await recoverAfterPolls(Number.POSITIVE_INFINITY);
+    expect(stuck).toMatchObject({ summary: { published: 0, ambiguous: 2 }, polls: 4 });
+    expect(stuck.summary.failures).toHaveLength(2);
+  });
+
   test("reconciles a publication receipt after delivery wins the accept or terminal race", async () => {
     for (const terminalBeforeReceipt of [false, true]) {
       const store = createStore();
