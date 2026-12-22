@@ -120,9 +120,9 @@ function headerPrefix(line: string, nameAt: number): HeaderPrefix {
   return { text, tokens: [...prefixTokens(text)] };
 }
 
-/** True for nothing, a scheme such as `Bearer`, or a YAML block marker. */
+/** True for nothing, a scheme such as `Bearer`, or a YAML block marker, but not for a type name. */
 function lacksCredential(value: string): boolean {
-  return /^(?:[\w-]{0,20}|[|>][+-]?)\s*\\?$/.test(value.trim());
+  return /^(?!str(?:ing)?$)(?:[\w-]{0,20}|[|>][+-]?)\s*\\?$/i.test(value.trim());
 }
 
 /** `curl --trace-ascii` cuts lines after 64 characters and `base64` after 76, without indentation. */
@@ -140,7 +140,7 @@ function continueHeader(open: OpenHeader, line: string, lineIndex: number): Head
   const continuesRow = continuesFullRow(open.lineEnd, line, actual);
   const numbered = { line, lineIndex, numbers };
   // The missing lines can hold the end of the value, unless it has not started yet.
-  const endsAtGap = !continuesRow && (!open.lacksCredential || isField(actual));
+  const endsAtGap = !continuesRow && (!open.lacksCredential || hasFieldMarker(actual));
   if (endsAtGap && skipsLines(open.lastNumbered, numbered)) {
     return { isWrapped: false, header: null };
   }
@@ -187,7 +187,6 @@ function continueHeader(open: OpenHeader, line: string, lineIndex: number): Head
   return { isWrapped, header: { ...header, lacksCredential: stillLacks, lineEnd } };
 }
 
-/** True when the numbers show that lines are missing between two lines. */
 function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
   let gap = 0;
   let textAt = 0;
@@ -204,7 +203,8 @@ function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
   const text = previous.line.slice(textAt);
   const unmasked = text.replaceAll(REDACTION_PLACEHOLDER, "");
   const length = Buffer.byteLength(unmasked);
-  return gap < length || (unmasked === text && gap > length + "\r\n".length);
+  const shortestGap = text.startsWith("\t") ? length : length + "\n".length;
+  return gap < shortestGap || (unmasked === text && gap > length + "\r\n".length);
 }
 
 function isIndentedDeeper(text: string, headerText: string): boolean {
@@ -215,10 +215,10 @@ function isIndentedDeeper(text: string, headerText: string): boolean {
 
 /** A line of unknown indentation has a gap where the indentation can be, and is not a field. */
 function mayHoldCredential(text: string): boolean {
-  return /\s\s|\t/.test(text) && !isField(text);
+  return /\s\s|\t/.test(text) && !hasFieldMarker(text);
 }
 
-function isField(text: string): boolean {
+function hasFieldMarker(text: string): boolean {
   return /\w:(?:\s|$)/.test(text);
 }
 

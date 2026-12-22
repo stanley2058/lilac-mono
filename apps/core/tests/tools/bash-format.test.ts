@@ -277,6 +277,8 @@ describe("bash output redaction", () => {
     "a.ts:2:5:  authorization: string;\na.ts:9:7:    return token;\nlast",
     "  Authorization: Bearer\n--\n    ready\nlast",
     "1:  authorization: required\n9:      port: 443\nlast",
+    "2:  authorization: string\n6:    return true\nlast",
+    "1:Authorization: Digest a=b,\n27:  port: 443\nlast",
     `004d: Authorization: Bearer ${"a".repeat(42)}\n008f: Host: x\nlast`,
     `Authorization: Basic ${"a".repeat(76)}\nHost: example.test\nlast`,
     "@@ -3,2 +3,3 @@ Authorization: Bearer header-value\n Accept: json\n+Host: x\nlast",
