@@ -5846,39 +5846,38 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       );
     }
 
-    if (retention.maxRequests.kind === "bounded") {
-      this.db.run(
-        "DELETE FROM discord_skipped_replies WHERE rowid IN (SELECT rowid FROM discord_skipped_replies ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?)",
-        [retention.maxRequests.value],
-      );
-      const countRow = this.db
-        .query<{ c: number }, []>("SELECT COUNT(1) as c FROM request_transcripts")
-        .get();
-      const count = typeof countRow?.c === "number" ? countRow.c : 0;
-      if (count > retention.maxRequests.value) {
-        // Referenced rows cannot be deleted, so counting them would push out every other request.
-        const selectVictims = this.db.query<{ request_id: string }, [number]>(
-          `SELECT request_id FROM request_transcripts
-             WHERE NOT EXISTS (
-               SELECT 1 FROM core_lineage_request_refs lineage_ref
-               WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
-             ) AND NOT EXISTS (
-               SELECT 1 FROM core_native_transcript_refs native_ref
-               WHERE native_ref.request_id = request_transcripts.request_id
-             )
-             ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?`,
-        );
-        // Deleting a request releases the requests it used, which can put more of them over the limit.
-        for (;;) {
-          const victims = selectVictims.all(retention.maxRequests.value);
-          if (victims.length === 0) break;
-          for (const v of victims) {
-            this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [v.request_id]);
-          }
-        }
+    if (retention.maxRequests.kind !== "bounded") return events;
+    const maxRequests = retention.maxRequests.value;
+    this.db.run(
+      "DELETE FROM discord_skipped_replies WHERE rowid IN (SELECT rowid FROM discord_skipped_replies ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?)",
+      [maxRequests],
+    );
+    const countRow = this.db
+      .query<{ c: number }, []>("SELECT COUNT(1) as c FROM request_transcripts")
+      .get();
+    const count = typeof countRow?.c === "number" ? countRow.c : 0;
+    if (count <= maxRequests) return events;
+
+    // Referenced rows cannot be deleted, so counting them would push out every other request.
+    const selectVictims = this.db.query<{ request_id: string }, [number]>(
+      `SELECT request_id FROM request_transcripts
+       WHERE NOT EXISTS (
+         SELECT 1 FROM core_lineage_request_refs lineage_ref
+         WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
+       ) AND NOT EXISTS (
+         SELECT 1 FROM core_native_transcript_refs native_ref
+         WHERE native_ref.request_id = request_transcripts.request_id
+       )
+       ORDER BY updated_ts DESC, rowid DESC LIMIT -1 OFFSET ?`,
+    );
+    // Deleting a request releases the requests it used, which can put more of them over the limit.
+    for (;;) {
+      const victims = selectVictims.all(maxRequests);
+      if (victims.length === 0) return events;
+      for (const v of victims) {
+        this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [v.request_id]);
       }
     }
-    return events;
   }
 
   private isRequestTranscriptRetained(requestId: string): ResultType<boolean, PersistedDataError> {
