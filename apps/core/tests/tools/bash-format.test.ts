@@ -49,6 +49,36 @@ describe("bash output redaction", () => {
     expect(redacted).toContain("other=visible");
   });
 
+  it("redacts an authorization header without removing the lines after it", () => {
+    const body = Array.from({ length: 1_000 }, (_, index) => `line ${index}`);
+    const text = ["> Host: example.test", "> Authorization: Bearer header-value", ...body].join(
+      "\n",
+    );
+
+    expect(redactSecrets(text)).toBe(
+      ["> Host: example.test", "> Authorization: <redacted>", ...body].join("\n"),
+    );
+  });
+
+  it.each([
+    [
+      `curl -H 'Authorization: Basic abc=' https://x.test`,
+      `curl -H 'Authorization: <redacted>' https://x.test`,
+    ],
+    [`-H "authorization: Digest user=a, nonce=b" next`, `-H "authorization: <redacted>" next`],
+    ["Authorization: Bearer\n  wrapped-value\nnext", "Authorization: <redacted>\nnext"],
+    ["Authorization:\n  Bearer wrapped-value\nnext", "Authorization:\n  <redacted>\nnext"],
+    ["Authorization: raw-value\nnext", "Authorization: <redacted>\nnext"],
+  ])("redacts the whole authorization value in %j", (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+  });
+
+  it("redacts text with long runs of blank lines in linear time", () => {
+    const text = `${"\n".repeat(200_000)}Authorization: Bearer header-value\nend`;
+
+    expect(redactSecrets(text)).toBe(`${"\n".repeat(200_000)}Authorization: <redacted>\nend`);
+  });
+
   it("redacts callback query secrets from blocked command and segment text", () => {
     const message = formatBlockedMessage({
       reason: "test block",

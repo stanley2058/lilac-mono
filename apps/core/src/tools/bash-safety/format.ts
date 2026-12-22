@@ -49,8 +49,11 @@ export function redactSecrets(text: string, literalSecrets: readonly string[] = 
     "$1=<redacted>",
   );
 
-  result = result.replace(/(['"]?\s*authorization\s*:\s*)([^'"]+)(['"]?)/gi, "$1<redacted>$3");
-  result = result.replace(/(authorization\s*:\s*)([^\s"']+)(\s+[^\s"']+)?/gi, "$1<redacted>");
+  // The value ends at its line. Only a bare scheme name continues, because its credential can wrap.
+  result = result.replace(
+    /(authorization\s*:\s*)(?:(?:basic|bearer|digest|negotiate|token)[^\S\n]*\n\s*)?[^'"\n]+/gi,
+    "$1<redacted>",
+  );
 
   result = result.replace(/(https?:\/\/)([^\s/:@]+):([^\s@]+)@/gi, "$1<redacted>:<redacted>@");
 
