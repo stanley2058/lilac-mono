@@ -379,7 +379,7 @@ function rebuildDiscordConversationThreads(
   const store = getStore();
   if (!store?.isDiscordRebuildPending()) return;
   materializer.markAllDirty();
-  void Promise.allSettled([materializer.flush()]).then(([settled]) => {
+  void Promise.allSettled([materializer.waitUntilIdle()]).then(([settled]) => {
     // A failed or interrupted rebuild stays pending, so the next start repeats it.
     if (
       settled?.status === "fulfilled" &&

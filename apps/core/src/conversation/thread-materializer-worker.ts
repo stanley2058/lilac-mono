@@ -346,6 +346,7 @@ export function startConversationThreadMaterializer(params: {
     markDirty: (input) => startedCoalescer.markDirty(input),
     markAllDirty: () => startedCoalescer.markAllDirty(),
     flush: () => startedCoalescer.flush(),
+    waitUntilIdle: () => startedCoalescer.waitUntilIdle(),
     hasIncompleteWork: () => startedCoalescer.hasIncompleteWork(),
     stop() {
       if (stopPromise) return stopPromise;

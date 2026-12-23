@@ -175,6 +175,71 @@ describe("conversation thread materializer coalescer", () => {
     expect(repairs).toEqual(["hot", "waiting", "hot"]);
   });
 
+  it("flushes the work that was there, while new work keeps arriving", async () => {
+    const repairs: string[] = [];
+    const starts = Array.from({ length: 5 }, () => deferred());
+    const releases = Array.from({ length: 5 }, () => deferred());
+    const materializer = createThreadMaterializer({
+      schedule: manualScheduler().schedule,
+      listChannelIds: async () => [],
+      async repairChannel({ channelId }) {
+        const position = repairs.push(channelId) - 1;
+        starts[position]!.resolve();
+        await releases[position]!.promise;
+      },
+    });
+    const mark = (channelId: string) => materializer.markDirty({ channelId, kind: "topology" });
+    const settled: string[] = [];
+    const note = (name: string, work: Promise<void>) => work.then(() => void settled.push(name));
+
+    mark("a");
+    mark("b");
+    const first = note("first", materializer.flush());
+    await starts[0]!.promise;
+    mark("a");
+    const second = note("second", materializer.flush());
+    const idle = note("idle", materializer.waitUntilIdle());
+    mark("c");
+    releases[0]!.resolve();
+    await starts[1]!.promise;
+    expect(settled).toEqual([]);
+    releases[1]!.resolve();
+    await first;
+    await starts[2]!.promise;
+    expect(settled).toEqual(["first"]);
+    mark("b");
+    releases[2]!.resolve();
+    await second;
+    await starts[3]!.promise;
+    expect(settled).toEqual(["first", "second"]);
+    expect(materializer.hasIncompleteWork()).toBe(true);
+    releases[3]!.resolve();
+    releases[4]!.resolve();
+    await idle;
+    expect(repairs).toEqual(["a", "b", "a", "c", "b"]);
+    expect(materializer.hasIncompleteWork()).toBe(false);
+  });
+
+  it("flushes work that arrives while the last drain ends", async () => {
+    for (let microtasks = 0; microtasks < 20; microtasks += 1) {
+      const repairs: string[] = [];
+      const materializer = createThreadMaterializer({
+        schedule: manualScheduler().schedule,
+        listChannelIds: async () => [],
+        async repairChannel({ channelId }) {
+          repairs.push(channelId);
+        },
+      });
+      materializer.markDirty({ channelId: "a", kind: "topology" });
+      const first = materializer.flush();
+      for (let turn = 0; turn < microtasks; turn += 1) await Promise.resolve();
+      materializer.markDirty({ channelId: "b", kind: "topology" });
+      await materializer.flush();
+      expect({ microtasks, repairs }).toEqual({ microtasks, repairs: ["a", "b"] });
+      await first;
+    }
+  });
+
   it("lists channels asynchronously and marks all of them topology-dirty", async () => {
     const listed = deferred<readonly string[]>();
     const repairs: Array<{ channelId: string; kind: ConversationThreadRepairKind }> = [];

@@ -35,15 +35,19 @@ export type ThreadMaterializer = {
       | { channelId: string; kind: "content"; messageId: string },
   ): void;
   markAllDirty(): void;
+  /** Waits for the work that is there now, not for work that arrives meanwhile. */
   flush(): Promise<void>;
+  waitUntilIdle(): Promise<void>;
   hasIncompleteWork(): boolean;
   stop(): Promise<void>;
 };
 
-type DirtyChannel = {
+type ChannelRepair = {
   kind: ConversationThreadRepairKind;
   messageIds: ReadonlySet<string>;
 };
+
+type DirtyChannel = ChannelRepair & { readonly attempted: PromiseWithResolvers<void> };
 
 function defaultScheduler(task: () => void, delayMs: number): () => void {
   const timer = setTimeout(task, delayMs);
@@ -79,12 +83,16 @@ export function createThreadMaterializer(params: {
   const debounceMs = params.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const schedule = params.schedule ?? defaultScheduler;
   const dirtyChannels = new Map<string, DirtyChannel>();
-  const retries = new Map<string, { repair: DirtyChannel; attempts: number; cancel: () => void }>();
+  const retries = new Map<
+    string,
+    { repair: ChannelRepair; attempts: number; cancel: () => void }
+  >();
   const listingTasks = new Set<Promise<void>>();
   let accepting = true;
   let listingFailed = false;
   let cancelScheduledDrain: (() => void) | null = null;
   let drainPromise: Promise<void> | null = null;
+  let repairing: DirtyChannel | null = null;
   let stopPromise: Promise<void> | null = null;
 
   const reportError = (error: Error, context: ThreadMaterializerErrorContext) => {
@@ -103,6 +111,7 @@ export function createThreadMaterializer(params: {
 
       const [channelId, repair] = first.value;
       dirtyChannels.delete(channelId);
+      repairing = repair;
       const repaired = await captureMaterializerOperation(() =>
         params.repairChannel(
           repair.kind === "topology"
@@ -123,7 +132,8 @@ export function createThreadMaterializer(params: {
           const attempts = (previous?.attempts ?? 0) + 1;
           const pending = dirtyChannels.get(channelId);
           dirtyChannels.delete(channelId);
-          const combined: DirtyChannel = {
+          pending?.attempted.resolve();
+          const combined: ChannelRepair = {
             kind:
               repair.kind === "topology" || pending?.kind === "topology" ? "topology" : "content",
             messageIds: new Set([...repair.messageIds, ...(pending?.messageIds ?? [])]),
@@ -131,7 +141,7 @@ export function createThreadMaterializer(params: {
           const cancel = schedule(
             () => {
               if (!accepting) return;
-              dirtyChannels.set(channelId, combined);
+              dirtyChannels.set(channelId, { ...combined, attempted: Promise.withResolvers() });
               void startDrain();
             },
             Math.min(30_000, 1000 * 2 ** Math.min(attempts - 1, 5)),
@@ -140,6 +150,8 @@ export function createThreadMaterializer(params: {
         },
       });
       finishRepair();
+      repairing = null;
+      repair.attempted.resolve();
     }
   };
 
@@ -147,14 +159,13 @@ export function createThreadMaterializer(params: {
     cancelDebounce();
     if (drainPromise) return drainPromise;
 
-    const running = drain();
-    drainPromise = running;
-    void Promise.allSettled([running]).then(() => {
-      if (drainPromise !== running) return;
+    drainPromise = drain().finally(() => {
       drainPromise = null;
+      repairing = null;
       if (dirtyChannels.size > 0) scheduleDrain();
     });
-    return running;
+    void Promise.allSettled([drainPromise]);
+    return drainPromise;
   };
 
   function scheduleDrain(): void {
@@ -175,7 +186,8 @@ export function createThreadMaterializer(params: {
     if (!channelId) return;
 
     const retry = retries.get(channelId);
-    const current = dirtyChannels.get(channelId) ?? retry?.repair;
+    const dirty = dirtyChannels.get(channelId);
+    const current = dirty ?? retry?.repair;
     retry?.cancel();
     const kind = current?.kind === "topology" || input.kind === "topology" ? "topology" : "content";
     const messageIds = new Set(kind === "content" ? current?.messageIds : []);
@@ -187,11 +199,24 @@ export function createThreadMaterializer(params: {
     dirtyChannels.set(channelId, {
       kind,
       messageIds,
+      attempted: dirty?.attempted ?? Promise.withResolvers(),
     });
     scheduleDrain();
   };
 
   const flush = async () => {
+    if (listingTasks.size > 0) await Promise.all(listingTasks);
+    const repairs = [...(repairing ? [repairing] : []), ...dirtyChannels.values()];
+    let attempted = false;
+    const attempts = Promise.all(repairs.map((repair) => repair.attempted.promise)).then(() => {
+      attempted = true;
+    });
+    // A drain that is just ending does not take the new work.
+    while (!attempted) await Promise.race([startDrain(), attempts]);
+    if (!repairing && dirtyChannels.size === 0) await startDrain();
+  };
+
+  const waitUntilIdle = async () => {
     cancelDebounce();
     while (true) {
       const currentListings = [...listingTasks];
@@ -231,6 +256,7 @@ export function createThreadMaterializer(params: {
       listingTasks.add(listingTask);
     },
     flush,
+    waitUntilIdle,
     hasIncompleteWork() {
       return (
         !accepting ||
@@ -246,7 +272,7 @@ export function createThreadMaterializer(params: {
       accepting = false;
       for (const retry of retries.values()) retry.cancel();
       retries.clear();
-      stopPromise = flush();
+      stopPromise = waitUntilIdle();
       return stopPromise;
     },
   };
