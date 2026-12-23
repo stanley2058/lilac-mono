@@ -29,7 +29,7 @@ import {
   BashOutputCleanupError,
   BashOutputStreamAndCleanupError,
   BashOutputStreamError,
-  createBashOutputSanitizerTransform,
+  createBashOutputSanitizer,
   readSanitizedStreamTextCapped,
 } from "./bash-output-sanitizer";
 import { loadToolEnv } from "./tool-env";
@@ -382,6 +382,7 @@ function stripAnsiEscapeSequences(input: string): string {
     let i = start;
     while (i < input.length) {
       const code = input.charCodeAt(i);
+      if (code === 0x0a) return i;
       if (code === 0x07) return i + 1;
       if (code === 0x9c) return i + 1;
       if (code === 0x1b && input.charCodeAt(i + 1) === 0x5c) return i + 2;
@@ -456,14 +457,29 @@ function buildTruncatedOutputPaths(params: { requestId?: string; toolCallId?: st
   };
 }
 
+async function* sanitizeBashStream(
+  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+  literalSecrets: readonly string[],
+): AsyncGenerator<string, void> {
+  const sanitizer = createBashOutputSanitizer(literalSecrets);
+  for await (const chunk of chunks) yield sanitizer.write(chunk);
+  yield sanitizer.end();
+}
+
 function createBashArtifactSource(params: {
   requestId?: string;
   toolCallId?: string;
+  literalSecrets: readonly string[];
   stdout: string;
   stderr: string;
   stdoutOverflowPath?: string;
   stderrOverflowPath?: string;
 }): Readable {
+  const sanitized = (text: string, overflowPath: string | undefined) =>
+    sanitizeBashStream(
+      overflowPath ? createReadStream(overflowPath) : [Buffer.from(text)],
+      params.literalSecrets,
+    );
   async function* content() {
     yield (
       "<bash_tool_full_output>\n" +
@@ -471,11 +487,9 @@ function createBashArtifactSource(params: {
       `toolCallId: ${params.toolCallId ?? "unknown"}\n\n`
     );
     yield "--- stdout ---\n";
-    if (params.stdoutOverflowPath) yield* createReadStream(params.stdoutOverflowPath);
-    else yield params.stdout;
+    yield* sanitized(params.stdout, params.stdoutOverflowPath);
     yield "\n\n--- stderr ---\n";
-    if (params.stderrOverflowPath) yield* createReadStream(params.stderrOverflowPath);
-    else yield params.stderr;
+    yield* sanitized(params.stderr, params.stderrOverflowPath);
     yield "\n</bash_tool_full_output>\n";
   }
 
@@ -777,11 +791,12 @@ async function persistTruncatedOutput(params: {
   const source = createBashArtifactSource({
     requestId: context.requestId,
     toolCallId,
+    literalSecrets: params.literalSecrets,
     stdout: params.stdout,
     stderr: params.stderr,
     stdoutOverflowPath: params.stdoutOverflowPath,
     stderrOverflowPath: params.stderrOverflowPath,
-  }).pipe(createBashOutputSanitizerTransform(params.literalSecrets));
+  });
   const created = (
     await Result.tryPromise({
       try: () =>

@@ -36,6 +36,9 @@ export class ReferenceAnsiStripper {
         else this.state = "plain";
       } else if (this.state === "csi") {
         if (code >= 0x40 && code <= 0x7e) this.state = "plain";
+      } else if (code === 0x0a) {
+        output += character;
+        this.state = "plain";
       } else if (this.state === "osc") {
         if (code === 0x07 || code === 0x9c) this.state = "plain";
         else if (code === 0x1b) this.state = "osc-escape";

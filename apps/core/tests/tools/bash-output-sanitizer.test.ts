@@ -2,14 +2,12 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { Panic } from "better-result";
 
 import {
   BashOutputCleanupError,
   BashOutputStreamAndCleanupError,
   createBashOutputSanitizer,
-  createBashOutputSanitizerTransform,
   getPreOverflowRawByteLimit,
   MAX_PRE_OVERFLOW_RAW_BYTES,
   MIN_PRE_OVERFLOW_RAW_BYTES,
@@ -22,13 +20,8 @@ async function sanitizeChunks(
   chunks: readonly string[],
   secrets: readonly string[],
 ): Promise<string> {
-  const output: Buffer[] = [];
-  for await (const chunk of Readable.from(chunks).pipe(
-    createBashOutputSanitizerTransform(secrets),
-  )) {
-    output.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(output).toString("utf8");
+  const sanitizer = createBashOutputSanitizer(secrets);
+  return chunks.map((chunk) => sanitizer.write(Buffer.from(chunk))).join("") + sanitizer.end();
 }
 
 function chunkPartitions(input: string): string[][] {
@@ -292,6 +285,12 @@ describe("bash output sanitizer stream", () => {
     expect(
       await sanitizeChunks(["secret-\u001b]0;title", "\u001b", "\\token"], ["secret-token"]),
     ).toBe("<redacted>");
+  });
+
+  it("ends an OSC sequence that is still open at a line break", async () => {
+    expect(await sanitizeChunks(["one\u001b]0;title\ntwo", "\u009dtitle", "\nthree"], [])).toBe(
+      "one\ntwo\nthree",
+    );
   });
 
   it("handles BEL after ESC inside an OSC sequence", async () => {

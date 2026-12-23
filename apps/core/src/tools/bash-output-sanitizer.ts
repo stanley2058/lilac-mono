@@ -1,6 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs/promises";
-import { Transform, type TransformCallback } from "node:stream";
 
 import { BufferedFileSink } from "@stanley2058/lilac-coding-tools/buffered-file-sink";
 import { isPanic } from "@stanley2058/lilac-utils";
@@ -41,6 +40,7 @@ const SENSITIVE_ASSIGNMENT_KEY_PARTS = [
   "CREDENTIALS",
 ] as const;
 
+const NEWLINE = 0x0a;
 const ESCAPE = 0x1b;
 const BELL = 0x07;
 const C1_CSI = 0x9b;
@@ -95,6 +95,13 @@ export class StreamingAnsiStripper {
   private skipSequence(scan: AnsiScan, index: number): number {
     const { input } = scan;
     const code = input.charCodeAt(index);
+    // A program that dies can leave a title open, which must not hide the lines that follow.
+    const isOpenTitle = this.state === "osc" || this.state === "osc-escape";
+    if (isOpenTitle && code === NEWLINE) {
+      this.state = "plain";
+      scan.copiedFrom = index;
+      return index;
+    }
     // The character after ESC is consumed whole, so an astral character does not leave half of
     // its surrogate pair behind.
     const next = this.state === "escape" ? index + codePointUnits(input, index) : index + 1;
@@ -943,31 +950,4 @@ export async function readSanitizedStreamTextCapped(
   return adaptToolResultToHost(
     await readSanitizedStreamTextCappedResult(stream, maxChars, options),
   );
-}
-
-export function createBashOutputSanitizerTransform(literalSecrets: readonly string[]): Transform {
-  const sanitizer = createBashOutputSanitizer(literalSecrets);
-
-  return new Transform({
-    transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
-      const transformed = captureBashOutputOperation({
-        operation: "sanitizing a transform chunk",
-        run: () => sanitizer.write(chunk),
-      });
-      transformed.match<() => void>({
-        err: (error) => () => (isPanic(error) ? preserveToolPanic(error) : callback(error)),
-        ok: (value) => () => callback(null, value),
-      })();
-    },
-    flush(callback: TransformCallback) {
-      const flushed = captureBashOutputOperation({
-        operation: "flushing the sanitizer transform",
-        run: () => sanitizer.end(),
-      });
-      flushed.match<() => void>({
-        err: (error) => () => (isPanic(error) ? preserveToolPanic(error) : callback(error)),
-        ok: (value) => () => callback(null, value),
-      })();
-    },
-  });
 }

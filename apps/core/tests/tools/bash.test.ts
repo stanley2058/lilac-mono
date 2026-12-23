@@ -410,6 +410,40 @@ rmdir "$media_dir"`,
     }
   });
 
+  it("keeps the errors in the artifact after output that ends in an open escape", async () => {
+    const artifactDir = await fs.mkdtemp(path.join(tmpdir(), "lilac-bash-open-escape-"));
+    const artifacts = createToolResultArtifactStore(artifactDir, await getTestBlobStore());
+    await artifacts.init();
+    const sessionId = `bash-open-escape-session-${crypto.randomUUID()}`;
+
+    try {
+      const result = await executeBash(
+        {
+          command:
+            "head -c 2000 /dev/zero | tr '\\0' x; printf '\\033]0;title'; printf 'first error\\nlast error' >&2",
+        },
+        {
+          context: { requestId: "bash-open-escape", sessionId, requestClient: "test" },
+          toolCallId: "bash-open-escape",
+          artifacts,
+          outputConfig: {
+            maxPreviewBytes: 1024,
+            artifactTtlMs: 60_000,
+            artifactMaxBytesPerSession: 1024 * 1024,
+          },
+        },
+      );
+
+      const artifact = await artifacts.read(result.truncation?.artifactUri ?? "", sessionId);
+      if (artifact.status === "error") throw artifact.error;
+      expect(artifact.value.content).toEndWith(
+        `${"x".repeat(2000)}\n\n--- stderr ---\nfirst error\nlast error\n</bash_tool_full_output>\n`,
+      );
+    } finally {
+      await fs.rm(artifactDir, { recursive: true, force: true });
+    }
+  });
+
   it("does not assemble a discarded full-output spill without an artifact store", async () => {
     const requestId = `bash-no-artifact-${Date.now()}`;
     const toolCallId = "missing-store";
