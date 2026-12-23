@@ -279,7 +279,12 @@ test.concurrent("mentions while agents hold every connection", async () => {
           () => own.core.exitCode !== null || channels.every((name) => answers(name) > 0),
           30_000,
         );
-        await ended(own, [...runs, ...single], 240_000);
+        const results = await ended(own, [...runs, ...single], 240_000);
+        for (const { id: run, state, detail } of results) {
+          const isRefused = single.includes(run) && detail?.includes("acquire a Redis delivery");
+          if (state !== "succeeded" && !(state === "failed" && isRefused))
+            report("FAILED", `a run is ${state}: ${detail}`);
+        }
         const missing = channels.filter((name) => answers(name) === 0);
         if (missing.length) report("LOSS", `no answer in ${missing.join(", ")}`);
         const repeated = channels.filter((name) => answers(name) > 1);

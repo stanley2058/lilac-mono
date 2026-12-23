@@ -24,17 +24,24 @@ const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
 const WEB_BUILD = "apps/web/dist";
 
-/** A process that left its process group outlives the one that started it, but not the scope of both. */
+/**
+ * A process that left its process group outlives the one that started it, but not the scope of both. The
+ * stop waits until each scope is empty.
+ */
 const REMOVAL = `cat
+rm -f "$1/open"
 systemctl --user kill --signal=KILL "$2-*.scope"
-exec rm -rf "$1"`;
+systemctl --user stop "$2-*.scope" && exec rm -rf "$1"`;
 
 const scopePrefix = (directory: string) => `lilac-stress-${path.basename(directory)}`;
 
 /** Runs a command in a scope that ends when the case directory is removed. */
-export function inScope(directory: string, name: string): string[] {
+export function inScope(directory: string, name: string, properties: string[] = []): string[] {
   const unit = `--unit=${scopePrefix(directory)}-${name}`;
-  return ["systemd-run", "--user", "--scope", "--quiet", "--collect", unit];
+  // A scope that appears after the removal looked for them does not run its command.
+  const whileOpen = ["sh", "-c", 'test -e "$0" && exec "$@"', path.join(directory, "open")];
+  const flags = properties.map((property) => `--property=${property}`);
+  return ["systemd-run", "--user", "--scope", "--quiet", "--collect", unit, ...flags, ...whileOpen];
 }
 
 /** A directory for one case. Its name starts with the process ID, which shows who left it behind. */
@@ -44,6 +51,7 @@ export async function caseDirectory(cleanup: AsyncDisposableStack): Promise<stri
   const removal = outliving(REMOVAL, directory, scopePrefix(directory));
   cleanup.defer(() => removal.end());
   await mkdir(directory, { recursive: true });
+  await Bun.write(path.join(directory, "open"), "");
   return directory;
 }
 
@@ -190,9 +198,10 @@ export class StressCore {
     const log = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
     const child = Bun.spawn(
       [
-        ...inScope(this.directory, String(this.launches)),
-        `--property=MemoryMax=${MEMORY_LIMIT}`,
-        "--property=MemorySwapMax=0",
+        ...inScope(this.directory, String(this.launches), [
+          `MemoryMax=${MEMORY_LIMIT}`,
+          "MemorySwapMax=0",
+        ]),
         ...(this.disk?.enter ?? []),
         "bwrap",
         "--dev-bind",
@@ -241,6 +250,7 @@ export class StressCore {
     this.launched = { child, pid, cgroup, startMs: performance.now() - began };
     this.sampler?.kill();
     this.sampler = Bun.spawn([
+      ...inScope(this.directory, `sampler-${this.launches}`),
       process.execPath,
       path.join(import.meta.dir, "sampler.ts"),
       `${this.layout.toolUrl}/versionz`,
@@ -499,7 +509,7 @@ export class StressCore {
     const lines = (await file.text().catch(() => "")).trimEnd().split("\n");
     return lines
       .filter((line) => !/^\S+\s+\[\w+\]\s+\[[^\]]+\]\s{2,}/u.test(line))
-      .slice(-4)
+      .slice(-5)
       .join("\n");
   }
 

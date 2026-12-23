@@ -223,29 +223,43 @@ test("a page that opens while other threads stream", async () => {
     text: small.text,
     pace: { delta: 64, durationMs: 4_000 },
   }));
-  const run = lane.run({
+  const { findings } = await lane.run({
     id,
     expected,
     modelCalls: 1,
     payloadBytes: 5 * expected.text.length,
     script: () => ({ text: expected.text, pace: { delta: 64, durationMs: 16_000 } }),
     fault: async (_core, report) => {
+      await using cleanup = new AsyncDisposableStack();
       // With one thread, the page sometimes gets everything between two changes.
       const threads = await Promise.all(
         Array.from({ length: 4 }, (_, index) => lane.session.createThread(`Other ${index}`)),
       );
       const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
+      const settled = Promise.allSettled(answers);
+      // Otherwise a case that fails leaves its load to the next one.
+      cleanup.defer(async () => {
+        checked.resolve();
+        await settled;
+      });
       const stores = threads.map((thread) => lane.session.watch(thread));
       const lengths = () => stores.map(streamedLength);
       const allGrewSince = (before: number[]) =>
         lengths().every((length, index) => length > before[index]!);
       if (!(await poll(() => Math.min(...lengths()) > 5 * KIB, 10_000)))
         throw new Error("The other threads do not stream");
-      const opening = lengths();
-      const tab = await browser.open(lane, opened);
-      // Core sends a growing answer about every 500 ms, and a page can open between two of these.
-      if (!(await poll(() => allGrewSince(opening), 2_000)))
-        throw new Error("The other threads did not stream while the page opened");
+      const openWhileOneGrows = async () => {
+        const before = lengths();
+        const tab = await browser.open(lane, opened);
+        if (lengths().some((length, index) => length > before[index]!)) return tab;
+        await tab.page.close();
+      };
+      // Core sends a growing answer about every 500 ms, and a page can open between those of all four.
+      let tab = await openWhileOneGrows();
+      for (let more = 4; !tab && more > 0; more--) tab = await openWhileOneGrows();
+      if (!tab) throw new Error("The other threads did not stream while the page opened");
+      const { page } = tab;
+      cleanup.defer(() => page.close());
       const open = lengths();
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
@@ -258,13 +272,10 @@ test("a page that opens while other threads stream", async () => {
       await checkGrowth("later", opened, tab, record(20), report);
       await answer;
       await checkPage(id, tab, whole(small), report);
-      await tab.page.close();
       checked.resolve();
       await Promise.all(answers);
     },
   });
-  // Otherwise a case that fails leaves its load to the next one.
-  const { findings } = await run.finally(() => checked.resolve());
   check(id, findings);
 });
 

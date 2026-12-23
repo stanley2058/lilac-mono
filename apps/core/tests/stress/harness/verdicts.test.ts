@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { check } from "./known";
 import { HISTORY, growth } from "./ladder";
 
+const CLOSED_BUS =
+  "2026-12-23T17:21:51.123Z [ERROR] [core-main] Fatal process error during shutdown; exiting immediately { trigger: 'fatalReporter', error: 'Native output publication failed', causes: [] }";
+
 describe("known stress failures", () => {
   test("a possible failure may be missing or stay within its limit", () => {
     check("index-while-active", []);
@@ -12,8 +15,7 @@ describe("known stress failures", () => {
     check("stop-while-busy", [
       {
         verdict: "SHUTDOWN",
-        detail:
-          "SIGTERM took 4711 ms and exited with 1: error: 'Native output publication failed', causes: [] }",
+        detail: `SIGTERM took 4711 ms and exited with 1: ${CLOSED_BUS}`,
       },
     ]);
     check("large-web-page", [
@@ -33,6 +35,18 @@ describe("known stress failures", () => {
     ],
     ["index-while-active", "STALL", "Core did not answer for 5469 ms"],
     ["stop-while-busy", "SHUTDOWN", "SIGTERM took 900 ms and exited with 1: Shutdown failed"],
+    ["stop-while-busy", "SHUTDOWN", `SIGTERM took 12000 ms and exited with 1: ${CLOSED_BUS}`],
+    [
+      "stop-while-busy",
+      "SHUTDOWN",
+      `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS.replace(" during shutdown; exiting immediately", "")}`,
+    ],
+    [
+      "stop-while-busy",
+      "SHUTDOWN",
+      `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS} Shutdown failed`,
+    ],
+    ["index-while-active", "SHUTDOWN", `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS}`],
     ["stop-while-busy", "MEMORY", "RSS went from 401.48 MiB to 3395.12 MiB"],
     ["wide-workflows", "BLEED", 'the canary got ""'],
   ] as const)("%s does not cover another %s: %s", (id, verdict, detail) => {

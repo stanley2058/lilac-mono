@@ -19,10 +19,18 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 /** What a possible failure looks like, with the number that its limit applies to. */
 const MEASURED: Partial<Record<Verdict, RegExp>> = {
   STALL: /^Core did not answer for (\d+) ms$/u,
-  SHUTDOWN:
-    /^SIGTERM took (\d+) ms and exited with (?:0[,:]|1: .*'Native output publication failed')/u,
+  SHUTDOWN: /^SIGTERM took (\d+) ms and exited with 0[,:]/u,
   MEMORY: /^RSS went from .+ to ([\d.]+) MiB$/u,
   BLEED: /^the canary took (\d+) ms/u,
+};
+
+/** What it looks like in one case only. */
+const MEASURED_IN: Readonly<Record<string, Partial<Record<Verdict, RegExp>>>> = {
+  // The reply meets a closed bus. Core reports that with its last message, and ends with 1.
+  "stop-while-busy": {
+    SHUTDOWN:
+      /^SIGTERM took (\d+) ms and exited with (?:0:|1: .*Fatal process error during shutdown; exiting immediately \{ trigger: 'fatalReporter', error: 'Native output publication failed', causes: \[\] \}$)/u,
+  },
 };
 
 /**
@@ -31,8 +39,8 @@ const MEASURED: Partial<Record<Verdict, RegExp>> = {
  */
 const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
   // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
-  // On a busy machine, that takes longer than Core waits for it. The reply then meets a closed bus, which
-  // ends Core with 1, and the next start continues with the stored reply.
+  // On a busy machine, that takes longer than Core waits for it, and the next start continues with the
+  // stored reply.
   "stop-while-busy": { MEMORY: 2_000, SHUTDOWN: 10_000 },
   // Each step decodes, hashes, and stores the whole history again. With 1,000 turns, that takes about
   // 0.5 s at a time, and more on a busy machine.
@@ -54,7 +62,8 @@ const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
 
 function isPossible(id: string, { verdict, detail }: Finding): boolean {
   const limit = POSSIBLE[id]?.[verdict];
-  const measured = MEASURED[verdict]?.exec(detail)?.[1];
+  const form = MEASURED_IN[id]?.[verdict] ?? MEASURED[verdict];
+  const measured = form?.exec(detail)?.[1];
   return limit !== undefined && measured !== undefined && Number(measured) <= limit;
 }
 
