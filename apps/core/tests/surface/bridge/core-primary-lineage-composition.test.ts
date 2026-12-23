@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -624,6 +624,10 @@ describe("Core primary lineage composition", () => {
       corePrimaryLineage: first.corePrimaryLineage,
     });
 
+    const manifestReads = [
+      spyOn(store, "getLatestCoreSurfaceSegment"),
+      spyOn(store, "getCorePrimaryLineageManifest"),
+    ];
     messages.push(surfaceMessage({ id: "m3", text: "three", ts: 3 }));
     const second = await composeRecentChannelMessages(adapter, {
       platform: "discord",
@@ -633,6 +637,7 @@ describe("Core primary lineage composition", () => {
       limit: 8,
       transcriptStore: store,
     });
+    for (const read of manifestReads) expect(read).not.toHaveBeenCalled();
     expect(second.mergedGroups).toEqual([
       { authorId: "user", messageIds: ["m1"] },
       { authorId: "user", messageIds: ["m2"] },

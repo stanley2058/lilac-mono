@@ -1110,6 +1110,14 @@ export type TranscriptStore = {
     input: CoreSurfaceProjectionKey,
   ): ResultType<CoreStoredSurfaceSegment | null, TranscriptStoreReadError>;
 
+  /** Does not read the manifest, which repeats every message that its request could see. */
+  getLatestCoreSurfaceSegmentPosition?(
+    input: CoreSurfaceProjectionKey,
+  ): ResultType<
+    Pick<CoreStoredSurfaceSegment, "requestId" | "segmentIndex"> | null,
+    TranscriptStoreReadError
+  >;
+
   saveCorePrimaryLineageManifest?(input: {
     requestId: string;
     manifest: CoreLineageManifestV2;
@@ -2728,6 +2736,37 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       return Result.ok({ ...decoded.value, ownedBlobs });
     }, this);
     return this.finalizeTransactionPersistenceDiagnostics(result);
+  }
+
+  getLatestCoreSurfaceSegmentPosition(
+    input: CoreSurfaceProjectionKey,
+  ): ResultType<
+    Pick<CoreStoredSurfaceSegment, "requestId" | "segmentIndex"> | null,
+    TranscriptStoreReadError
+  > {
+    const read = this.readFromSqlite("get-latest-core-surface-segment-position", () =>
+      this.db
+        .query<
+          { requestId: string; segmentIndex: number },
+          [AdapterPlatform, string, string, string, number]
+        >(
+          `SELECT r.request_id AS requestId, r.segment_index AS segmentIndex
+           FROM core_lineage_projection_refs r
+           JOIN core_primary_lineage_manifests m ON m.request_id = r.request_id
+           WHERE r.request_client = ? AND r.surface_id = ? AND r.session_id = ?
+             AND r.message_id = ? AND r.projection_format_version = ?
+           ORDER BY m.created_ts DESC, r.request_id DESC
+           LIMIT 1`,
+        )
+        .get(
+          input.requestClient,
+          input.surfaceId,
+          input.sessionId,
+          input.messageId,
+          input.projectionFormatVersion,
+        ),
+    );
+    return this.finalizeTransactionPersistenceDiagnostics(read);
   }
 
   getLatestCoreSurfaceSegment(

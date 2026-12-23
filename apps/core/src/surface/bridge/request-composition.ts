@@ -386,7 +386,7 @@ function collectStoredBoundaryBreaks(input: {
   transcriptStore?: TranscriptStore;
 }): Set<string> {
   const boundaryKeys = input.chain.map((message) => {
-    const stored = input.transcriptStore?.getLatestCoreSurfaceSegment?.(
+    const stored = input.transcriptStore?.getLatestCoreSurfaceSegmentPosition?.(
       surfaceProjectionKey(input.sessionId, message.messageId),
     );
     const storedValue = stored?.match({
