@@ -33,7 +33,22 @@ type OpenHeader = {
   readonly endedSide: string;
 };
 
-type HeaderStep = { readonly isWrapped: boolean; readonly header: OpenHeader | null };
+type HeaderStep = {
+  readonly isWrapped: boolean;
+  readonly header: OpenHeader | null;
+  /** How many quotes come before the one that opens a wrapped value. */
+  readonly quotesBefore?: number;
+};
+
+/** The value of a header, without the quotes around it. */
+type HeaderValue = {
+  readonly nameAt: number;
+  readonly at: number;
+  readonly end: number;
+  /** What ends the value, when it reaches the end of the line. */
+  readonly openEnd: RegExp | null;
+  readonly isInsideQuotes: boolean;
+};
 
 /**
  * Line numbers and clock times change from line to line, so all `number` tokens count as equal.
@@ -41,6 +56,19 @@ type HeaderStep = { readonly isWrapped: boolean; readonly header: OpenHeader | n
  */
 const PREFIX_TOKEN =
   /(?<number>\s*(?:\d+[:T-]){0,6}\d\d:\d\d:\d\d(?:[.,]\d+)?Z?|\s*\d+(?:[:-](?!0\d{3}:)\d+)*[:)-]|^\s*\d+(?=\s))|\s+|\w[\w.]*|[^\w\s]/g;
+
+/** In JSON, the name has quotes too, and backslashes before them when the JSON is inside a string. */
+const HEADER_NAME = /(?:proxy-|x-)?authorization(\\*["'])?\s*:\s*/gi;
+/** A header, or the first part of one, whose value is still to come. */
+export const HEADER_WITHOUT_VALUE =
+  /(?:proxy-|x-)?authorization(?:\\*["'])?\s*(?::\s*(?:\[\s*)?)?\\*["']?$/i;
+const OPENING_QUOTE = /(?:\[\s*)?(\\*)(["'])/y;
+const WRAPPED_OPENING_QUOTE = /^\s*(?:[-[]\s*)?\\*["']/;
+/** What ends a value without quotes. A quote belongs to the string that contains the header. */
+const UNQUOTED_END = /["']/g;
+/** What can follow a name in quotes and is not a credential. */
+const JSON_VALUE = /\{|(?:null|true|false)\b/y;
+const LONGEST_ESCAPE = 16;
 
 /** Enough to recognize a full row of `curl --trace-ascii` or `base64`. */
 const LINE_END_LENGTH = 80;
@@ -52,31 +80,169 @@ const LINE_END_LENGTH = 80;
  * with the text before the header instead, and what follows the shared part shows its indentation.
  */
 export function redactAuthorizationHeaders(text: string): string {
-  if (!/authorization/i.test(text)) return text;
+  return new AuthorizationHeaderRedactor().redact(text);
+}
 
-  const linesAndBreaks = text.split(/(\r\n|[\r\n\u2028\u2029])/);
-  let headers: readonly OpenHeader[] = [];
-  let signColumns = 1;
-  for (let index = 0; index < linesAndBreaks.length; index += 2) {
-    const line = linesAndBreaks[index] ?? "";
-    signColumns = diffSignColumns(line, signColumns);
-    const shown = comparableLine(line, signColumns);
-    // grep prints `--` between groups of lines that are not next to each other in the file.
-    if (line === "--") headers = [];
-    const steps = headers.map((header) => continueHeader(header, shown, index / 2));
-    const wrappedIn = headers.find((_, at) => steps[at]?.isWrapped);
-    const wrappedValue = wrappedIn ? (/^[^'"]*/.exec(line)?.[0] ?? "") : "";
-    linesAndBreaks[index] =
-      wrappedValue.replace(/\S.*/, "<redacted>") +
-      line.slice(wrappedValue.length).replace(/(authorization\s*:\s*)[^'"]+/gi, "$1<redacted>");
+/** Redacts text that arrives in parts, so that a value can continue in the next part. */
+export class AuthorizationHeaderRedactor {
+  /** What ends the value that the text ended in, if any. */
+  openValueEnd: RegExp | null = null;
+  private headers: readonly OpenHeader[] = [];
+  private signColumns = 1;
+  private lineIndex = 0;
 
-    const open = steps.flatMap((step) => step.header ?? []);
-    const isAllWrapped = wrappedIn !== undefined && wrappedValue === line;
-    const opened = isAllWrapped ? null : openHeader(shown, index / 2, wrappedIn?.prefix);
-    // A diff can have one open header on each side.
-    headers = opened ? [...open, opened].slice(-2) : open;
+  /** `text` starts at the start of a line, unless `isMidLine`. */
+  redact(text: string, isMidLine = false): string {
+    this.openValueEnd = null;
+    const isOrdinary = this.signColumns === 1 && !text.includes("@@@");
+    if (this.headers.length === 0 && isOrdinary && !/authorization/i.test(text)) return text;
+
+    const linesAndBreaks = text.split(/(\r\n|[\r\n\u2028\u2029])/);
+    // The text after the last break is no line until it has a character.
+    const end = linesAndBreaks.at(-1) === "" ? linesAndBreaks.length - 1 : linesAndBreaks.length;
+    for (let index = 0; index < end; index += 2) {
+      const line = linesAndBreaks[index] ?? "";
+      linesAndBreaks[index] =
+        index === 0 && isMidLine ? this.redactRestOfLine(line) : this.redactLine(line);
+    }
+    return linesAndBreaks.join("");
   }
-  return linesAndBreaks.join("");
+
+  private redactRestOfLine(line: string): string {
+    // Only a value that reached the end of its line can continue on the next one.
+    if (line === "") return line;
+    this.headers = [];
+    this.open(line, this.lineIndex);
+    return redactHeaderValues(line);
+  }
+
+  private redactLine(line: string): string {
+    this.lineIndex += 1;
+    this.signColumns = diffSignColumns(line, this.signColumns);
+    const shown = comparableLine(line, this.signColumns);
+    // grep prints `--` between groups of lines that are not next to each other in the file.
+    if (line === "--") this.headers = [];
+    const steps = this.headers.map((header) => continueHeader(header, shown, this.lineIndex));
+    const at = steps.findIndex((step) => step.isWrapped);
+    const wrappedIn = this.headers[at];
+    this.headers = steps.flatMap((step) => step.header ?? []);
+    this.openValueEnd = null;
+    if (!wrappedIn) {
+      this.open(shown, this.lineIndex);
+      return redactHeaderValues(line);
+    }
+
+    const quoteAt = nthQuote(line, steps[at]?.quotesBefore);
+    if (quoteAt >= 0) {
+      const { valueAt, valueEnd, openEnd } = quotedValue(line, quoteAt);
+      this.openValueEnd = openEnd;
+      const isLacking = lacksCredential(line.slice(valueAt));
+      if (openEnd) {
+        const open = { ...wrappedIn, isQuoted: isLacking, lacksCredential: isLacking };
+        this.headers = [...this.headers, open].slice(-2);
+      }
+      return (
+        line.slice(0, valueAt) + REDACTION_PLACEHOLDER + redactHeaderValues(line.slice(valueEnd))
+      );
+    }
+
+    const wrappedValue = /^[^'"]*/.exec(line)?.[0] ?? "";
+    if (wrappedValue === line) this.openValueEnd = UNQUOTED_END;
+    else this.open(shown, this.lineIndex, wrappedIn.prefix);
+    return (
+      wrappedValue.replace(/\S.*/, REDACTION_PLACEHOLDER) +
+      redactHeaderValues(line.slice(wrappedValue.length))
+    );
+  }
+
+  private open(line: string, lineIndex: number, wrappedPrefix?: HeaderPrefix): void {
+    const value = headerValues(line).at(-1);
+    if (!value?.openEnd) return;
+
+    this.openValueEnd = value.openEnd;
+    // A diff can have one open header on each side.
+    this.headers = [...this.headers, openHeader(line, lineIndex, value, wrappedPrefix)].slice(-2);
+  }
+}
+
+function redactHeaderValues(line: string): string {
+  let output = "";
+  let copiedFrom = 0;
+  for (const { at, end } of headerValues(line)) {
+    const value = line.slice(at, end).trim();
+    if (value === "" || value === "[") continue;
+    output += line.slice(copiedFrom, at) + REDACTION_PLACEHOLDER;
+    copiedFrom = end;
+  }
+  return output + line.slice(copiedFrom);
+}
+
+function headerValues(line: string): readonly HeaderValue[] {
+  const values: HeaderValue[] = [];
+  HEADER_NAME.lastIndex = 0;
+  for (let name = HEADER_NAME.exec(line); name; name = HEADER_NAME.exec(line)) {
+    const value = headerValue(line, name.index, HEADER_NAME.lastIndex, name[1]);
+    if (!value) continue;
+    values.push(value);
+    HEADER_NAME.lastIndex = Math.max(value.end, HEADER_NAME.lastIndex);
+  }
+  return values;
+}
+
+function headerValue(
+  line: string,
+  nameAt: number,
+  afterName: number,
+  nameQuote: string | undefined,
+): HeaderValue | null {
+  JSON_VALUE.lastIndex = afterName;
+  if (nameQuote && JSON_VALUE.test(line)) return null;
+
+  const enclosingQuote = nameQuote ? "" : quoteBefore(line, nameAt);
+  OPENING_QUOTE.lastIndex = afterName;
+  const opening = OPENING_QUOTE.exec(line);
+  if (!opening || `${opening[1]}${opening[2]}` === enclosingQuote) {
+    UNQUOTED_END.lastIndex = afterName;
+    const end = UNQUOTED_END.exec(line)?.index;
+    return {
+      nameAt,
+      at: afterName,
+      end: end ?? line.length,
+      openEnd: end === undefined ? UNQUOTED_END : null,
+      isInsideQuotes: enclosingQuote !== "",
+    };
+  }
+
+  const { valueAt, valueEnd, openEnd } = quotedValue(line, OPENING_QUOTE.lastIndex - 1);
+  const isInsideQuotes = openEnd !== null && lacksCredential(line.slice(valueAt));
+  return { nameAt, at: valueAt, end: valueEnd, openEnd, isInsideQuotes };
+}
+
+/** The quote right before `at`, with its backslashes. */
+function quoteBefore(line: string, at: number): string {
+  const quote = line.charAt(at - 1);
+  return quote === '"' || quote === "'" ? "\\".repeat(escapeLength(line, at - 1)) + quote : "";
+}
+
+function escapeLength(line: string, quoteAt: number): number {
+  let start = quoteAt;
+  while (start > 0 && line.charAt(start - 1) === "\\") start -= 1;
+  return quoteAt - start;
+}
+
+/** Quotes with more backslashes than the opening one belong to the value. */
+function quotedValue(line: string, quoteAt: number) {
+  const escapes = Math.min(escapeLength(line, quoteAt), LONGEST_ESCAPE);
+  const closing = new RegExp(`(?<!\\\\)\\\\{0,${escapes}}${line.charAt(quoteAt)}`, "g");
+  const valueAt = quoteAt + 1;
+  closing.lastIndex = valueAt;
+  const end = closing.exec(line)?.index;
+  return { valueAt, valueEnd: end ?? line.length, openEnd: end === undefined ? closing : null };
+}
+
+function nthQuote(line: string, index: number | undefined): number {
+  if (index === undefined) return -1;
+  return [...line.matchAll(/["']/g)][index]?.index ?? -1;
 }
 
 /** The diff of a merge starts each hunk with `@@@` and gives each parent its own sign column. */
@@ -97,17 +263,14 @@ function comparableLine(line: string, signColumns: number): string {
 function openHeader(
   line: string,
   lineIndex: number,
+  value: HeaderValue,
   wrappedPrefix: HeaderPrefix | undefined,
-): OpenHeader | null {
-  const unquotedAt = Math.max(line.lastIndexOf("'"), line.lastIndexOf('"')) + 1;
-  const name = /(?:proxy-|x-)?authorization\s*:/i.exec(line.slice(unquotedAt));
-  if (!name) return null;
-  const nameAt = unquotedAt + name.index;
-  const prefix = wrappedPrefix ?? headerPrefix(line, nameAt);
+): OpenHeader {
+  const prefix = wrappedPrefix ?? headerPrefix(line, value.nameAt);
   return {
     prefix,
-    isQuoted: unquotedAt > 0 && name.index === 0,
-    lacksCredential: lacksCredential(line.slice(nameAt + name[0].length)),
+    isQuoted: value.isInsideQuotes,
+    lacksCredential: lacksCredential(line.slice(value.at)),
     lineEnd: line.slice(-LINE_END_LENGTH),
     lastNumbered: { line, lineIndex, numbers: findDivergence(prefix, line).numbers },
     endedSide: "",
@@ -121,11 +284,11 @@ function headerPrefix(line: string, nameAt: number): HeaderPrefix {
 }
 
 /**
- * True for nothing, a scheme such as `Bearer`, or a YAML block marker. In code, `string` and `str`
+ * True for nothing, a scheme such as `Bearer`, a YAML block marker, or the start of a list. In code, `string` and `str`
  * are type annotations, so no credential follows them.
  */
 function lacksCredential(value: string): boolean {
-  return /^(?!str(?:ing)?$)(?:[\w-]{0,20}|[|>][+-]?)\s*\\?$/i.test(value.trim());
+  return /^(?!str(?:ing)?$)(?:[\w-]{0,20}|[|>][+-]?|\[)\s*\\?$/i.test(value.trim());
 }
 
 /** `curl --trace-ascii` cuts lines after 64 characters and `base64` after 76, without indentation. */
@@ -182,6 +345,10 @@ function continueHeader(open: OpenHeader, line: string, lineIndex: number): Head
   if (!isWrapped) {
     const isBlankAfterPrefix = isUnclear && /\s$/.test(text);
     return { isWrapped, header: isBlankAfterPrefix ? header : ended };
+  }
+  if (header.lacksCredential && !header.isQuoted && WRAPPED_OPENING_QUOTE.test(text)) {
+    const before = line.slice(0, line.length - actual.length);
+    return { isWrapped, header: ended, quotesBefore: before.match(/["']/g)?.length ?? 0 };
   }
   if (/['"]/.test(text)) return { isWrapped, header: ended };
 

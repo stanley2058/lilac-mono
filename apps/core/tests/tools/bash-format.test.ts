@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
-import { sanitizeBashOutputText } from "../../src/tools/bash-output-sanitizer";
+import {
+  createBashOutputSanitizer,
+  sanitizeBashOutputText,
+} from "../../src/tools/bash-output-sanitizer";
 import { formatBlockedMessage, redactSecrets } from "../../src/tools/bash-safety/format";
 
 describe("bash output redaction", () => {
@@ -258,8 +261,44 @@ describe("bash output redaction", () => {
       `Authorization: Basic ${"a".repeat(76)}\nbbb=\nHost: x`,
       "Authorization: <redacted>\n<redacted>\nHost: x",
     ],
+    [`Authorization: "Bearer value" next`, `Authorization: "<redacted>" next`],
+    [`{"Authorization": "Bearer value", "n": 1}`, `{"Authorization": "<redacted>", "n": 1}`],
+    [`{'authorization':'value','n':1}`, `{'authorization':'<redacted>','n':1}`],
+    [
+      `"{\\"Authorization\\": \\"Bearer value\\", \\"n\\": 1}"`,
+      `"{\\"Authorization\\": \\"<redacted>\\", \\"n\\": 1}"`,
+    ],
+    [
+      `{"Authorization": "Digest username=\\"a\\", response=\\"b\\"", "n": 1}`,
+      `{"Authorization": "<redacted>", "n": 1}`,
+    ],
+    [`{"Authorization":["Bearer value"],"n":1}`, `{"Authorization":["<redacted>"],"n":1}`],
+    [
+      `{\n  "Authorization": [\n    "Bearer value"\n  ],\n  "n": [\n    "a"\n  ]\n}`,
+      `{\n  "Authorization": [\n    "<redacted>"\n  ],\n  "n": [\n    "a"\n  ]\n}`,
+    ],
+    [`Authorization:\n  "Bearer value"\nnext: "a"`, `Authorization:\n  "<redacted>"\nnext: "a"`],
+    [
+      `10:  Authorization:\n11-    'Digest a=b,\n12-     c=value'\n13-  next: 'a'`,
+      `10:  Authorization:\n11-    '<redacted>\n<redacted>'\n13-  next: 'a'`,
+    ],
+    [
+      `Authorization: "Bearer\n  wrapped-value"\nnext: "a"`,
+      `Authorization: "<redacted>\n  <redacted>"\nnext: "a"`,
+    ],
+    [
+      `"Authorization": Bearer\n  wrapped-value\nnext`,
+      `"Authorization": <redacted>\n  <redacted>\nnext`,
+    ],
   ])("redacts the whole authorization value in %j", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
+    for (let cut = 1; cut < input.length; cut += 1) {
+      const sanitizer = createBashOutputSanitizer([]);
+      const parts = [input.slice(0, cut), input.slice(cut)].map((part) => Buffer.from(part));
+      const output = parts.map((part) => sanitizer.write(part)).join("") + sanitizer.end();
+      expect(output).toBe(sanitizeBashOutputText(input));
+      expect(output).toBe(redactSecrets(input.replaceAll("\r", "")));
+    }
   });
 
   it.each([
@@ -289,6 +328,10 @@ describe("bash output redaction", () => {
     "@@ -3,2 +3,3 @@ Authorization: Bearer header-value\n Accept: json\n+Host: x\nlast",
     "  send(authorization: string) {\n  status: ready\nlast",
     "Authorization: Bearer header-value\n\n  status: ready\nlast",
+    `  "Authorization": "Bearer header-value",\n    "status": "ready"\nlast`,
+    `  authorization: "Bearer " + token,\n    status: ready,\nlast`,
+    `  headers.push('Authorization: ' + token);\n    next(ready);\nlast`,
+    `  "authorization": {\n    "type": "bearer"\n  }\nlast`,
   ])("keeps the lines after the authorization header in %j", (input) => {
     expect(redactSecrets(input).split("\n").slice(1)).toEqual(input.split("\n").slice(1));
   });

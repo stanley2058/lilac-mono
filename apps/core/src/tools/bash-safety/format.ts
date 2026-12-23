@@ -58,13 +58,17 @@ const SECRET_QUERY_PARAMETER = new RegExp(
   "gi",
 );
 
-export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {
+export function redactSecrets(
+  text: string,
+  literalSecrets: readonly string[] = [],
+  redactHeaders: (text: string) => string = redactAuthorizationHeaders,
+): string {
   let result = redactLiteralSecrets(text, literalSecrets);
 
   // Each expression reads a run of characters once, however often a part of it repeats in the run.
   result = result.replace(SECRET_ASSIGNMENT, "$1<redacted>");
 
-  result = redactAuthorizationHeaders(result);
+  result = redactHeaders(result);
 
   result = result.replace(
     /(https?:\/\/)[^\s/:@]+:[^\s@]+(@?)/gi,

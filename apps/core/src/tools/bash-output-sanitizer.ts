@@ -7,6 +7,7 @@ import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
+import { AuthorizationHeaderRedactor, HEADER_WITHOUT_VALUE } from "./bash-authorization-redactor";
 import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
 import {
   redactSecrets,
@@ -318,15 +319,11 @@ export class StreamingSensitiveAssignmentRedactor {
 
 type OpenSecret = {
   readonly at: number;
-  /** What ends the value. */
-  readonly end: RegExp;
   /** False when only the text that follows decides whether this is a secret. */
   readonly isCertain: boolean;
 };
 
 const VALUE_END = /[\s"'&#]/g;
-const HEADER_END = /[\n"']/g;
-const OPEN_HEADER = /authorization(?:\s*:(?:\s*(\S))?|\s*$)/gi;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
 const OPEN_USERINFO = /https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)[^\s/:@]*(?::|$))/gi;
@@ -355,14 +352,13 @@ function findOpenUserinfo(text: string): number {
   if (at === undefined) return -1;
 
   const before = text.slice(0, at);
-  const header = findUnended(before, OPEN_HEADER, HEADER_END)?.index ?? at;
+  const header = HEADER_WITHOUT_VALUE.exec(before)?.index ?? at;
   const query = findUnended(before, OPEN_QUERY_VALUE, VALUE_END)?.index ?? at;
   return Math.min(at, header, query);
 }
 
 /** Finds the first secret that the end of `text` can cut off, or else the last word. */
 function findOpenSecret(text: string, userinfo: number): OpenSecret {
-  const header = findUnended(text, OPEN_HEADER, HEADER_END);
   const query = findUnended(text, OPEN_QUERY_VALUE, VALUE_END);
   const token = findUnended(text, TOKEN_PREFIX, TOKEN_END);
   // A longer word can still end with the first part of a marker.
@@ -370,13 +366,13 @@ function findOpenSecret(text: string, userinfo: number): OpenSecret {
   const isRedactedUserinfo = REDACTED_USERINFO_END.test(text.slice(-64));
 
   const open: readonly OpenSecret[] = [
-    { at: header?.index ?? -1, end: HEADER_END, isCertain: header?.[1] !== undefined },
-    { at: query?.index ?? -1, end: VALUE_END, isCertain: true },
-    { at: isRedactedUserinfo ? text.length : -1, end: VALUE_END, isCertain: true },
-    { at: userinfo, end: VALUE_END, isCertain: false },
-    { at: text.search(OPEN_QUERY_NAME), end: VALUE_END, isCertain: false },
-    { at: token?.index ?? -1, end: VALUE_END, isCertain: false },
-    { at: lastWord, end: VALUE_END, isCertain: false },
+    { at: query?.index ?? -1, isCertain: true },
+    { at: isRedactedUserinfo ? text.length : -1, isCertain: true },
+    { at: userinfo, isCertain: false },
+    { at: text.search(HEADER_WITHOUT_VALUE), isCertain: false },
+    { at: text.search(OPEN_QUERY_NAME), isCertain: false },
+    { at: token?.index ?? -1, isCertain: false },
+    { at: lastWord, isCertain: false },
   ];
   return open
     .filter(({ at }) => at >= 0)
@@ -389,25 +385,34 @@ function isTooLong(text: string, at: number): boolean {
 
 class StreamingPatternRedactor {
   private carry = "";
+  private isMidLine = false;
   private openValueEnd: RegExp | null = null;
+  /** Backslashes that belong to the next character of an open value. */
+  private droppedEscapes = "";
   private readonly assignmentRedactor = new StreamingSensitiveAssignmentRedactor();
+  private readonly headerRedactor = new AuthorizationHeaderRedactor();
 
   write(input: string): string {
     this.carry += this.dropOpenValue(this.assignmentRedactor.write(input));
     const lastNewline = this.carry.lastIndexOf("\n");
     if (lastNewline >= 0) {
-      const completeLines = this.carry.slice(0, lastNewline + 1);
+      const completeLines = this.redact(this.carry.slice(0, lastNewline + 1));
       this.carry = this.carry.slice(lastNewline + 1);
-      return redactSecrets(completeLines);
+      this.isMidLine = false;
+      return completeLines;
     }
 
     return this.carry.length < MAX_PATTERN_REDACTION_BUFFER_CHARS ? "" : this.cutLongLine();
   }
 
   end(): string {
-    const output = redactSecrets(this.carry);
+    const output = this.redact(this.carry);
     this.carry = "";
     return output;
+  }
+
+  private redact(text: string): string {
+    return redactSecrets(text, [], (part) => this.headerRedactor.redact(part, this.isMidLine));
   }
 
   private cutLongLine(): string {
@@ -419,23 +424,43 @@ class StreamingPatternRedactor {
         this.carry.slice(userinfo).replace(UNENDED_USERINFO, "$1<redacted>:<redacted>")
       : this.carry;
     const open = findOpenSecret(text, isPort ? -1 : userinfo);
+    const rest = text.slice(open.at);
+    const before = this.redactPart(text.slice(0, open.at));
+    if (this.openValueEnd) {
+      this.carry = this.dropOpenValue(rest);
+      return before;
+    }
     if (!open.isCertain && !isTooLong(text, open.at)) {
-      this.carry = text.slice(open.at);
-      return redactSecrets(text.slice(0, open.at));
+      this.carry = rest;
+      return before;
     }
     this.carry = "";
-    this.openValueEnd = open.end;
-    return redactSecrets(text.slice(0, open.at)) + redactSecrets(text.slice(open.at));
+    const value = this.redactPart(rest);
+    this.openValueEnd ??= VALUE_END;
+    return before + value;
+  }
+
+  private redactPart(text: string): string {
+    if (text === "") return "";
+    const output = this.redact(text);
+    this.isMidLine = true;
+    this.openValueEnd = this.headerRedactor.openValueEnd;
+    return output;
   }
 
   private dropOpenValue(input: string): string {
     if (!this.openValueEnd) return input;
 
-    const end = input.search(this.openValueEnd);
-    if (end < 0) return "";
+    const text = this.droppedEscapes + input;
+    this.openValueEnd.lastIndex = 0;
+    const valueEnd = this.openValueEnd.exec(text)?.index ?? text.length;
+    const lineEnd = text.indexOf("\n");
+    const end = lineEnd < 0 ? valueEnd : Math.min(valueEnd, lineEnd);
+    this.droppedEscapes = end < text.length ? "" : (/(?<!\\)\\+$/.exec(text)?.[0] ?? "");
+    if (end === text.length) return "";
 
     this.openValueEnd = null;
-    return input.slice(end);
+    return text.slice(end);
   }
 }
 

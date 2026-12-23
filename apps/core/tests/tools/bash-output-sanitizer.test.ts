@@ -160,6 +160,7 @@ describe("bash output sanitizer stream", () => {
 
   it.each([
     ["authorization header", `"h":"Authorization: Bearer hidden-value",`],
+    ["JSON header", `"authorization":"Digest a=\\"b\\",c=\\"hidden\\"",`],
     ["query parameter", `"u":"https://x.test/?code=hidden-value&a=1",`],
     ["assignment", `"c":"API_KEY=hidden-value",`],
     ["access token", `"t":"ghp_${"hidden".repeat(6)}",`],
@@ -194,6 +195,22 @@ describe("bash output sanitizer stream", () => {
     expect(
       await sanitizeChunks([`${start} ?code=${cut}`, 'hidden","next":"visible"'], []),
     ).toEndWith(' ?code=<redacted>","next":"visible"');
+  });
+
+  it("redacts a header that continues after a line that was cut", async () => {
+    const start = "x".repeat(64 * 1024 - 40);
+    const part = "a".repeat(64 * 1024);
+
+    expect(
+      await sanitizeChunks(
+        [
+          `${start} Authorization: Digest a=${part}`,
+          `${part},\n  hidden=${part}`,
+          `${part}hidden\n  hidden\nvisible`,
+        ],
+        [],
+      ),
+    ).toBe(`${start} Authorization: <redacted>\n  <redacted>\n  <redacted>\nvisible`);
   });
 
   it("redacts a boundary-spanning secret after an earlier complete occurrence", async () => {
