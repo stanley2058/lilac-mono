@@ -1,5 +1,6 @@
 import { projectAssistantTextHistory } from "../bridge/request-composition/normalization";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { Result } from "better-result";
 import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { selectNativeRunMessages } from "./turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "../bridge/surface-metadata";
@@ -245,6 +246,59 @@ describe("native turn transcripts", () => {
         "m3",
         "a3",
         "m4",
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test.each<Mode>(["turn", "full", "mixed"])(
+    "warns when a lost transcript inside the history empties it, with %s rows",
+    async (mode) => {
+      const { f, finish, send } = harness(mode);
+      try {
+        const inputs = [];
+        for (const at of [1_000, 2_000, 3_000]) {
+          inputs.push((await send(at)).input);
+          await finish();
+        }
+        // Full rows need an earlier turn only when the selection starts after it.
+        if (mode === "full") f.setMaxAge(2_500);
+        const lost = inputs[mode === "mixed" ? 1 : 0]!;
+        const read = f.transcripts.getRequestTranscript.bind(f.transcripts);
+        const transcripts = spyOn(f.transcripts, "getRequestTranscript").mockImplementation(
+          (input) => (input.requestId === lost.requestId ? Result.ok(null) : read(input)),
+        );
+        value(f.execution.context("owner", f.thread.id));
+        expect(f.warnings).toEqual([]);
+        expect((await send(4_000)).history).toEqual(["m4"]);
+        transcripts.mockRestore();
+        expect(f.warnings.map(({ message }) => message)).toEqual([
+          "Native prompt has no earlier history",
+        ]);
+        expect(f.warnings[0]?.error.message).toContain(lost.requestId);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  test("a lost transcript of the latest turn fails the next message", async () => {
+    const { f, finish, send } = harness("turn");
+    try {
+      const { input } = await send(1_000);
+      await finish();
+      const transcripts = spyOn(f.transcripts, "getRequestTranscript").mockReturnValue(
+        Result.ok(null),
+      );
+      const published = f.published.length;
+      const next = await send(2_000);
+      transcripts.mockRestore();
+      expect(input.state).toBe("admitted");
+      expect(next.input.state).toBe("failed");
+      expect(f.published).toHaveLength(published);
+      expect(f.warnings.map(({ error }) => error.message)).toEqual([
+        "The retained canonical transcript is unavailable",
       ]);
     } finally {
       f.close();

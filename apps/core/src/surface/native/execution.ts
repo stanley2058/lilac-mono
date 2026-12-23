@@ -175,7 +175,12 @@ export function createNativeExecution(options: {
     return store.selectCanonicalInput(thread.id, { since: cutoff });
   }
 
-  type SelectedHistory = { messages: readonly StoredMessageV1[]; firstRequestId?: string };
+  type SelectedHistory = {
+    messages: readonly StoredMessageV1[];
+    firstRequestId?: string;
+    /** The turn whose lost transcript made the history empty. */
+    missingRequestId?: string;
+  };
 
   function canonicalSource(threadId: string, turn: NativeInputRecord) {
     return turn.canonicalHistoryStartRequestId
@@ -188,24 +193,24 @@ export function createNativeExecution(options: {
     source: NativeInputRecord,
     latest: NativeInputRecord,
     messages: readonly StoredMessageV1[],
-  ): ResultType<readonly StoredMessageV1[] | null, Error> {
+  ): ResultType<{ messages?: readonly StoredMessageV1[]; missingRequestId?: string }, Error> {
     return Result.gen(function* () {
       const rows: (readonly StoredMessageV1[])[] = [messages];
       let turn = latest;
       let row = messages;
       while (turn.position > source.position && opensNativeTurn(row[0], turn.requestId)) {
         const previous = yield* store.selectCanonicalInput(threadId, { before: turn.position });
-        if (!previous || previous.position < source.position) return Result.ok(null);
+        if (!previous || previous.position < source.position) return Result.ok({});
         const snapshot = yield* (
           options.transcriptStore.getRequestTranscript?.({ requestId: previous.requestId }) ??
           Result.ok(null)
         );
-        if (!snapshot) return Result.ok(null);
+        if (!snapshot) return Result.ok({ missingRequestId: previous.requestId });
         turn = previous;
         row = snapshot.messages;
         rows.push(row);
       }
-      return Result.ok(rows.toReversed().flatMap((row) => [...row]));
+      return Result.ok({ messages: rows.toReversed().flatMap((row) => [...row]) });
     });
   }
 
@@ -235,14 +240,19 @@ export function createNativeExecution(options: {
             options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
             Result.ok(null)
           );
-          if (!snapshot) return Result.ok(empty);
+          if (!snapshot) return Result.ok({ ...empty, missingRequestId: turn.requestId });
           messages = snapshot.messages;
           snapshots.set(turn.requestId, messages);
         }
         const source = yield* canonicalSource(thread.id, turn);
         if (!source || source.position > turn.position) return Result.ok(empty);
-        const reconstructed = yield* canonicalTurnMessages(thread.id, source, turn, messages);
-        if (!reconstructed) return Result.ok(empty);
+        const { messages: reconstructed, missingRequestId } = yield* canonicalTurnMessages(
+          thread.id,
+          source,
+          turn,
+          messages,
+        );
+        if (!reconstructed) return Result.ok({ ...empty, missingRequestId });
         if (selectedTurn.position <= source.position) {
           selected = { messages: reconstructed, firstRequestId: source.requestId };
           break;
@@ -316,11 +326,12 @@ export function createNativeExecution(options: {
           options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
           Result.ok(null)
         );
-        if (!snapshot) return Result.ok(empty);
+        if (!snapshot) return Result.ok({ ...empty, missingRequestId: turn.requestId });
         if (snapshot.contextMeta || !opensNativeTurn(snapshot.messages[0], turn.requestId)) {
           const full = yield* fullRowHistory(thread, start, turn, snapshot.messages);
           // A full row that cannot reach `start` leaves no valid prefix for the later turns.
-          if (full.messages.length === 0) return Result.ok(empty);
+          if (full.messages.length === 0)
+            return Result.ok({ ...empty, missingRequestId: full.missingRequestId });
           turns.push({ requestId: full.firstRequestId ?? turn.requestId, ...full });
           break;
         }
@@ -546,7 +557,12 @@ export function createNativeExecution(options: {
       const history = yield* selectedHistory(input, previousRequestId, input.createdAt);
       if (!history)
         return Result.err(
-          nativeFailure("conflict", "The retained canonical transcript is unavailable"),
+          nativeFailure("invalid", "The retained canonical transcript is unavailable"),
+        );
+      if (history.missingRequestId)
+        options.warn?.(
+          "Native prompt has no earlier history",
+          nativeFailure("not-found", `Transcript of ${history.missingRequestId} is unavailable`),
         );
       yield* store.setInputCanonicalHistoryStart(
         input.id,
