@@ -2345,6 +2345,61 @@ describe("text estimate", () => {
   });
 });
 
+it("counts tool results that came after the last known usage", async () => {
+  const requests: number[] = [];
+  const starts: Array<{ reason: string; observedInputTokens: number }> = [];
+  const mainModel = new MockLanguageModelV4({
+    doStream: async ({ prompt }) => {
+      requests.push(JSON.stringify(prompt).length);
+      if (requests.length > 1) return summaryResponse("done");
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
+            {
+              type: "finish" as const,
+              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
+              usage: {
+                ...zeroUsage(),
+                inputTokens: { total: 1_000, noCache: 1_000, cacheRead: 0, cacheWrite: 0 },
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+  const agent = new AiSdkPiAgent({
+    system: "test",
+    model: mainModel,
+    modelSpecifier: "test/main",
+    tools: {
+      read: tool({
+        inputSchema: jsonSchema({ type: "object" }),
+        execute: async () => "x".repeat(40_000),
+      }),
+    },
+  });
+  const detach = await attachAutoCompaction(agent, {
+    model: "test/main",
+    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    summaryModel: new MockLanguageModelV4({ doStream: async () => summaryResponse() }),
+    resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+    onCompactionStart: ({ reason, observedInputTokens }) =>
+      starts.push({ reason, observedInputTokens }),
+  });
+  try {
+    await agent.prompt("read the file");
+  } finally {
+    detach();
+  }
+  expect(starts.map(({ reason }) => reason)).toEqual(["threshold"]);
+  expect(starts[0]?.observedInputTokens).toBeGreaterThan(11_000);
+  expect(starts[0]?.observedInputTokens).toBeLessThan(11_100);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBeLessThan(40_000);
+});
+
 describe("tool definition estimate", () => {
   const inputSchema = z.object(
     Object.fromEntries(

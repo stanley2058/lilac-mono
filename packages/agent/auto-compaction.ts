@@ -2202,7 +2202,12 @@ export async function attachAutoCompaction(
     const inputEstimate = inputEstimateOutcome.value;
     const modelInputEstimate = inputEstimate.effective;
     lastModelInputEstimate = modelInputEstimate;
-    const providerInputTokens = thresholdInputSource === "usage" ? lastTurnInputTokens : null;
+    // The usage describes the last request, so what came after its answer is not in it.
+    const lastAnswer = maybeTransformed.findLastIndex((message) => message.role === "assistant");
+    const providerInputTokens =
+      thresholdInputSource === "usage" && lastTurnInputTokens !== null
+        ? lastTurnInputTokens + estimateMessagesTokens(maybeTransformed.slice(lastAnswer + 1))
+        : null;
     let observedInputTokens = modelInputEstimate;
     if (providerInputTokens !== null) {
       observedInputTokens =
