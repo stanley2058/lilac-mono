@@ -30,18 +30,19 @@ export class DiscordEmbedPusherInvariant extends TaggedError("DiscordEmbedPusher
   readonly message: string;
 }> {}
 
-/** Carries the Discord edit error so the output stream can classify it. */
-export class DiscordEmbedEditFailed extends TaggedError("DiscordEmbedEditFailed")<{
+/** Carries the Discord error so the output stream can classify it. */
+export class DiscordEmbedSyncFailed extends TaggedError("DiscordEmbedSyncFailed")<{
   readonly message: string;
   readonly cause: Error;
 }> {}
 
-type EmbedPusherError = DiscordEmbedPusherInvariant | DiscordEmbedEditFailed;
+type EmbedPusherError = DiscordEmbedPusherInvariant | DiscordEmbedSyncFailed;
 
 type EmbedPushStep =
   | { readonly kind: "continue" }
   | { readonly kind: "delay" }
   | { readonly kind: "settled" }
+  | { readonly kind: "failed-tick"; readonly error: DiscordEmbedSyncFailed }
   | { readonly kind: "failed"; readonly error: EmbedPusherError };
 
 function clampWithEllipsis(text: string, maxChars: number): string {
@@ -133,8 +134,8 @@ function addStreamingIndicator(chunk: string): string {
 }
 
 export async function startEmbedPusher(params: {
-  createFirst: (emb: EmbedBuilder) => Promise<Message>;
-  createReply: (parent: Message, emb: EmbedBuilder) => Promise<Message>;
+  createFirst: (emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
+  createReply: (parent: Message, emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
   getContent: (isStreaming: boolean) => string;
   getProgressTitle?: () => string | null;
   getReasoningValue?: () => string | null;
@@ -145,6 +146,8 @@ export async function startEmbedPusher(params: {
   streamDone: Promise<void>;
   useSmartSplitting: boolean;
   editMessage: EditEmbedMessage;
+  /** With this, a failure before the stream is done only costs its tick. */
+  onFailedTick?: (error: DiscordEmbedSyncFailed) => void;
   /** Used for surface controls (e.g. Cancel buttons) that must persist across edits. */
   getFirstMessageEditExtras?: (isStreaming: boolean) => Partial<MessageEditOptions>;
 }): Promise<
@@ -175,7 +178,9 @@ export async function startEmbedPusher(params: {
   let responseQueue: string[] = [];
   let lastProgressHeartbeatAt = 0;
 
-  const syncToDiscord = async (content: string): Promise<ResultType<boolean, EmbedPusherError>> => {
+  const syncToDiscord = async (
+    content: string,
+  ): Promise<ResultType<boolean, DiscordEmbedSyncFailed>> => {
     const maxChunkLength = params.getMaxLength(false);
     const maxLastChunkLength = params.getMaxLength(true);
 
@@ -254,18 +259,29 @@ export async function startEmbedPusher(params: {
         }
         didUpdate = true;
       };
-      const createChunkMessage = async () => {
-        const msg =
+      const createChunkMessage = async (): Promise<ResultType<void, DiscordEmbedSyncFailed>> => {
+        const created =
           i === 0
             ? await params.createFirst(emb)
             : await params.createReply(chunkMessages[i - 1]!, emb);
-        chunkMessages[i] = msg;
-        discordMessageCreated.push(msg.id);
-        recordSent();
+        return created
+          .map((msg) => {
+            chunkMessages[i] = msg;
+            discordMessageCreated.push(msg.id);
+            recordSent();
+          })
+          .mapError(
+            (cause) =>
+              new DiscordEmbedSyncFailed({
+                message: "startEmbedPusher failed to send a message",
+                cause,
+              }),
+          );
       };
 
       if (i >= chunkMessages.length) {
-        await createChunkMessage();
+        const created = await createChunkMessage();
+        if (created.isErr()) return Result.err(created.error);
         continue;
       }
 
@@ -292,13 +308,15 @@ export async function startEmbedPusher(params: {
         case "edited":
           recordSent();
           continue;
-        case "not-found":
+        case "not-found": {
           // Someone deleted this chunk mid-stream; keep the output going in a fresh message.
-          await createChunkMessage();
+          const recreated = await createChunkMessage();
+          if (recreated.isErr()) return Result.err(recreated.error);
           continue;
+        }
         case "failed":
           return Result.err(
-            new DiscordEmbedEditFailed({
+            new DiscordEmbedSyncFailed({
               message: `startEmbedPusher failed to edit message ${target.id}`,
               cause: edited.cause,
             }),
@@ -316,7 +334,10 @@ export async function startEmbedPusher(params: {
       const content = params.getContent(contentWasStreaming);
       const synced = await syncToDiscord(content);
       const step = synced.match<EmbedPushStep>({
-        err: (error) => ({ kind: "failed", error }),
+        err: (error) => ({
+          kind: contentWasStreaming && params.onFailedTick ? "failed-tick" : "failed",
+          error,
+        }),
         ok: (didUpdate) => {
           if (!streaming) {
             return contentWasStreaming || didUpdate ? { kind: "continue" } : { kind: "settled" };
@@ -328,6 +349,10 @@ export async function startEmbedPusher(params: {
       switch (step.kind) {
         case "failed":
           return Result.err(step.error);
+        case "failed-tick":
+          params.onFailedTick?.(step.error);
+          if (streaming) await setTimeout(EDIT_DELAY_MS);
+          break;
         case "settled":
           return Result.ok(undefined);
         case "delay":

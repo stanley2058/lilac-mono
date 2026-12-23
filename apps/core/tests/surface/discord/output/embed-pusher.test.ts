@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { Result } from "better-result";
 import type { Message } from "discord.js";
 
 import { startEmbedPusher } from "../../../../src/surface/discord/output/embed-pusher";
@@ -15,9 +16,9 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const result = await startEmbedPusher({
       createFirst: async () => {
         resolveDone();
-        return message;
+        return Result.ok(message);
       },
-      createReply: async () => message,
+      createReply: async () => Result.ok(message),
       getContent: (isStreaming) => {
         phases.push(isStreaming);
         return isStreaming ? "streaming" : "terminal";
@@ -44,8 +45,8 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const message = { id: "message-1" } as Message;
 
     const result = await startEmbedPusher({
-      createFirst: async () => message,
-      createReply: async () => message,
+      createFirst: async () => Result.ok(message),
+      createReply: async () => Result.ok(message),
       getContent: (isStreaming) => {
         phases.push(isStreaming);
         return phases.length === 1 ? "first content" : "same content";
@@ -72,8 +73,8 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const edits: boolean[] = [];
 
     const result = await startEmbedPusher({
-      createFirst: async () => message,
-      createReply: async () => message,
+      createFirst: async () => Result.ok(message),
+      createReply: async () => Result.ok(message),
       getContent: (isStreaming) => {
         reads += 1;
         if (reads === 4) streamDone.resolve();
@@ -107,9 +108,9 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const result = await startEmbedPusher({
       createFirst: async () => {
         resolveDone();
-        return message;
+        return Result.ok(message);
       },
-      createReply: async () => message,
+      createReply: async () => Result.ok(message),
       getContent: (isStreaming) => (isStreaming ? "before " : "before \\(partial"),
       getActionsLines: () => [],
       getMaxLength: () => 4096,
@@ -124,7 +125,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
     expect(result.status).toBe("error");
     if (result.status === "ok") throw new Error("expected terminal edit failure");
     expect(result.error).toMatchObject({
-      _tag: "DiscordEmbedEditFailed",
+      _tag: "DiscordEmbedSyncFailed",
       message: "startEmbedPusher failed to edit message message-1",
       cause: { status: 503 },
     });

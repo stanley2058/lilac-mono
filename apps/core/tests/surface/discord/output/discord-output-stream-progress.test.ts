@@ -823,6 +823,58 @@ describe.concurrent("output operation failures", () => {
     expect(embedDescriptionsFromOptions(last?.options)).toEqual(["hello"]);
   });
 
+  const previewOutput = (failures: Parameters<typeof createFakeDiscordClient>[0]) => {
+    const discord = createFakeDiscordClient(failures);
+    const out = new DiscordOutputStream({
+      client: discord.client,
+      sessionRef: { platform: "discord", channelId: "chan" },
+      opts: { requestId: "request" },
+      useSmartSplitting: false,
+      outputMode: "preview",
+      outputPreviewModeFinalStyle: "plain",
+      outputPreviewModeFinalText: "reply-chain",
+      reasoningDisplayMode: "none",
+      workingIndicators: ["Working"],
+    });
+    return { ...discord, out };
+  };
+
+  it.each([
+    ["an edit of the preview", { editFailure: { status: 503 } }],
+    ["the first preview message", { failSendAt: 1 }],
+  ])("posts the final reply after %s fails", async (_name, failures) => {
+    const { out, operations, createdMessageIds, deletedMessageIds } = previewOutput(failures);
+
+    resultValue(await out.push({ type: "text.delta", delta: "hello" }));
+    const result = resultValue(await out.finish());
+
+    const posted = operations.filter((op) => op.messageId === result.last.messageId);
+    expect(posted.map((op) => contentFromOptions(op.options))).toEqual(["hello"]);
+    expect(deletedMessageIds).toEqual(createdMessageIds.slice(0, -1));
+  });
+
+  it("gives a repeated preview message the same nonce, and the final reply another one", async () => {
+    const { out, sendAttempts } = previewOutput({ failSendAt: 1 });
+
+    await out.push({ type: "text.delta", delta: "hello" });
+    resultValue(await out.finish());
+
+    const nonces = sendAttempts.map((options) => (options as { nonce?: string }).nonce);
+    expect(nonces).toHaveLength(3);
+    expect(nonces[1]).toBe(nonces[0]!);
+    expect(new Set(nonces).size).toBe(2);
+  });
+
+  it.each(["cancel", "reanchor", "reanchor_interrupt"])(
+    "completes %s after an edit of the preview fails",
+    async (reason) => {
+      const { out } = previewOutput({ editFailure: { status: 503 } });
+      await out.push({ type: "text.delta", delta: "hello" });
+
+      expect((await out.abort(reason)).status).toBe("ok");
+    },
+  );
+
   it("keeps the preview when the final reply fails", async () => {
     const { client, createdMessageIds, deletedMessageIds } = createFakeDiscordClient({
       failSendAt: 2,

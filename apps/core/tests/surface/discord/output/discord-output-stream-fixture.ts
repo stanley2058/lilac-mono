@@ -23,6 +23,7 @@ export function createFakeDiscordClient(opts?: {
   client: Client;
   createdMessageIds: string[];
   deletedMessageIds: string[];
+  sendAttempts: unknown[];
   operations: Array<{
     kind: "send" | "reply" | "edit";
     messageId: string;
@@ -53,7 +54,7 @@ export function createFakeDiscordClient(opts?: {
   let nextMessageId = 1;
   let nextAttachmentId = 1;
   let replyAttempts = 0;
-  let sendAttempts = 0;
+  const sendAttempts: unknown[] = [];
   const channelId = "chan";
 
   const fileCountFromOptions = (options: unknown): number => {
@@ -160,8 +161,8 @@ export function createFakeDiscordClient(opts?: {
       : { guild: { premiumTier: opts.guildPremiumTier } }),
     send: async (options: unknown) => {
       if (opts?.sendFailure) throw opts.sendFailure;
-      sendAttempts += 1;
-      if (sendAttempts === opts?.failSendAt) {
+      sendAttempts.push(options);
+      if (sendAttempts.length === opts?.failSendAt) {
         throw Object.assign(new Error("send unavailable"), { status: 503 });
       }
       return createMessage({ operation: "send", options });
@@ -185,6 +186,7 @@ export function createFakeDiscordClient(opts?: {
     client: client as unknown as Client,
     createdMessageIds,
     deletedMessageIds,
+    sendAttempts,
     operations,
   };
 }
