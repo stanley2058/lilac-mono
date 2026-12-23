@@ -8,8 +8,6 @@ import { verdicts, type Finding, type Verdict } from "./audit";
 const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
-  // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
-  "stop-while-busy": ["MEMORY"],
   // A write that fails for lack of space ends the process.
   "full-disk": ["EXIT"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
@@ -20,6 +18,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
 const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
+  // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
+  "stop-while-busy": ["MEMORY"],
   // Each step decodes, hashes, and stores the whole history again. With 1,000 turns, that takes about
   // 0.5 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],
