@@ -19,6 +19,10 @@ import {
 } from "./backend";
 import { BlobAdapterFailure } from "./errors";
 
+const PART_BYTES = 5 * 1024 * 1024;
+const PARALLEL_PARTS = 5;
+const FLUSH_BYTES = PART_BYTES * PARALLEL_PARTS;
+
 export type S3BackendOptions = {
   readonly bucket: string;
   readonly prefix?: string;
@@ -185,10 +189,14 @@ export class S3BlobBackend implements BlobBackend {
     return captureAdapterOperation({
       adapter: this.kind,
       operation: "open temporary upload",
-      run: async () => this.#client.file(key).writer({ acl: "private" }),
+      run: async () =>
+        this.#client
+          .file(key)
+          .writer({ acl: "private", partSize: PART_BYTES, queueSize: PARALLEL_PARTS }),
     }).then((opened) =>
       opened.map((writer) => {
         let settled = false;
+        let unflushedBytes = 0;
         return {
           write: async (chunk) =>
             captureAdapterOperation({
@@ -196,6 +204,11 @@ export class S3BlobBackend implements BlobBackend {
               operation: "write upload content",
               run: async () => {
                 await writer.write(chunk);
+                unflushedBytes += chunk.byteLength;
+                if (unflushedBytes < FLUSH_BYTES) return;
+                unflushedBytes = 0;
+                // write() accepts everything at once. Only flush() waits for the network.
+                await writer.flush();
               },
             }),
           finish: async () => {
@@ -607,11 +620,13 @@ export class S3BlobBackend implements BlobBackend {
       operation: "inspect ambiguous content write",
       run: async () => {
         if (!(await this.#client.exists(key))) return false;
-        const bytes = new Uint8Array(await this.#client.file(key).arrayBuffer());
-        return (
-          bytes.byteLength === expected.byteLength &&
-          createHash("sha256").update(bytes).digest("hex") === expected.sha256
-        );
+        const hash = createHash("sha256");
+        let byteLength = 0;
+        for await (const chunk of this.#client.file(key).stream()) {
+          hash.update(chunk);
+          byteLength += chunk.byteLength;
+        }
+        return byteLength === expected.byteLength && hash.digest("hex") === expected.sha256;
       },
     });
   }

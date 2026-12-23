@@ -16,6 +16,7 @@ import {
   reservationFenceKey,
   reservationKey,
   reservationTransitionKey,
+  temporaryKey,
 } from "../src/backend";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
@@ -52,6 +53,7 @@ class FakeS3Client {
   notifyContentCopy?: () => void;
   notifySinkWrite?: () => void;
   notifySinkAbort?: () => void;
+  flushSink?: () => Promise<number>;
   blockReservationState?: string;
   blockReservationWrite?: Promise<void>;
 
@@ -123,7 +125,6 @@ class FakeS3Client {
       text: async () => {
         return new TextDecoder().decode(this.values.get(key) ?? new Uint8Array());
       },
-      arrayBuffer: async () => (this.values.get(key) ?? new Uint8Array()).slice().buffer,
       stream: () => {
         const value = this.values.get(key) ?? new Uint8Array();
         return new ReadableStream<Uint8Array>({
@@ -142,7 +143,7 @@ class FakeS3Client {
             chunks.push(chunk.slice());
             return chunk.byteLength;
           },
-          flush: () => 0,
+          flush: () => this.flushSink?.() ?? 0,
           end: async (error?: Error) => {
             if (error !== undefined) {
               this.notifySinkAbort?.();
@@ -381,6 +382,83 @@ test("S3 ambiguous content PUT is accepted only after exact content inspection",
   );
   const ref = success(await started.completion);
   expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
+});
+
+test("S3 rejects an ambiguous content copy whose bytes differ", async () => {
+  const client = new FakeS3Client();
+  const adapter = backend(client);
+  const objectId = `b1_${"c".repeat(32)}`;
+  const temporary = `tenant/blobs/${temporaryKey(objectId, "generation")}`;
+  const bytes = new TextEncoder().encode("copied");
+  const commit = (content: string) => {
+    client.values.set(temporary, bytes);
+    client.ambiguousContentWrite = true;
+    return adapter.commitTemp(objectId, "generation", `content/durable/${objectId}`, "{}", {
+      sha256: new Bun.CryptoHasher("sha256").update(content).digest("hex"),
+      byteLength: bytes.byteLength,
+    });
+  };
+  expect(failure(await commit("differs"))).toBeInstanceOf(BlobAdapterFailure);
+  success(await commit("copied"));
+});
+
+const MIB = 1024 * 1024;
+
+/** An upload of 60 MiB whose source counts what was read from it. */
+async function startLargeUpload(client: FakeS3Client) {
+  const adapter = backend(client);
+  success(await adapter.initialize({ createIfMissing: true }));
+  const store = new SupervisedBlobStore(adapter);
+  const exhausted = Promise.withResolvers<void>();
+  const read = { bytes: 0 };
+  const source = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        read.bytes += MIB;
+        controller.enqueue(new Uint8Array(MIB));
+        if (read.bytes < 60 * MIB) return;
+        controller.close();
+        exhausted.resolve();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const { completion } = success(
+    await store.startUpload({ source, retention: { kind: "durable" } }),
+  );
+  return { completion, read, exhausted: exhausted.promise };
+}
+
+test("S3 upload reads no more than 25 MiB ahead of the network", async () => {
+  const client = new FakeS3Client();
+  const waiting = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const sent = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
+  let flushes = 0;
+  client.flushSink = () => {
+    const flush = flushes++;
+    waiting[flush]!.resolve();
+    return sent[flush]!.promise;
+  };
+  const { completion, read, exhausted } = await startLargeUpload(client);
+  for (const [flush, { promise }] of waiting.entries()) {
+    await Promise.race([promise, exhausted]);
+    expect(read.bytes).toBe((flush + 1) * 25 * MIB);
+    sent[flush]!.resolve(25 * MIB);
+  }
+  expect(success(await completion).byteLength).toBe(60 * MIB);
+  expect(flushes).toBe(2);
+});
+
+test("S3 upload stops reading when a part fails", async () => {
+  const client = new FakeS3Client();
+  client.flushSink = async () => {
+    throw new Error("AccessDenied 403");
+  };
+  const { completion, read } = await startLargeUpload(client);
+  expect(failure(await completion)).toMatchObject({
+    primary: { _tag: "BlobUploadFailed", reason: "write" },
+  });
+  expect(read.bytes).toBe(25 * MIB);
 });
 
 test("S3 inspects ambiguous pending, ready, expiry-index, and delete fences", async () => {
