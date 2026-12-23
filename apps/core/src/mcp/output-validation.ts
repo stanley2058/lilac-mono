@@ -80,11 +80,13 @@ export function wrapMcpToolWithOutputValidation(
 ): McpConvertedTool {
   const execute = tool.execute;
   if (schema === undefined || !execute) return tool;
-  const compiled = compileOutputSchema(schema);
+  let compiledAtFirstCall: CompiledOutputSchema | undefined;
   return {
     ...tool,
     execute: async (...args: Parameters<typeof execute>) => {
       args[1]?.abortSignal?.throwIfAborted();
+      compiledAtFirstCall ??= compileOutputSchema(schema);
+      const compiled = compiledAtFirstCall;
       if (compiled.kind === "unsupported") {
         return outputFailure(
           "MCP tool outputSchema is invalid or unsupported. Remote schema references are not fetched.",
