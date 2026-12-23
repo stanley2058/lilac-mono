@@ -15,8 +15,7 @@ const KIB = 1024;
 const FULL = process.env.LILAC_STRESS_TIER === "full";
 /** What the audit allows an agent to store for each child: its request, its transcript, and its events. */
 const AGENT_BYTES = 8 * KIB;
-/** How many connections to Redis Core may use to read streams. */
-const CONNECTIONS = 384;
+const SUBSCRIBER_POOL_CAP = 384;
 
 let lane: Lane;
 beforeAll(async () => {
@@ -262,10 +261,11 @@ test.concurrent("mentions while agents hold every connection", async () => {
         await poll(() => asked.size === wideRuns * 64, 240_000);
         const single = await startRuns(own, agents("single", 1), singleRuns);
         const isRefused = () => single.some((run) => readRun(own, run).state === "failed");
-        // Core reads streams from these connections only.
         const hasNoneLeft = async () => {
           const clients = String(await own.core.redis.client("LIST"));
-          return (clients.match(/ cmd=xread(?:group)? /gu) ?? []).length >= CONNECTIONS;
+          // A connection in use starts to read again every second.
+          const reading = clients.match(/ idle=[01] .* cmd=xread(?:group)? /gu) ?? [];
+          return reading.length >= SUBSCRIBER_POOL_CAP;
         };
         if (!(await poll(isRefused, 30_000)) || !(await poll(hasNoneLeft, 10_000)))
           throw new Error("The agents left connections free");
@@ -276,6 +276,18 @@ test.concurrent("mentions while agents hold every connection", async () => {
             mentionBot: true,
             content: `${mention} Hello`,
           });
+        const taken = () =>
+          own.core.read("request-delivery.db", (db) =>
+            Number(
+              db
+                .query<{ count: number }, []>(
+                  "SELECT count(*) AS count FROM request_delivery_records WHERE request_id LIKE 'discord:%'",
+                )
+                .get()?.count,
+            ),
+          );
+        if (!(await poll(() => taken() === channels.length, 10_000)))
+          throw new Error("Core did not take the mentions");
         // The bus gives up on a delivery after about 15 s of retries.
         await poll(() => own.core.exitCode !== null, 20_000);
         release.resolve();

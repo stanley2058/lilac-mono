@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { reportTo, type Finding } from "./audit";
 import { check } from "./known";
 import { HISTORY, growth } from "./ladder";
 
@@ -55,7 +56,9 @@ describe("known stress failures", () => {
     ["stop-while-busy", "MEMORY", "RSS went from 401.48 MiB to 3395.12 MiB"],
     ["wide-workflows", "BLEED", 'the canary got ""'],
   ] as const)("%s does not cover another %s: %s", (id, verdict, detail) => {
-    expect(() => check(id, [{ verdict, detail }])).toThrow();
+    const findings: Finding[] = [];
+    reportTo(findings)(verdict, detail);
+    expect(() => check(id, findings)).toThrow();
   });
 });
 

@@ -74,18 +74,13 @@ function observePage(): void {
 }
 
 export class Tab {
+  /** From when until when the page loaded what it needs to follow its thread. */
+  loading = { from: 0, to: 0 };
+
   constructor(readonly page: Page) {}
 
   async open(url: string): Promise<void> {
     await this.page.goto(url, { waitUntil: "commit" });
-  }
-
-  /** From when until when the page loaded what it needs to follow its thread. */
-  loading(): Promise<{ from: number; to: number }> {
-    return this.page.evaluate(() => ({
-      from: performance.timeOrigin,
-      to: window.stress.followedAt ?? 0,
-    }));
   }
 
   close(): Promise<void> {
@@ -243,7 +238,15 @@ export class Browser {
     await context.addInitScript(observePage);
     const tab = new Tab(await context.newPage());
     await tab.open(`${nativeUrl}/threads/${thread}`);
-    await tab.page.waitForFunction(() => window.stress.followedAt, undefined, { timeout: 30_000 });
+    const loaded = await tab.page.waitForFunction(
+      () => {
+        const to = window.stress.followedAt;
+        return to !== undefined && { from: performance.timeOrigin, to };
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
+    tab.loading = (await loaded.jsonValue()) || tab.loading;
     cleanup.move();
     return tab;
   }

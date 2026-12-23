@@ -263,7 +263,7 @@ test("a page that opens while other threads stream", async () => {
         throw new Error("The other threads do not stream");
       const openWhileOneGrows = async () => {
         const tab = await browser.open(lane, opened);
-        const { from, to } = await tab.loading();
+        const { from, to } = tab.loading;
         if (grewAt.some((at) => at >= from && at <= to)) return tab;
         await tab.close();
       };
