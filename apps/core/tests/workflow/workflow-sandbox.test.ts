@@ -457,6 +457,29 @@ describe("workflow sandbox process protocol", () => {
     expect((await sandboxResult(sandbox)) === value).toBe(true);
   });
 
+  it("fails a program that returns a value nested too deeply to be read again", async () => {
+    const run = (levels: number) => {
+      const workflowSource = source(
+        `let value = 1;
+        for (let level = 0; level < ${levels}; level++) value = { value };
+        return value;`,
+      );
+      return startWorkflowSandbox({
+        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        args: {},
+        onCall: async () => null,
+      }).result;
+    };
+
+    expect((await run(900)).status).toBe("ok");
+    // The schema overflows the stack at about 10,000 levels, and the reader of the stored run before it.
+    for (const levels of [8_500, 20_000])
+      expect(await run(levels)).toMatchObject({
+        status: "error",
+        error: { message: "Workflow sandbox emitted an invalid protocol message" },
+      });
+  });
+
   it("accepts calls from 64 nested levels", async () => {
     const phases = `
       const nest = async (level) =>

@@ -22,6 +22,8 @@ import {
 const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024 + 64 * 1024;
 // Fits 64 nested levels, the most that a definition may allow. Each adds a call-site ID and its indexes.
 const MAX_OPERATION_PATH_CHARS = 8_192;
+// All that read a stored value are recursive, and some of them overflow the stack at about 8,000 levels.
+const MAX_VALUE_DEPTH = 1_000;
 const MAX_STDERR_BYTES = 16 * 1024;
 const TERMINATION_GRACE_MS = 100;
 const KILL_EXIT_TIMEOUT_MS = 3_000;
@@ -81,8 +83,8 @@ export async function decodeWorkflowSandboxOutputLine(
         }),
     )
     .andThen((value) => {
-      const decoded = sandboxOutputSchema.safeParse(value);
-      if (!decoded.success) {
+      const decoded = nestsTooDeeply(value) ? null : sandboxOutputSchema.safeParse(value);
+      if (!decoded?.success) {
         return Result.err(
           new WorkflowSandboxOutputInvalid({
             message: "Workflow sandbox emitted an invalid protocol message",
@@ -91,6 +93,17 @@ export async function decodeWorkflowSandboxOutputLine(
       }
       return Result.ok(decoded.data);
     });
+}
+
+function nestsTooDeeply(value: JsonValue): boolean {
+  let level = [value];
+  for (let depth = 0; depth <= MAX_VALUE_DEPTH; depth++) {
+    level = level.flatMap((item) =>
+      item !== null && typeof item === "object" ? Object.values(item) : [],
+    );
+    if (level.length === 0) return false;
+  }
+  return true;
 }
 
 function boundedJsonLine(value: JsonObject): ResultType<string, WorkflowSandboxExecutionFailed> {
