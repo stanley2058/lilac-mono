@@ -323,14 +323,74 @@ test("a source attached after store creation is materialized on its first refres
 
 test("failed native refreshes retry without a new source commit", () => {
   const item = createNative();
-  db.run("UPDATE native_records SET format_version=99 WHERE id=?", [item.id]);
+  db.run(
+    "INSERT INTO native_records(kind,id,updated_at,format_version,data_json) VALUES('deployment','instance',0,99,'{}')",
+  );
   for (let i = 0; i < 2; i++) {
     expect(() => index.refreshNativeThreads()).toThrow();
     expect(index.getThread(item.ref)).toBeNull();
   }
-  db.run("UPDATE native_records SET format_version=1 WHERE id=?", [item.id]);
+  db.run("DELETE FROM native_records WHERE kind='deployment'");
   index.refreshNativeThreads();
   expect(index.getThread(item.ref)).not.toBeNull();
+});
+
+test("a native thread that does not decode is skipped until it changes", async () => {
+  const broken = createNative();
+  const healthy = createNative("bob");
+  await service.runSummarization({ now: Date.now() });
+  const summary = index.getSummary(healthy.ref).unwrap();
+  const setState = (state: string) =>
+    db.run(
+      "UPDATE native_records SET data_json=json_set(data_json,'$.value.state',?), updated_at=updated_at+1 WHERE kind='turn' AND id=?",
+      [state, broken.turnId],
+    );
+  setState("no such state");
+  native
+    .postMessage("alice", broken.id, {
+      id: "later",
+      role: "assistant",
+      parts: [{ type: "text", text: "deployment later" }],
+    })
+    .unwrap();
+  const added = createNative();
+  const search = async () =>
+    (await service.search({ query: "deployment", mode: "lexical" }))
+      .unwrap()
+      .results.map((hit) => hit.threadId);
+  expect(await search()).toEqual([healthy.ref]);
+  expect(index.getSummary(healthy.ref).unwrap()).toEqual(summary);
+  expect(index.getThread(added.ref)).not.toBeNull();
+  expect(index.getThread(broken.ref)).toBeNull();
+
+  const readContent = spyOn(nativeSource, "readNativeConversationContentRevision");
+  try {
+    createNative();
+    index.refreshNativeThreads();
+    expect(readContent.mock.calls.map((call) => call[1])).not.toContain(broken.id);
+  } finally {
+    readContent.mockRestore();
+  }
+  setState("complete");
+  index.refreshNativeThreads();
+  expect(index.getThread(broken.ref)).not.toBeNull();
+});
+
+test("a DM with a turn that does not decode keeps its indexed windows", async () => {
+  now = Date.now() - 10 * 3_600_000;
+  const dm = native.ensureDirectThread("alice").unwrap();
+  sendNative(dm.id, "alice", "deployment first");
+  await service.runSummarization({ now: Date.now() });
+  const [windowId] = index.prepareSearch({});
+  now += 3 * 3_600_000;
+  sendNative(dm.id, "alice", "billing second");
+  db.run(
+    "UPDATE native_records SET data_json=json_set(data_json,'$.value.state','no such state') WHERE kind='turn' AND thread_id=?",
+    [dm.id],
+  );
+  const other = createNative("bob");
+  expect(index.prepareSearch({}).sort()).toEqual([windowId!, other.ref].sort());
+  expect(index.getSummary(windowId!).unwrap()).not.toBeNull();
 });
 
 test("a native refresh does not lock the native store that it reads", () => {
@@ -546,20 +606,17 @@ test("non-content changes preserve recall while message edits remove old summari
   expect(index.getSummary(item.ref).unwrap()).toBeNull();
 });
 
-test("invalid native persisted versions and fields fail before summarization", async () => {
+test("native threads with an invalid version or field are not summarized", async () => {
   const item = createNative();
   db.run("UPDATE native_records SET format_version=99 WHERE id=?", [item.id]);
-  await expect(service.search({ query: "deployment" })).rejects.toMatchObject({
-    _tag: "UnsupportedVersion",
-  });
+  expect((await service.search({ query: "deployment" })).unwrap().results).toEqual([]);
+  expect((await service.runSummarization({ now: Date.now() })).eligible).toBe(0);
   db.run("UPDATE native_records SET format_version=1 WHERE id=?", [item.id]);
   db.run(
     "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0].id',null) WHERE kind='turn' AND thread_id=?",
     [item.id],
   );
-  await expect(service.runSummarization({ now: Date.now() })).rejects.toMatchObject({
-    _tag: "CorruptPersistedFields",
-  });
+  expect((await service.runSummarization({ now: Date.now() })).eligible).toBe(0);
 });
 
 test("quiet timing uses the latest turn and excludes ephemeral conversations", async () => {

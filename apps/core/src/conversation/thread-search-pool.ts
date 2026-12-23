@@ -189,13 +189,17 @@ export class ConversationThreadSearchPool {
         return;
       }
       slot.pending.delete(response.id);
-      if (response.type === "failed") {
+      if (response.type === "open-failed") {
         const failure = new ThreadSearchWorkerFailed({ message: response.message });
         pending.reject(failure);
         if (slot.starting) this.retireSlot(slot, failure);
         return;
       }
       slot.starting = false;
+      if (response.type === "failed") {
+        pending.reject(new ThreadSearchWorkerFailed({ message: response.message }));
+        return;
+      }
       pending.resolve(response);
     });
   }

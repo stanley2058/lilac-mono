@@ -46,8 +46,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "wide-workflows": ["FAILED"],
   // A run of Chinese characters is one word to the full-text index.
   "chinese-search": ["LOSS"],
-  // A search that fails stops the search workers for good.
-  "bad-search": ["POISON"],
   // The first search copies all messages into its own index in one step.
   "first-discovery": ["STALL"],
   // The output that a command had written so far stays in /tmp.

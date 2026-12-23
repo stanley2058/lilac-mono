@@ -17,11 +17,15 @@ import type { CoreConfig } from "@stanley2058/lilac-utils/core-config/types";
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 import {
   classifyBunSqliteError,
+  CorruptPersistedFields,
+  MalformedSerialization,
   runBunSqliteTransaction,
+  UnsupportedVersion,
   type PersistedDataError,
   type PersistedDataIssueCode,
 } from "@stanley2058/lilac-utils/persistence";
 import { resolveRouterSessionConfig } from "@stanley2058/lilac-utils/router-session-config";
+import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils/tagged-error-log";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type {
@@ -275,7 +279,8 @@ type ThreadSemanticSearchRow = ThreadEntryRow & {
 };
 
 type NativeDmState = { changeKey: string; windows: string };
-type NativeThreadState = { changeKey: string; hash: string };
+/** Without a hash, the thread has a turn that does not decode. */
+type NativeThreadState = { changeKey: string; hash: string | null };
 type NativeRefresh = {
   threadStates: Map<string, NativeThreadState>;
   dmStates: Map<string, NativeDmState>;
@@ -348,6 +353,18 @@ function classifyConversationThreadSqliteDriverFailure(
     code: sqliteError.code,
     message: "Conversation thread summary SQLite write failed",
   });
+}
+
+/** Describes a failure of the database or of its data. Any other error is a defect. */
+export function describeThreadStoreFailure(cause: Error): string | undefined {
+  if (
+    UnsupportedVersion.is(cause) ||
+    MalformedSerialization.is(cause) ||
+    CorruptPersistedFields.is(cause)
+  )
+    return cause.message;
+  const sqliteError = classifyBunSqliteError(cause);
+  return sqliteError && `The conversation index failed (${sqliteError.code})`;
 }
 
 function signalConversationThreadStoreDefect(cause: unknown): never {
@@ -810,6 +827,7 @@ export class ConversationThreadStore {
   // Reading every turn of a native thread on each native write is costly, so skip a thread whose
   // change key and indexed hash both match this store's last check.
   private readonly nativeThreadStates = new Map<string, NativeThreadState>();
+  private unreadableNativeThreads: ReadonlySet<string> = new Set();
   private readonly onPersistenceDiagnostic: (
     diagnostic: ConversationThreadPersistenceDiagnostic,
   ) => void;
@@ -881,9 +899,12 @@ export class ConversationThreadStore {
 
   /** Record the returned states once the transaction commits. */
   private materializeNativeThreads(): NativeRefresh {
-    const threads = selectResultValue(readNativeConversationThreads(this.db));
+    const { threads, unreadable } = selectResultValue(readNativeConversationThreads(this.db));
     const gapMs = selectResultValue(readNativeDmContextGapMs(this.db));
-    const sourceIds = new Set(threads.map((thread) => thread.id));
+    for (const [threadId, error] of unreadable)
+      if (!this.unreadableNativeThreads.has(threadId)) this.reportSkipped(threadId, error);
+    this.unreadableNativeThreads = new Set(unreadable.keys());
+    const sourceIds = new Set([...threads.map((thread) => thread.id), ...unreadable.keys()]);
     for (const row of this.db
       .query<{ thread_id: string; channel_id: string }, []>(
         "SELECT thread_id,channel_id FROM conversation_threads WHERE kind='native_thread'",
@@ -908,7 +929,10 @@ export class ConversationThreadStore {
       const threadId = `native:${thread.id}`;
       const existing = this.getThread(threadId);
       const checked = this.nativeThreadStates.get(thread.id);
-      if (checked?.changeKey === thread.change_key && existing?.summary_input_hash === checked.hash)
+      if (
+        checked?.changeKey === thread.change_key &&
+        checked.hash === (existing?.summary_input_hash ?? null)
+      )
         continue;
       const revision = readNativeConversationContentRevision(this.db, thread.id);
       const hash = `native:${stableHash(revision)}`;
@@ -916,13 +940,17 @@ export class ConversationThreadStore {
       if (existing?.summary_input_hash === hash) continue;
       // Rebuild changed native entries so removed text cannot survive in a previous summary.
       this.deleteThread(threadId);
+      const messages = readNativeConversationMessages(this.db, thread.id);
+      if (messages.isErr()) {
+        this.reportSkipped(thread.id, messages.error);
+        refreshed.threadStates.set(thread.id, { changeKey: thread.change_key, hash: null });
+        continue;
+      }
       this.upsertThread({
         threadId,
         kind: "native_thread",
         parentChannelId: null,
-        messages: selectResultValue(readNativeConversationMessages(this.db, thread.id)).map(
-          (message) => nativeIndexedMessage(message, thread.updated_at),
-        ),
+        messages: messages.value.map((message) => nativeIndexedMessage(message, thread.updated_at)),
       });
       this.db.run(
         "UPDATE conversation_threads SET summary_input_hash=?,updated_at=?,end_ts=? WHERE thread_id=?",
@@ -930,6 +958,13 @@ export class ConversationThreadStore {
       );
     }
     return refreshed;
+  }
+
+  private reportSkipped(nativeThreadId: string, error: PersistedDataError): void {
+    threadStoreLogger.warn("conversation index skipped a native thread that does not decode", {
+      nativeThreadId,
+      ...formatTaggedErrorForLog(error),
+    });
   }
 
   private readNativeDmWindowState(threadId: string): string {
@@ -960,9 +995,16 @@ export class ConversationThreadStore {
     ) {
       return null;
     }
-    const turns = selectResultValue(readNativeConversationTurnTimings(this.db, thread.id));
-    const source = selectResultValue(readNativeConversationMessages(this.db, thread.id));
-    const windows = splitNativeDmWindows(source, turns, gapMs).map((window) =>
+    const source = readNativeConversationTurnTimings(this.db, thread.id).andThen((turns) =>
+      readNativeConversationMessages(this.db, thread.id).map((messages) => ({ turns, messages })),
+    );
+    if (source.isErr()) {
+      // Closed windows keep their summaries: which windows changed is only known after decoding.
+      this.reportSkipped(thread.id, source.error);
+      return { changeKey, windows: this.readNativeDmWindowState(thread.id) };
+    }
+    const { turns, messages: sourceMessages } = source.value;
+    const windows = splitNativeDmWindows(sourceMessages, turns, gapMs).map((window) =>
       window.map((message) => nativeIndexedMessage(message, thread.updated_at)),
     );
     const windowIds = new Set<string>();
@@ -2928,6 +2970,8 @@ function buildAnyTermFtsQuery(input: string): string | null {
 
 function normalizeFtsQuery(input: string): string | null {
   const tokens = input
+    // FTS5 rejects a query with a NUL.
+    .replaceAll("\0", " ")
     .trim()
     .split(/\s+/u)
     .map((token) => token.trim())

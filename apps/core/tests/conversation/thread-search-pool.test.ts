@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,8 @@ import type {
   ThreadSearchResponse,
 } from "../../src/conversation/thread-search-protocol";
 import { ConversationThreadStore } from "../../src/conversation/thread-store";
+import { migratedNativeDb } from "../helpers/migrated-native-dbs";
+import { migratedSearchDb } from "../helpers/migrated-search-db";
 
 class Transport implements ThreadSearchTransport {
   requests: ThreadSearchRequest[] = [];
@@ -360,6 +363,26 @@ test("retires only the failing replacement slot on ordinary async startup error 
   pool.close();
 });
 
+test("a request that fails in a replacement does not retire it", async () => {
+  const { pool, transports } = setup();
+  const first = pool.strings({ type: "prepare" });
+  transports[0]!.respond({
+    type: "worker-watchdog-exceeded",
+    at: 2000,
+    limitBytes: 512 * 1024 * 1024,
+    streak: 3,
+    reason: "slot 0 exceeded limit",
+    memory: { rss: 0, heapUsed: 0, heapTotal: 0, external: 0, arrayBuffers: 0 },
+  });
+  await expect(first).rejects.toThrow("Thread search worker restarted");
+  const second = pool.strings({ type: "prepare" });
+  const { id } = transports[3]!.requests[0]!;
+  transports[3]!.respond({ id, type: "failed", message: "the index is locked" });
+  await expect(second).rejects.toThrow("the index is locked");
+  expect(pool.getMemoryDiagnostics()[0]!.status).toBe("running");
+  pool.close();
+});
+
 test("stops the pool and preserves Panic identity if a replacement reports a Panic during startup", async () => {
   const { pool, transports } = setup();
   const first = pool.strings({ type: "prepare" });
@@ -383,6 +406,37 @@ test("stops the pool and preserves Panic identity if a replacement reports a Pan
   transports[3]!.error(defect);
   await expect(pool.strings({ type: "prepare" })).rejects.toBe(defect);
   expect(transports.every((t) => t.stopped)).toBe(true);
+});
+
+test("real workers answer after a database error, unreadable data, and a query with a NUL", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lilac-search-pool-failures-"));
+  const searchDbPath = migratedSearchDb(join(dir, "search.db"));
+  const nativeDbPath = migratedNativeDb(join(dir, "native.db"));
+  const index = new Database(searchDbPath);
+  const native = new Database(nativeDbPath);
+  const pool = new ConversationThreadSearchPool({ searchDbPath, nativeDbPath });
+  const search = (query = "lantern") => pool.hits({ type: "lexical", query });
+  try {
+    await Promise.all([search(), search(), search()]);
+    index.run("ALTER TABLE conversation_thread_facets RENAME TO hidden");
+    await expect(search()).rejects.toThrow("SQLITE_ERROR");
+    index.run("ALTER TABLE hidden RENAME TO conversation_thread_facets");
+    expect((await search()).unwrap()).toEqual([]);
+
+    native.run(
+      "INSERT INTO native_records(kind,id,updated_at,format_version,data_json) VALUES('deployment','instance',0,99,'{}')",
+    );
+    for (let worker = 0; worker < 3; worker++)
+      await expect(search()).rejects.toThrow("Native persisted record is invalid");
+    native.run("DELETE FROM native_records WHERE kind='deployment'");
+
+    expect((await search("lantern\0")).unwrap()).toEqual([]);
+  } finally {
+    pool.close();
+    index.close();
+    native.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("retires only a real replacement Bun worker whose SQLite open fails with SQLITE_CANTOPEN", async () => {

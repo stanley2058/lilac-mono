@@ -131,17 +131,26 @@ export function decodeNativeAttachmentProjection(rows: unknown) {
   const parsed = nativeAttachmentProjectionSchema.safeParse(rows);
   return parsed.success ? Result.ok(parsed.data) : Result.err(projectionFailure());
 }
+/** Leaves out each thread whose stored record does not decode, and names it in `unreadable`. */
 export function readNativeConversationThreads(db: Database) {
   return Result.gen(function* () {
-    const rows = db
-      .query<NativePersistedRow, []>(
-        "SELECT format_version,data_json FROM native_conversation.native_records WHERE kind='thread'",
+    const unreadable = new Map<string, PersistedDataError>();
+    const records = db
+      .query<NativePersistedRow & { id: string }, []>(
+        "SELECT id,format_version,data_json FROM native_conversation.native_records WHERE kind='thread'",
       )
       .all();
-    yield* Result.all(rows.map((row) => decodeNativeRecord(row)));
-    return decodeNativeThreadProjection(
-      db.query("SELECT id,change_key,updated_at,dm FROM native_conversation_threads").all(),
+    for (const record of records)
+      decodeNativeRecord(record).tapError((error) => unreadable.set(record.id, error));
+    const rows = db
+      .query<{ id: string }, []>(
+        "SELECT id,change_key,updated_at,dm FROM native_conversation_threads",
+      )
+      .all();
+    const threads = yield* decodeNativeThreadProjection(
+      rows.filter((row) => !unreadable.has(row.id)),
     );
+    return Result.ok({ threads, unreadable });
   });
 }
 /** The content a native summary was built from. */

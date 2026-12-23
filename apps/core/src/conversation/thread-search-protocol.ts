@@ -119,6 +119,7 @@ const responseSchema = z.discriminatedUnion("type", [
   z.strictObject({ id: z.string(), type: z.literal("hits"), hits: z.array(hit) }),
   z.strictObject({ id: z.string(), type: z.literal("strings"), strings: z.array(z.string()) }),
   z.strictObject({ id: z.string(), type: z.literal("persisted-error"), error: persistedError }),
+  z.strictObject({ id: z.string(), type: z.literal("open-failed"), message: z.string() }),
   z.strictObject({ id: z.string(), type: z.literal("failed"), message: z.string() }),
   workerMemorySampleMessageSchema,
   workerMemoryWatchdogExceededMessageSchema,

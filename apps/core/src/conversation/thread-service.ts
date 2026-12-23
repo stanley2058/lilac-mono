@@ -35,6 +35,7 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 
 import {
   conversationThreadEntryId,
+  describeThreadStoreFailure,
   type ConversationThreadMessage,
   type ConversationThreadRow,
   type ConversationThreadSearchFilters,
@@ -864,7 +865,7 @@ function classifyConversationThreadGenerationFailure(
   if (ConversationThreadSummaryParseError.is(cause)) return cause;
   if (ModelResolutionFailed.is(cause)) return cause;
   if (AISDKError.isInstance(cause)) return conversationThreadOperationFailed(operation, message);
-  if (cause instanceof Error && classifyBunSqliteError(cause)) {
+  if (cause instanceof Error && describeThreadStoreFailure(cause)) {
     return conversationThreadOperationFailed(operation, message);
   }
   return undefined;

@@ -4,7 +4,11 @@ import {
   type PersistedDataError,
 } from "@stanley2058/lilac-utils/persistence";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
-import { ConversationThreadStore, type ConversationThreadSearchHit } from "./thread-store";
+import {
+  ConversationThreadStore,
+  describeThreadStoreFailure,
+  type ConversationThreadSearchHit,
+} from "./thread-store";
 import {
   decodeThreadSearchRequest,
   type ThreadSearchRequest,
@@ -54,7 +58,7 @@ function openStore(
       ok: false,
       response: {
         id: request.id,
-        type: "failed",
+        type: "open-failed",
         message: `Thread search store open failed (${opened.sqliteCode})`,
       },
     };
@@ -111,6 +115,12 @@ async function run(request: ThreadSearchRequest): Promise<void> {
   const [result] = await Promise.allSettled([execute(request)]);
   if (result.status === "fulfilled") {
     postMessage(result.value);
+    return;
+  }
+  const message =
+    result.reason instanceof Error ? describeThreadStoreFailure(result.reason) : undefined;
+  if (message) {
+    postMessage({ id: request.id, type: "failed", message } satisfies ThreadSearchResponse);
     return;
   }
   if (Panic.is(result.reason)) return adaptToolResultToHost(Result.err(result.reason));

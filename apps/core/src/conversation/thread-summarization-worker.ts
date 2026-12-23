@@ -20,7 +20,7 @@ import {
   ConversationThreadService,
   type ConversationThreadAttachmentHydrator,
 } from "./thread-service";
-import { ConversationThreadStore } from "./thread-store";
+import { ConversationThreadStore, describeThreadStoreFailure } from "./thread-store";
 import {
   DEFAULT_SUMMARIZATION_WORKER_MAX_ISOLATE_BYTES,
   startWorkerMemoryWatchdog,
@@ -57,6 +57,8 @@ export function captureThreadSummarizationWorkerOperationFailure<Cause>(
 ): ThreadSummarizationWorkerOperationFailed | Panic {
   if (isPanic(cause)) return cause;
   if (ThreadSummarizationWorkerOperationFailed.is(cause)) return cause;
+  const message = cause instanceof Error ? describeThreadStoreFailure(cause) : undefined;
+  if (message) return new ThreadSummarizationWorkerOperationFailed({ message });
   return new Panic({
     message: "Conversation thread summarization worker defect",
     cause,
