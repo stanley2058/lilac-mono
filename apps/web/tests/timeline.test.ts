@@ -36,6 +36,29 @@ describe("native conversation grouping", () => {
     expect(grouped[2]?.parts).toHaveLength(1);
     expect(messages[0]?.parts).toHaveLength(1);
   });
+  it("reads each tool call of a long run a fixed number of times", () => {
+    const readsPerCall = (count: number) => {
+      let reads = 0;
+      const messages = Array.from({ length: count }, (_, index): DisplayMessage => {
+        const message = activity(`tool${index}`);
+        const [part] = message.parts;
+        if (!part) return message;
+        const counted = Object.defineProperty({ ...part }, "type", {
+          enumerable: true,
+          get: () => {
+            reads++;
+            return part.type;
+          },
+        });
+        return { ...message, parts: [counted] };
+      });
+      const grouped = groupActivityMessages(messages);
+      expect(grouped.map((message) => message.parts.length)).toEqual([count]);
+      expect(messages.every((message) => message.parts.length === 1)).toBe(true);
+      return reads / count;
+    };
+    expect(readsPerCall(400)).toBe(readsPerCall(4));
+  });
   it("joins adjacent publication fragments before rendering Markdown", () => {
     const parts: DisplayPart[] = [
       { type: "text", text: "```ts\nconst x =" },

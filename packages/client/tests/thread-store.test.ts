@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { ReadyTurnSlot, ReplayCheckpoint } from "@stanley2058/lilac-client-protocol";
 import { NativeThreadStore } from "../src/thread-store.ts";
 import {
@@ -276,6 +276,60 @@ describe("NativeThreadStore", () => {
       "middle",
       "last",
     ]);
+  });
+
+  test("a page copies the turn a fixed number of times, and changes neither input", () => {
+    const part = (index: number) => ({ type: "text" as const, text: `part ${index}` });
+    const copiedPerItem = (count: number) => {
+      const store = new NativeThreadStore();
+      const held = {
+        id: "held",
+        role: "assistant" as const,
+        metadata: { position: 0 },
+        parts: [part(0)],
+      };
+      const page = {
+        turnId: "turn_0",
+        historyGeneration: 0,
+        projectionRevision: 1,
+        messages: Array.from({ length: count }, (_, index) => ({
+          id: `added_${index}`,
+          role: "assistant" as const,
+          metadata: { position: index + 1 },
+          parts: [],
+        })),
+        chunks: Array.from({ length: count }, (_, index) => ({
+          messageId: "held",
+          partIndex: index + 1,
+          part: part(index + 1),
+        })),
+      };
+      store.replay({
+        kind: "window",
+        checkpoint: checkpoint(),
+        slots: [{ ...ready(0), messages: [held], partsCursor: "p_0_1" }],
+      });
+      let copied = 0;
+      const iterate = Array.prototype[Symbol.iterator];
+      const spy = spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (
+        this: unknown[],
+      ) {
+        copied += this.length;
+        return iterate.call(this);
+      });
+      const outcome = store.turnPage("slot_0", "p_0_1", page);
+      spy.mockRestore();
+      expect(outcome).toBe("applied");
+      const slot = store.get("slot_0");
+      expect(slot?.kind === "ready" && slot.messages.length).toBe(count + 1);
+      expect(slot?.kind === "ready" && slot.messages[0]?.parts).toEqual(
+        Array.from({ length: count + 1 }, (_, index) => part(index)),
+      );
+      expect(held.parts).toHaveLength(1);
+      expect(page.messages).toHaveLength(count);
+      return copied / count;
+    };
+    expect(copiedPerItem(100)).toBeLessThanOrEqual(copiedPerItem(10));
   });
 
   test("a new message joins a turn that is loaded in part, and pages still fill the gap", () => {

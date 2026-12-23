@@ -74,13 +74,21 @@ function mergeAdjacentActivities(messages: readonly DisplayMessage[]): DisplayMe
     message.role === "assistant" &&
     message.parts.length > 0 &&
     message.parts.every((part) => part.type === "data-activity");
+  let first: DisplayMessage | undefined;
+  let parts: DisplayPart[] | undefined;
   for (const message of messages) {
-    const previous = grouped.at(-1);
-    if (previous && activityOnly(previous) && activityOnly(message)) {
-      grouped[grouped.length - 1] = { ...previous, parts: [...previous.parts, ...message.parts] };
+    const activity = activityOnly(message);
+    if (!first || !activity) {
+      first = activity ? message : undefined;
+      parts = undefined;
+      grouped.push(message);
       continue;
     }
-    grouped.push(message);
+    if (!parts) {
+      parts = [...first.parts];
+      grouped[grouped.length - 1] = { ...first, parts };
+    }
+    parts.push(...message.parts);
   }
   return grouped;
 }

@@ -2,6 +2,7 @@ import { displayPartSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import type {
   DisplayMessage,
+  DisplayPart,
   Hydration,
   LiveUpdate,
   ReadyTurnSlot,
@@ -313,7 +314,8 @@ export class NativeThreadStore {
       target.slot.partsCursor !== expectedCursor
     )
       return "ignored";
-    let messages = target.slot.messages;
+    const messages = [...target.slot.messages];
+    const grownParts = new Map<string, DisplayPart[]>();
     let resumeCursor: string | undefined;
     const indexes = new Map(messages.map((message, index) => [message.id, index]));
     for (const message of page.messages) {
@@ -333,7 +335,7 @@ export class NativeThreadStore {
         continue;
       }
       indexes.set(message.id, messages.length);
-      messages = [...messages, message];
+      messages.push(message);
     }
     for (const received of page.chunks ?? []) {
       const restartCursor = `p_${messagePosition(page.messages, received.messageId, messages)}_${received.partIndex}`;
@@ -355,11 +357,16 @@ export class NativeThreadStore {
           return "ignored";
         continue;
       }
-      messages = messages.with(index, { ...message, parts: [...message.parts, chunk.part] });
+      const grown = grownParts.get(message.id);
+      if (grown) {
+        grown.push(chunk.part);
+        continue;
+      }
+      const parts = [...message.parts, chunk.part];
+      grownParts.set(message.id, parts);
+      messages[index] = { ...message, parts };
     }
-    messages = [...messages].sort(
-      (a, b) => (a.metadata?.position ?? 0) - (b.metadata?.position ?? 0),
-    );
+    messages.sort((a, b) => (a.metadata?.position ?? 0) - (b.metadata?.position ?? 0));
     const value: CachedSlot = {
       revision: page.projectionRevision,
       slot: {
