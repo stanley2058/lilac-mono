@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "files": {
+    "apps/core/tests/stress/fanout.stress.ts": 207955,
+    "apps/core/tests/stress/storage.stress.ts": 195250,
+    "apps/core/tests/stress/state.stress.ts": 178155,
+    "apps/core/tests/stress/browser.stress.ts": 102596,
+    "apps/core/tests/stress/memory.stress.ts": 89803,
+    "apps/core/tests/stress/faults.stress.ts": 88637,
+    "apps/core/tests/stress/crash.stress.ts": 70875,
+    "apps/core/tests/stress/history.stress.ts": 65504,
+    "apps/core/tests/stress/tools.stress.ts": 54008,
+    "apps/core/tests/stress/reply.stress.ts": 29797
+  }
+}

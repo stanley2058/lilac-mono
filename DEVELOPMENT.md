@@ -285,6 +285,9 @@ bun run test:stress:full
 bun test --timeout=600000 ./apps/core/tests/stress/state.stress.ts
 ```
 
+`timings.json` lets `test:stress` start the slowest lanes first. After a lane changes a lot, measure again with
+`bun run test:stress --update-timings`. With 6 lanes at once instead of 4, cases missed their time limits.
+
 Each lane is one file, and the last command runs one of them:
 
 | Lane | What it covers |
