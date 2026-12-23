@@ -42,6 +42,16 @@ export type ModelMediaFilter = {
     readonly details: AiErrorLogDetails | undefined;
     readonly messages: readonly ModelMessage[];
   }): boolean;
+  /**
+   * After the refusal of a request as too large, marks the oldest media for omission from later
+   * views, until half of its size is gone, because no provider says how much would fit. Returns
+   * false when no media is left to omit.
+   */
+  recordTooLarge(input: {
+    readonly details: AiErrorLogDetails | undefined;
+    readonly messages: readonly ModelMessage[];
+    readonly target: StoredResourceProviderTarget;
+  }): boolean;
   apply(messages: readonly ModelMessage[], target: StoredResourceProviderTarget): ModelMessage[];
 };
 
@@ -69,13 +79,27 @@ export function createModelMediaFilter(): ModelMediaFilter {
         recordNew(input.messages.flatMap(messageMedia), reason)
       );
     },
+    recordTooLarge({ details, messages, target }) {
+      const sizes = new Map<string, number>();
+      for (const part of messages.flatMap(messageMedia)) {
+        const fingerprint = mediaFingerprint(part);
+        if (!rejections.has(fingerprint) && isReadable(target, part))
+          sizes.set(fingerprint, mediaSize(part));
+      }
+      let remaining = [...sizes.values()].reduce((total, size) => total + size, 0);
+      const goal = remaining / 2;
+      const reason = details ? shortReason(errorMessage(details)) : "The request was too large.";
+      for (const [fingerprint, size] of sizes) {
+        rejections.set(fingerprint, reason);
+        remaining -= size;
+        if (remaining <= goal) break;
+      }
+      return sizes.size > 0;
+    },
     apply(messages, target) {
-      // The Claude Code bridge converts file parts itself.
-      const gateCapability = target.family === "ai-sdk";
-      if (!gateCapability && rejections.size === 0) return [...messages];
+      if (target.family !== "ai-sdk" && rejections.size === 0) return [...messages];
       return replaceMedia(messages, (part, readPath) => {
-        if (gateCapability && !providerTargetSupportsMediaType(target, capabilityMediaType(part)))
-          return unsupportedMediaText(part, readPath);
+        if (!isReadable(target, part)) return unsupportedMediaText(part, readPath);
         if (rejections.size === 0) return null;
         const reason = rejections.get(mediaFingerprint(part));
         return reason === undefined ? null : rejectedMediaText(part, readPath, reason);
@@ -87,11 +111,26 @@ export function createModelMediaFilter(): ModelMediaFilter {
 function rejectedInputReason(error: AiErrorLogDetails | undefined): string | null {
   if (error?.statusCode === undefined || !REJECTED_INPUT_STATUS_CODES.has(error.statusCode))
     return null;
-  const message =
+  const message = errorMessage(error);
+  return isLikelyContextOverflowError(message) ? null : shortReason(message);
+}
+
+function errorMessage(error: AiErrorLogDetails): string {
+  return (
     (error.providerMessage ?? error.aiErrorMessage).trim() ||
-    `HTTP ${error.statusCode} with no error message.`;
-  if (isLikelyContextOverflowError(message)) return null;
+    `HTTP ${error.statusCode} with no error message.`
+  );
+}
+
+function shortReason(message: string): string {
   return message.length > MAX_REASON_LENGTH ? `${message.slice(0, MAX_REASON_LENGTH)}…` : message;
+}
+
+/** The Claude Code bridge converts file parts itself. */
+function isReadable(target: StoredResourceProviderTarget, part: MediaPart): boolean {
+  return (
+    target.family !== "ai-sdk" || providerTargetSupportsMediaType(target, capabilityMediaType(part))
+  );
 }
 
 /** The provider accepted everything up to the last assistant message, so later media is suspect first. */
@@ -261,6 +300,11 @@ function mediaSource(part: MediaPart): FingerprintSource {
     case "image-file-reference":
       return JSON.stringify(part.providerReference);
   }
+}
+
+function mediaSize(part: MediaPart): number {
+  const source = mediaSource(part);
+  return typeof source === "string" ? source.length : source.byteLength;
 }
 
 function isInlineFileData(

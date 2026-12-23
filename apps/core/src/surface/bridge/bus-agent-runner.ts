@@ -91,6 +91,8 @@ import {
   advanceHistoryProviderState,
   AiSdkPiAgent,
   attachAutoCompaction,
+  isLikelyContextOverflowError,
+  NewestMessageTooLarge,
   buildSafeRecoveryCheckpoint,
   buildSyntheticToolCallId,
   classifyHistoryProviderFamily,
@@ -5087,6 +5089,46 @@ export async function startBusAgentRunner(params: {
             return true;
           };
           const modelMediaFilter = createModelMediaFilter();
+          const modelViewMediaTarget = () =>
+            resolveModelViewMediaTarget({
+              provider: activeBinding.resolved.provider,
+              capability: activeBinding.capabilityInfo,
+            });
+          let overflowCompactionTried = false;
+          const retryWithoutOldestMedia = <ErrorCause>(
+            error: ErrorCause,
+            projectedError: ReturnType<typeof projectBusAgentRunnerError>,
+            errorContext: Parameters<
+              NonNullable<Parameters<typeof attachAutoCompaction>[1]["baseTurnErrorHandler"]>
+            >[1],
+          ): boolean => {
+            if (
+              !agent ||
+              !errorContext.retrySafety.canRetry ||
+              errorContext.abortSignal?.aborted ||
+              (errorContext.phase !== "model-call" && !(error instanceof NewestMessageTooLarge))
+            )
+              return false;
+            const tooLarge =
+              projectedError.details?.statusCode === 413 ||
+              (overflowCompactionTried && isLikelyContextOverflowError(error));
+            if (!tooLarge) return false;
+            const recorded = modelMediaFilter.recordTooLarge({
+              details: projectedError.details,
+              messages: agent.state.messages,
+              target: modelViewMediaTarget(),
+            });
+            if (!recorded) return false;
+            logger.warn(
+              "request is too large; retrying without its oldest attachments",
+              formatBridgeLogContext({
+                requestId: headers.request_id,
+                sessionId: headers.session_id,
+                modelSpec: activeBinding.resolved.spec,
+              }),
+            );
+            return true;
+          };
           const retryWithoutRejectedMedia = <ErrorCause>(
             error: ErrorCause,
             projectedError: ReturnType<typeof projectBusAgentRunnerError>,
@@ -5134,7 +5176,10 @@ export async function startBusAgentRunner(params: {
               )
             )
               return "retry" as const;
-            if (retryWithoutRejectedMedia(error, projectedError, errorContext))
+            if (
+              retryWithoutOldestMedia(error, projectedError, errorContext) ||
+              retryWithoutRejectedMedia(error, projectedError, errorContext)
+            )
               return "retry" as const;
             return "fail" as const;
           };
@@ -5298,13 +5343,7 @@ export async function startBusAgentRunner(params: {
               transformContext,
               fullBudget,
             );
-            const mediaFiltered = modelMediaFilter.apply(
-              historyPrepared,
-              resolveModelViewMediaTarget({
-                provider: activeBinding.resolved.provider,
-                capability: activeBinding.capabilityInfo,
-              }),
-            );
+            const mediaFiltered = modelMediaFilter.apply(historyPrepared, modelViewMediaTarget());
             const scrubbed = scrubLargeBinaryForModelView(mediaFiltered, {
               maxBytesPerPart: cfg.tools.media.maxInlineBytesPerPart,
               maxBytesTotal: cfg.tools.media.maxInlineBytesTotal,
@@ -5405,6 +5444,7 @@ export async function startBusAgentRunner(params: {
                 });
               },
               onOverflowRecoveryAttempt: ({ spec, attempt, maxAttempts }) => {
+                overflowCompactionTried = true;
                 logger.info("auto-compaction overflow recovery retry", {
                   requestId: headers.request_id,
                   sessionId: headers.session_id,
@@ -6133,6 +6173,7 @@ export async function startBusAgentRunner(params: {
 
             if (event.type === "turn_end") {
               transientRetryController.reset();
+              overflowCompactionTried = false;
               retryAttemptHadReasoning = false;
               const turnText = finalText.slice(turnTextStartIndex);
               const turnDeliveryText = turnHasFinalAnswerPhase ? turnFinalAnswerText : turnText;

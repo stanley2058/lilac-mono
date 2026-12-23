@@ -234,3 +234,27 @@ test("reports the status code when the provider gives no error message", () => {
     expect.stringContaining("Provider error: HTTP 415 with no error message."),
   );
 });
+
+test("omits the oldest readable half of the media of a request that is too large", () => {
+  const filter = createModelMediaFilter();
+  const image = (data: string) => ({ type: "image" as const, image: data, mediaType: "image/png" });
+  const history: ModelMessage[] = [
+    { role: "user", content: [rejectedPdf, image("a".repeat(10)), image("b".repeat(10))] },
+    { role: "assistant", content: "seen" },
+    { role: "user", content: [image("c".repeat(10)), image("d".repeat(10))] },
+  ];
+  const target = { ...vision, supportsPdf: false };
+  const tooLarge = { details: { ...details, statusCode: 413 }, messages: history, target };
+  const images = () => {
+    const view = JSON.stringify(filter.apply(history, target));
+    return ["a", "b", "c", "d"].filter((name) => view.includes(name.repeat(10)));
+  };
+
+  expect(filter.recordTooLarge(tooLarge)).toBe(true);
+  expect(images()).toEqual(["c", "d"]);
+  expect(filter.recordTooLarge(tooLarge)).toBe(true);
+  expect(images()).toEqual(["d"]);
+  expect(filter.recordTooLarge(tooLarge)).toBe(true);
+  expect(images()).toEqual([]);
+  expect(filter.recordTooLarge(tooLarge)).toBe(false);
+});

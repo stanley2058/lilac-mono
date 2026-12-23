@@ -7,6 +7,7 @@ import { WorkflowEngine } from "../../../src/workflow/workflow-engine";
 import { subagentTools } from "../../../src/tools/subagent";
 import { describe, expect, it, jest, spyOn } from "bun:test";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
@@ -21,6 +22,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import type { CoreToolPluginManager } from "../../../src/plugins";
+import type { ResourceAccess } from "../../../src/resource/service";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import {
   startResultForTest,
@@ -51,6 +53,8 @@ import {
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
 useTestBlobStore();
+
+type ModelPrompt = MockLanguageModelV4["doStreamCalls"][number]["prompt"];
 
 describe("startBusAgentRunner production path", () => {
   it.each([
@@ -298,6 +302,133 @@ describe("startBusAgentRunner production path", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe("a request that is too large", () => {
+    const png = (seed: number) =>
+      new Uint8Array([
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+        ...Array.from({ length: 3_000 }, () => seed),
+      ]);
+    const uriOf = (seed: number) => `resource://r1_${String(seed).padStart(32, "0")}` as const;
+    const picture = (seed: number) => ({
+      type: "resource" as const,
+      uri: uriOf(seed),
+      mediaType: "image/png",
+    });
+    const resourceAccess: Pick<ResourceAccess, "describe" | "open"> = {
+      describe: (uri) => Result.ok({ uri, detectedMediaType: "image/png" }),
+      open: async (uri) => {
+        const image = png(Number(uri.slice(-1)));
+        const blob = {
+          version: 1 as const,
+          objectId: `b1_${uri.slice(-32)}` as const,
+          sha256: createHash("sha256").update(image).digest("hex"),
+          byteLength: image.byteLength,
+        };
+        return Result.ok({
+          descriptor: { uri, detectedMediaType: "image/png" },
+          classification: { kind: "image" as const, mediaType: "image/png" },
+          blob,
+          stream: new Blob([image]).stream(),
+          completion: Promise.resolve(Result.ok(blob)),
+        });
+      },
+    };
+    /** Each image is named by the byte that fills it. */
+    const imagesIn = (prompt: ModelPrompt) =>
+      prompt.flatMap((message) =>
+        message.role === "user"
+          ? message.content.flatMap((part) =>
+              part.type === "file" && part.data.type === "data"
+                ? [Buffer.from(part.data.data as string, "base64").at(-1)!]
+                : [],
+            )
+          : [],
+      );
+
+    async function runWithImages(input: {
+      messages: unknown[];
+      statusCode: number;
+      message: string;
+      acceptedImages: number;
+    }) {
+      const requests: { images: number[]; text: string }[] = [];
+      let summaries = 0;
+      await using harness = await startScriptedRunner({
+        config: scriptedModelConfig(),
+        resourceAccess,
+        doStream: async ({ prompt }) => {
+          const text = JSON.stringify(prompt);
+          if (text.includes("anchored")) {
+            summaries += 1;
+            return level1TextStep("summary");
+          }
+          const images = imagesIn(prompt);
+          requests.push({ images, text });
+          if (images.length <= input.acceptedImages) return level1TextStep("done");
+          throw new APICallError({
+            message: input.message,
+            url: "https://provider.test",
+            requestBodyValues: {},
+            statusCode: input.statusCode,
+            isRetryable: false,
+          });
+        },
+      });
+      const requestId = "github:too-large";
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({
+        requestId,
+        sessionId: "too-large",
+        text: "",
+        messages: input.messages as ModelMessage[],
+      });
+      expect(await lifecycle.terminal, JSON.stringify(lifecycle.details)).toBe("resolved");
+      return { requests, summaries, images: requests.map((request) => request.images) };
+    }
+
+    it("leaves out the oldest attachments after a 413", async () => {
+      const { images, summaries, requests } = await runWithImages({
+        messages: [{ role: "user", content: [1, 2, 3, 4].map(picture) }],
+        statusCode: 413,
+        message: "Request Entity Too Large",
+        acceptedImages: 1,
+      });
+
+      expect(images).toEqual([[1, 2, 3, 4], [3, 4], [4]]);
+      expect(summaries).toBe(0);
+      expect(requests[2]?.text.split('code=\\"provider_rejected\\"')).toHaveLength(4);
+      expect(requests[2]?.text).toContain("Provider error: Request Entity Too Large");
+    });
+
+    it.each([
+      ["after a compaction that did not help", 1],
+      ["when there is nothing to compact", 0],
+    ])("leaves out an attachment %s", async (_name, answeredTurns) => {
+      const { images, summaries } = await runWithImages({
+        messages: [
+          ...Array.from({ length: answeredTurns }, () => [
+            { role: "user", content: "first question" },
+            { role: "assistant", content: "first answer" },
+          ]).flat(),
+          { role: "user", content: [{ type: "text", text: "look" }, picture(1)] },
+        ],
+        statusCode: 400,
+        message: "This model's maximum context length is 100000 tokens.",
+        acceptedImages: 0,
+      });
+
+      expect(images).toEqual([...Array.from({ length: answeredTurns + 1 }, () => [1]), []]);
+      expect(summaries).toBe(answeredTurns);
+    });
   });
 
   it("carries one projected origin through capability issuance and Level 1 context", async () => {

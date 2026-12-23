@@ -88,8 +88,9 @@ export class AutoCompactionFailed extends TaggedError("AutoCompactionFailed")<{
   readonly message: string;
 }> {}
 
-/** The user has to act on this one, so no retry or compaction may follow it. */
-class NewestMessageTooLarge extends TaggedError("NewestMessageTooLarge")<{
+/** No compaction can help here. The cause is the refusal of the provider, if there was one. */
+export class NewestMessageTooLarge extends TaggedError("NewestMessageTooLarge")<{
+  readonly cause?: OpaqueAgentValue;
   readonly message: string;
 }> {}
 
@@ -1791,8 +1792,8 @@ async function selectNewestInput(params: {
   return { indexes, tokens, newestTokens, room };
 }
 
-function newestMessageTooLarge(message: string): AutoCompactionFailed {
-  return autoCompactionFailure(new NewestMessageTooLarge({ message }));
+function newestMessageTooLarge(message: string, cause?: OpaqueAgentValue): AutoCompactionFailed {
+  return autoCompactionFailure(new NewestMessageTooLarge({ cause, message }));
 }
 
 function describeNewestMessageOverBudget(
@@ -2037,6 +2038,7 @@ export async function attachAutoCompaction(
     : null;
   let inCompaction = false;
   let overflowRecoveryAttempts = 0;
+  let lastOverflowError: OpaqueAgentValue;
   let lengthCompactionScheduled = false;
   let lastTurnInputTokens: number | null = null;
   let lastModelInputEstimate: number | null = null;
@@ -2142,13 +2144,12 @@ export async function attachAutoCompaction(
   };
 
   const turnErrorHandler: TurnErrorHandler = async (error, context) => {
-    if (error instanceof NewestMessageTooLarge) return "fail";
     if (options.baseTurnErrorHandler) {
       const baseDecision = await options.baseTurnErrorHandler(error, context);
       if (baseDecision === "retry") return "retry";
     }
 
-    if (!context.retrySafety.canRetry) return "fail";
+    if (!context.retrySafety.canRetry || error instanceof NewestMessageTooLarge) return "fail";
 
     const decision = computeOverflowRecoveryDecision({
       error,
@@ -2170,6 +2171,7 @@ export async function attachAutoCompaction(
     }
 
     overflowRecoveryAttempts = decision.nextAttempts;
+    lastOverflowError = error;
     options.onOverflowRecoveryAttempt?.({
       spec: currentCapability.spec,
       attempt: overflowRecoveryAttempts,
@@ -2447,16 +2449,15 @@ export async function attachAutoCompaction(
       verbatimInput: newestInput.indexes,
       forceCompaction: pendingReason !== "threshold",
     });
-    if (boundary === 0 && pendingReason === "overflow") {
+    if (boundary === 0) {
+      pendingCompactionReason = null;
+      if (pendingReason !== "overflow") return;
       return signalAutoCompactionHost(
         newestMessageTooLarge(
           `${latestCapability.spec} refused the newest message as too large. Shorten it, send it in parts, or choose a model with a larger context window.`,
+          lastOverflowError,
         ),
       );
-    }
-    if (boundary === 0) {
-      pendingCompactionReason = null;
-      return;
     }
 
     const estimatedInputTokens = floorAwareFullViewTokens;
