@@ -545,6 +545,21 @@ describe("classifyDiscordSurfaceError", () => {
     });
   });
 
+  it.each([
+    ["a refused connection", Object.assign(new TypeError("refused"), { code: "ECONNREFUSED" })],
+    ["an unresolved host", Object.assign(new TypeError("no host"), { code: "ENOTFOUND" })],
+    ["a reset connection", Object.assign(new TypeError("reset"), { code: "ECONNRESET" })],
+    ["a request without an answer", new DOMException("The operation was aborted.", "AbortError")],
+    ["a timeout", new DOMException("The operation timed out.", "TimeoutError")],
+  ])("classifies %s as unavailable", (_name, cause) => {
+    expect(classifyDiscordSurfaceError("push-output", cause)).toMatchObject({
+      _tag: "SurfaceUnavailable",
+      platform: "discord",
+      operation: "push-output",
+      message: cause.message,
+    });
+  });
+
   it("classifies adapter availability and leaves unknown defects unclassified", () => {
     expect(
       classifyDiscordSurfaceError(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { Result } from "better-result";
+import { Panic, Result } from "better-result";
 import {
   DiscordOutputStream,
   buildDiscordProgressLines,
@@ -738,8 +738,11 @@ describe.concurrent("output operation failures", () => {
     expect(createdMessageIds).toEqual([]);
   });
 
-  it("does not finish successfully when embed synchronization fails", async () => {
-    const { client } = createFakeDiscordClient({ editFailure: { status: 503 } });
+  const unanswered = Object.assign(new TypeError("refused"), { code: "ECONNREFUSED" });
+  const defect = new RangeError("Maximum call stack size exceeded.");
+
+  it.each([unanswered, defect])("returns a failure when a send throws %p", async (sendFailure) => {
+    const { client } = createFakeDiscordClient({ sendFailure });
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
@@ -749,15 +752,54 @@ describe.concurrent("output operation failures", () => {
       workingIndicators: ["Working"],
     });
 
-    await out.push({ type: "text.delta", delta: "hello" });
-    const result = await out.finish();
-    expect(result.status).toBe("error");
-    if (result.status === "ok") throw new Error("expected finish failure");
+    const result = await out.push({ type: "text.delta", delta: "hello" });
+
+    if (result.status === "ok") throw new Error("expected push failure");
     expect(result.error).toMatchObject({
-      _tag: "SurfaceOperationPartiallyCompleted",
-      operation: "finish-output",
+      _tag: "SurfaceUnavailable",
+      operation: "push-output",
+      message: sendFailure.message,
     });
   });
+
+  it("still throws a Panic", async () => {
+    const panic = new Panic({ message: "output invariant failed" });
+    const { client } = createFakeDiscordClient({ sendFailure: panic });
+    const out = new DiscordOutputStream({
+      client,
+      sessionRef: { platform: "discord", channelId: "chan" },
+      useSmartSplitting: false,
+      outputMode: "inline",
+      reasoningDisplayMode: "none",
+      workingIndicators: ["Working"],
+    });
+
+    await expect(out.push({ type: "text.delta", delta: "hello" })).rejects.toBe(panic);
+  });
+
+  it.each([{ status: 503 }, unanswered, defect])(
+    "does not finish successfully when an embed edit throws %p",
+    async (editFailure) => {
+      const { client } = createFakeDiscordClient({ editFailure });
+      const out = new DiscordOutputStream({
+        client,
+        sessionRef: { platform: "discord", channelId: "chan" },
+        useSmartSplitting: false,
+        outputMode: "inline",
+        reasoningDisplayMode: "none",
+        workingIndicators: ["Working"],
+      });
+
+      await out.push({ type: "text.delta", delta: "hello" });
+      const result = await out.finish();
+      expect(result.status).toBe("error");
+      if (result.status === "ok") throw new Error("expected finish failure");
+      expect(result.error).toMatchObject({
+        _tag: "SurfaceOperationPartiallyCompleted",
+        operation: "finish-output",
+      });
+    },
+  );
 
   it("continues streaming in a fresh message when the edited message was deleted", async () => {
     const { client, createdMessageIds, operations } = createFakeDiscordClient({

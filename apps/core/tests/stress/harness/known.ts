@@ -34,6 +34,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "stop-while-busy": ["MEMORY", "SHUTDOWN", "STALL"],
   // A write that fails for lack of space ends the process.
   "full-disk": ["EXIT"],
+  // One failed edit of the preview ends the relay, and each part of an answer gets one attempt.
+  "discord-outage": ["LOSS"],
   // The retry rules search the message of a permanent error for numbers and words.
   "large-provider-error": ["REPEAT"],
   // In a text without a space, the redaction of one credential takes everything that follows it.

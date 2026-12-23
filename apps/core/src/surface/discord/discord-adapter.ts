@@ -43,6 +43,7 @@ import {
   resolveDiscordDbPath,
   resolveDiscordTokenResult,
 } from "@stanley2058/lilac-utils";
+import { isNetworkFailure } from "@stanley2058/lilac-utils/oauth-refresh";
 import type {
   ContentOpts,
   DiscordMsgRef,
@@ -169,6 +170,11 @@ export function captureDiscordSurfaceError(cause: unknown): Error | Panic {
   return new CapturedDiscordSurfaceError(message, { code, status, retryAfter });
 }
 
+function isDiscordConnectionFailure(error: Error): boolean {
+  // discord.js aborts a request that Discord does not answer in time.
+  return error.name === "AbortError" || isNetworkFailure(error);
+}
+
 export function classifyDiscordSurfaceError(
   operation: SurfaceOperation,
   error: unknown,
@@ -176,6 +182,13 @@ export function classifyDiscordSurfaceError(
 ): SurfaceOperationError | null {
   if (error instanceof DiscordAdapterUnavailable) {
     return new SurfaceUnavailable({ platform: "discord", operation, message: error.message });
+  }
+  if (error instanceof Error && isDiscordConnectionFailure(error)) {
+    return new SurfaceUnavailable({
+      platform: "discord",
+      operation,
+      message: messageOverride ?? error.message,
+    });
   }
   const parsed = discordOperationErrorSchema.safeParse(error);
   if (!parsed.success) return null;

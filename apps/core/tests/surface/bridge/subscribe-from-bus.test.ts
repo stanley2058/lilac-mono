@@ -1874,6 +1874,27 @@ describe("bridgeBusToAdapter", () => {
     await bridge.stop();
   });
 
+  it("stops tail processing when a preview cannot be discarded", async () => {
+    const deliveries: DeliveryObservation[] = [];
+    const { adapter, bridge, publishReply, publishDelta, publishOutput } = await startRelay(
+      "discord:chan:discard_failure",
+      { onDelivery: (delivery) => deliveries.push(delivery) },
+    );
+
+    await publishReply();
+    await publishDelta("preview");
+    if (!adapter.stream) throw new Error("relay output stream was not started");
+    adapter.stream.nextAbortFailure = new Error("forced abort failure");
+    await publishOutput(lilacEventTypes.EvtAgentOutputTextReset, {
+      text: "",
+      discardPreview: true,
+    });
+
+    expect(deliveries.at(-1)).toMatchObject({ disposition: "stop", contextHasCommit: false });
+
+    await bridge.stop();
+  });
+
   it("finishes terminal relay cleanup before rethrowing the original Panic", async () => {
     const requestId = "discord:chan:terminal_cleanup_panic";
     const { adapter, bridge, publishReply, publishDelta, publishOutput } =

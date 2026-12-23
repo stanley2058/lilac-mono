@@ -18,6 +18,7 @@ import {
   createLogger,
   createWorkingIndicatorQueue,
   formatWorkingStatus,
+  redactErrorTextForLog,
 } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -36,6 +37,7 @@ import {
   SurfaceUnavailable,
   settleSurfaceFallback,
   type SurfaceOperation,
+  type SurfaceOperationError,
   type SurfaceOperationResult,
 } from "../../adapter";
 import type {
@@ -68,7 +70,7 @@ import { buildDiscordTableChunks, type DiscordPlainChunk } from "./discord-table
 import { isTextSendableChannel, type SendableDiscordChannel } from "../discord-channel-guards";
 import { captureDiscordSurfaceError, classifyDiscordSurfaceError } from "../discord-adapter";
 
-const tableOutputLogger = createLogger({ module: "surface:discord:output" });
+const outputLogger = createLogger({ module: "surface:discord:output" });
 
 function asDiscordMsgRef(channelId: string, messageId: string): MsgRef {
   return { platform: "discord", channelId, messageId };
@@ -124,6 +126,30 @@ class DiscordOutputInvariantViolation extends TaggedError("DiscordOutputInvarian
   readonly message: string;
 }> {}
 
+function discordOutputFailure(operation: SurfaceOperation, error: Error): SurfaceOperationError {
+  if (error instanceof DiscordOutputPlatformUnsupported) {
+    return new SurfacePlatformMismatch({
+      operation,
+      refRole: "sessionRef",
+      expectedPlatform: "discord",
+      receivedPlatform: error.platform,
+      message: error.message,
+    });
+  }
+  if (error instanceof DiscordOutputChannelUnavailable) {
+    return new SurfaceUnavailable({ platform: "discord", operation, message: error.message });
+  }
+  if (error instanceof DiscordEmbedEditFailed) return discordOutputFailure(operation, error.cause);
+  const classified = classifyDiscordSurfaceError(operation, error);
+  if (classified) return classified;
+  outputLogger.error("unexpected discord output failure", {
+    operation,
+    errorMessage: redactErrorTextForLog(error.message),
+    stack: redactErrorTextForLog(error.stack ?? error.name),
+  });
+  return new SurfaceUnavailable({ platform: "discord", operation, message: error.message });
+}
+
 async function captureDiscordOutputOperation<T>(
   operation: SurfaceOperation,
   effect: () => Promise<T>,
@@ -132,55 +158,12 @@ async function captureDiscordOutputOperation<T>(
     try: effect,
     catch: captureDiscordSurfaceError,
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: SurfaceOperationResult<T> }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "failure"; readonly cause: Error }
-  >({
-    ok: (value) => ({ kind: "result", result: Result.ok(value) }),
-    err: (cause) => {
-      if (Panic.is(cause)) return { kind: "panic", panic: cause };
-      if (cause instanceof DiscordOutputPlatformUnsupported) {
-        return {
-          kind: "result",
-          result: Result.err(
-            new SurfacePlatformMismatch({
-              operation,
-              refRole: "sessionRef",
-              expectedPlatform: "discord",
-              receivedPlatform: cause.platform,
-              message: cause.message,
-            }),
-          ),
-        };
-      }
-      if (cause instanceof DiscordOutputChannelUnavailable) {
-        return {
-          kind: "result",
-          result: Result.err(
-            new SurfaceUnavailable({ platform: "discord", operation, message: cause.message }),
-          ),
-        };
-      }
-      if (cause instanceof DiscordEmbedEditFailed) {
-        const classified = classifyDiscordSurfaceError(operation, cause.cause);
-        if (classified) return { kind: "result", result: Result.err(classified) };
-        return { kind: "failure", cause };
-      }
-      if (cause instanceof DiscordOutputInvariantViolation) {
-        return {
-          kind: "panic",
-          panic: new Panic({ message: "Discord output invariant violated", cause }),
-        };
-      }
-      const classified = classifyDiscordSurfaceError(operation, cause);
-      if (classified) return { kind: "result", result: Result.err(classified) };
-      return { kind: "failure", cause };
-    },
-  });
-  if (outcome.kind === "panic") return adaptDiscordOutputResultToHost(Result.err(outcome.panic));
-  if (outcome.kind === "failure") return adaptDiscordOutputResultToHost(Result.err(outcome.cause));
-  return outcome.result;
+  if (captured.isErr()) {
+    const error = captured.error;
+    if (Panic.is(error)) return adaptDiscordOutputResultToHost(Result.err(error));
+    return Result.err(discordOutputFailure(operation, error));
+  }
+  return Result.ok(captured.value);
 }
 
 function discordOutputSessionResult(
@@ -1597,7 +1580,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const channelFetchedAt = performance.now();
     const displayChunks = await this.buildFinalPlainChunks();
     if (imageOutput) {
-      tableOutputLogger.debug("table_image.output.prepared", {
+      outputLogger.debug("table_image.output.prepared", {
         ...logContext,
         channelFetchMs: channelFetchedAt - preparationStartedAt,
         buildChunksMs: performance.now() - channelFetchedAt,
@@ -1662,7 +1645,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       }
       const sendStartedAt = performance.now();
       if (imageOutput) {
-        tableOutputLogger.debug("table_image.output.send.start", {
+        outputLogger.debug("table_image.output.send.start", {
           ...logContext,
           chunkIndex: i,
           tableImageBytes: chunk.tableImage?.bytes.byteLength ?? 0,
@@ -1675,7 +1658,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       });
 
       if (imageOutput) {
-        tableOutputLogger.debug("table_image.output.send.complete", {
+        outputLogger.debug("table_image.output.send.complete", {
           ...logContext,
           chunkIndex: i,
           messageId: msg.id,
@@ -1764,7 +1747,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.done.resolve();
     await this.running;
     if (this.deps.markdownTableRender?.style === "image") {
-      tableOutputLogger.debug("table_image.output.preview.settled", {
+      outputLogger.debug("table_image.output.preview.settled", {
         requestId: this.deps.opts?.requestId,
         durationMs: performance.now() - previewStartedAt,
       });

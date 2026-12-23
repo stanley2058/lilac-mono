@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, test } from "bun:test";
 import path from "node:path";
-import { Lane, withLane } from "./harness/audit";
+import { BOUNDS, Lane, withLane } from "./harness/audit";
 import { poll } from "./harness/core";
+import { askOnDiscord, withDiscord } from "./harness/discord";
 import { handsOutPiece, replyRequested, start, work } from "./harness/faults";
 import { check } from "./harness/known";
 import { payload } from "./harness/payload";
@@ -121,6 +122,56 @@ test("a large provider error", async () => {
     mayFail: true,
     restart: true,
     script: () => ({ fault: { kind: "error", status: 400, message } }),
+  });
+  check(id, findings);
+});
+
+test("Discord refuses connections while two sessions work", async () => {
+  const id = "discord-outage";
+  const findings = await withDiscord(id, {}, async (lane, discord, findings, rest) => {
+    const { core } = lane;
+    const answers = { main: "The command has ended.", other: `${"A word. ".repeat(200)}The end.` };
+    const tag = core.model.script(id, (_request, model) => {
+      if (model.lastUserText.includes("again")) return { text: "Still here." };
+      if (model.lastUserText.includes("talk"))
+        return { text: answers.other, pace: { delta: 16, durationMs: 9_000 } };
+      return model.step === 0
+        ? { text: "Working.", toolCalls: [{ name: "bash", args: { command: "sleep 8" } }] }
+        : { text: answers.main };
+    });
+    const messages = (channel: string) => discord.botMessages(discord.channel(channel));
+    const previews = (channel: string, text: string) =>
+      messages(channel).some(({ embeds }) => embeds[0]?.description?.includes(text));
+    const posted = (channel: string, text: string) =>
+      messages(channel).some(({ content, embeds }) => !embeds.length && content.includes(text));
+    const observed = await lane.observe({
+      id,
+      payloadBytes: answers.other.length,
+      action: async (report) => {
+        for (const [channel, task] of [
+          ["main", "wait"],
+          ["other", "talk"],
+        ] as const) {
+          const content = `${tag} ${task}`;
+          discord.userMessage({ channelId: discord.channel(channel), content, mentionBot: true });
+        }
+        const visible = () => previews("main", "Working.") && previews("other", "A word.");
+        if (!(await poll(visible, 30_000))) throw new Error("Discord did not show both answers");
+        await rest.refuse(6_000);
+        const left = await core.unhandled(BOUNDS.idleMs);
+        if (left) report("STUCK", left);
+        for (const [channel, answer] of Object.entries(answers))
+          if (!(await poll(() => posted(channel, answer), 10_000)))
+            report("LOSS", `the answer in ${channel} was not posted`);
+        return core.exitCode === null;
+      },
+      aftermath: async (report) => {
+        await askOnDiscord(discord, { content: `${tag} again` }, "Still here.").catch(
+          (error: Error) => report("POISON", error.message),
+        );
+      },
+    });
+    findings.push(...observed.findings);
   });
   check(id, findings);
 });

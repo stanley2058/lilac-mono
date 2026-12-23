@@ -292,7 +292,7 @@ Each lane is one file, and the last command runs one of them:
 | `reply` | One model answer: size, shape, and reasoning |
 | `state` | Old data in bulk, then restarts |
 | `crash` | A crash or a stop at each point of a turn |
-| `faults` | A slow or lost Redis, a full disk, a large provider error |
+| `faults` | A slow or lost Redis, a Discord outage, a full disk, a large provider error |
 | `tools` | Output, files, searches, jobs, and edits |
 | `history` | Long threads, compaction, images, and steering |
 | `fanout` | Wide workflows, many threads at once, and agents after many old requests |

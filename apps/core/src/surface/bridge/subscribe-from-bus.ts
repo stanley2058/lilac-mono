@@ -1584,7 +1584,21 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   outMsg.data.discardPreview &&
                   platform === "discord"
                 ) {
-                  await discardCurrentPreview();
+                  const discarded = await captureBusToAdapterEffect(
+                    "abort-output",
+                    discardCurrentPreview,
+                  );
+                  if (discarded.isErr()) {
+                    logger.error(
+                      "failed to discard relay preview",
+                      formatBridgeTaggedErrorForLog(discarded.error, { requestId, sessionId }),
+                    );
+                    processingError = new OutReqPushFailed({
+                      cause: discarded.error,
+                      message: "Failed to discard relay preview",
+                    });
+                    return { status: "return", value: undefined } as const;
+                  }
                   if (!relayStream.visibleTextAcc) part = null;
                 }
                 break;
