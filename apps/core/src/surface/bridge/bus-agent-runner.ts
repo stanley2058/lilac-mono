@@ -5393,6 +5393,8 @@ export async function startBusAgentRunner(params: {
               prepareFullModelView: toolPruneTransform,
               prepareFullBudgetView: fullBudgetTransform,
               baseTurnErrorHandler: turnErrorHandler,
+              onProgress: () => markRunActivity("model"),
+              onSummaryDelta: () => markRunActivity("model"),
               onServerCompactionError: reportServerCompactionError,
               onUnknownCapability: ({ spec, reason }) => {
                 logger.warn("auto-compaction capability unknown; disabling threshold compaction", {

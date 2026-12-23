@@ -5,7 +5,7 @@ import { WorkflowLiveParentBridge } from "../../../src/workflow/workflow-live-pa
 import { WorkflowSubagentDispatcher } from "../../../src/workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "../../../src/workflow/workflow-engine";
 import { subagentTools } from "../../../src/tools/subagent";
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, jest, spyOn } from "bun:test";
 import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,6 +33,7 @@ import {
   fictionalModelConfig,
   nativeRaw,
   originCapability,
+  scriptedModelConfig,
   startScriptedRunner,
   throwPanic,
   FICTIONAL_OPENAI_MODELS,
@@ -41,6 +42,7 @@ import {
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
+  level1ZeroUsage,
   createInMemoryRawBus,
   deferred,
   observeRequestLifecycle,
@@ -234,6 +236,69 @@ describe("startBusAgentRunner production path", () => {
       expect(modelInput).toContain('\\"messageId\\":\\"anchor\\"');
     },
   );
+
+  it("counts each summary request and each piece of a summary as activity", async () => {
+    const config = scriptedModelConfig();
+    config.agent.idleTimeoutMs = 1_000;
+    config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
+    config.models.capability.overrides!["openrouter/openai/gpt-4o"]!.limit = {
+      context: 20_000,
+      output: 1_000,
+    };
+    let summaries = 0;
+    jest.useFakeTimers();
+    try {
+      await using harness = await startScriptedRunner({
+        config,
+        doStream: async ({ prompt }) => {
+          if (!JSON.stringify(prompt).includes("anchored")) {
+            jest.useRealTimers();
+            return level1TextStep("done");
+          }
+          summaries += 1;
+          // Together they take three times the idle limit, and streams read a few of them ahead.
+          const deltas = Array.from({ length: 30 }, () => "progress ");
+          return {
+            stream: new ReadableStream({
+              start: (controller) => controller.enqueue({ type: "text-start", id: "text" }),
+              pull(controller) {
+                jest.advanceTimersByTime(100);
+                const delta = deltas.shift();
+                if (delta !== undefined) {
+                  controller.enqueue({ type: "text-delta", id: "text", delta });
+                  return;
+                }
+                controller.enqueue({ type: "text-end", id: "text" });
+                controller.enqueue({
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage: level1ZeroUsage(),
+                });
+                controller.close();
+              },
+            }),
+          };
+        },
+      });
+      const requestId = "github:slow-summary";
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({
+        requestId,
+        sessionId: "slow-summary",
+        text: "",
+        messages: Array.from({ length: 4 }, (_, index) => [
+          { role: "user", content: `question ${index} ${"word ".repeat(9_000)}` },
+          { role: "assistant", content: `answer ${index}` },
+        ])
+          .flat()
+          .concat({ role: "user", content: "the last question" }),
+      });
+      expect(await lifecycle.terminal, JSON.stringify(lifecycle.details)).toBe("resolved");
+      expect(summaries).toBeGreaterThan(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it("carries one projected origin through capability issuance and Level 1 context", async () => {
     const requestMessageCache = createRequestMessageCache();
