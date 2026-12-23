@@ -459,7 +459,8 @@ export class DiscordSearchStore {
       }
     });
 
-    tx(messages);
+    // SQLite does not wait for a lock when a transaction that has already read starts to write.
+    tx.immediate(messages);
     for (const blob of prunedCacheBlobs.values()) {
       this.options.onAttachmentCachePruned?.(blob);
     }
@@ -771,7 +772,7 @@ export class DiscordSearchService {
 
   observeToolMessages(session: SessionRef, messages: readonly SurfaceMessage[]): void {
     if (session.platform !== "discord") return;
-    this.params.store.upsertMessages(messages);
+    this.indexMessages(session.channelId, messages);
     this.params.onMessagesIndexed?.(session.channelId);
   }
 
@@ -811,7 +812,7 @@ export class DiscordSearchService {
   async onMessageCreated(message: SurfaceMessage): Promise<void> {
     if (!isDiscordMessage(message)) return;
 
-    this.params.store.upsertMessages([message]);
+    this.indexMessages(message.session.channelId, [message]);
 
     await this.maybeHealChannel({
       sessionRef: message.session,
@@ -827,7 +828,7 @@ export class DiscordSearchService {
       messageId: message.ref.messageId,
     };
     const before = this.params.store.getIndexedMessage(input);
-    const changed = this.params.store.upsertMessages([message]) > 0;
+    const changed = this.indexMessages(input.channelId, [message]) > 0;
     const after = this.params.store.getIndexedMessage(input);
 
     return { before, after, changed };
@@ -843,6 +844,15 @@ export class DiscordSearchService {
       channelId: input.channelId,
       messageId: input.messageId,
     });
+  }
+
+  /** A write that throws leaves the channel without a repair time, so its next message repairs it. */
+  private indexMessages(channelId: string, messages: readonly SurfaceMessage[]): number {
+    const healedAt = this.healTimestampsByChannel.get(channelId);
+    this.healTimestampsByChannel.delete(channelId);
+    const indexed = this.params.store.upsertMessages(messages);
+    if (healedAt !== undefined) this.healTimestampsByChannel.set(channelId, healedAt);
+    return indexed;
   }
 
   private async maybeHealChannel(input: {
@@ -908,7 +918,7 @@ export class DiscordSearchService {
               };
             },
             ok: (value) => () => {
-              const indexed = this.params.store.upsertMessages(value);
+              const indexed = this.indexMessages(input.sessionRef.channelId, value);
               if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
               return {
                 attempted: true,

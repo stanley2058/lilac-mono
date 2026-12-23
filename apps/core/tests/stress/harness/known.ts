@@ -83,9 +83,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "wide-workflows": ["FAILED"],
   // Each agent reads the lifecycle events of all requests since the deployment began, twice.
   "agents-after-history": ["GROWTH"],
-  // The index of a native thread is written anew after each turn. A Discord message that comes meanwhile
-  // finds the database locked, does not wait, and is dropped.
-  "index-while-active": ["LOSS"],
   // A run of Chinese characters is one word to the full-text index.
   "chinese-search": ["LOSS"],
   // A search that fails stops the search workers for good.

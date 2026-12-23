@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
 import type { LimitOpts, SessionRef, SurfaceMessage } from "../../../src/surface/types";
@@ -427,6 +427,91 @@ describe("discord search store", () => {
 
     store.close();
   });
+
+  it.each(["message", "edit", "tool read", "repair"] as const)(
+    "repairs a channel again after a failed write of a %s",
+    async (failed) => {
+      const message = (messageId: string, ts: number): SurfaceMessage => ({
+        ref: { platform: "discord", channelId: "123", messageId },
+        session: { platform: "discord", channelId: "123" },
+        userId: "u1",
+        text: messageId,
+        ts,
+      });
+      const missed = message("missed", 2);
+      const adapter = new FakeSearchAdapter({ "123": [missed] });
+      const store = new DiscordSearchStore(":memory:");
+      const service = new DiscordSearchService({ adapter, store });
+      const upsert = store.upsertMessages.bind(store);
+      const failNextWriteOfMissed = () => {
+        const write = spyOn(store, "upsertMessages").mockImplementation((messages) => {
+          if (!messages.includes(missed)) return upsert(messages);
+          write.mockRestore();
+          throw new Error("database is locked");
+        });
+      };
+
+      try {
+        if (failed === "repair") failNextWriteOfMissed();
+        await service.onMessageCreated(message("first", 1));
+        if (failed !== "repair") {
+          store.markDeleted({ channelId: "123", messageId: "missed" });
+          failNextWriteOfMissed();
+        }
+        if (failed === "message")
+          await expect(service.onMessageCreated(missed)).rejects.toThrow("database is locked");
+        if (failed === "edit")
+          expect(() => service.onMessageUpdated(missed)).toThrow("database is locked");
+        if (failed === "tool read")
+          expect(() => service.observeToolMessages(missed.session, [missed])).toThrow(
+            "database is locked",
+          );
+        expect(adapter.listCalls).toHaveLength(1);
+
+        await service.onMessageCreated(message("next", 3));
+        expect(adapter.listCalls).toHaveLength(2);
+        expect(store.getIndexedMessage({ channelId: "123", messageId: "missed" })?.deleted).toBe(
+          false,
+        );
+
+        await service.onMessageCreated(message("last", 4));
+        expect(adapter.listCalls).toHaveLength(2);
+      } finally {
+        store.close();
+      }
+    },
+  );
+});
+
+it("stores a message when another connection starts to write at the same time", () => {
+  const root = mkdtempSync(join(tmpdir(), "lilac-search-lock-"));
+  const path = join(root, "search.db");
+  const store = new DiscordSearchStore(path);
+  const other = new Database(path);
+  let otherWriter: Error | undefined;
+  const message: SurfaceMessage = {
+    ref: { platform: "discord", channelId: "123", messageId: "m" },
+    session: { platform: "discord", channelId: "123" },
+    userId: "u",
+    get text() {
+      try {
+        if (!other.inTransaction) other.run("BEGIN IMMEDIATE");
+      } catch (error) {
+        otherWriter = error as Error;
+      }
+      return "hello";
+    },
+    ts: 1,
+  };
+
+  try {
+    expect(store.upsertMessages([message])).toBe(1);
+    expect(otherWriter?.message).toBe("database is locked");
+  } finally {
+    other.close();
+    store.close();
+    rmSync(root, { recursive: true });
+  }
 });
 
 it("rebuilds a newly created external-content FTS index over retained messages", () => {
