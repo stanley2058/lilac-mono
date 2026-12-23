@@ -661,12 +661,10 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               projectOutputEvent(message.data),
             );
             const committedAt = performance.now();
-            const committed = projected.match({ ok: () => true, err: () => false });
-            if (!committed) {
+            const { relink } = yield* projected.tapError(() => {
               metrics.handoffFailure("projection", message.data.threadId, message.data.requestId);
-              return projected;
-            }
-            yield* linkProjectedMessages(message.data.requestId);
+            });
+            if (relink) yield* linkProjectedMessages(message.data.requestId);
             const thread = store
               .getThreadRecord(message.data.threadId)
               .match({ ok: (value) => value, err: () => undefined });
@@ -678,7 +676,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
                 message.data.requestId,
                 committedAt,
               );
-            return projected;
+            return Result.ok(undefined);
           }),
         nativeOutputDeliveryPolicy,
       );

@@ -13,6 +13,7 @@ import { outlineContextWindows } from "./outline";
 import { isNativeServiceMessage } from "./message-ownership";
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type {
   ActivityText,
   NativeQuestion,
@@ -235,6 +236,10 @@ function isLinkableServiceMessage(message: ReadyTurnSlot["messages"][number]): b
     isNativeServiceMessage(message, "lilac") &&
     message.parts.some((part) => part.type === "text" || part.type === "data-resource")
   );
+}
+
+function linkableMessageIds(slot: ReadyTurnSlot): string[] {
+  return slot.messages.filter(isLinkableServiceMessage).map((message) => message.id);
 }
 
 /** The messages of one request in one thread that its transcript must know. */
@@ -758,7 +763,7 @@ export class NativeStore {
                 },
               ],
             }),
-        );
+        ).map(() => undefined);
       }, this),
     );
   }
@@ -799,8 +804,7 @@ export class NativeStore {
       if (stream.deleted)
         return Result.err(nativeFailure("stale", "Agent stream belongs to discarded history"));
       const parent = yield* this.getThreadRecord(stream.parentThreadId);
-      const requests = yield* this.listCanonicalRequestIds(parent.id);
-      if (parent.deleted || !requests.includes(stream.parentRequestId))
+      if (parent.deleted || !this.hasCanonicalRequest(parent.id, stream.parentRequestId))
         return Result.err(nativeFailure("stale", "Agent stream belongs to discarded history"));
       return Result.ok(stream);
     }, this);
@@ -3405,6 +3409,10 @@ export class NativeStore {
     );
   }
 
+  /**
+   * `relink` tells the caller to link the messages of the request to its transcript. It is also set
+   * for an event delivered again, because Core may have stopped between its projection and its link.
+   */
   projectTurn(
     threadId: string,
     historyGeneration: number,
@@ -3419,7 +3427,7 @@ export class NativeStore {
       projection?: NativeOutputProjectionState;
       model?: { spec: string; reasoning?: ModelReasoning };
     }>,
-  ): NativeStoreResult<void> {
+  ): NativeStoreResult<{ relink: boolean }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const thread = yield* this.getOutputConversation(threadId);
@@ -3430,7 +3438,7 @@ export class NativeStore {
         )
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
         if (this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId))
-          return Result.ok(undefined);
+          return Result.ok({ relink: true });
         const record = yield* this.readRecord("turn", turnId);
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
@@ -3497,7 +3505,11 @@ export class NativeStore {
             "INSERT INTO native_projection_receipts(event_id,thread_id,generation) VALUES(?,?,?)",
           )
           .run(eventId, threadId, historyGeneration);
-        return Result.ok(undefined);
+        const relink = !isDeepStrictEqual(
+          linkableMessageIds(record.value),
+          linkableMessageIds(changed.slot),
+        );
+        return Result.ok({ relink });
       }, this),
     );
   }
@@ -4353,13 +4365,10 @@ export class NativeStore {
           if (input.kind !== "input" || !input.value.turnId) continue;
           const turn = yield* this.readRecord("turn", input.value.turnId);
           if (turn?.kind !== "turn") continue;
-          const messageIds = turn.value.messages
-            .filter(isLinkableServiceMessage)
-            .map((message) => message.id);
           links.push({
             requestId: input.value.requestId,
             threadId: input.value.threadId,
-            messageIds,
+            messageIds: linkableMessageIds(turn.value),
           });
         }
         const groups = yield* this.readRows(
@@ -4409,6 +4418,16 @@ export class NativeStore {
         .map((entry) => entry.message.id)
         .filter((id) => present.get(id, group.threadId) !== null),
     };
+  }
+
+  private hasCanonicalRequest(threadId: string, requestId: string): boolean {
+    return (
+      this.db
+        .query<{ id: string }, [string, string]>(
+          "SELECT i.id FROM native_records i WHERE i.kind='input' AND json_extract(i.data_json,'$.value.requestId')=? AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) LIMIT 1",
+        )
+        .get(requestId, threadId) !== null
+    );
   }
 
   listCanonicalRequestIds(threadId: string): NativeStoreResult<string[]> {

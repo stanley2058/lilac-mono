@@ -14,8 +14,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "long-reasoning": ["AMPLIFY"],
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
-  // Each load of the thread list goes through every thread of the user.
-  "old-threads": ["GROWTH"],
   // Core takes stored text that starts with "data:" and has a comma for a file, and refuses the request.
   "refused-input": ["FAILED"],
   // The timer that enforces the shutdown deadline runs on the blocked event loop.

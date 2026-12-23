@@ -1,7 +1,12 @@
+import { Result } from "better-result";
+import type { NativeOutputEvent } from "@stanley2058/lilac-event-bus";
+import { createNativeBusOutputSink } from "../../../src/surface/native/output";
+import { projectNativeOutput } from "../../../src/surface/native/output-projection";
+import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { readFile, rm } from "node:fs/promises";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -365,6 +370,71 @@ describe("native runtime integration", () => {
         expect(linked(requestId)).toEqual([]);
       }
     } finally {
+      await fixture.close();
+    }
+  });
+
+  test("an event delivered again after a stop links the messages it had projected", async () => {
+    const fixture = await createNativeIntegrationFixture();
+    const linking = spyOn(fixture.transcript, "linkSurfaceMessagesToRequest");
+    try {
+      const { store } = fixture;
+      const thread = store.createThread("owner", { commandId: "stopped" }).unwrap();
+      const receipt = store.acceptInput("owner", nativePrompt(thread.id, "Question")).unwrap();
+      const { requestId } = store.getInput(receipt.inputId).unwrap();
+      store.settleInput(receipt.inputId, "admitted").unwrap();
+      store.markInputCompleted(receipt.inputId).unwrap();
+      const output = (sequence: number, text: string): NativeOutputEvent => ({
+        threadId: thread.id,
+        turnId: receipt.turnId!,
+        generation: 0,
+        requestId,
+        attemptId: "attempt",
+        sequence,
+        ordinal: sequence,
+        eventId: `event-${sequence}`,
+        occurredAt: 100,
+        payload: {
+          type: "text",
+          stepId: "step",
+          position: 1,
+          partId: "part",
+          phase: "final_answer",
+          text,
+          incomplete: false,
+        },
+      });
+      const shows = (text: string) => () =>
+        JSON.stringify(store.sync("owner", thread.id).unwrap()).includes(text);
+      const publish = createNativeBusOutputSink(fixture.bus);
+      const linked = Promise.withResolvers<void>();
+      const { linkSurfaceMessagesToRequest } = SqliteTranscriptStore.prototype;
+      linking.mockImplementation((input) => {
+        linkSurfaceMessagesToRequest.call(fixture.transcript, input);
+        linked.resolve();
+      });
+
+      // Core stopped here: the projection is stored, the link and the acknowledgement are not.
+      const first = output(1, "First.");
+      store
+        .projectTurn(thread.id, 0, first.eventId, first.turnId, (slot, projection) =>
+          Result.ok(projectNativeOutput(slot, first, projection)),
+        )
+        .unwrap();
+      (await publish(first)).unwrap();
+      await linked.promise;
+      expect(
+        fixture.transcript.listSurfaceMessagesForRequest({ requestId }).map((ref) => ref.messageId),
+      ).toEqual(store.listProjectedMessageLinks(requestId).unwrap()[0]!.messageIds);
+      expect(linking).toHaveBeenCalledTimes(1);
+
+      (await publish(output(2, "Second."))).unwrap();
+      await waitForStore(store, shows("Second."));
+      (await publish(output(3, "Third."))).unwrap();
+      await waitForStore(store, shows("Third."));
+      expect(linking).toHaveBeenCalledTimes(1);
+    } finally {
+      linking.mockRestore();
       await fixture.close();
     }
   });
