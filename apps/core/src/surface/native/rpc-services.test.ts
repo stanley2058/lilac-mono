@@ -890,6 +890,35 @@ test("catalog changes refresh settled counts without sending settled records", a
   await stream.return();
 });
 
+test("a settled thread refreshes the catalog only when its summary changes", async () => {
+  using state = fixture();
+  const move = (section: "settled" | "active") =>
+    state.store
+      .moveSidebarThread(principal.userId, { threadId: state.thread.id, section })
+      .unwrap();
+  move("settled");
+  const controller = new AbortController();
+  const stream = (
+    await state.services.bootstrap.watch(principal, { cursor: "old" }, controller.signal)
+  ).unwrap();
+  expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+  const first = stream.next();
+  state.store.notifyDisplayChanged(state.thread.id);
+  expect((await first).value).toMatchObject({ kind: "resync" });
+  const second = stream.next();
+  state.store.notifyDisplayChanged(state.thread.id);
+  const other = state.store
+    .createThread(principal.userId, { commandId: "other", title: "Other" })
+    .unwrap();
+  expect((await second).value).toMatchObject({ kind: "thread", thread: { id: other.id } });
+  const third = stream.next();
+  move("active");
+  state.store.notifyDisplayChanged(state.thread.id);
+  expect((await third).value).toMatchObject({ kind: "thread", thread: { id: state.thread.id } });
+  controller.abort();
+  await stream.return();
+});
+
 test("thread titles and archive state remain editable after the selected model is removed", async () => {
   using state = fixture();
   state.store

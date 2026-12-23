@@ -5,6 +5,7 @@ import { RPCHandler } from "@orpc/server/bun-ws";
 import {
   nativeContract,
   type BootstrapReply,
+  type CatalogEvent,
   type Hydration,
   type NativeInput,
   type NativeRpcInputs,
@@ -78,6 +79,7 @@ function harness(
       signal?: AbortSignal,
     ) => AsyncGenerator<ThreadEvent>;
     threadWatch?: (signal?: AbortSignal) => AsyncGenerator<ThreadEvent>;
+    catalogWatch?: (signal?: AbortSignal) => AsyncGenerator<CatalogEvent>;
     delayedSubmit?: Promise<void>;
     rootReceipt?: import("@stanley2058/lilac-client-protocol").NativeInputReceipt;
     prepareConnection?: (request: { fresh: boolean }) => Promise<void>;
@@ -122,6 +124,10 @@ function harness(
     });
   });
   const catalog = implement(nativeContract.bootstrap.watch).handler(async function* ({ signal }) {
+    if (options.catalogWatch) {
+      yield* options.catalogWatch(signal);
+      return;
+    }
     if (options.delayedCatalog)
       yield { kind: "catalog-invalidated" as const, cursor: "changed", revision: "changed" };
     await new Promise<void>((resolve) => {
@@ -952,6 +958,80 @@ test("a child shares the client store and reconnects from its checkpoint while t
   expect(child.size).toBe(0);
   expect(await h.cache.read(scope, "subagent:thread:wfrun:child")).toBeUndefined();
   unobserve();
+});
+
+test("a load keeps the open streams, which send what changes meanwhile", async () => {
+  const loading = Promise.withResolvers<void>();
+  const loaded = Promise.withResolvers<BootstrapReply>();
+  const changed = Promise.withResolvers<void>();
+  const applied = Promise.withResolvers<void>();
+  const listed = Promise.withResolvers<void>();
+  const at = (projectionRevision: number) => ({ ...checkpoint, projectionRevision });
+  let loads = 0;
+  let catalogWatches = 0;
+  const { client, events, watches } = harness({
+    bootstrap: async () => {
+      if (++loads === 1) return bootstrap;
+      loading.resolve();
+      return loaded.promise;
+    },
+    catalogWatch: async function* (signal) {
+      catalogWatches++;
+      yield { kind: "resync", cursor: "missed" };
+      yield { kind: "removed", threadId: "other", cursor: "next" };
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+    threadWatch: async function* (signal) {
+      yield { kind: "replay", reply: { kind: "unchanged", checkpoint } };
+      await changed.promise;
+      yield {
+        kind: "replay",
+        reply: { kind: "delta", fromRevision: 1, checkpoint: at(2), changes: [] },
+      };
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "removed") listed.resolve();
+    if (event.kind === "checkpoint" && event.checkpoint.projectionRevision === 2) applied.resolve();
+  });
+  await client.start("thread");
+  await loading.promise;
+  loaded.resolve({
+    ...bootstrap,
+    selectedThread: { kind: "window", checkpoint: at(5), slots: [] },
+  });
+  await listed.promise;
+  expect(client.thread("thread").checkpoint?.projectionRevision).toBe(1);
+  changed.resolve();
+  await applied.promise;
+  expect(client.thread("thread").size).toBe(1);
+  expect(loads).toBe(2);
+  expect(catalogWatches).toBe(1);
+  expect(watches).toHaveLength(1);
+  expect(events.filter((event) => event.kind === "error")).toEqual([]);
+});
+
+test("a change stream that ended opens again with the next load", async () => {
+  shortenRetryDelays();
+  const reopened = Promise.withResolvers<void>();
+  let catalogWatches = 0;
+  const { client } = harness({
+    catalogWatch: async function* (signal) {
+      if (++catalogWatches === 1) return;
+      reopened.resolve();
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+  });
+  await client.start("thread");
+  await reopened.promise;
+  expect(catalogWatches).toBe(2);
 });
 
 test("a thread stream that Core cannot read starts again by itself", async () => {

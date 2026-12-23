@@ -65,6 +65,7 @@ const OFFLINE_RETRY_LIMIT = 3;
 const HYDRATION_CONFLICT_RETRIES = 3;
 const CHECKPOINT_WAIT_MS = 10_000;
 const STREAM_FAILURES_BEFORE_NOTICE = 3;
+const CATALOG_STREAM = "__catalog";
 
 function sameRevision(a: ReplayCheckpoint, b: ReplayCheckpoint): boolean {
   return (
@@ -566,7 +567,13 @@ export class NativeClient {
     if (reply.catalog.kind === "catalog")
       this.catalogs.put(this.options.scope, reply.catalog.catalog);
     if (threadId && reply.selectedThreadUnavailable) await this.revoke(threadId);
-    if (threadId && reply.selectedThread && threadEpoch === this.threadEpochs.get(threadId))
+    // A stream that is still open sends these changes itself, and its next ones start where it is.
+    if (
+      threadId &&
+      reply.selectedThread &&
+      threadEpoch === this.threadEpochs.get(threadId) &&
+      !this.streams.has(threadId)
+    )
       this.thread(threadId).replay(reply.selectedThread);
     this.bootstrapPending = false;
     if (
@@ -578,7 +585,7 @@ export class NativeClient {
       return;
     this.connected();
     this.emit({ kind: "bootstrap", bootstrap: reply });
-    this.watchCatalog();
+    if (!this.streams.has(CATALOG_STREAM)) this.watchCatalog();
     if (
       this.selectedThreadId &&
       (!reply.selectedThreadUnavailable || this.selectedThreadId !== threadId)
@@ -753,9 +760,8 @@ export class NativeClient {
   }
   private watchCatalog(): void {
     if (!this.connection || !this.catalogCursor) return;
-    this.stopStream("__catalog");
     const controller = new AbortController();
-    this.streams.set("__catalog", controller);
+    this.streams.set(CATALOG_STREAM, controller);
     this.trackStream(this.consumeCatalog(this.connection, this.catalogCursor, controller));
   }
   private async consumeCatalog(
@@ -774,6 +780,7 @@ export class NativeClient {
       catch: captureFailure,
     });
     if (controller.signal.aborted) return;
+    this.streams.delete(CATALOG_STREAM);
     const error = captured.match({ ok: () => undefined, err: (failure) => failure });
     if (error) {
       await this.failure(error);
@@ -1004,7 +1011,7 @@ export class NativeClient {
     const watched = [...this.streams.keys()];
     this.abortStreams();
     for (const key of watched) {
-      if (key === "__catalog") {
+      if (key === CATALOG_STREAM) {
         this.watchCatalog();
         continue;
       }

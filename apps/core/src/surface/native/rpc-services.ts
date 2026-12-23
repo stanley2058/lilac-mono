@@ -651,18 +651,21 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           continue;
         }
         const signature = catalogThreadSignature(thread);
-        if (visible.get(threadId) === signature) continue;
+        const known = visible.get(threadId);
+        if (known === signature) continue;
         const settled = store
           .isSidebarThreadSettled(principal.userId, threadId)
           .match({ ok: (value) => value, err: () => false });
-        if (settled) {
-          yield { kind: "resync", cursor: catalogCursor };
-          continue;
-        }
-        visible.set(threadId, signature);
+        const current = settled ? `settled_${signature}` : signature;
+        if (known === current) continue;
+        visible.set(threadId, current);
         if (visible.size > 1000) {
           const oldest = visible.keys().next().value;
           if (oldest !== undefined) visible.delete(oldest);
+        }
+        if (settled) {
+          yield { kind: "resync", cursor: catalogCursor };
+          continue;
         }
         yield { kind: "thread", thread, cursor: catalogCursor };
       }

@@ -63,9 +63,6 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   "many-threads": ["STALL"],
   // Turns block Core, as in `turn-in-long-thread`.
   "index-while-active": ["SHUTDOWN", "STALL"],
-  // A change in any thread between two calls of the page makes it load everything again. Now and then the
-  // page gets through on its first try.
-  "browser-open-busy": ["AMPLIFY"],
   // Reading 1,000 MiB back from memory gives other work few turns.
   "s3-large": ["STALL"],
 };
