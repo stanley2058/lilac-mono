@@ -67,9 +67,10 @@ refuses it. Before a rollback, let active runs finish.
 ### Finished answers
 
 A stored run checkpoint can now have `finishedReply`, the text of a complete reply and the index of its
-first message. A restarted Core ends such a run with that reply and does not ask the model again.
-Checkpoints without the field resume as before. An older build rejects a checkpoint that has it and restarts
-the run from its accepted message. Before a rollback, let active runs finish.
+first message. A restarted Core sends that reply as it is. It asks the model again only for what came after
+the reply, such as a queued message or a job that has ended. Checkpoints without the field resume as before.
+An older build rejects a checkpoint that has it and restarts the run from its accepted message. Before a
+rollback, let active runs finish.
 
 ### Text that looks like a data URL
 
@@ -87,8 +88,8 @@ that it can edit. An older Core refuses a larger request, also from a newer web 
 
 The browser now keeps drafts whose model or command ID has characters such as `/`, `.`, or `:`, for example
 `openai/gpt-5.1` or `custom:review`, or up to 512 characters. It also keeps up to 512 drafts of each user,
-and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty. When it next
-saves a draft, it deletes all but the newest 24.
+and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty and leaves it
+in the browser. When it next saves a draft, it deletes all but the newest 24 of the drafts that it can read.
 
 ### Tool server, login and review hardening
 
