@@ -348,6 +348,7 @@ export class WorkflowLiveParentBridge {
       blobStore: BlobStore;
       toolResultArtifacts?: ToolResultArtifactStore;
       now?: () => number;
+      reportFatalError?: (error: Error) => void;
     },
   ) {}
 
@@ -375,14 +376,16 @@ export class WorkflowLiveParentBridge {
       applyWorkflowLiveParentDeliveryPolicy,
     );
     this.subscription = requireSubscriptionStart(started);
-    this.observeSubscriptionDone(this.subscription, { scope: "workflow" });
+    const subscription = this.subscription;
+    this.observeSubscriptionDone(subscription, { scope: "workflow" }, (error) => {
+      if (this.subscription === subscription) this.input.reportFatalError?.(error);
+    });
   }
 
   async stop(): Promise<void> {
-    if (this.subscription) {
-      requireSubscriptionStop(await this.subscription.stop());
-    }
+    const subscription = this.subscription;
     this.subscription = null;
+    if (subscription) requireSubscriptionStop(await subscription.stop());
     for (const signal of this.parents.values()) this.notify(signal);
     this.parents.clear();
     for (const timer of this.protectedParents.values()) clearTimeout(timer);
@@ -1231,6 +1234,7 @@ export class WorkflowLiveParentBridge {
     context:
       | { readonly scope: "workflow" }
       | { readonly scope: "child"; readonly runId: string; readonly childRequestId: string },
+    onFailure?: (error: Error) => void,
   ): void {
     void subscription.done.then((done) => {
       done.match({
@@ -1244,6 +1248,7 @@ export class WorkflowLiveParentBridge {
                 ...formatTaggedErrorForLog(error),
               });
           }
+          onFailure?.(error);
         },
       });
     });

@@ -2418,6 +2418,7 @@ export async function createCoreRuntime(
             subscriptionId: subId(subscriptionPrefix, "workflow-live-parents"),
             blobStore: activeBlobStore,
             toolResultArtifacts,
+            reportFatalError,
           });
           await workflowLiveParentBridge.start();
 

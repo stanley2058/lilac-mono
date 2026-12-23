@@ -19,6 +19,7 @@ import { createDiscordRelayPolicy } from "../../src/surface/discord/discord-runt
 import { bridgeBusToAdapter } from "../../src/surface/bridge/subscribe-from-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { startWorkflowActionResolver } from "../../src/workflow/workflow-action-resolver";
+import { WorkflowLiveParentBridge } from "../../src/workflow/workflow-live-parent-bridge";
 import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
 import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
@@ -103,6 +104,18 @@ const startActionResolver: Start = async (bus, reportFatalError) => {
   return () => resolver.stop();
 };
 
+const startLiveParentBridge: Start = async (bus, reportFatalError) => {
+  const bridge = new WorkflowLiveParentBridge({
+    bus,
+    store: await workflowStore(),
+    subscriptionId: "live-parents",
+    blobStore: (await createMemoryBlobStore()).unwrap(),
+    reportFatalError,
+  });
+  await bridge.start();
+  return () => bridge.stop();
+};
+
 const startHeartbeat: Start = async (bus, reportFatalError) => {
   const service = (
     await startHeartbeatServiceResult({
@@ -121,6 +134,7 @@ test.each([
   ["the relay", "evt.request", startRelay],
   ["the workflow progress projector", "evt.workflow", startProjector],
   ["the workflow action resolver", "evt.adapter", startActionResolver],
+  ["the live parent bridge", "evt.workflow", startLiveParentBridge],
   ["the heartbeat", "evt.request", startHeartbeat],
 ])(
   "%s reports a failed %s subscription as fatal, but not its own stop",
