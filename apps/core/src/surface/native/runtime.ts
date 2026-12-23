@@ -28,6 +28,7 @@ import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   lilacEventTypes,
   type LilacBus,
+  type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
@@ -92,6 +93,22 @@ export function nativeRuntimeResultToHost<T>(result: ResultType<T, Error>): T {
     err: (error) => () => nativeRuntimeFailureToHost(error),
   });
   return settle();
+}
+
+/** Output of all threads is applied in one order, so an event that is retried holds up every thread. */
+function nativeOutputDeliveryPolicy(error: NativeStoreError): DeliveryDisposition {
+  if (error._tag !== "NativeStoreFailure") return "dead-letter";
+  switch (error.code) {
+    case "stale":
+      return "commit";
+    case "not-found":
+    case "forbidden":
+    case "invalid":
+      return "dead-letter";
+    case "sqlite":
+    case "conflict":
+      return "retry";
+  }
 }
 
 type NativeOutputSubscription = {
@@ -640,8 +657,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               );
             return projected;
           }),
-        (error) =>
-          error._tag === "NativeStoreFailure" && error.code === "stale" ? "commit" : "retry",
+        nativeOutputDeliveryPolicy,
       );
       const handle = yield* started;
       output = handle;

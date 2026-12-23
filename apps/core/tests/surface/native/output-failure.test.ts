@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { Result } from "better-result";
-import { EventPublishTransportFailed } from "@stanley2058/lilac-event-bus";
+import { EventPublishTransportFailed, lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { MockLanguageModelV4 } from "ai/test";
-import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
+import {
+  createNativeIntegrationFixture,
+  integrationValue,
+  nativeFixtureTextResponse,
+  nativePrompt,
+  turnSettled,
+} from "./integration-fixture";
 
 test("a single output publication failure reaches runtime supervision and preserves recovery ownership", async () => {
   const started = Promise.withResolvers<void>();
@@ -52,6 +58,54 @@ test("a single output publication failure reaches runtime supervision and preser
     expect(fixture.store.getInput(receipt.inputId).unwrap().state).toBe("admitted");
     expect(fixture.store.getThreadRecord(thread.id).unwrap().activeRunId).toBeDefined();
     expect(fixture.runner.getActiveLevel1Work()).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("output that can never be applied is not tried again and does not stop the output after it", async () => {
+  const fixture = await createNativeIntegrationFixture({
+    model: new MockLanguageModelV4({
+      doStream: async () => nativeFixtureTextResponse("Synthetic response"),
+    }),
+  });
+  try {
+    const { client } = fixture.connect();
+    const create = () =>
+      client.threads.create({ commandId: crypto.randomUUID(), title: "Output failure" });
+    const thread = await create();
+    const other = await create();
+    const input = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
+    await turnSettled(fixture.store, thread.id, input.turnId);
+
+    let attempts = 0;
+    const projectTurn = fixture.store.projectTurn.bind(fixture.store);
+    fixture.store.projectTurn = (...args) => {
+      attempts += 1;
+      return projectTurn(...args);
+    };
+    for (const target of [
+      { threadId: thread.id, turnId: "missing" },
+      { threadId: other.id, turnId: input.turnId! },
+    ])
+      integrationValue(
+        await fixture.bus.publish(lilacEventTypes.EvtNativeOutput, {
+          ...target,
+          generation: 0,
+          requestId: "synthetic",
+          attemptId: "attempt",
+          eventId: crypto.randomUUID(),
+          sequence: 1,
+          ordinal: 1,
+          occurredAt: Date.now(),
+          payload: { type: "terminal", state: "complete" },
+        }),
+      );
+    expect(attempts).toBe(2);
+
+    const next = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
+    await turnSettled(fixture.store, thread.id, next.turnId);
+    expect(fixture.fatalErrors).toEqual([]);
   } finally {
     await fixture.close();
   }
