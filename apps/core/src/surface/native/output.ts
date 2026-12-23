@@ -22,7 +22,8 @@ interface TextPart {
   readonly stepId: string;
   readonly position: number;
   readonly phase: NativeTextPhase;
-  text: string;
+  /** The engine copies a joined text to search it, so the pieces are only joined to publish them. */
+  pieces: string[];
   trailingCarriageReturn: boolean;
 }
 
@@ -88,16 +89,21 @@ export function createNativeOutputPublisher(options: {
     });
   }
 
+  function takeText(part: TextPart): string {
+    const text = part.pieces.join("");
+    part.pieces = [];
+    return text;
+  }
+
   function finishNormalization(part: TextPart): void {
     if (!part.trailingCarriageReturn) return;
-    part.text += "\r";
+    part.pieces.push("\r");
     part.trailingCarriageReturn = false;
   }
 
   function flushPart(part: TextPart, incomplete: boolean): void {
     finishNormalization(part);
-    publishPart(part, part.text, incomplete);
-    part.text = "";
+    publishPart(part, takeText(part), incomplete);
   }
 
   function textStart(input: {
@@ -112,7 +118,7 @@ export function createNativeOutputPublisher(options: {
       ...input,
       phase: input.phase ?? "unspecified",
       position,
-      text: "",
+      pieces: [],
       trailingCarriageReturn: false,
     });
   }
@@ -124,15 +130,25 @@ export function createNativeOutputPublisher(options: {
     let input = part.trailingCarriageReturn ? `\r${delta}` : delta;
     part.trailingCarriageReturn = input.endsWith("\r");
     if (part.trailingCarriageReturn) input = input.slice(0, -1);
-    part.text += input.replaceAll("\r\n", "\n");
-    if (options.mode !== "paragraph") return;
-    let delimiter = part.text.indexOf("\n\n");
+    const added = input.replaceAll("\r\n", "\n");
+    if (added.length === 0) return;
+    if (options.mode !== "paragraph") {
+      part.pieces.push(added);
+      return;
+    }
+    // The earlier text holds no blank line, so only its last character can belong to one.
+    const last = part.pieces.at(-1)?.at(-1) ?? "";
+    const searched = last + added;
+    let start = last.length;
+    let delimiter = searched.indexOf("\n\n");
     while (delimiter !== -1) {
       const end = delimiter + 2;
-      publishPart(part, part.text.slice(0, end), false);
-      part.text = part.text.slice(end);
-      delimiter = part.text.indexOf("\n\n");
+      part.pieces.push(searched.slice(start, end));
+      publishPart(part, takeText(part), false);
+      start = end;
+      delimiter = searched.indexOf("\n\n", start);
     }
+    if (start < searched.length) part.pieces.push(searched.slice(start));
   }
 
   function textEnd(partId: string): void {
@@ -224,7 +240,7 @@ export function createNativeOutputPublisher(options: {
   }
 
   function hasPendingText(): boolean {
-    return parts.some((part) => part.text.length > 0 || part.trailingCarriageReturn);
+    return parts.some((part) => part.pieces.length > 0 || part.trailingCarriageReturn);
   }
 
   function captureCheckpoint(): {

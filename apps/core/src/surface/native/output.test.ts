@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 
 import {
@@ -47,6 +47,49 @@ describe("native semantic output", () => {
       expect(texts(events).map((part) => part.text)).toEqual(expected);
       expect(texts(events).every((part) => part.phase === "unspecified")).toBe(true);
     }
+  });
+
+  test("runs of blank lines split the same for every delta size", async () => {
+    const input = "a\n\n\n\n\nb\r\n\r\n\r\nc\r\r\n";
+    for (let size = 1; size <= input.length; size += 1) {
+      const { events, publisher } = fixture("paragraph");
+      publisher.textStart({ partId: "part", stepId: "step" });
+      for (let start = 0; start < input.length; start += size)
+        publisher.textDelta("part", input.slice(start, start + size));
+      publisher.textEnd("part");
+      await publisher.captureBarrier();
+      expect(texts(events).map((part) => part.text)).toEqual([
+        "a\n\n",
+        "\n\n",
+        "\nb\n\n",
+        "\nc\r\n",
+      ]);
+    }
+  });
+
+  test("a long text without a blank line is not searched again for each delta", async () => {
+    const { events, publisher } = fixture("paragraph");
+    const delta = "A row of a long table.\n";
+    const text = delta.repeat(500);
+    let searched = 0;
+    const { indexOf } = String.prototype;
+    const search = spyOn(String.prototype, "indexOf").mockImplementation(function (
+      this: string,
+      ...args: Parameters<typeof indexOf>
+    ) {
+      if (args[0] === "\n\n") searched += this.length;
+      return indexOf.apply(this, args);
+    });
+    try {
+      publisher.textStart({ partId: "part", stepId: "step" });
+      for (let index = 0; index < 500; index += 1) publisher.textDelta("part", delta);
+      publisher.textEnd("part");
+    } finally {
+      search.mockRestore();
+    }
+    await publisher.captureBarrier();
+    expect(texts(events).map((part) => part.text)).toEqual([text]);
+    expect(searched).toBeLessThan(2 * text.length);
   });
 
   test("ordinary deltas do not publish until a whole paragraph or part end", async () => {

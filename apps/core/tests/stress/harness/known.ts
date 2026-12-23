@@ -8,16 +8,14 @@ import { verdicts, type Finding, type Verdict } from "./audit";
 const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   // Each empty line is a paragraph event, which leaves rows in the native store.
   "empty-line-run": ["AMPLIFY"],
-  // Native output searches all text since the last blank line again for every delta.
-  "no-blank-line": ["MEMORY", "STALL"],
   // Each flush publishes the whole reasoning text so far, cut at 4,000 characters.
   "long-reasoning": ["AMPLIFY"],
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
   // Core takes stored text that starts with "data:" and has a comma for a file, and refuses the request.
   "refused-input": ["FAILED"],
-  // The timer that enforces the shutdown deadline runs on the blocked event loop.
-  "stop-while-busy": ["MEMORY", "SHUTDOWN", "STALL"],
+  // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
+  "stop-while-busy": ["MEMORY"],
   // A write that fails for lack of space ends the process.
   "full-disk": ["EXIT"],
   // One failed edit of the preview ends the relay, and each part of an answer gets one attempt.

@@ -175,8 +175,8 @@ crashTest("a stop while a large reply keeps Core busy", "stop-while-busy", async
     script: () => (stopped ? { text: "the rest" } : { text, pace: { delta: 1 * KIB } }),
     fault: async (core, report) => {
       await poll(() => core.model.forScenario(id).length > 0, 10_000);
-      // test-wait-justification: the stop has to come once Core is behind with the reply
-      await Bun.sleep(6_000);
+      // test-wait-justification: the stop has to come while Core works on the reply, which takes about 4 s
+      await Bun.sleep(2_000);
       stopped = true;
       await stop(core, report);
       await start(core, report);
