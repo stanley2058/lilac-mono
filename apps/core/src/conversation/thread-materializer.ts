@@ -21,6 +21,7 @@ export class ThreadMaterializerOperationFailed extends TaggedError(
   readonly operation:
     | "list-channels"
     | "repair-channel"
+    | "worker-crashed"
     | "worker-protocol"
     | "worker-stopped"
     | "worker-watchdog";
@@ -148,12 +149,10 @@ export function createThreadMaterializer(params: {
 
     const running = drain();
     drainPromise = running;
-    void Promise.allSettled([running]).then(([settled]) => {
-      if (settled?.status === "fulfilled") {
-        if (drainPromise !== running) return;
-        drainPromise = null;
-        if (dirtyChannels.size > 0) scheduleDrain();
-      }
+    void Promise.allSettled([running]).then(() => {
+      if (drainPromise !== running) return;
+      drainPromise = null;
+      if (dirtyChannels.size > 0) scheduleDrain();
     });
     return running;
   };

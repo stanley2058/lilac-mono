@@ -15,6 +15,7 @@ class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
   terminated = false;
   postFailure: unknown;
   private messageHandler: ((event: MessageEvent<unknown>) => void) | null = null;
+  private errorHandler: ((event: ErrorEvent) => void) | null = null;
   private readonly requestWaiters = new Map<
     number,
     (request: ThreadMaterializerWorkerRequest) => void
@@ -25,7 +26,7 @@ class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
   }
 
   setErrorHandler(handler: (event: ErrorEvent) => void): void {
-    void handler;
+    this.errorHandler = handler;
   }
 
   postMessage(request: Parameters<ThreadMaterializerWorkerHost["postMessage"]>[0]): void {
@@ -43,6 +44,10 @@ class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
     this.messageHandler?.(new MessageEvent("message", { data }));
   }
 
+  crash(message: string): void {
+    this.errorHandler?.(new ErrorEvent("error", { message }));
+  }
+
   waitForRequest(index: number): Promise<ThreadMaterializerWorkerRequest> {
     const request = this.requests[index];
     if (request) return Promise.resolve(request);
@@ -50,7 +55,9 @@ class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
   }
 }
 
-async function expectWorkerRestart(response: (requestId: string) => unknown): Promise<void> {
+async function expectWorkerRestart(
+  fail: (worker: FakeMaterializerWorker, requestId: string) => void,
+): Promise<void> {
   const workers: FakeMaterializerWorker[] = [];
   const materializer = startConversationThreadMaterializer({
     searchDbPath: "/tmp/search.db",
@@ -67,7 +74,7 @@ async function expectWorkerRestart(response: (requestId: string) => unknown): Pr
   const flushed = materializer.flush();
   const firstRequest = await first.waitForRequest(0);
 
-  first.emitMessage(response(firstRequest.id));
+  fail(first, firstRequest.id);
   expect(first.terminated).toBe(true);
   expect(workers).toHaveLength(2);
   await flushed;
@@ -199,26 +206,30 @@ describe("thread materializer worker protocol", () => {
   });
 
   it("restarts and settles pending work after a malformed response", async () => {
-    await expectWorkerRestart((requestId) => ({
-      id: requestId,
-      ok: true,
-      type: "list-channels",
-      channelIds: [],
-      unexpected: true,
-    }));
+    await expectWorkerRestart((worker, id) =>
+      worker.emitMessage({ id, ok: true, type: "list-channels", channelIds: [], unexpected: true }),
+    );
   });
 
   it("restarts and settles pending work after an unknown response id", async () => {
-    await expectWorkerRestart(() => ({
-      id: "unknown-request",
-      ok: true,
-      type: "list-channels",
-      channelIds: [],
-    }));
+    await expectWorkerRestart((worker) =>
+      worker.emitMessage({
+        id: "unknown-request",
+        ok: true,
+        type: "list-channels",
+        channelIds: [],
+      }),
+    );
   });
 
   it("waits for activity after a correlated wrong response type", async () => {
-    await expectWorkerRestart((id) => ({ id, ok: true, type: "list-channels", channelIds: [] }));
+    await expectWorkerRestart((worker, id) =>
+      worker.emitMessage({ id, ok: true, type: "list-channels", channelIds: [] }),
+    );
+  });
+
+  it("restarts and settles pending work after a crash", async () => {
+    await expectWorkerRestart((worker) => worker.crash("worker crashed"));
   });
 
   it("starts idle, repairs on first edit, and invalidates lazily", async () => {
@@ -297,6 +308,11 @@ describe("thread materializer worker protocol", () => {
 
     await expect(materializer.flush()).rejects.toBe(failure);
     worker.postFailure = undefined;
-    await expect(materializer.stop()).rejects.toBe(failure);
+    materializer.markDirty({ channelId: "channel-a", kind: "topology" });
+    const repaired = materializer.flush();
+    const request = await worker.waitForRequest(0);
+    worker.emitMessage({ id: request.id, ok: true, type: "repair-channel" });
+    await repaired;
+    await materializer.stop();
   });
 });

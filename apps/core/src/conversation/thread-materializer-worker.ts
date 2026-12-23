@@ -219,8 +219,11 @@ export function startConversationThreadMaterializer(params: {
 
     target.setErrorHandler((event) => {
       if (target !== worker) return;
-      const error = new Error(event.message || "conversation thread materializer worker failed");
-      logger.error("conversation thread materializer worker error", error);
+      const error = new ThreadMaterializerOperationFailed({
+        operation: "worker-crashed",
+        message: event.message || "conversation thread materializer worker failed",
+      });
+      logger.error("conversation thread materializer worker error", formatTaggedErrorForLog(error));
       restartWorker(error, "conversation thread materializer worker error");
     });
   }
