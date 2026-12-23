@@ -157,6 +157,24 @@ test("local initialization removes an upload that has been pending for more than
   success(await store.close({ deadlineAtMs: Date.now() + 1_000 }));
 });
 
+test("maintenance removes a failed upload whose day has no completed upload yet", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-failed-")), "store");
+  const store = success(await createLocalBlobStore({ root }));
+  const expiresAt = Date.now() + 60_000;
+  const started = success(
+    await store.startUpload({
+      source: new Uint8Array([1]),
+      retention: { kind: "expires", expiresAt },
+      expectedByteLength: 2,
+    }),
+  );
+  failure(await started.completion);
+
+  expect(success(await store.maintain({ now: expiresAt })).deleted).toBe(1);
+  expect(success(await store.maintain({ now: expiresAt })).inspected).toBe(0);
+  expect(await readdir(path.join(root, "reservations"))).toEqual([]);
+});
+
 test("local layout rejects unsupported markers and symlink traversal", async () => {
   const first = await mkdtemp(path.join(tmpdir(), "lilac-blob-layout-"));
   await createLocalBlobStore({ root: first });

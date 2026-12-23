@@ -394,7 +394,7 @@ export class LocalBlobBackend implements BlobBackend {
       run: async () => {
         let deleted = 0;
         for (const key of keys) {
-          await this.#assertSafeParent(key);
+          if (!(await this.#hasSafeParent(key))) continue;
           const target = this.#safePath(key);
           if (await Bun.file(target).exists()) {
             const stats = await fs.lstat(target);
@@ -711,6 +711,23 @@ export class LocalBlobBackend implements BlobBackend {
         signalBlobAdapterFailure("Blob storage path traverses an unsafe directory");
       }
     }
+  }
+
+  /** False when the directory of the key does not exist, so the key does not exist either. */
+  async #hasSafeParent(key: string): Promise<boolean> {
+    await this.#assertRoot();
+    const checked = await Result.tryPromise<void, ClassifiedLocalFileCause>({
+      try: async () => this.#assertSafeParent(key),
+      catch: classifyLocalFileCause,
+    });
+    return checked.match<() => boolean>({
+      ok: () => () => true,
+      err: (failure) => () => {
+        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+        if (failure.kind === "missing") return false;
+        return signalBlobAdapterFailure("Blob storage path traverses an unsafe directory");
+      },
+    })();
   }
 
   async #assertRoot(): Promise<void> {
