@@ -59,6 +59,7 @@ import {
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
 import { startDiscordSearchIndexer } from "../surface/bridge/discord-search-indexer";
+import { removeToolTemporaryFiles } from "../shared/core-temporary-files";
 import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
 import { DiscordSearchService, DiscordSearchStore } from "../surface/store/discord-search-store";
 import { DiscordSurfaceStore } from "../surface/store/discord-surface-store";
@@ -1901,6 +1902,7 @@ export async function createCoreRuntime(
             path.join(env.dataDir, "tool-results"),
             activeBlobStore,
           );
+          await removeToolTemporaryFiles();
           const artifactStoreInit = await toolResultArtifacts.init();
           adaptToolResultArtifactStoreInitToHost(artifactStoreInit);
 
@@ -3409,6 +3411,7 @@ export async function createCoreRuntime(
         resourceService = null;
       });
       await blobStoreClose?.closeNow();
+      await safe("temporaryFiles.remove", () => removeToolTemporaryFiles());
       await safe("mcpOAuthCallback.stop", () => mcpOAuthCallback.stop());
       await safe("mcpRegistry.shutdown", () => mcpRegistry.shutdown());
       await safe(

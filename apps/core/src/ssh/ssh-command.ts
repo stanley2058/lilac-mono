@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
@@ -10,6 +9,7 @@ import {
   projectCapturedRuntimeError,
   projectRuntimeError,
 } from "../runtime/error-format";
+import { toolTemporaryDirectory } from "../shared/core-temporary-files";
 import { preserveToolPanic } from "../tools/tool-result-adapters";
 
 const DEFAULT_CONNECT_TIMEOUT_SECS = 10;
@@ -75,7 +75,9 @@ export async function captureSshPromise<T, E extends Error>(params: {
 }
 
 export async function buildSshArgs(host: string, remoteArgs: readonly string[]): Promise<string[]> {
-  sshControlDirectory ??= fs.mkdtemp(path.join(os.tmpdir(), "lilac-ssh-"));
+  sshControlDirectory ??= toolTemporaryDirectory().then((directory) =>
+    fs.mkdtemp(path.join(directory, "ssh-")),
+  );
   const controlDirectory = await sshControlDirectory;
   return [
     "-o",

@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { tool } from "ai";
@@ -11,6 +10,7 @@ import { expandTilde, isDeniedPathIn, nodeFileSystemHost } from "@stanley2058/li
 import { settlePromiseResult } from "@stanley2058/lilac-utils/runtime-utils";
 import type { ToolResultOutput } from "../../artifacts/tool-result-output-normalizer";
 import { RESOURCE_MAX_BYTES, type ResourceAccess } from "../../resource";
+import { toolTemporaryDirectory } from "../../shared/core-temporary-files";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import { preserveToolPanic } from "../tool-result-adapters";
 
@@ -310,7 +310,9 @@ async function readPage(
   if (modalities?.includes("audio") && !options.audio)
     return { error: "This model cannot receive audio." };
 
-  await using directory = await fs.mkdtempDisposable(path.join(tmpdir(), "lilac-video-"));
+  await using directory = await fs.mkdtempDisposable(
+    path.join(await toolTemporaryDirectory(), "video-"),
+  );
   const source = await videoPath(input.path, options, directory.path, signal);
   if (typeof source !== "string") return source;
   const probed = await probe(source, signal);

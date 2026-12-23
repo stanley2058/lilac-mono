@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { settlePromiseResult } from "@stanley2058/lilac-utils/runtime-utils";
+import { toolTemporaryDirectory } from "../shared/core-temporary-files";
 import { preserveToolPanic } from "../tools/tool-result-adapters";
 
 const run = promisify(execFile);
@@ -82,7 +82,9 @@ function isSingleOggLink(bytes: Uint8Array): boolean {
 // MP4, WebM, and Ogg signatures alone cannot distinguish an audio recording from a video.
 export async function isAudioOnlyContainer(bytes: Uint8Array): Promise<boolean> {
   const result = await settlePromiseResult(async () => {
-    await using directory = await fs.mkdtempDisposable(path.join(tmpdir(), "lilac-audio-"));
+    await using directory = await fs.mkdtempDisposable(
+      path.join(await toolTemporaryDirectory(), "audio-"),
+    );
     const source = path.join(directory.path, "recording");
     await fs.writeFile(source, bytes);
     return await probeMedia(source);

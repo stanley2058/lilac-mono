@@ -40,7 +40,6 @@ import {
 import { fileTypeFromBuffer } from "file-type";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
@@ -50,6 +49,7 @@ import {
   type ToolResultArtifactStore,
 } from "../../artifacts/tool-result-artifact-store";
 import type { ToolResultOutput } from "../../artifacts/tool-result-output-normalizer";
+import { toolTemporaryDirectory } from "../../shared/core-temporary-files";
 import { inferMimeTypeFromFilename } from "../../shared/attachment-utils";
 import {
   RESOURCE_MAX_BYTES,
@@ -1523,8 +1523,13 @@ export function fsTool(
       );
     }
 
-    const temporaryDirectory = await captureResourceFsOperation(() =>
-      fs.mkdtemp(path.join(opts.resourceGrepTempRoot ?? tmpdir(), "lilac-resource-grep-")),
+    const temporaryDirectory = await captureResourceFsOperation(async () =>
+      fs.mkdtemp(
+        path.join(
+          opts.resourceGrepTempRoot ?? (await toolTemporaryDirectory()),
+          "lilac-resource-grep-",
+        ),
+      ),
     );
     if (temporaryDirectory.kind === "panic") {
       return adaptToolResultToHost(Result.err(temporaryDirectory.panic));

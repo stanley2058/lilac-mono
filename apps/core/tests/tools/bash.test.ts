@@ -28,6 +28,7 @@ import {
   RESTRICTED_BASH_WALL_TIMEOUT_MS,
 } from "../../src/tools/restricted-bash";
 import { resolveRestrictedSessionTmpDir } from "../../src/shared/attachment-utils";
+import { toolTemporaryDirectory } from "../../src/shared/core-temporary-files";
 import {
   createToolResultArtifactStore,
   type ToolResultArtifactStore,
@@ -381,8 +382,8 @@ rmdir "$media_dir"`,
     const observedArtifacts: ToolResultArtifactStore = {
       ...artifacts,
       async createFromStream(params) {
-        persistenceTempEntries = (await fs.readdir(await fs.realpath("/tmp"))).filter((entry) =>
-          entry.startsWith(`${requestId}-${toolCallId}-`),
+        persistenceTempEntries = (await fs.readdir(await toolTemporaryDirectory())).filter(
+          (entry) => entry.startsWith(`${requestId}-${toolCallId}-`),
         );
         return artifacts.createFromStream(params);
       },
@@ -486,7 +487,7 @@ rmdir "$media_dir"`,
     expect(res.exitCode).toBe(0);
     expect(res.truncation?.completeOutputRetained).toBe(false);
     expect(res.truncation?.message).toContain("could not be retained");
-    const tmpEntries = await fs.readdir(await fs.realpath("/tmp"));
+    const tmpEntries = await fs.readdir(await toolTemporaryDirectory());
     expect(tmpEntries.some((entry) => entry.startsWith(`${requestId}-${toolCallId}-`))).toBe(false);
   });
 

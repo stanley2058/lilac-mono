@@ -32,6 +32,7 @@ import {
   createBashOutputSanitizer,
   readSanitizedStreamTextCapped,
 } from "./bash-output-sanitizer";
+import { toolTemporaryDirectory } from "../shared/core-temporary-files";
 import { loadToolEnv } from "./tool-env";
 import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
 import type { JobProcessLaunch } from "../jobs/job-service";
@@ -42,7 +43,6 @@ import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters
 export const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";
 const DEFAULT_BASH_STDIN_MODE: BashStdinMode = "error";
-const BASH_TRUNCATED_OUTPUT_DIR = "/tmp";
 
 const DEFAULT_MAX_BASH_OUTPUT_BYTES = 40 * 1024;
 
@@ -441,15 +441,18 @@ function sanitizeTempFileToken(value: string | undefined, fallback: string): str
   return safe.length > 0 ? safe : fallback;
 }
 
-function buildTruncatedOutputPaths(params: { requestId?: string; toolCallId?: string }): {
+async function buildTruncatedOutputPaths(params: {
+  requestId?: string;
+  toolCallId?: string;
+}): Promise<{
   outputPath: string;
   stdoutOverflowPath: string;
   stderrOverflowPath: string;
-} {
+}> {
   const requestToken = sanitizeTempFileToken(params.requestId, "unknown-request");
   const toolToken = sanitizeTempFileToken(params.toolCallId, "unknown-tool");
   const fileName = `${requestToken}-${toolToken}-${randomUUID()}.log`;
-  const outputPath = path.join(BASH_TRUNCATED_OUTPUT_DIR, fileName);
+  const outputPath = path.join(await toolTemporaryDirectory(), fileName);
   return {
     outputPath,
     stdoutOverflowPath: `${outputPath}.stdout.part`,
@@ -1041,7 +1044,7 @@ export async function executeBash(
   const redactedCommand = redactSecrets(command);
   const effectiveStdinMode = stdinMode ?? DEFAULT_BASH_STDIN_MODE;
   const startedAt = Date.now();
-  const truncatedOutputPaths = buildTruncatedOutputPaths({
+  const truncatedOutputPaths = await buildTruncatedOutputPaths({
     requestId: context?.requestId,
     toolCallId,
   });

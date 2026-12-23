@@ -16,8 +16,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "edit-invalid-text": ["FAILED"],
   // Each of the 505 agents takes about 2 MiB while it waits for the model.
   "full-pool-mentions": ["MEMORY"],
-  // The output that a command had written so far stays in /tmp.
-  "crash-artifact-close": ["LEAK"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
