@@ -222,7 +222,7 @@ describe("native execution admission", () => {
         value(await f.execution.runnerLifecycle.settled(first, "completed"));
         if (outcome === "missing") value(await blobs.delete(ref));
         deletion.mockClear();
-        f.submit("follow-up");
+        const followUp = f.submit("follow-up");
         const failure =
           outcome === "transport"
             ? new EventPublishTransportFailed({
@@ -253,15 +253,24 @@ describe("native execution admission", () => {
             ),
           );
         const result = await f.execution.kick(f.thread.id);
-        if (outcome === "published" || outcome === "missing" || outcome === "expired")
+        const state = value(f.store.getInput(followUp.inputId)).state;
+        if (outcome === "transport") {
+          expect(result.match({ ok: () => undefined, err: (error) => error })).toBe(failure);
+          expect(state).toBe("admitted");
+        } else {
           value(result);
-        else if (outcome === "cleanup") {
-          const error = result.match({ ok: () => undefined, err: (error) => error });
+          expect(state).toBe(
+            outcome === "invalid" || outcome === "cleanup" ? "failed" : "admitted",
+          );
+        }
+        const [warning] = f.warnings;
+        if (outcome === "cleanup") {
+          const error = warning?.error;
           expect(error).toBeInstanceOf(AggregateError);
           if (!(error instanceof AggregateError)) throw new Error("Expected aggregate error");
           expect(error.errors[0]).toBe(failure);
           expect(error.errors[1].name).toBe("DiscordRequestBlobCleanupFailed");
-        } else expect(result.match({ ok: () => undefined, err: (error) => error })).toBe(failure);
+        } else expect(warning?.error).toBe(outcome === "invalid" ? failure : undefined);
         expect(deletion).toHaveBeenCalledTimes(
           outcome === "invalid" || outcome === "cleanup" ? 3 : 0,
         );
@@ -408,6 +417,87 @@ describe("native execution admission", () => {
         f.store.shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "read" }),
       );
       expect(f.execution.runnerLifecycle.validate(f.request()).isErr()).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("a refused input fails and lets the next message of its thread run", async () => {
+    const f = fixture();
+    try {
+      f.submit("first");
+      value(await f.execution.kick(f.thread.id));
+      const first = f.request();
+      const refused = f.submit("refused", "followup");
+      const next = f.submit("next", "followup");
+      const refusal = new EventPublishContractInvalid({
+        eventType: lilacEventTypes.CmdRequestMessage,
+        message: "invalid envelope",
+      });
+      const { requestId } = value(f.store.getInput(refused.inputId));
+      f.failPublication(refusal, ({ request_id }) => request_id === requestId);
+      f.transcripts.saveRequestTranscript({
+        requestId: first.requestId,
+        sessionId: first.sessionId,
+        requestClient: "native",
+        messages: [
+          { role: "user", content: "first" },
+          { role: "assistant", content: "answer" },
+        ],
+      });
+      // The runner treats an error here as a failure of the run that ended.
+      value(await f.execution.runnerLifecycle.settled(first, "completed"));
+
+      const input = value(f.store.getInput(refused.inputId));
+      expect(input.state).toBe("failed");
+      const snapshot = value(f.store.sync("owner", f.thread.id));
+      if (snapshot.kind !== "window") throw new Error("Expected window");
+      expect(
+        snapshot.slots.map((slot) =>
+          slot.kind === "ready" && slot.turnId === input.turnId ? slot.state : null,
+        ),
+      ).toContain("failed");
+      expect(f.warnings.map(({ error }) => error)).toEqual([refusal]);
+      const admitted = value(f.store.getInput(next.inputId));
+      expect(admitted.state).toBe("admitted");
+      expect(value(f.store.getThreadRecord(f.thread.id)).activeRunId).toBe(admitted.requestId);
+      expect(f.request().requestId).toBe(admitted.requestId);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("a pass over all threads goes on after a temporary failure, which stays retryable", async () => {
+    const f = fixture();
+    try {
+      const other = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
+      f.submit("one");
+      f.submit("two", "prompt", [], "owner", other.id);
+      const failure = new EventPublishTransportFailed({
+        cause: new Error("offline"),
+        eventType: lilacEventTypes.CmdRequestMessage,
+        topic: "cmd.request",
+        message: "publication uncertain",
+      });
+      let offline: string | undefined;
+      f.failPublication(failure, ({ session_id }) => session_id === (offline ??= session_id));
+      value(await f.execution.kick());
+      expect(f.warnings).toEqual([{ message: "Native input admission deferred", error: failure }]);
+      expect(f.published.map(({ headers }) => headers.session_id).toSorted()).toEqual(
+        [`native:${f.thread.id}`, `native:${other.id}`].toSorted(),
+      );
+      expect(value(f.store.listPendingInputs()).map(({ state }) => state)).toEqual([
+        "admitted",
+        "admitted",
+      ]);
+
+      f.failPublication();
+      const attempts = f.published.length;
+      value(await f.execution.kick());
+      expect(f.published.slice(attempts).map(({ headers }) => headers.session_id)).toContain(
+        offline,
+      );
+      expect(f.warnings).toHaveLength(1);
     } finally {
       f.close();
     }

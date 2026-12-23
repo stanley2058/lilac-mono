@@ -1,3 +1,5 @@
+import path from "node:path";
+import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { previousRelease } from "../e2e/harness/previous-release";
 import { FakeDiscord } from "../e2e/harness/fake-discord";
@@ -235,6 +237,54 @@ test("a direct message answered with empty lines", async () => {
       script: () => ({ text: "\n\n" }),
     });
     findings.push(...observed.findings);
+  });
+  check(id, findings);
+});
+
+test("an accepted message that cannot be published", async () => {
+  const id = "refused-input";
+  const findings = await withLane(id, {}, async (lane, findings) => {
+    const report = reportTo(findings);
+    const thread = await lane.session.createThread(id);
+    // Core takes text that starts like this for a file, so it refuses each later request of the thread.
+    const tag = lane.core.model.script(id, () => ({ text: "data: one, two" }));
+    await lane.ask(thread, `${tag} first`, 10_000);
+    await lane.ask(thread, `${tag} second`, 10_000).catch(({ message }: Error) => {
+      report("STUCK", message);
+    });
+    await lane.stop(report);
+    const db = new Database(path.join(lane.core.dataDir, "native-surface.db"));
+    try {
+      // A Core that ended before it settled the message leaves it like this.
+      for (const [kind, state] of [
+        ["input", "admitted"],
+        ["turn", "pending"],
+      ] as const) {
+        const { changes } = db
+          .query(
+            "UPDATE native_records SET data_json=json_set(data_json,'$.value.state',?) WHERE kind=? AND thread_id=? AND position=1",
+          )
+          .run(state, kind, thread);
+        expect(changes).toBe(1);
+      }
+    } finally {
+      db.close();
+    }
+    await lane.start(report);
+    if (lane.dead) return;
+    const store = lane.session.watch(thread);
+    const states = () =>
+      store.slotIds.map((slotId) => {
+        const slot = store.get(slotId);
+        return slot?.kind === "ready" ? slot.state : slot?.kind;
+      });
+    const settled = await poll(
+      () => states().length === 2 && states().every((state) => state !== "pending"),
+      10_000,
+    );
+    if (!settled) report("STUCK", `the turns are ${states().join()} after the restart`);
+    if (states()[1] !== "complete") report("FAILED", `the second turn is ${states()[1]}`);
+    await lane.checkCanary(report);
   });
   check(id, findings);
 });

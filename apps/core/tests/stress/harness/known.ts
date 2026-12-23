@@ -23,6 +23,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "old-threads": ["GROWTH"],
   // The store accepts a name of 1,024 characters, the event schema 512. The event stays in Redis.
   "attachment-name-513": ["DEADLETTER", "POISON", "STUCK"],
+  // Core takes stored text that starts with "data:" and has a comma for a file, and refuses the request.
+  "refused-input": ["FAILED"],
   // The timer that enforces the shutdown deadline runs on the blocked event loop.
   "stop-while-busy": ["MEMORY", "SHUTDOWN", "STALL"],
   // A write that fails for lack of space ends the process.

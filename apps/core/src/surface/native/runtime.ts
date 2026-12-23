@@ -226,6 +226,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     deliveryState: options.deliveryState,
     getDmContextGapMs: () => deployment().dmContextGapMs,
     getOldMessageSelectionMaxAgeMs: () => deployment().oldMessageSelectionMaxAgeMs ?? undefined,
+    warn: options.warn,
   });
   const operator = options.operatorTokenSha256
     ? createNativeOperator({

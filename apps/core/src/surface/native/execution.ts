@@ -39,6 +39,16 @@ export type NativeRunnerControl = {
   cancelNativeSession(sessionId: string): Promise<ResultType<void, Error>>;
 };
 
+/** The same input fails in the same way on each later try. */
+function isPermanentPublishFailure(error: Error): boolean {
+  if (error instanceof AggregateError) return error.errors.some(isPermanentPublishFailure);
+  if (EventPublishContractInvalid.is(error)) return true;
+  return (
+    error instanceof NativeStoreFailure &&
+    (error.code === "invalid" || error.code === "forbidden" || error.code === "not-found")
+  );
+}
+
 export function createNativeExecution(options: {
   metrics?: NativeMetrics;
   store: NativeStore;
@@ -59,6 +69,7 @@ export function createNativeExecution(options: {
     deliveryId: string,
   ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
   jobs?: Pick<JobService, "stopSession" | "stopSessionJobsSince">;
+  warn?: (message: string, error: Error) => void;
 }) {
   const { store } = options;
   const publications = new Map<string, Promise<ResultType<void, Error>>>();
@@ -645,6 +656,18 @@ export function createNativeExecution(options: {
     });
   }
 
+  function failInput(admitted: NativeInputRecord): ResultType<void, Error> {
+    return Result.gen(function* () {
+      const input = yield* store.getInput(admitted.id);
+      if (input.state !== "admitted") return Result.ok(undefined);
+      yield* store.settleInput(input.id, "failed");
+      const thread = yield* store.getThreadRecord(input.threadId);
+      if (thread.activeRunId === input.requestId)
+        yield* store.setActiveRun(input.threadId, input.historyGeneration, undefined);
+      return Result.ok(undefined);
+    });
+  }
+
   async function publishPending(threadId: string): Promise<ResultType<void, Error>> {
     if (cancelingThreads.has(threadId)) return Result.ok(undefined);
     return Result.gen(async function* () {
@@ -689,12 +712,9 @@ export function createNativeExecution(options: {
         const failure = published.match({ ok: () => null, err: (error) => error });
         if (!failure) continue;
         options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
-        if (
-          failure instanceof NativeStoreFailure &&
-          (failure.code === "invalid" || failure.code === "forbidden")
-        )
-          yield* store.settleInput(admitted.id, "failed");
-        return Result.err(failure);
+        if (!isPermanentPublishFailure(failure)) return Result.err(failure);
+        options.warn?.("Native input failed before it reached the runner", failure);
+        yield* failInput(admitted);
       }
       return Result.ok(undefined);
     });
@@ -705,8 +725,13 @@ export function createNativeExecution(options: {
     if (!threadId) {
       return Result.gen(async function* () {
         const pending = yield* store.listPendingInputs();
-        for (const id of new Set(pending.map((input) => input.threadId)))
-          yield* Result.await(kick(id));
+        for (const id of new Set(pending.map((input) => input.threadId))) {
+          const admitted = await kick(id);
+          admitted.match({
+            ok: () => undefined,
+            err: (error) => options.warn?.("Native input admission deferred", error),
+          });
+        }
         return Result.ok(undefined);
       });
     }

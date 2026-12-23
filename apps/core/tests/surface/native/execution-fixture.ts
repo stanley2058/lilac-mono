@@ -72,13 +72,17 @@ export function fixture(
   let cancellations = 0;
   let cancellationFailure: Error | undefined;
   let cancellationWait: (() => Promise<void>) | undefined;
-  let publicationFailure: EventPublishContractInvalid | EventPublishTransportFailed | undefined;
+  type PublicationFailure = EventPublishContractInvalid | EventPublishTransportFailed;
+  let publicationFailure: PublicationFailure | undefined;
+  let failsPublication = (_headers: Record<string, string>) => true;
+  const warnings: { message: string; error: Error }[] = [];
   const bus: Pick<LilacBus, "publish"> = {
     publish: async (type, data, options) => {
       if (type === lilacEventTypes.CmdRequestMessage) {
         published.push({ data: data as CmdRequestMessageData, headers: options?.headers ?? {} });
       }
-      if (publicationFailure) return Result.err(publicationFailure);
+      if (publicationFailure && failsPublication(options?.headers ?? {}))
+        return Result.err(publicationFailure);
       return Result.ok({
         id: String(published.length),
         cursor: String(published.length),
@@ -95,6 +99,9 @@ export function fixture(
     getOldMessageSelectionMaxAgeMs: () => maxAgeMs,
     getDmContextGapMs: () => dmGapMs ?? 7_200_000,
     ...(deliveryState ? { deliveryState } : {}),
+    warn: (message, error) => {
+      warnings.push({ message, error });
+    },
     runner: () => ({
       cancelNativeSession: async () => {
         cancellations += 1;
@@ -108,14 +115,15 @@ export function fixture(
     mode: "prompt" | "steer" | "followup" = "prompt",
     attachmentIds: string[] = [],
     actor = "owner",
+    threadId = thread.id,
   ) =>
     value(
       store.acceptInput(
         actor,
         {
-          threadId: thread.id,
+          threadId,
           commandId: crypto.randomUUID(),
-          historyGeneration: value(store.getThreadRecord(thread.id)).historyGeneration,
+          historyGeneration: value(store.getThreadRecord(threadId)).historyGeneration,
           text,
           mode,
           attachmentIds,
@@ -149,6 +157,7 @@ export function fixture(
     thread,
     execution,
     published,
+    warnings,
     submit,
     request,
     cancellations: () => cancellations,
@@ -164,8 +173,9 @@ export function fixture(
     setDmGap: (value: number) => {
       dmGapMs = value;
     },
-    failPublication: (error: EventPublishContractInvalid | EventPublishTransportFailed) => {
+    failPublication: (error?: PublicationFailure, matches = failsPublication) => {
       publicationFailure = error;
+      failsPublication = matches;
     },
     failCancellation: (error?: Error) => {
       cancellationFailure = error;
