@@ -109,7 +109,7 @@ The typed API wraps Redis Streams and decodes complete envelopes through the eve
 Every handler returns `Result<void, TaggedError>` and supplies an explicit delivery policy: `commit`, `retry`, `park-pending`, `dead-letter`, or `stop`. Parked work stays in the pending-entry list and is excluded from automatic reclamation. Contract-invalid data is dead-lettered. Throws, malformed Results, and Panics are defects for the registered fatal boundary.
 
 - Delivery is at least once. A handler with external effects owns its idempotency.
-- An `ordered` subscription hands out an entry only after every older one is settled or parked, across retries, restarts, and lost replies. It needs a group with one reader. Native output uses it because its projection appends; groups whose entries are independent do not, so one entry cannot hold up the rest.
+- Native output uses an `ordered` subscription because its projection appends. Groups whose entries are independent do not, so one entry cannot hold up the rest.
 - Durable consumers need a stable `subscriptionId`. A new group starts at the current stream end; `startFrom: "beginning"` applies only when the group is first created.
 - Publication takes a finite Redis fencing claim before its final durable-state reread, so an expired or superseded producer cannot append a request.
 - `requestDeliveryId` is a UUID admission identity, separate from the free-form `request_id`. `shared/request-delivery-id.ts` derives stable UUIDs from producer identities, such as the GitHub delivery header plus the operation name.

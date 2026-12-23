@@ -71,6 +71,25 @@ complete and does not ask the model again. Checkpoints without the field resume 
 rejects a checkpoint that has it and restarts the run from its accepted message. Before a rollback, let
 active runs finish.
 
+### Text that looks like a data URL
+
+Core now accepts a `cmd.request` message in which a text starts with `data:` and has a comma. It refuses
+inline data only in the `raw` field. An older Core refuses such a message, so after a rollback a thread with
+such a text in its history gets no answer. If a native message of that thread still waits, the older Core
+does not start. Before a rollback, let waiting messages and active runs finish.
+
+### Larger native requests
+
+A native RPC request can now have up to 16 MiB instead of 2 MiB, so that the web app can save each text file
+that it can edit. An older Core refuses a larger request, also from a newer web client.
+
+### Drafts in the browser
+
+The browser now keeps drafts whose model or command ID has characters such as `/`, `.`, or `:`, for example
+`openai/gpt-5.1` or `custom:review`, or more than 128 characters. An older web bundle shows such a draft as
+empty. It also keeps only the newest 24 drafts of a user instead of 512, and deletes the older ones when it
+next saves a draft.
+
 ### Tool server, login and review hardening
 
 - The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.
