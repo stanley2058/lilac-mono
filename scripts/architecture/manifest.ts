@@ -3303,6 +3303,14 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   {
     identity: {
       module: "src/workflow/workflow-engine.ts",
+      exportName: "WorkflowEngine.subscribeLifecycle",
+    },
+    apiPackage: "@stanley2058/lilac-event-bus",
+    operations: ["subscribeTopic"],
+  },
+  {
+    identity: {
+      module: "src/workflow/workflow-engine.ts",
       exportName: "WorkflowEngine.startWakeSubscription",
     },
     apiPackage: "@stanley2058/lilac-event-bus",

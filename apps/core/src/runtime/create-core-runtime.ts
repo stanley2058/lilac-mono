@@ -3010,7 +3010,7 @@ export async function createCoreRuntime(
             dataDir: env.dataDir,
             blobStore: activeBlobStore,
             subscriptionId: subId(subscriptionPrefix, "workflow-engine"),
-            reportFatalPanic: reportFatalError,
+            reportFatalError,
             validateAgentSelection: async ({ profile, model, reasoning, options }) => {
               const cfg = await getCoreConfig();
               const resolved = resolveAgentRunModel({

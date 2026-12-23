@@ -12,6 +12,8 @@ import {
   outReqTopic,
   type DeliveryDisposition,
   type FetchOptions,
+  type Message,
+  type PublishOptions,
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
 import {
@@ -21,11 +23,11 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscription,
 } from "../helpers/result-raw-bus";
+import { requireBusOk } from "../helpers/real-core-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {
   applyWorkflowEventDeliveryPolicy,
   WorkflowEngine,
-  WorkflowLifecycleDeliveryFailed,
   WorkflowOutputDeliveryFailed,
   WorkflowWakeDeliveryFailed,
   workflowAgentRequestId,
@@ -58,12 +60,11 @@ describe("WorkflowEngine", () => {
   });
   it("maps owned delivery failures to the required subscription dispositions", () => {
     const cases: readonly [
-      WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed | WorkflowLifecycleDeliveryFailed,
+      WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed,
       DeliveryDisposition,
     ][] = [
       [new WorkflowWakeDeliveryFailed({ message: "wake failed" }), "park-pending"],
       [new WorkflowOutputDeliveryFailed({ message: "output failed" }), "park-pending"],
-      [new WorkflowLifecycleDeliveryFailed({ message: "lifecycle failed" }), "stop"],
     ];
     for (const [error, disposition] of cases) {
       expect(applyWorkflowEventDeliveryPolicy(error)).toBe(disposition);
@@ -831,33 +832,48 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("reads the request lifecycle only from its own dispatch on", async () => {
+  it("reads the request lifecycle once for all agents, from the start of the engine on", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-lifecycle-tail-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const fetchedTopics: string[] = [];
-    class HistoryRawBus extends CapturingRawBus {
+    const releaseFirst = Promise.withResolvers<void>();
+    class SlowStartRawBus extends LiveCapturingRawBus {
+      readonly fetchedTopics: string[] = [];
+      readonly runningPrompts: unknown[] = [];
       override async fetch(topic: string, options: FetchOptions) {
-        fetchedTopics.push(topic);
+        this.fetchedTopics.push(topic);
         return await super.fetch(topic, options);
       }
+      override async publish<TData>(
+        message: Omit<Message<TData>, "id" | "ts">,
+        options: PublishOptions,
+      ) {
+        const { type, data } = message;
+        const started =
+          type === lilacEventTypes.EvtWorkflowOperationChanged &&
+          z.object({ kind: z.literal("agent"), state: z.literal("running") }).safeParse(data)
+            .success;
+        if (started && this.runningPrompts.push(data) === 1) await releaseFirst.promise;
+        return await super.publish(message, options);
+      }
     }
-    const raw = new HistoryRawBus();
+    const raw = new SlowStartRawBus();
+    const bus = createLilacBus(raw);
+    const publishState = async (state: "running" | "resolved", headers: Record<string, string>) => {
+      requireBusOk(
+        await bus.publish(
+          lilacEventTypes.EvtRequestLifecycleChanged,
+          { state, ts: 1 },
+          { headers },
+        ),
+      );
+    };
     for (let id = 1; id <= 3; id++) {
-      raw.history.push({
-        topic: "evt.request",
-        id: `${id}-0`,
-        ts: id,
-        type: lilacEventTypes.EvtRequestLifecycleChanged,
-        key: `older-${id}`,
-        headers: {
-          request_id: `older-${id}`,
-          session_id: "older-session",
-          request_client: "discord",
-        },
-        data: { state: "resolved", ts: id },
+      await publishState("resolved", {
+        request_id: `older-${id}`,
+        session_id: "older-session",
+        request_client: "discord",
       });
     }
-    const bus = createLilacBus(raw);
     createApprovedRun(store);
     const engine = new WorkflowEngine({
       bus,
@@ -866,14 +882,28 @@ describe("WorkflowEngine", () => {
       dataDir: dirname(dbPath),
       subscriptionId: "lifecycle-tail",
       pollMs: 5,
-      loadSnapshot: async () => agentWorkflowSource(),
+      loadSnapshot: async () =>
+        workflowSource(
+          "agent, parallel",
+          `return await parallel([
+            agent("one", { profile: "explore" }),
+            agent("two", { profile: "explore" }),
+          ]);`,
+        ),
       compileSource: compileTestWorkflow,
     });
+    const prompts = () =>
+      raw.messages.filter((message) => message.type === lilacEventTypes.CmdRequestMessage);
     try {
       await engine.start();
-      await waitFor(() =>
-        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+      await waitFor(() => prompts().length === 2);
+      for (const { headers } of prompts()) await publishState("running", headers ?? {});
+      // The first agent still waits for its own event to go out.
+      await waitFor(() => raw.runningPrompts.length === 2);
+      const agents = workflowStoreValue(store.listOperations("run-1")).filter(
+        ({ kind }) => kind === "agent",
       );
+      expect(agents.map(({ state }) => state)).toEqual(["running", "running"]);
       expect(
         raw.subscriptionOptions
           .filter(({ topic }) => topic === "evt.request")
@@ -881,7 +911,56 @@ describe("WorkflowEngine", () => {
       ).toEqual([
         { mode: "tail", offset: { type: "cursor", cursor: "3-0" }, batch: { maxWaitMs: 100 } },
       ]);
-      expect(fetchedTopics).not.toContain("evt.request");
+      expect(raw.fetchedTopics).not.toContain("evt.request");
+    } finally {
+      releaseFirst.resolve();
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("reports a broken request lifecycle as fatal and leaves its agents to the next start", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-lifecycle-end-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const lifecycle = Promise.withResolvers<void>();
+    class BrokenLifecycleRawBus extends LiveCapturingRawBus {
+      override async openTestSubscription(
+        topic: string,
+        options: SubscriptionOptions,
+        handler: TestRawMessageHandler,
+      ) {
+        const subscription = await super.openTestSubscription(topic, options, handler);
+        return topic === "evt.request"
+          ? { ...subscription, done: lifecycle.promise }
+          : subscription;
+      }
+    }
+    const raw = new BrokenLifecycleRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const reported = Promise.withResolvers<Error>();
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "lifecycle-end",
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+      reportFatalError: reported.resolve,
+    });
+    try {
+      await engine.start();
+      await waitFor(() =>
+        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+      );
+      lifecycle.reject(new Error("Redis is gone"));
+      expect(await reported.promise).toMatchObject({ _tag: "EventDeliveryTransportFailed" });
+      await engine.stop().catch(() => undefined);
+      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+      expect(workflowStoreValue(store.listOperations("run-1"))[0]?.state).toBe("dispatched");
     } finally {
       await engine.stop();
       await bus.close();

@@ -1621,6 +1621,7 @@ function cancellationDeliveryFixture(requestIds = ["request-a"]) {
         },
       });
     },
+    watermark: async () => null,
     fetch: async () => ({ messages: [] }),
     close: async () => {},
   };

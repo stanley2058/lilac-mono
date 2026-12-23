@@ -10,8 +10,9 @@ import {
   lilacEventTypes,
   type Message,
   type PublishOptions,
+  type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
-import { startResultForTest } from "../helpers/result-raw-bus";
+import { startResultForTest, type TestRawMessageHandler } from "../helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { WorkflowEngine } from "../../src/workflow/workflow-engine";
 import { canonicalJsonSha256 } from "../../src/workflow/workflow-definition";
@@ -290,10 +291,24 @@ describe("WorkflowEngine", () => {
       }
     });
   }
-  it("shows an adopted request as running when its live owner started it earlier", async () => {
+  it.each([
+    ["shows an adopted request as running when its live owner started it earlier", false],
+    ["adopts a request that ends just before the engine listens for it", true],
+  ])("%s", async (_name, endsEarly) => {
     const dbPath = join(tmpdir(), `workflow-engine-live-adoption-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new LiveCapturingRawBus();
+    class EarlyEndRawBus extends LiveCapturingRawBus {
+      beforeOutputSubscription: (() => Promise<void>) | null = null;
+      override async openTestSubscription(
+        topic: string,
+        options: SubscriptionOptions,
+        handler: TestRawMessageHandler,
+      ) {
+        if (topic.startsWith("out.req.")) await this.beforeOutputSubscription?.();
+        return await super.openTestSubscription(topic, options, handler);
+      }
+    }
+    const raw = new EarlyEndRawBus();
     const bus = createLilacBus(raw);
     createApprovedRun(store);
     const dispatched = Promise.withResolvers<{
@@ -301,6 +316,7 @@ describe("WorkflowEngine", () => {
       runId: string;
       operationId: string;
       dispatchEpoch: string;
+      sessionId: string;
     }>();
     const options = {
       bus,
@@ -340,6 +356,7 @@ describe("WorkflowEngine", () => {
           runId: request.run.runId,
           operationId: request.operation.operationId,
           dispatchEpoch: request.dispatchEpoch,
+          sessionId: request.sessionId,
         });
         return await new Promise((resolve) => {
           request.signal.addEventListener(
@@ -357,24 +374,43 @@ describe("WorkflowEngine", () => {
     });
     try {
       await first.start();
-      const request = await dispatched.promise;
+      const { sessionId, ...request } = await dispatched.promise;
+      const end = async () => {
+        expect(
+          store.recordWorkflowRequestTerminal({
+            ...request,
+            ownerId: "live-runner",
+            state: "resolved",
+            output: "adopted result",
+            now: 70_001,
+          }),
+        ).toBe(true);
+        const published = await bus.publish(
+          lilacEventTypes.EvtRequestLifecycleChanged,
+          { state: "resolved", ts: 70_001 },
+          {
+            headers: {
+              request_id: request.requestId,
+              session_id: sessionId,
+              request_client: "unknown",
+              workflow_dispatch_epoch: request.dispatchEpoch,
+            },
+          },
+        );
+        expect(published.isOk()).toBe(true);
+      };
       await first.stop();
       expect(store.refreshWorkflowRequestClaim(request.requestId, "live-runner", 70_000)).toBe(
         true,
       );
+      if (endsEarly) raw.beforeOutputSubscription = end;
       await replacement.start();
-      await waitFor(
-        () => workflowStoreValue(store.listOperations("run-1"))[0]?.state === "running",
-      );
-      expect(
-        store.recordWorkflowRequestTerminal({
-          ...request,
-          ownerId: "live-runner",
-          state: "resolved",
-          output: "adopted result",
-          now: 70_001,
-        }),
-      ).toBe(true);
+      if (!endsEarly) {
+        await waitFor(
+          () => workflowStoreValue(store.listOperations("run-1"))[0]?.state === "running",
+        );
+        await end();
+      }
       await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
       expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("adopted result");
       expect(raw.messages.map((message) => message.data)).not.toContainEqual(
@@ -1115,7 +1151,7 @@ describe("WorkflowEngine", () => {
       );
       expect(lifecycleSubscription?.options).toEqual({
         mode: "tail",
-        offset: { type: "cursor", cursor: expect.any(String) },
+        offset: { type: "begin" },
         batch: { maxWaitMs: 100 },
       });
       expect(
@@ -1126,7 +1162,7 @@ describe("WorkflowEngine", () => {
       expect(raw.interruptDispatchEpoch).toBeUndefined();
 
       raw.releaseInterrupt.resolve();
-      await waitFor(() => raw.requestSubscriptionStops === 2);
+      await waitFor(() => raw.requestSubscriptionStops === 1);
       expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({ state: "cancelled" });
       expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
         state: "cancelled",

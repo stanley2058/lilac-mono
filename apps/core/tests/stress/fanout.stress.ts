@@ -224,8 +224,14 @@ fanoutTest("three wide workflows at once", "wide-workflows", async (own) => {
 
 test.concurrent("mentions while agents hold every connection", async () => {
   const id = "full-pool-mentions";
+  // Together they are the 64 runs that may be active, and hold most of the 512 connections. Core needs the
+  // rest for itself.
+  const wideRuns = 7;
+  const singleRuns = 57;
   const channels = ["one", "two", "three", "four"];
-  const findings = await withDiscord(id, { channels }, async (own, discord, findings) => {
+  // Bun sends 256 requests at once and lets the others wait, so most agents would not reach the model.
+  const env = { BUN_CONFIG_MAX_HTTP_REQUESTS: "4096" };
+  const findings = await withDiscord(id, { channels, env }, async (own, discord, findings) => {
     const { model } = own.core;
     const asked = new Set<string>();
     const release = Promise.withResolvers<void>();
@@ -246,12 +252,12 @@ test.concurrent("mentions while agents hold every connection", async () => {
     });
     const outcome = await own.observe({
       id,
-      payloadBytes: 128 * AGENT_BYTES,
+      payloadBytes: (wideRuns * 64 + singleRuns) * AGENT_BYTES,
       action: async (report) => {
         // Agents that start at once fail together and leave connections free, so the last ones come alone.
-        const runs = await startRuns(own, agents("wide", 52), 2);
-        await poll(() => asked.size === 104, 60_000);
-        const single = await startRuns(own, agents("single", 1), 24);
+        const runs = await startRuns(own, agents("wide", 64), wideRuns);
+        await poll(() => asked.size === wideRuns * 64, 240_000);
+        const single = await startRuns(own, agents("single", 1), singleRuns);
         const full = () => single.some((run) => readRun(own, run).state === "failed");
         if (!(await poll(full, 30_000))) throw new Error("The agents left connections free");
 
@@ -272,7 +278,7 @@ test.concurrent("mentions while agents hold every connection", async () => {
           () => own.core.exitCode !== null || channels.every((name) => answers(name) > 0),
           30_000,
         );
-        await ended(own, [...runs, ...single], 30_000);
+        await ended(own, [...runs, ...single], 240_000);
         const missing = channels.filter((name) => answers(name) === 0);
         if (missing.length) report("LOSS", `no answer in ${missing.join(", ")}`);
         const repeated = channels.filter((name) => answers(name) > 1);

@@ -34,8 +34,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "slow-compaction": ["FAILED", "LOSS", "POISON"],
   // The child process of a run does not wait for a write to end before it starts the next one.
   "large-prompts": ["FAILED"],
-  // Each agent holds two of the 256 connections that wait for events.
-  "wide-workflows": ["FAILED"],
+  // Each of the 505 agents takes about 2 MiB while it waits for the model.
+  "full-pool-mentions": ["MEMORY"],
   // The output that a command had written so far stays in /tmp.
   "crash-artifact-close": ["LEAK"],
   // The page puts each row of a table in the document.
@@ -49,6 +49,7 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   // Each step decodes, hashes, copies, and stores the whole history again. With 1,000 turns, that takes
   // about 0.6 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],
+  // 192 agents start at once and share one thread with everything else. A busy machine needs seconds for it.
   "wide-workflows": ["BLEED"],
   "many-threads": ["STALL"],
   // Turns block Core, as in `turn-in-long-thread`.

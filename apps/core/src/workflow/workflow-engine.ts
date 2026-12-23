@@ -15,10 +15,11 @@ import {
   type EventDeliveryStopFailed,
   type EventFetchContractInvalid,
   type EventFetchTransportFailed,
+  type EventTopicOperationFailed,
+  type EventTopicOperationUnsupported,
   lilacEventTypes,
   outReqTopic,
   type LilacBus,
-  type Offset,
 } from "@stanley2058/lilac-event-bus";
 import {
   createLogger,
@@ -147,6 +148,8 @@ type ActiveRun = {
   nextHeartbeatAt: number;
 };
 
+type RequestEvent = DecodedLilacMessageForTopic<"evt.request">;
+
 type WorkflowEventSubscription = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
   stop(): Promise<ResultType<void, EventDeliveryStopFailed>>;
@@ -160,16 +163,7 @@ export class WorkflowOutputDeliveryFailed extends TaggedError("WorkflowOutputDel
   readonly message: string;
 }> {}
 
-export class WorkflowLifecycleDeliveryFailed extends TaggedError(
-  "WorkflowLifecycleDeliveryFailed",
-)<{
-  readonly message: string;
-}> {}
-
-export type WorkflowEventDeliveryError =
-  | WorkflowWakeDeliveryFailed
-  | WorkflowOutputDeliveryFailed
-  | WorkflowLifecycleDeliveryFailed;
+export type WorkflowEventDeliveryError = WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed;
 
 export function applyWorkflowEventDeliveryPolicy(
   error: WorkflowEventDeliveryError,
@@ -178,8 +172,6 @@ export function applyWorkflowEventDeliveryPolicy(
     case "WorkflowWakeDeliveryFailed":
     case "WorkflowOutputDeliveryFailed":
       return "park-pending";
-    case "WorkflowLifecycleDeliveryFailed":
-      return "stop";
   }
 }
 
@@ -268,8 +260,13 @@ function eventDeliveryDoneDetail(label: string, error: EventDeliveryDoneError): 
   }
 }
 
+type WorkflowEngineSubscriptionStartError =
+  | EventDeliveryStartFailed
+  | EventTopicOperationFailed
+  | EventTopicOperationUnsupported;
+
 function requireWorkflowEngineSubscriptionStart(
-  started: ResultType<WorkflowEventSubscription, EventDeliveryStartFailed>,
+  started: ResultType<WorkflowEventSubscription, WorkflowEngineSubscriptionStartError>,
 ): WorkflowEventSubscription {
   return adaptToolResultToHost(started);
 }
@@ -429,6 +426,9 @@ export class WorkflowEngine {
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ownedClaims = new Map<string, AbortController>();
   private wakeSubscription: WorkflowEventSubscription | null = null;
+  private lifecycleSubscription: WorkflowEventSubscription | null = null;
+  /** What each waiting agent does with an event of its request. */
+  private readonly lifecycleListeners = new Map<string, (event: RequestEvent) => void>();
   private tickPromise: Promise<void> | null = null;
 
   constructor(
@@ -452,7 +452,7 @@ export class WorkflowEngine {
         runOwnerId: string;
       }) => Promise<void>;
       createDispatchEpoch?: () => string;
-      reportFatalPanic?: (panic: Panic) => void;
+      reportFatalError?: (error: Error) => void;
       validateAgentSelection?: (input: {
         profile: string;
         model?: string;
@@ -486,6 +486,9 @@ export class WorkflowEngine {
 
   async start(): Promise<void> {
     this.stopping = false;
+    this.lifecycleSubscription = requireWorkflowEngineSubscriptionStart(
+      await this.startLifecycleSubscription(),
+    );
     this.wakeSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startWakeSubscription(),
     );
@@ -528,6 +531,48 @@ export class WorkflowEngine {
     this.timer.unref?.();
   }
 
+  /**
+   * Starts at the watermark, because the topic holds every request so far. A request that ended before
+   * has a durable receipt.
+   */
+  private async startLifecycleSubscription(): Promise<
+    ResultType<WorkflowEventSubscription, WorkflowEngineSubscriptionStartError>
+  > {
+    const watermark = await this.input.bus.getTopicWatermark("evt.request");
+    const started = await watermark.andThenAsync((cursor) => this.subscribeLifecycle(cursor));
+    return started.map((subscription) => {
+      void subscription.done.then((done) =>
+        done.match({
+          ok: () => undefined,
+          err: (error) => {
+            if (!this.stopping) this.input.reportFatalError?.(error);
+          },
+        }),
+      );
+      return subscription;
+    });
+  }
+
+  /** One reader for all agents, because each tail holds a connection. */
+  private subscribeLifecycle(
+    cursor: string | null,
+  ): Promise<ResultType<WorkflowEventSubscription, EventDeliveryStartFailed>> {
+    return this.input.bus.subscribeTopic(
+      "evt.request",
+      {
+        mode: "tail",
+        offset: cursor ? { type: "cursor", cursor } : { type: "begin" },
+        batch: { maxWaitMs: 100 },
+      },
+      async (event): Promise<ResultType<void, never>> => {
+        const requestId = event.headers?.request_id;
+        if (requestId && !this.stopping) this.lifecycleListeners.get(requestId)?.(event);
+        return Result.ok(undefined);
+      },
+      () => "commit",
+    );
+  }
+
   private startWakeSubscription(): Promise<
     ResultType<WorkflowEventSubscription, EventDeliveryStartFailed>
   > {
@@ -563,15 +608,19 @@ export class WorkflowEngine {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const failures: unknown[] = [];
-    const subscription = this.wakeSubscription;
-    this.wakeSubscription = null;
-    if (subscription) {
-      const settled = await Promise.allSettled([
-        Promise.resolve().then(() => stopWorkflowEventSubscription("workflow wake", subscription)),
+    const stopSubscription = async (
+      label: string,
+      subscription: WorkflowEventSubscription | null,
+    ): Promise<void> => {
+      if (!subscription) return;
+      const [settled] = await Promise.allSettled([
+        stopWorkflowEventSubscription(label, subscription),
       ]);
-      if (settled[0]?.status === "rejected") failures.push(settled[0].reason);
-      if (settled[0]?.status === "fulfilled") failures.push(...settled[0].value);
-    }
+      if (settled.status === "rejected") failures.push(settled.reason);
+      else failures.push(...settled.value);
+    };
+    await stopSubscription("workflow wake", this.wakeSubscription);
+    this.wakeSubscription = null;
     if (this.tickPromise) {
       const settled = await Promise.allSettled([this.tickPromise]);
       if (settled[0]?.status === "rejected") failures.push(settled[0].reason);
@@ -591,6 +640,8 @@ export class WorkflowEngine {
     }
     await Promise.allSettled(active.map((run) => run.promise));
     this.active.clear();
+    await stopSubscription("workflow lifecycle", this.lifecycleSubscription);
+    this.lifecycleSubscription = null;
     if (failures.length > 0) {
       adaptToolResultToHost(
         Result.err(
@@ -766,7 +817,7 @@ export class WorkflowEngine {
     const promise = this.runSandbox(claimed, sandbox, controller.signal)
       .catch((error: Error) => {
         if (Panic.is(error)) {
-          this.input.reportFatalPanic?.(error);
+          this.input.reportFatalError?.(error);
           return;
         }
         const failure =
@@ -842,7 +893,7 @@ export class WorkflowEngine {
           source: compiled,
           args: run.args,
           signal,
-          reportFatalPanic: this.input.reportFatalPanic,
+          reportFatalPanic: this.input.reportFatalError,
           onCall: async (call) =>
             await this.handleCall(run.runId, revision, call, semaphore, signal),
         }),
@@ -2173,7 +2224,7 @@ export class WorkflowEngine {
       await this.publishOperation(input.revision, input.operation, "running", "dispatched");
     };
     const handleLifecycleMessage = async (
-      message: DecodedLilacMessageForTopic<"evt.request">,
+      message: RequestEvent,
     ): Promise<ResultType<void, WorkflowTerminalReceiptReconciliationFailed>> => {
       if (
         message.type !== lilacEventTypes.EvtRequestLifecycleChanged ||
@@ -2265,22 +2316,6 @@ export class WorkflowEngine {
       if (outcome.status === "return") return outcome.value;
       return Result.ok(undefined);
     };
-    // The topic holds every request, so reading it from the start makes each dispatch pay for all of
-    // them. An earlier end of this dispatch has a durable receipt.
-    const lifecycleWatermark = await this.input.bus.getTopicWatermark("evt.request");
-    const lifecycleStart = lifecycleWatermark.match<
-      | { readonly kind: "ok"; readonly offset: Offset }
-      | { readonly kind: "error"; readonly detail: string }
-    >({
-      ok: (cursor) => ({
-        kind: "ok",
-        offset: cursor ? { type: "cursor", cursor } : { type: "begin" },
-      }),
-      err: (error) => ({ kind: "error", detail: error.message }),
-    });
-    if (lifecycleStart.kind === "error") {
-      return failedAgentRequest(`Workflow lifecycle watermark failed: ${lifecycleStart.detail}`);
-    }
     const outSubscription = await this.input.bus.subscribeTopic(
       outReqTopic(input.requestId),
       { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
@@ -2310,42 +2345,18 @@ export class WorkflowEngine {
       );
     }
     const outSub = outSubscriptionOutcome.subscription;
-    const evtSubscription = await this.input.bus.subscribeTopic(
-      "evt.request",
-      {
-        mode: "tail",
-        offset: lifecycleStart.offset,
-        batch: { maxWaitMs: 100 },
-      },
-      async (message): Promise<ResultType<void, WorkflowLifecycleDeliveryFailed>> => {
-        if (this.stopping) {
-          return Result.err(
-            new WorkflowLifecycleDeliveryFailed({
-              message: "Workflow engine is stopping before request lifecycle can be handled",
-            }),
-          );
-        }
-        await handleLifecycleMessage(message);
-        return Result.ok(undefined);
-      },
-      applyWorkflowEventDeliveryPolicy,
-    );
-    const evtSubscriptionOutcome = evtSubscription.match<
-      | { readonly kind: "ok"; readonly subscription: WorkflowEventSubscription }
-      | { readonly kind: "error"; readonly error: EventDeliveryStartFailed }
-    >({
-      ok: (subscription) => ({ kind: "ok", subscription }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (evtSubscriptionOutcome.kind === "error") {
-      const cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
-      const detail = [
-        `Workflow lifecycle subscription failed: ${evtSubscriptionOutcome.error.message}`,
-        ...cleanupFailures,
-      ].join("; ");
-      return failedAgentRequest(detail);
-    }
-    const evtSub = evtSubscriptionOutcome.subscription;
+    // The reader of all agents must not wait for the work of this one.
+    let lifecycleHandled = Promise.resolve();
+    const onLifecycleEvent = (event: RequestEvent): void => {
+      lifecycleHandled = lifecycleHandled.then(async () => {
+        const handled = await captureWorkflowExternal(() => handleLifecycleMessage(event));
+        handled.match({
+          ok: () => undefined,
+          err: (error) => finishResult(failedAgentRequest(error.message)),
+        });
+      });
+    };
+    this.lifecycleListeners.set(input.requestId, onLifecycleEvent);
     const abortStart = Promise.withResolvers<void>();
     let abortStarted = false;
     const abortCancellation = abortStart.promise.then(async (): Promise<AgentRequestResult> => {
@@ -2378,7 +2389,7 @@ export class WorkflowEngine {
           });
           armIdle();
           await pollReceipt();
-          // A live owner can have published its start before the watermark.
+          // A live owner can have published its start before the engine listened for it.
           if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
             await startOperation();
           }
@@ -2512,14 +2523,6 @@ export class WorkflowEngine {
                   failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
               }),
             ),
-            evtSub.done.then((done) =>
-              done.match({
-                ok: () =>
-                  failedAgentRequest("Workflow lifecycle delivery ended before request completion"),
-                err: (error) =>
-                  failedAgentRequest(eventDeliveryDoneDetail("Workflow lifecycle", error)),
-              }),
-            ),
           ]);
 
           return { status: "continue" } as const;
@@ -2533,12 +2536,12 @@ export class WorkflowEngine {
           if (receiptTimer) clearTimeout(receiptTimer);
           input.signal.removeEventListener("abort", abort);
           if (abortStarted) [abortOutcome] = await Promise.allSettled([abortCancellation]);
-          cleanupFailures = (
-            await Promise.all([
-              stopWorkflowEventSubscription("workflow output", outSub),
-              stopWorkflowEventSubscription("workflow lifecycle", evtSub),
-            ])
-          ).flat();
+          // The run may have started this request again already.
+          if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
+            this.lifecycleListeners.delete(input.requestId);
+          }
+          cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
+          await lifecycleHandled;
         },
         catch: captureError,
       });

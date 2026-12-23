@@ -53,8 +53,8 @@ These are the limits that disagree with a neighbor or have no guard. "None" mean
 | Input | One CLI argument | 128 KiB | CLI stdin takes about 100 MiB of ASCII or 20 MiB of `<` |
 | Bus | Event payload | None in Lilac | Redis stops at 512 MB |
 | Bus | Publication claim | 30 s | Core restarts in 1 to 3 s and refuses to start while a claim lives |
-| Bus | Subscription connections | 256 per process, no queue | 64 runs of 64 agents need 8,192 |
-| Bus | `evt.request` | Never trimmed | Every workflow agent reads it from the start, twice |
+| Bus | Subscription connections | 512 per process, no queue | 64 runs of 64 agents need 4,096. Core ends itself at 768 MiB, which about 650 waiting agents reach |
+| Bus | `evt.request` | Never trimmed | The workflow engine reads it once for all agents, from its own start on |
 | Bus | Delivery lease | 60 s, renewed every 15 s on the main loop | A stall longer than the lease can run a handler twice |
 | Bus | Delivery retries | 5 attempts over about 15 s | Then a dead letter. Later events have already been applied |
 | Model | Token estimate | 4 UTF-16 units per token | CJK is about 4 times too low |
