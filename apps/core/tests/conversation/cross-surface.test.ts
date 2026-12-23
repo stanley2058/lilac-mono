@@ -376,6 +376,27 @@ test("a native thread that does not decode is skipped until it changes", async (
   expect(index.getThread(broken.ref)).not.toBeNull();
 });
 
+test("reading one thread does not read the messages of other threads", () => {
+  const nativeThread = createNative();
+  const other = createNative("bob");
+  const threads = [nativeThread.ref, createDiscord()];
+  index.refreshNativeThreads();
+  const read = () =>
+    threads.map((threadId) => ({
+      messages: index.listMessages(threadId).map((message) => message.text),
+      before: index.listMessagePositionsBefore(threadId, 1).length,
+      total: index.countThreadMessages(threadId),
+    }));
+  const expected = read();
+  expect(expected.map((thread) => thread.total)).toEqual([2, 2]);
+  expect(expected[0]!.messages).toEqual(["deployment native", "deployment answer"]);
+
+  // SQLite fails when it reads this turn.
+  db.run("UPDATE native_records SET data_json='{' WHERE kind='turn' AND thread_id=?", [other.id]);
+  expect(read()).toEqual(expected);
+  expect(index.getMessagePosition("c1", "2")).toMatchObject({ threadId: threads[1], ordinal: 1 });
+});
+
 test("a DM with a turn that does not decode keeps its indexed windows", async () => {
   now = Date.now() - 10 * 3_600_000;
   const dm = native.ensureDirectThread("alice").unwrap();

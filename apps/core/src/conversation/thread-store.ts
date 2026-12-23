@@ -1825,8 +1825,8 @@ export class ConversationThreadStore {
       .query<{ threadId: string; ordinal: number; authorId: string }, [string, string]>(`
       SELECT tm.thread_id AS threadId, tm.ordinal, m.user_id AS authorId
       FROM conversation_thread_messages tm
-      JOIN conversation_source_messages m ON m.channel_id = tm.channel_id AND m.message_id = tm.message_id AND m.surface = CASE WHEN tm.thread_id LIKE 'native:%' THEN 'native' ELSE 'discord' END
-      WHERE tm.channel_id = ? AND tm.message_id = ? AND m.deleted = 0 AND m.surface = 'discord'
+      JOIN discord_search_messages m ON m.channel_id = tm.channel_id AND m.message_id = tm.message_id
+      WHERE tm.channel_id = ? AND tm.message_id = ? AND m.deleted = 0 AND tm.thread_id NOT LIKE 'native:%'
       ORDER BY tm.thread_id LIMIT 1
     `)
       .get(channelId, messageId);
@@ -1836,20 +1836,43 @@ export class ConversationThreadStore {
     threadId: string,
     beforeOrdinal: number,
   ): Array<{ messageId: string; ordinal: number; authorId: string }> {
+    const source = this.threadMessageJoin(threadId);
     return this.db
-      .query<{ messageId: string; ordinal: number; authorId: string }, [string, number]>(`
+      .query<{ messageId: string; ordinal: number; authorId: string }, (string | number)[]>(`
       SELECT tm.message_id AS messageId, tm.ordinal, m.user_id AS authorId
       FROM conversation_thread_messages tm
-      JOIN conversation_source_messages m ON m.channel_id = tm.channel_id AND m.message_id = tm.message_id AND m.surface = CASE WHEN tm.thread_id LIKE 'native:%' THEN 'native' ELSE 'discord' END
-      WHERE tm.thread_id = ? AND tm.ordinal < ? AND m.deleted = 0
+      ${source.sql}
+      WHERE tm.thread_id = ? AND tm.ordinal < ?
       ORDER BY tm.ordinal DESC LIMIT 200
     `)
-      .all(threadId, beforeOrdinal);
+      .all(...source.values, threadId, beforeOrdinal);
+  }
+
+  /** Joins the messages `m` of one thread. A view of all messages would be built in full first. */
+  private threadMessageJoin(threadId: string): { sql: string; values: string[] } {
+    if (!threadId.startsWith("native:")) {
+      return {
+        sql: `JOIN discord_search_messages m
+          ON m.channel_id = tm.channel_id AND m.message_id = tm.message_id AND m.deleted = 0`,
+        values: [],
+      };
+    }
+    const thread = this.db
+      .query<{ channel_id: string }, [string]>(
+        "SELECT channel_id FROM conversation_threads WHERE thread_id = ?",
+      )
+      .get(threadId);
+    return {
+      sql: `JOIN native_conversation_messages m
+        ON m.channel_id = ? AND tm.channel_id = m.channel_id AND tm.message_id = m.message_id`,
+      values: [thread?.channel_id ?? ""],
+    };
   }
 
   listMessages(threadId: string, offset = 0, limit = 50): ConversationThreadMessage[] {
     const safeOffset = Math.max(0, Math.floor(offset));
     const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+    const source = this.threadMessageJoin(threadId);
     const rows = this.db
       .query(
         `
@@ -1862,16 +1885,13 @@ export class ConversationThreadStore {
           m.text,
           m.ts
         FROM conversation_thread_messages tm
-        JOIN conversation_source_messages m
-          ON m.channel_id = tm.channel_id
-         AND m.message_id = tm.message_id AND m.surface = CASE WHEN tm.thread_id LIKE 'native:%' THEN 'native' ELSE 'discord' END
+        ${source.sql}
         WHERE tm.thread_id = ?
-          AND m.deleted = 0
         ORDER BY tm.ordinal ASC
         LIMIT ? OFFSET ?
         `,
       )
-      .all(threadId, safeLimit, safeOffset) as Array<{
+      .all(...source.values, threadId, safeLimit, safeOffset) as Array<{
       channel_id: string;
       message_id: string;
       ordinal: number;
@@ -1944,19 +1964,17 @@ export class ConversationThreadStore {
   }
 
   countThreadMessages(threadId: string): number {
+    const source = this.threadMessageJoin(threadId);
     const row = this.db
-      .query<{ c: number }, [string]>(
+      .query<{ c: number }, string[]>(
         `
         SELECT COUNT(1) AS c
         FROM conversation_thread_messages tm
-        JOIN conversation_source_messages m
-          ON m.channel_id = tm.channel_id
-         AND m.message_id = tm.message_id AND m.surface = CASE WHEN tm.thread_id LIKE 'native:%' THEN 'native' ELSE 'discord' END
+        ${source.sql}
         WHERE tm.thread_id = ?
-          AND m.deleted = 0
         `,
       )
-      .get(threadId);
+      .get(...source.values, threadId);
     return typeof row?.c === "number" ? row.c : 0;
   }
 
