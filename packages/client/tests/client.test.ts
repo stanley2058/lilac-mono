@@ -1067,6 +1067,94 @@ test("a thread stream that Core cannot read starts again by itself", async () =>
   expect(events.filter((event) => event.kind === "error")).toHaveLength(1);
 });
 
+test("a stream that Core refuses keeps the thread and the connection", async () => {
+  const refused = Promise.withResolvers<ClientEvent>();
+  const { client, events, cache, watches } = harness({
+    threadWatch: async function* () {
+      throw new ORPCError("BAD_REQUEST", { message: "Input validation failed" });
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "error") refused.resolve(event);
+  });
+  await client.start("thread");
+  expect(await refused.promise).toMatchObject({
+    error: { kind: "rejected", message: "Input validation failed" },
+  });
+  expect(client.connectionState).toBe("online");
+  expect(client.thread("thread").get("slot")).toBeDefined();
+  expect(await cache.read(scope, "thread")).toBeDefined();
+  expect(watches).toHaveLength(1);
+  expect(events.filter((event) => event.kind === "removed")).toEqual([]);
+});
+
+test("a stream of a thread that is gone still removes the thread", async () => {
+  const removed = Promise.withResolvers<string>();
+  const { client, cache } = harness({
+    threadWatch: async function* () {
+      throw new ORPCError("NOT_FOUND");
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "removed") removed.resolve(event.threadId);
+  });
+  await client.start("thread");
+  expect(await removed.promise).toBe("thread");
+  expect(await cache.read(scope, "thread")).toBeUndefined();
+});
+
+test("a refused bootstrap is tried again", async () => {
+  shortenRetryDelays();
+  const recovered = Promise.withResolvers<void>();
+  let loads = 0;
+  const { client, events } = harness({
+    bootstrap: async () => {
+      if (++loads === 1) throw new ORPCError("BAD_REQUEST");
+      return bootstrap;
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "connection" && event.state === "online") recovered.resolve();
+  });
+  await client.start("thread");
+  expect(client.connectionState).toBe("offline");
+  await recovered.promise;
+  expect(events.filter((event) => event.kind === "error")).toEqual([]);
+});
+
+test("the delay between attempts grows until a stream delivers something", async () => {
+  const delays = shortenRetryDelays();
+  const settled = Promise.withResolvers<void>();
+  let starts = 0;
+  const { client } = harness({
+    threadWatch: async function* (signal) {
+      starts++;
+      if (starts === 4) yield { kind: "replay", reply: { kind: "unchanged", checkpoint } };
+      if (starts <= 4) throw new ORPCError("INTERNAL_SERVER_ERROR");
+      settled.resolve();
+      await untilAborted(signal);
+    },
+  });
+  await client.start("thread");
+  await settled.promise;
+  expect(delays).toHaveLength(4);
+  for (const [attempt, delay] of delays.slice(0, 3).entries())
+    expect(delay).toBeGreaterThanOrEqual(reconnectDelay(attempt, () => 0));
+  expect(delays[3]).toBeLessThanOrEqual(reconnectDelay(0, () => 1));
+});
+
+test("a message that Core refuses is rejected and not kept for a retry", async () => {
+  const { client } = harness();
+  await client.start("thread");
+  expect(await client.submit({ ...input, text: "x".repeat(65_537) })).toMatchObject({
+    kind: "rejected",
+    error: { kind: "rejected" },
+  });
+  expect(await client.retry(input.commandId)).toMatchObject({
+    error: { message: "Unknown command" },
+  });
+});
+
 test("a thread that is no longer selected does not start its stream again", async () => {
   const failed = Promise.withResolvers<void>();
   const { client, watches } = harness({

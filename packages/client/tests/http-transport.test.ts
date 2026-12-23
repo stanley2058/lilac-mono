@@ -10,6 +10,7 @@ import {
   type ThreadEvent,
 } from "@stanley2058/lilac-client-protocol";
 import { NativeClient, createNativeHttpRPC } from "../src/index";
+import { reconnectDelay } from "../src/transport";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -39,6 +40,7 @@ function fixture(transport: NativeTransport, rejectSocket = false, openSocket?: 
   let accepted = 0;
   let bootstraps = 0;
   let reauthentications = 0;
+  let failing = false;
   let token = "initial-test-token";
   const watchTokens: string[] = [];
   let subscriptions = new AbortController();
@@ -59,6 +61,7 @@ function fixture(transport: NativeTransport, rejectSocket = false, openSocket?: 
     streams: {
       watch: api.streams.watch.handler(async function* ({ input, signal }) {
         checkpoints.push(input.checkpoint);
+        if (failing) throw new Error("Streams fail");
         yield { kind: "replay" as const, reply: { kind: "unchanged" as const, checkpoint } };
         watched.resolve();
         threadReady.resolve();
@@ -143,6 +146,9 @@ function fixture(transport: NativeTransport, rejectSocket = false, openSocket?: 
     endStreams: () => {
       subscriptions.abort();
       subscriptions = new AbortController();
+    },
+    failStreams: () => {
+      failing = true;
     },
     setToken: (next: string) => {
       token = next;
@@ -388,4 +394,26 @@ test("auto retries WebSocket after an established SSE stream disconnects", async
   await ready;
   expect(f.client.currentTransport).toBe("websocket");
   expect(f.counts().sockets).toBe(2);
+});
+
+test("the delay between attempts also grows while auto uses HTTP", async () => {
+  const f = fixture("auto", true);
+  const delays: number[] = [];
+  const grown = Promise.withResolvers<void>();
+  const originalTimeout = globalThis.setTimeout;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign((...args: Parameters<typeof setTimeout>) => {
+      const [callback, delay, ...values] = args;
+      if (delay === undefined || delay < 250 || delay > 2_000) return originalTimeout(...args);
+      delays.push(delay);
+      if (delays.length === 3) grown.resolve();
+      return originalTimeout(callback, 0, ...values);
+    }, originalTimeout),
+  );
+  cleanups.push(() => timer.mockRestore());
+  f.failStreams();
+  await f.client.start("thread");
+  await grown.promise;
+  for (const [attempt, delay] of delays.slice(0, 3).entries())
+    expect(delay).toBeGreaterThanOrEqual(reconnectDelay(attempt, () => 0));
 });

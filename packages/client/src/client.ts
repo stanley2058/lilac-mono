@@ -30,6 +30,8 @@ export type ClientFailure = {
   message: string;
   /** Core answered that it cannot serve this request now, so the connection still works. */
   unavailable?: boolean;
+  /** Core does not have what the request names. */
+  missing?: boolean;
 };
 export type CommandOutcome =
   | { kind: "accepted"; receipt: NativeInputReceipt }
@@ -117,9 +119,11 @@ function captureFailure(error: unknown): ClientFailure {
         return { kind: "forbidden", message: error.message };
       case "CONFLICT":
         return { kind: "conflict", message: error.message };
+      case "BAD_REQUEST":
       case "INVALID_INPUT":
-      case "NOT_FOUND":
         return { kind: "rejected", message: error.message };
+      case "NOT_FOUND":
+        return { kind: "rejected", message: error.message, missing: true };
       case "NOT_READY":
         return { kind: "network", message: error.message, unavailable: true };
       default:
@@ -385,13 +389,13 @@ export class NativeClient {
     await this.connect();
   }
   reconnect(): void {
+    this.attempt = 0;
     this.restartConnection(false);
   }
   private restartConnection(httpFallback: boolean): void {
     if (this.stopped) return;
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.bootstrapTimer);
-    this.attempt = 0;
     this.connectionLifetime.abort();
     const streams = [...this.streamTasks];
     this.abortStreams();
@@ -458,7 +462,6 @@ export class NativeClient {
     if (this.bootstrapPending || !this.connection) return;
     if (this.activeTransport === "websocket" && this.socket?.readyState !== WebSocket.OPEN) return;
     clearTimeout(this.connectionDeadline);
-    this.attempt = 0;
     this.offlineRetries = 0;
     this.emit({ kind: "connection", state: "online" });
   }
@@ -543,7 +546,9 @@ export class NativeClient {
         await this.logout();
         return;
       }
-      await this.failure(outcome.error);
+      // Nothing works without this reply, so a refusal is tried again as after an outage.
+      const { kind, message } = outcome.error;
+      await this.failure({ kind: kind === "rejected" ? "network" : kind, message });
       return;
     }
     const reply = outcome.reply;
@@ -594,8 +599,8 @@ export class NativeClient {
     for (const observed of this.observedStreams.values())
       void this.startObservedStream(observed.target);
   }
-  // Automatic transport fallback restarts the connection and resets the backoff, so a separate
-  // count bounds retries while the device has no network.
+  // The host can reset the backoff with `reconnect()`, so a separate count bounds retries while the
+  // device has no network.
   private retryPaused(): boolean {
     if (!this.options.networkUnavailable?.()) return false;
     if (++this.offlineRetries <= OFFLINE_RETRY_LIMIT) return false;
@@ -609,7 +614,7 @@ export class NativeClient {
       () => {
         if (this.stopped) return;
         if (this.transport === "auto" && this.activeTransport === "http-sse") {
-          this.reconnect();
+          this.restartConnection(false);
           return;
         }
         void this.bootstrap();
@@ -664,6 +669,7 @@ export class NativeClient {
     failures = 0,
   ): Promise<void> {
     let synced = false;
+    let delivered = false;
     const captured = await Result.tryPromise({
       try: async () => {
         const iterator = await rpc.streams.watch(
@@ -672,6 +678,8 @@ export class NativeClient {
         );
         for await (const event of iterator) {
           if (controller.signal.aborted) return;
+          if (!delivered) this.attempt = 0;
+          delivered = true;
           await this.threadEvent(threadId, event, target);
           // Live updates are replays too, so only a connection's first one retries failed history.
           if (synced || controller.signal.aborted || event.kind !== "replay") continue;
@@ -691,7 +699,7 @@ export class NativeClient {
       return this.consumeThread(rpc, threadId, controller, target, count);
     }
     if (this.streams.get(threadId) === controller) this.streams.delete(threadId);
-    if (error?.kind === "forbidden" || error?.kind === "rejected") {
+    if (error?.kind === "forbidden" || error?.missing) {
       this.streamFailures.set(threadId, error.message);
       await this.revoke(threadId);
       return;
@@ -769,11 +777,14 @@ export class NativeClient {
     cursor: string,
     controller: AbortController,
   ): Promise<void> {
+    let delivered = false;
     const captured = await Result.tryPromise({
       try: async () => {
         const iterator = await rpc.bootstrap.watch({ cursor }, { signal: controller.signal });
         for await (const event of iterator) {
           if (controller.signal.aborted) return;
+          if (!delivered) this.attempt = 0;
+          delivered = true;
           await this.catalogEvent(event);
         }
       },
