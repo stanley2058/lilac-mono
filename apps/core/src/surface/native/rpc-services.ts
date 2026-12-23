@@ -576,25 +576,35 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
         err: () => undefined,
       });
     trackListed();
+    /** The client can load a thread before its change reaches the stream, so it counts from here. */
+    const follow = (threadId: string): boolean => {
+      if (visible.has(threadId)) return true;
+      const authorized = store
+        .authorizeThread(principal.userId, threadId)
+        .match({ ok: () => true, err: () => false });
+      if (authorized) track(threadId, "");
+      return authorized;
+    };
+    const takeWithdrawn = (): string[] => {
+      const withdrawn: string[] = [];
+      for (const threadId of pending) {
+        const ended = store
+          .authorizeThread(principal.userId, threadId)
+          .match({ ok: () => false, err: accessEnded });
+        if (ended && visible.delete(threadId)) withdrawn.push(threadId);
+      }
+      pending.clear();
+      return withdrawn;
+    };
     using wake = new CoalescedWake((notify) => {
       const stopCatalog = catalogs.subscribe(() => {
         catalogChanged = true;
         notify();
       });
       const stopStore = store.subscribe((threadId) => {
-        if (threadId && !visible.has(threadId)) {
-          const authorized = store
-            .authorizeThread(principal.userId, threadId)
-            .match({ ok: () => true, err: () => false });
-          if (!authorized) return;
-          // The client can load this thread before the change reaches it here.
-          track(threadId, "");
-        }
-        if (!threadId || pending.size >= 100) {
-          resync = true;
-          pending.clear();
-        }
-        if (threadId && !resync) pending.add(threadId);
+        if (threadId && !follow(threadId)) return;
+        if (threadId) pending.add(threadId);
+        if (!threadId || pending.size > 100) resync = true;
         notify();
       });
       return () => {
@@ -624,7 +634,9 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       }
       if (resync) {
         resync = false;
-        pending.clear();
+        // A client that loads the list again still keeps the threads that are gone from it.
+        for (const threadId of takeWithdrawn())
+          yield { kind: "removed", threadId, cursor: catalogCursor };
         // The client now loads the list again, so later changes count from what it finds there.
         trackListed();
         yield { kind: "resync", cursor: catalogCursor };

@@ -64,6 +64,15 @@ test("a thread that is shared and withdrawn at once is removed from the reader's
     });
     share("read");
     expect(await events.next()).toMatchObject({ value: { kind: "removed", threadId: thread.id } });
+    share("read");
+    expect(await events.next()).toMatchObject({ value: { kind: "thread" } });
+    // A change that concerns every thread makes the reader load its list again.
+    share(null);
+    fixture.store
+      .upsertUser(fixture.store.getUser("reader").unwrap("reader"))
+      .unwrap("a change to every thread");
+    expect(await events.next()).toMatchObject({ value: { kind: "removed", threadId: thread.id } });
+    expect(await events.next()).toMatchObject({ value: { kind: "resync" } });
     await events.return?.();
     expect(fixture.fatalErrors).toEqual([]);
   } finally {
