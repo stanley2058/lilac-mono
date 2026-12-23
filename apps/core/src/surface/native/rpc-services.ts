@@ -561,13 +561,15 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     let resync = cursor !== catalogCursor;
     let catalogChanged = false;
     const pending = new Set<string>();
-    const visible = new Map(
+    const visible = new Map<string, string>();
+    const trackListed = () =>
       store.listThreads(principal.userId, { limit: 100, excludeSettled: true }).match({
-        ok: (threads) =>
-          threads.map((thread) => [thread.id, catalogThreadSignature(thread)] as const),
-        err: () => [],
-      }),
-    );
+        ok: (threads) => {
+          for (const thread of threads) visible.set(thread.id, catalogThreadSignature(thread));
+        },
+        err: () => undefined,
+      });
+    trackListed();
     using wake = new CoalescedWake((notify) => {
       const stopCatalog = catalogs.subscribe(() => {
         catalogChanged = true;
@@ -617,6 +619,8 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       if (resync) {
         resync = false;
         pending.clear();
+        // The client now loads the list again, so later changes count from what it finds there.
+        trackListed();
         yield { kind: "resync", cursor: catalogCursor };
         continue;
       }
@@ -647,6 +651,8 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           continue;
         }
         if (!thread) {
+          // The client can now load a state of this thread that is not known here.
+          visible.set(threadId, "");
           yield { kind: "resync", cursor: catalogCursor };
           continue;
         }

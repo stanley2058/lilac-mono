@@ -550,6 +550,53 @@ describe("native RPC service projection", () => {
     await stream.return();
   });
 
+  test("a thread that a client first lists after a resync is removed when its access ends", async () => {
+    using state = fixture();
+    const { store, services, thread } = state;
+    const grant = (value: "read" | null) =>
+      store.shareThread("owner", { threadId: thread.id, userId: "reader", grant: value }).unwrap();
+    (await services.bootstrap.get(reader, {})).unwrap();
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(reader, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    const again = stream.next();
+    grant("read");
+    store.upsertUser(store.getUser("owner").unwrap()).unwrap();
+    expect((await again).value).toMatchObject({ kind: "resync" });
+    const listed = (await services.bootstrap.get(reader, {})).unwrap().threads.items;
+    expect(listed.map(({ id }) => id)).toContain(thread.id);
+
+    const next = stream.next();
+    grant(null);
+    store.createThread("reader", { commandId: "own", title: "Own" }).unwrap();
+    expect((await next).value).toMatchObject({ kind: "removed", threadId: thread.id });
+    controller.abort();
+    await stream.return();
+  });
+
+  test("a run that a client first sees after a resync is reported when it ends", async () => {
+    using state = fixture();
+    const { store, services, thread } = state;
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(principal, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    const again = stream.next();
+    store.setActiveRun(thread.id, 0, "run").unwrap();
+    store.upsertUser(store.getUser("owner").unwrap()).unwrap();
+    expect((await again).value).toMatchObject({ kind: "resync" });
+
+    const next = stream.next();
+    store.setActiveRun(thread.id, 0, undefined).unwrap();
+    store.createThread("owner", { commandId: "other", title: "Other" }).unwrap();
+    expect((await next).value).toMatchObject({ kind: "thread", thread: { id: thread.id } });
+    controller.abort();
+    await stream.return();
+  });
+
   test("direct-link bootstrap includes selected thread capabilities outside the first page", async () => {
     using state = fixture();
     for (let index = 0; index < 35; index += 1)

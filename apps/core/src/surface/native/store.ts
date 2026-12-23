@@ -2128,6 +2128,15 @@ export class NativeStore {
     );
   }
 
+  /** Reads no record, so that an input that does not decode still holds its place. */
+  private pendingInputOrder(threadId: string): { position: number; mode: string | null }[] {
+    return this.db
+      .query<{ position: number; mode: string | null }, [string]>(
+        "SELECT position,json_extract(data_json,'$.value.mode') AS mode FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL",
+      )
+      .all(threadId);
+  }
+
   private nextTurnPosition(threadId: string): number {
     return (
       this.db
@@ -2418,7 +2427,7 @@ export class NativeStore {
         const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
         if (uploads.some((upload) => upload.state !== "ready" || !upload.resourceUri))
           return Result.ok(null);
-        const pending = yield* this.listPendingInputs(thread.id);
+        const pending = this.pendingInputOrder(thread.id);
         if (
           input.mode !== "steer" &&
           pending.some((item) => item.mode !== "steer" && item.position < input.position)
@@ -2524,7 +2533,14 @@ export class NativeStore {
         const next = { ...input, state };
         this.writeRecord(input.id, { kind: "input", value: next }, thread.id, input.position);
         const changes = yield* this.terminalInputProjection(input, state);
-        this.bump(thread, "input", input.id, changes);
+        // In a second commit, a crash between the two would leave a run that blocks the thread.
+        const endsRun = state === "failed" && thread.activeRunId === input.requestId;
+        this.bump(
+          endsRun ? { ...thread, activeRunId: undefined } : thread,
+          "input",
+          input.id,
+          changes,
+        );
         return Result.ok(next);
       }, this),
     );
@@ -3710,7 +3726,7 @@ export class NativeStore {
         this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
         return Result.ok("dropped" as const);
       }
-      const pending = yield* this.listPendingInputs(thread.id);
+      const pending = this.pendingInputOrder(thread.id);
       if (!group.settled || thread.activeRunId || thread.mutationPending || pending.length > 0)
         return Result.ok("waiting" as const);
       for (const entry of group.messages)

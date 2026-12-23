@@ -278,6 +278,45 @@ describe("NativeThreadStore", () => {
     ]);
   });
 
+  test("a page joins a turn that already shows its reactions without the names", () => {
+    const reactions = (names: { userNames?: string[]; overflowCount?: number }) => ({
+      type: "data-reactions" as const,
+      id: "reactions",
+      data: { items: [{ emoji: "+1", count: 6, reacted: true, ...names }] },
+    });
+    const message = { id: "message_0", role: "assistant" as const, metadata: { position: 1 } };
+    const store = new NativeThreadStore();
+    store.replay({
+      kind: "window",
+      checkpoint: checkpoint(),
+      slots: [
+        { ...ready(0), messages: [{ ...message, parts: [reactions({})] }], partsCursor: "p_0_0" },
+      ],
+    });
+    const page = {
+      turnId: "turn_0",
+      historyGeneration: 0,
+      projectionRevision: 1,
+      messages: [
+        { id: "older", role: "assistant" as const, metadata: { position: 0 }, parts: [] },
+        { ...message, parts: [] },
+      ],
+    };
+    const chunk = (part: ReturnType<typeof reactions>) => ({
+      ...page,
+      chunks: [{ messageId: message.id, partIndex: 0, part }],
+    });
+    const changed = reactions({});
+    changed.data.items[0]!.count = 7;
+    expect(store.turnPage("slot_0", "p_0_0", chunk(changed))).toBe("ignored");
+    const named = reactions({ userNames: ["Ann"], overflowCount: 5 });
+    expect(store.turnPage("slot_0", "p_0_0", chunk(named))).toBe("applied");
+    const slot = store.get("slot_0");
+    if (slot?.kind !== "ready") throw new Error("missing slot");
+    expect(slot.partsCursor).toBeUndefined();
+    expect(slot.messages.map(({ id }) => id)).toEqual(["older", "message_0"]);
+  });
+
   test("a page copies the turn a fixed number of times, and changes neither input", () => {
     const part = (index: number) => ({ type: "text" as const, text: `part ${index}` });
     const copiedPerItem = (count: number) => {

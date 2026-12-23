@@ -329,8 +329,7 @@ export class NativeThreadStore {
         )
           return "ignored";
         for (let index = 0; index < message.parts.length; index++) {
-          if (JSON.stringify(existing.parts[index]) !== JSON.stringify(message.parts[index]))
-            return "ignored";
+          if (!samePart(existing.parts[index], message.parts[index])) return "ignored";
         }
         continue;
       }
@@ -353,8 +352,7 @@ export class NativeThreadStore {
       const message = messages[index];
       if (!message || chunk.partIndex > message.parts.length) return "ignored";
       if (chunk.partIndex < message.parts.length) {
-        if (JSON.stringify(message.parts[chunk.partIndex]) !== JSON.stringify(chunk.part))
-          return "ignored";
+        if (!samePart(message.parts[chunk.partIndex], chunk.part)) return "ignored";
         continue;
       }
       const grown = grownParts.get(message.id);
@@ -542,6 +540,17 @@ function sameMetadata(a: DisplayMessage["metadata"], b: DisplayMessage["metadata
   return [...new Set([...left.keys(), ...right.keys()])].every(
     (key) => JSON.stringify(left.get(key)) === JSON.stringify(right.get(key)),
   );
+}
+
+/** Core adds reactor names as the size of a reply allows, so they can differ at one revision. */
+function withoutReactorNames(part: DisplayPart | undefined): DisplayPart | undefined {
+  if (part?.type !== "data-reactions") return part;
+  const items = part.data.items.map(({ emoji, count, reacted }) => ({ emoji, count, reacted }));
+  return { ...part, data: { items } };
+}
+
+function samePart(a: DisplayPart | undefined, b: DisplayPart | undefined): boolean {
+  return JSON.stringify(withoutReactorNames(a)) === JSON.stringify(withoutReactorNames(b));
 }
 
 /** A turn that is loaded in part always has its newest message, so the next one follows it. */

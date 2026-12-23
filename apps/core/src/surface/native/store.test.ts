@@ -261,6 +261,45 @@ describe("native store replay durability", () => {
     );
     expect(store.listPendingInputs(thread.id).isErr()).toBe(true);
   });
+  test("an input that does not decode keeps its place before later work of its thread only", () => {
+    const { store, db } = fixture();
+    const create = (commandId: string) => store.createThread("alice", { commandId }).unwrap().id;
+    const accept = (threadId: string, commandId: string) =>
+      store.acceptInput("alice", prompt(threadId, commandId)).unwrap().inputId;
+    const send = (threadId: string, requestId: string) => {
+      const parts = [{ type: "text" as const, text: requestId }];
+      store
+        .queueSurfaceSend(
+          "alice",
+          threadId,
+          requestId,
+          { id: requestId, role: "assistant", parts },
+          false,
+        )
+        .unwrap();
+      store.settleSurfaceSends(requestId).unwrap();
+    };
+    const broken = create("broken");
+    db.query(
+      "UPDATE native_records SET data_json=json_set(data_json,'$.value.text',7) WHERE kind='input' AND id=?",
+    ).run(accept(broken, "unreadable"));
+    send(broken, "blocked");
+    send(create("other"), "delivered");
+
+    expect(store.prepareInput(accept(broken, "later")).unwrap()).toBeNull();
+    expect(store.prepareInput(accept(create("third"), "free")).unwrap()).not.toBeNull();
+    expect(store.deliverSurfaceSends().unwrap().requestIds).toEqual(["delivered"]);
+  });
+  test("an admitted input that fails releases its run in the same step", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const receipt = store.acceptInput("alice", prompt(thread.id, "input")).unwrap();
+    const { requestId } = store.prepareInput(receipt.inputId).unwrap()!;
+    store.settleInput(receipt.inputId, "admitted").unwrap();
+    store.setActiveRun(thread.id, 0, requestId).unwrap();
+    store.settleInput(receipt.inputId, "failed").unwrap();
+    expect(store.getThreadRecord(thread.id).unwrap().activeRunId).toBeUndefined();
+  });
   test("revision and receipt recover from a reopened disk database", () => {
     const path = `/tmp/lilac-native-store-${crypto.randomUUID()}.sqlite`;
     const db = new Database(path);

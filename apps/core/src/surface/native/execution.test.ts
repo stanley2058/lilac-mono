@@ -503,6 +503,51 @@ describe("native execution admission", () => {
     }
   });
 
+  test("a temporary failure publishes nothing more, but later inputs that ended still settle", async () => {
+    const states = new Map<string, "owned" | "completed">();
+    const f = fixture(undefined, false, (id) => Result.ok(states.get(id) ?? "missing"));
+    try {
+      f.submit("first");
+      value(await f.execution.kick(f.thread.id));
+      const first = f.request();
+      states.set(first.requestDeliveryId!, "owned");
+      const waiting = f.submit("waiting", "followup");
+      const steer = f.submit("ended", "steer");
+      value(await f.execution.kick(f.thread.id));
+
+      // The run and its steer ended while the native store could not learn of it.
+      states.set(first.requestDeliveryId!, "completed");
+      states.set(value(f.store.getInput(steer.inputId)).deliveryId, "completed");
+      f.transcripts.saveRequestTranscript({
+        requestId: first.requestId,
+        sessionId: first.sessionId,
+        requestClient: "native",
+        messages: [{ role: "user", content: "first" }],
+      });
+      const failure = new EventPublishTransportFailed({
+        cause: new Error("offline"),
+        eventType: lilacEventTypes.CmdRequestMessage,
+        topic: "cmd.request",
+        message: "publication uncertain",
+      });
+      f.failPublication(failure);
+      const kick = async () =>
+        (await f.execution.kick(f.thread.id)).match({ ok: () => null, err: (error) => error });
+      const attempts = f.published.length;
+      expect(await kick()).toBe(failure);
+      expect(value(f.store.getInput(steer.inputId)).completedAt).toBeDefined();
+      expect(value(f.store.getInput(waiting.inputId)).state).toBe("admitted");
+      expect(f.published).toHaveLength(attempts + 1);
+
+      const later = f.submit("later", "steer");
+      expect(await kick()).toBe(failure);
+      expect(f.published).toHaveLength(attempts + 2);
+      expect(value(f.store.getInput(later.inputId)).state).toBe("queued");
+    } finally {
+      f.close();
+    }
+  });
+
   test("all that wait for a running pass share one more, which sees what they changed", async () => {
     const asked: string[] = [];
     const f = fixture(undefined, false, (deliveryId) => {

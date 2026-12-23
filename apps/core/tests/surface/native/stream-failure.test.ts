@@ -78,5 +78,10 @@ test("a failed read of a changed thread makes the client load the list again", a
   await rename("Changed");
   expect(await events.next()).toMatchObject({ value: { kind: "resync" } });
   expect(failing).toBe(false);
+  // The client can have loaded the title that this stream could not read.
+  await rename("Listed");
+  expect(await events.next()).toMatchObject({
+    value: { kind: "thread", thread: { title: "Listed" } },
+  });
   await events.return?.();
 });

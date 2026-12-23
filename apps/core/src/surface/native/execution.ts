@@ -676,11 +676,7 @@ export function createNativeExecution(options: {
   function failInput(admitted: NativeInputRecord): ResultType<void, Error> {
     return Result.gen(function* () {
       const input = yield* store.getInput(admitted.id);
-      if (input.state !== "admitted") return Result.ok(undefined);
-      yield* store.settleInput(input.id, "failed");
-      const thread = yield* store.getThreadRecord(input.threadId);
-      if (thread.activeRunId === input.requestId)
-        yield* store.setActiveRun(input.threadId, input.historyGeneration, undefined);
+      if (input.state === "admitted") yield* store.settleInput(input.id, "failed");
       return Result.ok(undefined);
     });
   }
@@ -695,9 +691,10 @@ export function createNativeExecution(options: {
         pending.filter((input) => input.state === "queued").length,
         pending.filter((input) => input.state === "admitted").length,
       );
+      let unpublished: Error | null = null;
       for (const listed of pending) {
         const thread = yield* store.getThreadRecord(threadId);
-        if (thread.mutationPending || thread.deleted) return Result.ok(undefined);
+        if (thread.mutationPending || thread.deleted) break;
         let candidate = listed;
         if (listed.state === "admitted" && options.deliveryState) {
           const state = yield* options.deliveryState(listed.deliveryId);
@@ -716,6 +713,7 @@ export function createNativeExecution(options: {
             continue;
           }
         }
+        if (unpublished) continue;
         if (
           candidate.mode !== "steer" &&
           thread.activeRunId &&
@@ -729,11 +727,15 @@ export function createNativeExecution(options: {
         const failure = published.match({ ok: () => null, err: (error) => error });
         if (!failure) continue;
         options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
-        if (!isPermanentPublishFailure(failure)) return Result.err(failure);
+        if (!isPermanentPublishFailure(failure)) {
+          // Later inputs wait too, but one that ended must settle before Core deletes its record.
+          unpublished = failure;
+          continue;
+        }
         options.warn?.("Native input failed before it reached the runner", failure);
         yield* failInput(admitted);
       }
-      return Result.ok(undefined);
+      return unpublished ? Result.err(unpublished) : Result.ok(undefined);
     });
   }
 
