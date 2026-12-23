@@ -43,11 +43,18 @@ function processSamples(samples: readonly Sample[]): ProcessSample[] {
   return samples.flatMap((sample) => (sample.kind === "process" ? [sample] : []));
 }
 
-/** Core waits for the disk on its main thread. How long that takes depends on what else uses the disk. */
-function withoutDisk(from: number, to: number, samples: readonly ProcessSample[]): number {
+function diskMs(from: number, to: number, samples: readonly ProcessSample[]): number {
   const during = samples.filter(({ at }) => at >= from && at <= to);
   const waited = during.filter(({ onDisk }) => onDisk).length / (during.length || 1);
-  return (to - from) * (1 - waited);
+  return (to - from) * waited;
+}
+
+/**
+ * Core waits for the disk on its main thread. How long that takes depends on what else uses the disk,
+ * such as the other lanes. How much Core writes has its own limit.
+ */
+function withoutDisk(from: number, to: number, samples: readonly ProcessSample[]): number {
+  return to - from - diskMs(from, to, samples);
 }
 
 const MIB = 1024 * 1024;
@@ -543,10 +550,13 @@ export class Lane {
     await this.core.unhandled(5_000);
     if (this.core.exitCode !== null) return;
     const from = Date.now();
-    const { ms: totalMs, code } = await this.core.terminate();
-    const ms = withoutDisk(from, from + totalMs, processSamples(await this.core.samples(from)));
+    const { ms, code } = await this.core.terminate();
+    const onDisk = diskMs(from, from + ms, processSamples(await this.core.samples(from)));
     if (ms > BOUNDS.shutdownMs || code !== 0)
-      report("SHUTDOWN", `SIGTERM took ${Math.round(ms)} ms and exited with ${code}`);
+      report(
+        "SHUTDOWN",
+        `SIGTERM took ${Math.round(ms)} ms and exited with ${code}, ${Math.round(onDisk)} ms on the disk`,
+      );
     if (code === null) await this.core.kill();
   }
 

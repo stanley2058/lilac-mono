@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -163,22 +172,27 @@ describe("Core coding-tools parity", () => {
     }
   });
 
+  const allLinks = { "link.txt": "a.txt", "outer.txt": "link.txt" };
+
   async function patchFiles(files: Record<string, string>, hunks: string[], host?: FileSystemHost) {
     const root = await mkdtemp(path.join(tmpdir(), "lilac-core-patch-plan-"));
     try {
       for (const [name, text] of Object.entries(files)) {
         await writeFile(path.join(root, name), text);
       }
-      await symlink("a.txt", path.join(root, "link.txt"));
-      await symlink("link.txt", path.join(root, "outer.txt"));
+      for (const [name, target] of Object.entries(allLinks))
+        await symlink(target, path.join(root, name));
       const patch = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
       const result = await applyHunksResult(root, parseSharedPatch(patch).unwrap(), { host });
       const after: Record<string, string> = {};
+      const links: Record<string, string> = {};
       for (const entry of await readdir(root, { withFileTypes: true })) {
-        if (entry.isFile()) after[entry.name] = await readFile(path.join(root, entry.name), "utf8");
+        const file = path.join(root, entry.name);
+        if (entry.isFile()) after[entry.name] = await readFile(file, "utf8");
+        if (entry.isSymbolicLink()) links[entry.name] = await readlink(file);
       }
       const message = result.isErr() ? result.error.message : "";
-      return { message: message.replaceAll(`${root}/`, ""), after };
+      return { message: message.replaceAll(`${root}/`, ""), after, links };
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -186,7 +200,7 @@ describe("Core coding-tools parity", () => {
 
   it("changes no file when a later hunk does not fit", async () => {
     const files = { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" };
-    const { message, after } = await patchFiles(files, [
+    const { message, after, links } = await patchFiles(files, [
       "*** Add File: new.txt",
       "+new",
       "*** Update File: a.txt",
@@ -202,10 +216,11 @@ describe("Core coding-tools parity", () => {
     ]);
     expect(message).toBe("Failed to find expected lines in c.txt:\nmissing");
     expect(after).toEqual(files);
+    expect(links).toEqual(allLinks);
   });
 
   it("lets each hunk see what the hunks before it do to the same file", async () => {
-    const { message, after } = await patchFiles(
+    const { message, after, links } = await patchFiles(
       { "a.txt": "1\n2\n3\n", "b.txt": "b\n", "c.txt": "c\n" },
       [
         "*** Update File: a.txt",
@@ -241,9 +256,10 @@ describe("Core coding-tools parity", () => {
         "+D",
       ],
     );
-    expect({ message, after }).toEqual({
+    expect({ message, after, links }).toEqual({
       message: "",
       after: { "a.txt": "one\ntwo\nthree\n", "b.txt": "and again\n", "d.txt": "D\n" },
+      links: { "outer.txt": "link.txt" },
     });
   });
 
@@ -296,15 +312,16 @@ describe("Core coding-tools parity", () => {
     ["an added file", ["*** Delete File: link.txt", "*** Add File: outer.txt", "+b"]],
   ])("refuses %s through a link that an earlier hunk removes", async (_name, hunks) => {
     const files = { "a.txt": "a\n" };
-    const { message, after } = await patchFiles(files, hunks);
+    const { message, after, links } = await patchFiles(files, hunks);
     expect(message).toBe(
       "Failed to update outer.txt: it is a link, and an earlier hunk of this patch deletes or moves another link to the same file",
     );
     expect(after).toEqual(files);
+    expect(links).toEqual(allLinks);
   });
 
   it("deletes both links to a file and edits the file itself", async () => {
-    const { message, after } = await patchFiles({ "a.txt": "a\n" }, [
+    const result = await patchFiles({ "a.txt": "a\n" }, [
       "*** Delete File: link.txt",
       "*** Delete File: outer.txt",
       "*** Update File: a.txt",
@@ -312,7 +329,7 @@ describe("Core coding-tools parity", () => {
       "-a",
       "+b",
     ]);
-    expect({ message, after }).toEqual({ message: "", after: { "a.txt": "b\n" } });
+    expect(result).toEqual({ message: "", after: { "a.txt": "b\n" }, links: {} });
   });
 
   it("names the files that have changed when a write fails", async () => {

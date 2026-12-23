@@ -17,7 +17,10 @@ export async function unusedPort(): Promise<number> {
     if (!claim) continue;
     claim.unref();
     const server = await listen(port);
-    if (!server) continue;
+    if (!server) {
+      claim.close();
+      continue;
+    }
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );

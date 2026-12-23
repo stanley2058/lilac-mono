@@ -24,10 +24,18 @@ const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
 const WEB_BUILD = "apps/web/dist";
 
+/** A tool that left its process group outlives Core, but not the scope that Core ran in. */
+const REMOVAL = `cat
+systemctl --user kill --signal=KILL "$2-*.scope"
+exec rm -rf "$1"`;
+
+/** Names what Core runs in, so that whoever has the case directory finds it. */
+const scopePrefix = (directory: string) => `lilac-stress-${path.basename(directory)}`;
+
 /** A directory for one case. Its name starts with the process ID, which shows who left it behind. */
 export async function caseDirectory(cleanup: AsyncDisposableStack): Promise<string> {
   const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
-  const removal = outliving('cat; exec rm -rf "$1"', directory);
+  const removal = outliving(REMOVAL, directory, scopePrefix(directory));
   cleanup.defer(() => removal.end());
   await mkdir(directory, { recursive: true });
   return directory;
@@ -182,7 +190,7 @@ export class StressCore {
         "--scope",
         "--quiet",
         "--collect",
-        `--unit=lilac-stress-${process.pid}-${crypto.randomUUID().slice(0, 8)}`,
+        `--unit=${scopePrefix(this.directory)}-${this.launches}`,
         `--property=MemoryMax=${MEMORY_LIMIT}`,
         "--property=MemorySwapMax=0",
         ...(this.disk?.enter ?? []),

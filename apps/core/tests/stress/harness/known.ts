@@ -19,7 +19,7 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 /** What a possible failure looks like, with the number that its limit applies to. */
 const MEASURED: Partial<Record<Verdict, RegExp>> = {
   STALL: /^Core did not answer for (\d+) ms$/u,
-  SHUTDOWN: /^SIGTERM took (\d+) ms and exited with 0$/u,
+  SHUTDOWN: /^SIGTERM took (\d+) ms and exited with 0,/u,
   MEMORY: /^RSS went from .+ to ([\d.]+) MiB$/u,
   BLEED: /^the canary took (\d+) ms/u,
 };

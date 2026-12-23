@@ -53,6 +53,14 @@ async function checkGrowth(
   if (!growing) report("STALL", "the page does not show the answer while it grows");
 }
 
+/** The page shows 224 KiB of a turn, and the rest on request. Returns whether it already has the rest. */
+async function loadMore(tab: Tab): Promise<boolean> {
+  const more = tab.page.getByRole("button", { name: "Load more of this turn" });
+  if (!(await more.isVisible())) return true;
+  await more.click();
+  return false;
+}
+
 /** Checks that the page shows all of an answer that Core has, and what that took. */
 async function checkPage(
   id: string,
@@ -63,9 +71,7 @@ async function checkPage(
   const began = performance.now();
   const shown = await poll(async () => {
     if (await tab.shows(sent.end, 1_000)) return true;
-    // The page shows the first 224 KiB of an answer, and the rest on request.
-    const more = tab.page.getByRole("button", { name: "Load more of this turn" });
-    if (await more.isVisible()) await more.click();
+    await loadMore(tab);
     return false;
   }, 120_000);
   const waitedMs = performance.now() - began;
@@ -210,7 +216,8 @@ test("a page that opens while other threads stream", async () => {
       const answers = Array.from({ length: 4 }, async (_, index) =>
         lane.ask(await lane.session.createThread(`Other ${index}`), `${others} go`, 60_000),
       );
-      await poll(() => lane.core.model.forScenario("others").length === answers.length, 10_000);
+      const started = () => lane.core.model.forScenario("others").length === answers.length;
+      if (!(await poll(started, 10_000))) throw new Error("The other threads do not stream");
       const tab = await browser.open(lane, opened);
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
@@ -232,8 +239,13 @@ test("a page that opens in the middle of a long turn", async () => {
   const id = "browser-open-long-turn";
   const thread = await lane.session.createThread(id);
   const steps = { before: 140, after: 60 };
+  const start = "The work begins.";
   const half = "Half of the work is done.";
   const end = "All of the work is done.";
+  const texts = new Map([
+    [0, start],
+    [steps.before + steps.after / 2, half],
+  ]);
   const caughtUp = Promise.withResolvers<void>();
   const { findings } = await lane.run({
     id,
@@ -247,7 +259,7 @@ test("a page that opens in the middle of a long turn", async () => {
       if (model.step > steps.before) await Bun.sleep(200);
       if (model.step === steps.before + steps.after) return { text: end };
       return {
-        text: model.step === steps.before + steps.after / 2 ? half : undefined,
+        text: texts.get(model.step),
         toolCalls: [{ name: "bash", args: { command: "true" } }],
       };
     },
@@ -263,6 +275,13 @@ test("a page that opens in the middle of a long turn", async () => {
       await checkGrowth(id, thread, tab, half, report);
       await answered(id, thread);
       const { calls, receivedBytes } = await checkPage(id, tab, { end }, report);
+      if (!(await poll(() => loadMore(tab), 20_000)))
+        report("STUCK", "the page does not load the whole turn");
+      // The page folds the steps of a turn that has ended.
+      await tab.page.getByRole("button", { name: / for \d+s$/u }).click();
+      for (const text of [start, half])
+        if (!(await tab.shows(text, 5_000)))
+          report("LOSS", `the page does not show ${JSON.stringify(text)}`);
       const loads = calls["/streams/sync"] ?? 0;
       if (loads > 5 || receivedBytes > LONG_TURN_BYTES)
         report(

@@ -6,7 +6,7 @@ describe("known stress failures", () => {
   test("a possible failure may be missing or stay within its limit", () => {
     check("index-while-active", []);
     check("index-while-active", [
-      { verdict: "SHUTDOWN", detail: "SIGTERM took 6000 ms and exited with 0" },
+      { verdict: "SHUTDOWN", detail: "SIGTERM took 6000 ms and exited with 0, 40 ms on the disk" },
       { verdict: "STALL", detail: "Core did not answer for 1642 ms" },
     ]);
     check("large-web-page", [
@@ -18,8 +18,12 @@ describe("known stress failures", () => {
   });
 
   test.each([
-    ["index-while-active", "SHUTDOWN", "SIGTERM took 900 ms and exited with 1"],
-    ["index-while-active", "SHUTDOWN", "SIGTERM took 60000 ms and exited with null"],
+    ["index-while-active", "SHUTDOWN", "SIGTERM took 900 ms and exited with 1, 0 ms on the disk"],
+    [
+      "index-while-active",
+      "SHUTDOWN",
+      "SIGTERM took 60000 ms and exited with null, 0 ms on the disk",
+    ],
     ["index-while-active", "STALL", "Core did not answer for 5469 ms"],
     ["stop-while-busy", "MEMORY", "RSS went from 401.48 MiB to 3395.12 MiB"],
     ["wide-workflows", "BLEED", 'the canary got ""'],

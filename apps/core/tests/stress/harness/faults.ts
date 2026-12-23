@@ -78,7 +78,8 @@ export async function checkpointed(core: StressCore, text: string): Promise<void
     core.read("request-delivery.db", (db) =>
       db
         .query(
-          "SELECT 1 FROM agent_run_wal_events WHERE event_kind = 'checkpoint' AND instr(payload_json, ?)",
+          `SELECT 1 FROM agent_run_wal_events JOIN agent_run_wal_heads USING (request_delivery_id)
+           WHERE state = 'active' AND event_kind = 'checkpoint' AND instr(payload_json, ?)`,
         )
         .get(text),
     ) !== null;
