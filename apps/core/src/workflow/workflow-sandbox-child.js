@@ -37,7 +37,8 @@ const setExitCode = (code) => {
   process.exitCode = code;
 };
 const decoder = new TextDecoder();
-const encoder = new TextEncoder();
+// One writer keeps the order. Separate writes of large messages mix their parts.
+const output = bunRuntime.stdout.writer();
 const contextStorage = new AsyncLocalStorage();
 const pending = new Map();
 const occurrences = new Map();
@@ -48,7 +49,8 @@ let buffered = "";
 function send(value) {
   const line = `${jsonStringify(value)}\n`;
   if (line.length > MAX_PROTOCOL_BYTES) throw new Error("Sandbox protocol output exceeded limit");
-  void bunRuntime.write(bunRuntime.stdout, encoder.encode(line));
+  void output.write(line);
+  void output.flush();
 }
 
 function jsonClone(value, label) {
@@ -430,3 +432,4 @@ for await (const chunk of bunRuntime.stdin.stream()) {
     if (line) handle(decodeInputMessage(jsonParse(line)));
   }
 }
+await output.end();

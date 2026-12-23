@@ -392,6 +392,33 @@ describe("workflow sandbox process protocol", () => {
     await expect(sandbox.result).rejects.toBe(panic);
   });
 
+  it("keeps the order of large messages that a program sends at once", async () => {
+    const workflowSource = source(
+      `return (await pipeline(
+        Array.from({ length: 40 }, (_, index) => index),
+        async (index) => agent(String(index % 10).repeat(300_000), { profile: "general" }),
+        { concurrency: 40 },
+      )).length;`,
+    );
+    const prompts: JsonValue[] = [];
+    const sandbox = startWorkflowSandbox({
+      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      args: {},
+      onCall: async (call) => {
+        if (call.kind === "agent") prompts.push(call.input);
+        return null;
+      },
+    });
+
+    expect(await sandboxResult(sandbox)).toBe(40);
+    expect(prompts).toEqual(
+      Array.from({ length: 40 }, (_, index) => ({
+        prompt: String(index % 10).repeat(300_000),
+        options: { profile: "general" },
+      })),
+    );
+  });
+
   it("terminates a child whose cumulative stdout exceeds the protocol limit", async () => {
     const fake = controlledRuntime({ exitOnSigterm: true });
     const sandbox = startWorkflowSandbox({

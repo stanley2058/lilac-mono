@@ -32,8 +32,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "tool-image": ["FAILED", "POISON"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.
   "slow-compaction": ["FAILED", "LOSS", "POISON"],
-  // The child process of a run does not wait for a write to end before it starts the next one.
-  "large-prompts": ["FAILED"],
   // Each of the 505 agents takes about 2 MiB while it waits for the model.
   "full-pool-mentions": ["MEMORY"],
   // The output that a command had written so far stays in /tmp.
