@@ -297,6 +297,21 @@ test("server closes preserve close code reason and unsent count in diagnostics",
   socket.close();
 });
 
+test.each([
+  { code: 1009, tooLarge: true },
+  { code: 1011, tooLarge: undefined },
+])("a close with code $code marks the message as too large: $tooLarge", async (close) => {
+  const harness = serve((ws) => ws.close(close.code));
+  const socket = (await harness.connect(new AbortController().signal)).unwrap();
+  socket.send({ type: "response.create", input: [] }).unwrap();
+  const failure = (await socket.events[Symbol.asyncIterator]().next()).value?.match({
+    ok: () => undefined,
+    err: (error: AgentAdapterFailure) => error,
+  });
+  expect(failure?.messageTooLarge).toBe(close.tooLarge);
+  socket.close();
+});
+
 test("close reason redacts credentials before reaching the visible error", async () => {
   const harness = serve((ws) => ws.close(1011, "backend failed api_key=secret"));
   const socket = (await harness.connect(new AbortController().signal)).unwrap();

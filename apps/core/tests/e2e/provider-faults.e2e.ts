@@ -138,6 +138,32 @@ describe("OpenAI Responses in auto transport", () => {
     expect(e2e?.model.unhandled ?? []).toEqual([]);
   }, 60_000);
 
+  test("a request that is too large for the socket is repeated over SSE", async () => {
+    const tag = e2e.model.script("auto-oversized", (request, model) => {
+      if (model.step === 0)
+        return { toolCalls: [{ name: "bash", args: { command: "echo measured-once" } }] };
+      if (request.protocol === "responses-ws")
+        return { fault: { kind: "close", code: 1009, reason: "Message too big" } };
+      return { text: "Done after the switch." };
+    });
+    const session = await e2e.session({ style: "web" });
+    const threadId = await session.createThread("Auto oversized");
+    const store = session.watch(threadId);
+    await session.send(threadId, `${tag} Go.`);
+    const [turn] = await session.settled(store, 1);
+    expect(turn!.state).toBe("complete");
+    expect(turn!.assistant).toContain("Done after the switch.");
+    expect(turn!.activities.filter((activity) => activity.kind === "tool")).toHaveLength(1);
+    const requests = e2e.model.forScenario("auto-oversized").map((entry) => entry.request);
+    expect(requests.map((request) => request.protocol)).toEqual([
+      "responses-ws",
+      "responses-ws",
+      "responses-sse",
+    ]);
+    expect(JSON.stringify(requests.at(-1)!.messages)).toContain("measured-once");
+    expectPairedToolCalls(requests.at(-1)!.messages);
+  }, 60_000);
+
   test("a refused WebSocket upgrade falls back to SSE before submission", async () => {
     e2e.model.refuseUpgrades = true;
     const tag = e2e.model.script("auto-fallback", (_request, model) => {

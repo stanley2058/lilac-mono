@@ -316,11 +316,14 @@ function socketStreamFailure(event: ResponsesStreamMessage): AgentAdapterFailure
       "reconcile",
     );
   if (event.code === 1009)
-    return connectionFailure(
-      "OpenAI WebSocket message was too large (code 1009). Retry with smaller image previews or fewer attachments.",
-      "reconcile",
-      { closeCode: event.code },
-    );
+    return new AgentAdapterFailure({
+      reason: "unavailable",
+      message:
+        "OpenAI WebSocket message was too large (code 1009). Retry with smaller image previews or fewer attachments.",
+      messageTooLarge: true,
+      replaySafety: "reconcile",
+      cause: { closeCode: event.code },
+    });
   const reason = event.reason ? `: ${redactErrorTextForLog(event.reason)}` : "";
   return connectionFailure(
     `OpenAI connection closed before the response finished (WebSocket code ${event.code}${reason}). Please retry.`,

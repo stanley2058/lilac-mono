@@ -1012,6 +1012,129 @@ describe("OpenAI Responses native execution", () => {
     expect(socket.sent).toHaveLength(1);
   });
 
+  describe("a socket that closes because the request is too large", () => {
+    const tooLarge = () =>
+      Result.err(
+        new AgentAdapterFailure({
+          reason: "unavailable",
+          message: "message too large",
+          replaySafety: "reconcile",
+          messageTooLarge: true,
+        }),
+      );
+    function oversizedFixture(transport: "auto" | "websocket") {
+      const fallbackPrompts: string[] = [];
+      let toolRuns = 0;
+      const fallback = new AiSdkAgentAdapter({
+        system: "test",
+        model: new MockLanguageModelV4({
+          doStream: async ({ prompt }) => {
+            fallbackPrompts.push(JSON.stringify(prompt));
+            return {
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue({ type: "text-start", id: "t" });
+                  controller.enqueue({ type: "text-delta", id: "t", delta: "fallback answer" });
+                  controller.enqueue({ type: "text-end", id: "t" });
+                  controller.enqueue({
+                    type: "finish",
+                    finishReason: { unified: "stop", raw: "stop" },
+                    usage: {
+                      inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+                      outputTokens: { total: 0, text: 0, reasoning: 0 },
+                    },
+                  });
+                  controller.close();
+                },
+              }),
+            };
+          },
+        }),
+      });
+      const { agent, socket, retained } = fixture(
+        {
+          tools: {
+            measure: tool({
+              inputSchema: z.object({}),
+              execute: () => {
+                toolRuns++;
+                return "measured 42";
+              },
+            }),
+          },
+        },
+        { transport, fallback },
+      );
+      const run = agent.prompt("question").then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      const reachContinuation = async () => {
+        await socket.nextSend();
+        socket.created("r1");
+        socket.finished("r1", "", false, [
+          { type: "function_call", id: "f1", call_id: "c1", name: "measure", arguments: "{}" },
+        ]);
+        await socket.nextSend();
+      };
+      return {
+        agent,
+        socket,
+        retained,
+        run,
+        fallbackPrompts,
+        toolRuns: () => toolRuns,
+        reachContinuation,
+      };
+    }
+
+    test("repeats the first request over SSE", async () => {
+      const { agent, socket, run, fallbackPrompts } = oversizedFixture("auto");
+      await socket.nextSend();
+      socket.events.push(tooLarge());
+      expect(await run).toBeUndefined();
+      expect(fallbackPrompts).toHaveLength(1);
+      expect(socket.sent).toHaveLength(1);
+      expect(agent.state.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+    });
+
+    test("repeats a later request over SSE without running its tools again", async () => {
+      const { agent, socket, retained, run, fallbackPrompts, toolRuns, reachContinuation } =
+        oversizedFixture("auto");
+      await reachContinuation();
+      const id = agent.steer("correction");
+      socket.events.push(tooLarge());
+      expect(await run).toBeUndefined();
+      expect(toolRuns()).toBe(1);
+      expect(socket.sent).toHaveLength(2);
+      expect(fallbackPrompts[0]).toContain("measured 42");
+      expect(fallbackPrompts.at(-1)).toContain("correction");
+      expect(retained).toEqual([id]);
+      expect(agent.state.messages.filter((message) => message.role === "tool")).toHaveLength(1);
+    });
+
+    test.each([
+      { event: { type: "response.created", response: { id: "r2", status: "in_progress" } } },
+      { event: { type: "response.queued", response: { id: "r2", status: "queued" } } },
+    ])("does not repeat a request after $event.type", async ({ event }) => {
+      const { socket, run, fallbackPrompts, reachContinuation } = oversizedFixture("auto");
+      await reachContinuation();
+      socket.emit({ ...event, response: { ...event.response, output: [] } });
+      socket.events.push(tooLarge());
+      expect(await run).toMatchObject({ message: "message too large" });
+      expect(fallbackPrompts).toEqual([]);
+      expect(socket.sent).toHaveLength(2);
+    });
+
+    test("does not repeat a request when only WebSocket is allowed", async () => {
+      const { socket, run, fallbackPrompts } = oversizedFixture("websocket");
+      await socket.nextSend();
+      socket.events.push(tooLarge());
+      expect(await run).toMatchObject({ message: "message too large" });
+      expect(fallbackPrompts).toEqual([]);
+    });
+  });
+
   test("accounts response usage once when a completed event is repeated while steering is pending", async () => {
     const { socket, agent, observed } = fixture();
     const usage: number[] = [];

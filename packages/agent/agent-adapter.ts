@@ -24,6 +24,7 @@ export type AgentCapabilities = {
 
 export class AgentAdapterFailure extends TaggedError("AgentAdapterFailure")<{
   readonly preventTransportFallback?: boolean;
+  readonly messageTooLarge?: boolean;
   readonly reason: "protocol" | "unavailable" | "cancelled" | "invalid-state";
   readonly message: string;
   readonly replaySafety: "safe" | "reconcile";

@@ -140,6 +140,7 @@ class OpenAIResponsesExecution implements AgentExecution {
         prepared: AgentPreparedContext;
         request: OpenAIResponseRequest;
         continuationParentId?: string;
+        answered?: boolean;
       }
     | undefined;
   private socket: OpenAIResponsesSocket | undefined;
@@ -433,12 +434,23 @@ class OpenAIResponsesExecution implements AgentExecution {
     while (!signal.aborted) {
       const task = await this.next();
       if (task.type === "abort") break;
-      if (task.type === "failure") return Result.err(task.error);
+      if (task.type === "failure") {
+        if (this.canRepeatOverSse(task.error)) return await this.runFallback(task.error);
+        return Result.err(task.error);
+      }
       const result = resultOutcome(await this.handleTask(task, signal));
       if (!result.ok) return Result.err(result.error);
       if (result.value === "complete") return Result.ok(undefined);
     }
     return Result.ok(undefined);
+  }
+  /** The provider refused the size of the message, so it has not read the request. */
+  private canRepeatOverSse(error: AgentAdapterFailure): boolean {
+    if (this.options.transport !== "auto" || !this.options.fallback) return false;
+    if (this.signal.aborted || !this.pendingRequest || this.pendingRequest.answered) return false;
+    // The host does not own a steering input that the provider has accepted.
+    if (this.submitting) return false;
+    return error.messageTooLarge === true;
   }
   private async runFallback(
     connectionError: AgentAdapterFailure,
@@ -486,6 +498,7 @@ class OpenAIResponsesExecution implements AgentExecution {
         this.enqueue({ type: "failure", error: frame.error });
         return;
       }
+      if (this.pendingRequest) this.pendingRequest.answered = true;
       const parsed = resultOutcome(openAIResponseCodec.decode(frame.value));
       if (!parsed.ok) {
         this.enqueue({ type: "failure", error: parsed.error });
