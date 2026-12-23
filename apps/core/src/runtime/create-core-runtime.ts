@@ -1826,26 +1826,6 @@ export async function createCoreRuntime(
               ),
             };
           }
-          const initialRequestDeliveryMaintenance = await requestDeliveryCoordinator.maintain();
-          if (initialRequestDeliveryMaintenance.isErr()) {
-            return {
-              kind: "result",
-              result: Result.err(
-                new CoreRuntimeStartFailed({
-                  operation: "startup",
-                  cause: initialRequestDeliveryMaintenance.error,
-                  message: "Core request delivery startup maintenance failed",
-                }),
-              ),
-            };
-          }
-          const initialMaintenanceFailure = initialRequestDeliveryMaintenance.value.failures[0];
-          if (initialMaintenanceFailure) {
-            logger.warn(
-              "Core request delivery startup maintenance completed with deletion failures",
-              formatTaggedErrorForLog(initialMaintenanceFailure),
-            );
-          }
           const initialTranscriptBlobMaintenance =
             await activeTranscriptStore.maintainCoreOwnedBlobs({
               blobStore: activeBlobStore,
@@ -1865,7 +1845,6 @@ export async function createCoreRuntime(
               );
             },
           });
-          startRequestDeliveryMaintenance();
           const discordRequestDelivery: DiscordRequestDeliveryPort = {
             async prepareAndPublish(input) {
               return (
@@ -3093,6 +3072,29 @@ export async function createCoreRuntime(
           }
 
           if (nativeRuntime) nativeRuntimeResultToHost(await nativeRuntime.execution.kick());
+          // Deletes the records of ended requests. The native store must read them first, or it runs
+          // a request again that ended just before a crash.
+          const initialRequestDeliveryMaintenance = await requestDeliveryCoordinator.maintain();
+          if (initialRequestDeliveryMaintenance.isErr()) {
+            return {
+              kind: "result",
+              result: Result.err(
+                new CoreRuntimeStartFailed({
+                  operation: "startup",
+                  cause: initialRequestDeliveryMaintenance.error,
+                  message: "Core request delivery startup maintenance failed",
+                }),
+              ),
+            };
+          }
+          const initialMaintenanceFailure = initialRequestDeliveryMaintenance.value.failures[0];
+          if (initialMaintenanceFailure) {
+            logger.warn(
+              "Core request delivery startup maintenance completed with deletion failures",
+              formatTaggedErrorForLog(initialMaintenanceFailure),
+            );
+          }
+          startRequestDeliveryMaintenance();
           startedAgentRunner.activate();
           if (nativeRuntime) {
             nativeRuntimeResultToHost(nativeRuntime.startIngress());

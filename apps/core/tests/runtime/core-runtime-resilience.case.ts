@@ -302,10 +302,24 @@ test("full runtime readiness, ingress, graceful drain recovery and Redis outage 
         .query("SELECT count(*) AS count FROM request_delivery_records WHERE state = 'accepted'")
         .get(),
     ).toEqual({ count: 1 });
+    const native = new Database(path.join(directory, "native-surface.db"));
+    cleanup.defer(() => native.close());
+    // A crash can leave this: the request ended, and the native store has not recorded that.
+    native.run(
+      `UPDATE native_records SET data_json = json_remove(data_json, '$.value.completedAt')
+       WHERE kind = 'input' AND thread_id = ?`,
+      [thread.id],
+    );
+    const completed = native.query<{ completed: number }, [string]>(
+      `SELECT count(json_extract(data_json, '$.value.completedAt')) AS completed
+       FROM native_records WHERE kind = 'input' AND thread_id = ?`,
+    );
+    expect(completed.get(thread.id)).toEqual({ completed: 0 });
 
     const second = startChild(env);
     cleanup.defer(() => second.close());
     await second.phase("ready");
+    expect(completed.get(thread.id)).toEqual({ completed: 1 });
     const secondConnection = await connect(nativeUrl);
     cleanup.defer(() => secondConnection.socket.close());
     const recoveredOutput = await watchCompletion(secondConnection.client, recoveryThread.id);
