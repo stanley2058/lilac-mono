@@ -10,6 +10,7 @@ import {
   type NativeInput,
   type NativeRpcInputs,
   type ThreadEvent,
+  type TurnPage,
 } from "@stanley2058/lilac-client-protocol";
 import { NativeClient, type ClientEvent } from "../src/client.ts";
 import { MemoryNativeCache, type CacheScope } from "../src/cache.ts";
@@ -90,6 +91,7 @@ function harness(
     delayedCatalog?: Promise<void>;
     bootstrap?: () => Promise<BootstrapReply>;
     hydrate?: (input: NativeRpcInputs["streams"]["hydrate"]) => Promise<Hydration>;
+    turnPage?: (input: NativeRpcInputs["streams"]["turnPage"]) => Promise<TurnPage>;
     networkUnavailable?: () => boolean;
   } = {},
 ) {
@@ -157,9 +159,13 @@ function harness(
     if (!options.hydrate) throw new ORPCError("NOT_FOUND");
     return options.hydrate(input);
   });
+  const turnPage = implement(nativeContract.streams.turnPage).handler(({ input }) => {
+    if (!options.turnPage) throw new ORPCError("NOT_FOUND");
+    return options.turnPage(input);
+  });
   const handler = new RPCHandler({
     connection: { reauthenticate },
-    streams: { watch, hydrate },
+    streams: { watch, hydrate, turnPage },
     bootstrap: { watch: catalog },
     inputs: { submit },
     catalogs: { get: getCatalog },
@@ -1243,6 +1249,60 @@ test("stale history waits for a checkpoint that arrives after the rejection", as
   expect(revisions).toEqual([1, 2]);
   expect(store.get("slot_0")?.kind).toBe("ready");
   expect(store.observerCount).toBe(listeners);
+});
+
+test("the rest of a turn loads although the turn changes meanwhile", async () => {
+  const partialTurn = {
+    ...emptyTurn(0),
+    messages: [
+      {
+        id: "start",
+        role: "assistant" as const,
+        parts: [{ type: "text" as const, text: "start" }],
+      },
+    ],
+    partsCursor: "p_0_1",
+  };
+  const release = Promise.withResolvers<void>();
+  const revisions: number[] = [];
+  const { client, events } = harness({
+    bootstrap: async () => ({
+      ...bootstrap,
+      selectedThread: {
+        kind: "window",
+        checkpoint,
+        slots: [partialTurn],
+      },
+    }),
+    threadWatch: async function* (signal) {
+      await release.promise;
+      yield turnInserted(2);
+      await untilAborted(signal);
+    },
+    turnPage: async ({ projectionRevision }) => {
+      revisions.push(projectionRevision);
+      if (projectionRevision === 1) throw staleHistory();
+      return {
+        turnId: partialTurn.turnId,
+        historyGeneration: 0,
+        projectionRevision,
+        messages: [],
+        chunks: [{ messageId: "start", partIndex: 1, part: { type: "text", text: "rest" } }],
+      };
+    },
+  });
+  const store = client.thread("thread");
+  await client.start("thread");
+  const waiting = nextSubscription(store);
+  const loading = client.loadTurnPage("thread", partialTurn.slotId);
+  await waiting;
+  release.resolve();
+  await loading;
+  expect(revisions).toEqual([1, 2]);
+  expect(store.get(partialTurn.slotId)).toMatchObject({
+    messages: [{ parts: [{ text: "start" }, { text: "rest" }] }],
+  });
+  expect(events.filter((event) => event.kind === "error")).toEqual([]);
 });
 
 test("a closed socket ends a stale history load so the next connection can repeat it", async () => {

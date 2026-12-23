@@ -62,7 +62,7 @@ export type NativeClientOptions = {
 };
 
 const OFFLINE_RETRY_LIMIT = 3;
-const HYDRATION_CONFLICT_RETRIES = 3;
+const STALE_HISTORY_RETRIES = 3;
 const CHECKPOINT_WAIT_MS = 10_000;
 const STREAM_FAILURES_BEFORE_NOTICE = 3;
 const CATALOG_STREAM = "__catalog";
@@ -861,14 +861,11 @@ export class NativeClient {
       threadEpoch !== this.threadEpochs.get(threadId) ||
       this.stopped ||
       controller.signal.aborted;
-    // A cached thread can ask before its sync arrives, and a live one can change mid-request. Core
-    // rejects both as a conflict, and the same request succeeds once the newer checkpoint is here.
-    const request = async (
-      at: ReplayCheckpoint,
-      retries: number,
-    ): Promise<Result<Hydration, ClientFailure>> => {
-      const captured = await Result.tryPromise({
-        try: () =>
+    const done = (async () => {
+      const captured = await this.requestHistory(store, checkpoint, {
+        signal: controller.signal,
+        superseded: () => superseded() || !store.get(slotId),
+        send: (at) =>
           rpc.streams.hydrate(
             {
               target,
@@ -881,21 +878,7 @@ export class NativeClient {
             },
             { signal: controller.signal },
           ),
-        catch: captureFailure,
       });
-      return captured.tryRecoverAsync(async (error) => {
-        if (error.kind !== "conflict" || retries === 0 || superseded()) return Result.err(error);
-        // Fetching a sync here could pass the open watch's cursor. Its next delta would then not fit,
-        // and the resync that follows drops loaded history.
-        await checkpointAfter(store, at, controller.signal);
-        const current = store.checkpoint;
-        if (superseded() || !current || !store.get(slotId) || sameRevision(current, at))
-          return Result.err(error);
-        return request(current, retries - 1);
-      });
-    };
-    const done = (async () => {
-      const captured = await request(checkpoint, HYDRATION_CONFLICT_RETRIES);
       if (this.historyRequests.get(key)?.controller === controller)
         this.historyRequests.delete(key);
       if (superseded()) return;
@@ -914,6 +897,35 @@ export class NativeClient {
     });
     return done;
   }
+  /**
+   * A cached thread can ask before its sync arrives, and a live one can change mid-request. Core
+   * rejects both as a conflict, and the same request succeeds once the newer checkpoint is here.
+   */
+  private async requestHistory<T>(
+    store: NativeThreadStore,
+    at: ReplayCheckpoint,
+    request: {
+      signal: AbortSignal;
+      superseded: () => boolean;
+      send: (at: ReplayCheckpoint) => Promise<T>;
+    },
+    retries = STALE_HISTORY_RETRIES,
+  ): Promise<Result<T, ClientFailure>> {
+    const captured = await Result.tryPromise({
+      try: () => request.send(at),
+      catch: captureFailure,
+    });
+    return captured.tryRecoverAsync(async (error) => {
+      if (error.kind !== "conflict" || retries === 0 || request.superseded())
+        return Result.err(error);
+      // Fetching a sync here could pass the open watch's cursor. Its next delta would then not fit,
+      // and the resync that follows drops loaded history.
+      await checkpointAfter(store, at, request.signal);
+      const current = store.checkpoint;
+      if (request.superseded() || !current || sameRevision(current, at)) return Result.err(error);
+      return this.requestHistory(store, current, request, retries - 1);
+    });
+  }
   async loadTurnPage(threadId: string, slotId: string): Promise<void> {
     return this.loadStreamTurnPage({ kind: "thread", threadId }, slotId);
   }
@@ -929,23 +941,29 @@ export class NativeClient {
     const turnId = stored.slot.turnId;
     const generation = this.generation;
     const threadEpoch = this.threadEpochs.get(threadId);
-    const captured = await Result.tryPromise({
-      try: () =>
+    const superseded = () => {
+      const current = store.get(slotId);
+      return (
+        generation !== this.generation ||
+        threadEpoch !== this.threadEpochs.get(threadId) ||
+        this.stopped ||
+        current?.kind !== "ready" ||
+        current.partsCursor !== cursor
+      );
+    };
+    const captured = await this.requestHistory(store, checkpoint, {
+      signal: this.connectionLifetime.signal,
+      superseded,
+      send: (at) =>
         rpc.streams.turnPage({
           target,
           turnId,
           cursor,
-          historyGeneration: checkpoint.historyGeneration,
-          projectionRevision: checkpoint.projectionRevision,
+          historyGeneration: at.historyGeneration,
+          projectionRevision: at.projectionRevision,
         }),
-      catch: captureFailure,
     });
-    if (
-      generation !== this.generation ||
-      threadEpoch !== this.threadEpochs.get(threadId) ||
-      this.stopped
-    )
-      return;
+    if (superseded()) return;
     captured.match({
       ok: (page) => {
         store.turnPage(slotId, cursor, page);
