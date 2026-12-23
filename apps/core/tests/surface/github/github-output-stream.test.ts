@@ -248,6 +248,34 @@ describe("a cancel while the answer is posted", () => {
   });
 });
 
+it("looks through no other page after a cancel", async () => {
+  const pages: number[] = [];
+  const stream: GithubOutputStream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi([], {
+      createComment: async () =>
+        Result.err(
+          new SurfaceUnavailable({
+            platform: "github",
+            operation: "finish-output",
+            message: "502",
+          }),
+        ),
+      listCommentsSince: async (_sinceMs, page) => {
+        pages.push(page);
+        if (pages.length > 3) return Result.ok([]);
+        await stream.abort("cancel");
+        return Result.ok(Array.from({ length: 100 }, (_, id) => ({ id, body: "edited" })));
+      },
+    }),
+    { retryClock: instantClock() },
+  );
+  await stream.push({ type: "text.set", text: "Done." });
+
+  expect((await stream.finish()).isErr()).toBe(true);
+  expect(pages).toEqual([1]);
+});
+
 it("finds its comment behind a full page of changed ones", async () => {
   const comments = Array.from({ length: 100 }, (_, id) => ({ id, body: "edited" }));
   const stream = new GithubOutputStream(

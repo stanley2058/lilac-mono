@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import { GithubApiError } from "../../../src/github/github-api";
+import { GithubApiError, retryGithubRequest } from "../../../src/github/github-api";
 import { GithubAuthFailed } from "../../../src/github/github-auth";
 import { GITHUB_AGENT_COMMENT_MARKER } from "../../../src/github/github-comment-marker";
 import {
@@ -483,6 +483,36 @@ describe("GitHub adapter reply permalinks", () => {
       "In reply to https://github.com/octo/repo/issues/12#issuecomment-4152921803:",
     );
   });
+});
+
+it("does not post an answer that is cancelled while a rate limit holds it back", async () => {
+  const limited = Promise.withResolvers<void>();
+  let posts = 0;
+  const adapter = new GithubAdapter({
+    api: createGithubApi({
+      createIssueComment: async ({ retries }) => {
+        const posted = await retryGithubRequest(
+          "write",
+          async () => {
+            posts += 1;
+            limited.resolve();
+            return Result.err(new GithubApiError(429, "/", "limited", { retryAfterMs: 1_000 }));
+          },
+          retries,
+        );
+        throw posted.isErr() ? posted.error : new Error("The comment was posted");
+      },
+    }),
+  });
+  const started = await adapter.startOutput({ platform: "github", channelId: "octo/repo#12" });
+  const output = started.unwrap("start");
+  await output.push({ type: "text.set", text: "Done" });
+  const finished = output.finish();
+  await limited.promise;
+  await output.abort("cancel");
+
+  expect(await finished).toMatchObject({ error: { _tag: "SurfaceRateLimited" } });
+  expect(posts).toBe(1);
 });
 
 describe("GitHub normalized workflow progress port", () => {

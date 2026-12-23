@@ -78,10 +78,14 @@ export class GithubOutputStream implements SurfaceOutputStream {
   constructor(
     private readonly sessionRef: GithubSessionRef,
     private readonly api: {
-      createComment(body: string): Promise<SurfaceOperationResult<{ readonly id: number }>>;
+      createComment(
+        body: string,
+        retries: RetryBudget,
+      ): Promise<SurfaceOperationResult<{ readonly id: number }>>;
       listCommentsSince(
         sinceMs: number,
         page: number,
+        retries: RetryBudget,
       ): Promise<
         SurfaceOperationResult<readonly { readonly id: number; readonly body?: string }[]>
       >;
@@ -145,10 +149,11 @@ export class GithubOutputStream implements SurfaceOutputStream {
     sinceMs: number,
   ): Promise<SurfaceOperationResult<{ readonly id: number } | undefined>> {
     for (let page = 1; ; page += 1) {
-      const listed = await this.api.listCommentsSince(sinceMs, page);
+      const listed = await this.api.listCommentsSince(sinceMs, page, this.retries);
       if (listed.isErr()) return Result.err(listed.error);
       const posted = listed.value.find((comment) => comment.body?.includes(partId));
-      if (posted || listed.value.length < COMMENT_LOOKUP_PAGE_SIZE) return Result.ok(posted);
+      const isLastPage = listed.value.length < COMMENT_LOOKUP_PAGE_SIZE;
+      if (posted || isLastPage || this.retries.cancelled) return Result.ok(posted);
     }
   }
 
@@ -176,7 +181,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
             }),
           );
         mayExist = true;
-        return await this.api.createComment(`${COMMENT_MARKER}\n${partId}\n${text}`);
+        return await this.api.createComment(`${COMMENT_MARKER}\n${partId}\n${text}`, this.retries);
       },
       (error) => (error._tag === "SurfaceUnavailable" ? 0 : null),
     );

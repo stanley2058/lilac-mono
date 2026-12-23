@@ -228,6 +228,7 @@ type GithubJsonRequest<T> = {
   method?: string;
   body?: GithubRequestBody;
   schema: z.ZodType<T>;
+  retries?: RetryBudget;
 };
 
 async function githubFetchJsonResult<T>(
@@ -283,7 +284,7 @@ function adaptGithubApiResultToHost<T>(
 async function githubFetchJson<T>(input: GithubJsonRequest<T>): Promise<T> {
   const kind = (input.method ?? "GET") === "GET" ? "read" : "write";
   return adaptGithubApiResultToHost(
-    await retryGithubRequest(kind, () => githubFetchJsonResult(input)),
+    await retryGithubRequest(kind, () => githubFetchJsonResult(input), input.retries),
   );
 }
 
@@ -383,10 +384,13 @@ export async function createIssueComment(input: {
   repo: string;
   issueNumber: number;
   body: string;
+  /** The caller can end the wait for another attempt. */
+  retries?: RetryBudget;
 }): Promise<{ id: number; html_url?: string }> {
   const c = await ctx();
   return await githubFetchJson({
     ...c,
+    retries: input.retries,
     path: `/repos/${input.owner}/${input.repo}/issues/${input.issueNumber}/comments`,
     method: "POST",
     body: { body: input.body },
@@ -470,6 +474,7 @@ export async function listIssueComments(input: {
   page?: number;
   /** Only comments that changed at or after this time. */
   sinceMs?: number;
+  retries?: RetryBudget;
 }): Promise<
   Array<{
     id: number;
@@ -487,6 +492,7 @@ export async function listIssueComments(input: {
     input.sinceMs === undefined ? "" : `&since=${new Date(input.sinceMs).toISOString()}`;
   return await githubFetchJson({
     ...c,
+    retries: input.retries,
     path: `/repos/${input.owner}/${input.repo}/issues/${input.number}/comments?per_page=${perPage}&page=${Math.max(1, input.page ?? 1)}${since}`,
     schema: z.array(githubIssueCommentSchema),
   });

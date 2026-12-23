@@ -516,18 +516,19 @@ export class GithubAdapter implements SurfaceAdapter {
                   new GithubOutputStream(
                     ref,
                     {
-                      createComment: async (body) => {
+                      createComment: async (body, retries) => {
                         const created = await captureGithubOperation("finish-output", () =>
                           this.api.createIssueComment({
                             owner: thread.owner,
                             repo: thread.repo,
                             issueNumber: thread.number,
                             body,
+                            retries,
                           }),
                         );
                         return created.map((value) => ({ id: value.id }));
                       },
-                      listCommentsSince: (sinceMs, page) =>
+                      listCommentsSince: (sinceMs, page, retries) =>
                         captureGithubOperation("finish-output", () =>
                           this.api.listIssueComments({
                             owner: thread.owner,
@@ -536,6 +537,7 @@ export class GithubAdapter implements SurfaceAdapter {
                             limit: COMMENT_LOOKUP_PAGE_SIZE,
                             page,
                             sinceMs,
+                            retries,
                           }),
                         ),
                       resolveWebBaseUrl: () => this.resolveWebBaseUrl(),
