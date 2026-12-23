@@ -307,28 +307,11 @@ function applyReplacements(
   return result;
 }
 
-async function applyUpdateHunk(params: {
-  host: FileSystemHost;
-  resolvedPath: string;
-  moveToResolvedPath?: string;
-  chunks: UpdateFileChunk[];
-  signal?: AbortSignal;
-}): Promise<ResultType<{ modifiedPath: string }, ApplyPatchError>> {
-  const { host, resolvedPath, moveToResolvedPath, chunks, signal } = params;
-  const initialCancellation = checkApplyPatchCancellation(signal);
-  const initialCancellationError = initialCancellation.match({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (initialCancellationError) return Result.err(initialCancellationError);
-  const originalContentResult = await runHostOperation({
-    operation: `reading ${resolvedPath}`,
-    signal,
-    run: () => host.readText(resolvedPath),
-  });
-  const readError = originalContentResult.match({ ok: () => null, err: (error) => error });
-  if (readError) return Result.err(readError);
-  const originalContent = selectResultValue(originalContentResult);
+function updateContent(
+  originalContent: string,
+  filePath: string,
+  chunks: UpdateFileChunk[],
+): ResultType<string, ApplyPatchContentMismatch> {
   const endings = originalContent.match(/\r?\n/g) ?? [];
   const lineEnding =
     endings.filter((ending) => ending === "\r\n").length > endings.length / 2 ? "\r\n" : "\n";
@@ -336,51 +319,19 @@ async function applyUpdateHunk(params: {
   if (originalLines.length > 0 && originalLines[originalLines.length - 1] === "") {
     originalLines.pop();
   }
-  const replacementsResult = computeReplacements(originalLines, resolvedPath, chunks);
-  const replacementsError = replacementsResult.match({ ok: () => null, err: (error) => error });
-  if (replacementsError) return Result.err(replacementsError);
-  const replacements = selectResultValue(replacementsResult);
-  for (const [start, count, inserted] of [...replacements].reverse()) {
-    const previous = endings.slice(start, start + count);
-    endings.splice(start, count, ...inserted.map((_, index) => previous[index] ?? lineEnding));
-  }
-  const newLines = applyReplacements(originalLines, replacements);
-  if (newLines.length === 0 || newLines[newLines.length - 1] !== "") newLines.push("");
-  const newContent = newLines
-    .map(
-      (line, index) => line + (index < newLines.length - 1 ? (endings[index] ?? lineEnding) : ""),
-    )
-    .join("");
-  const target = moveToResolvedPath ?? resolvedPath;
-  const writeCancellation = checkApplyPatchCancellation(signal);
-  const writeCancellationError = writeCancellation.match({
-    ok: () => null,
-    err: (error) => error,
+  return computeReplacements(originalLines, filePath, chunks).map((replacements) => {
+    for (const [start, count, inserted] of [...replacements].reverse()) {
+      const previous = endings.slice(start, start + count);
+      endings.splice(start, count, ...inserted.map((_, index) => previous[index] ?? lineEnding));
+    }
+    const newLines = applyReplacements(originalLines, replacements);
+    if (newLines.length === 0 || newLines[newLines.length - 1] !== "") newLines.push("");
+    return newLines
+      .map(
+        (line, index) => line + (index < newLines.length - 1 ? (endings[index] ?? lineEnding) : ""),
+      )
+      .join("");
   });
-  if (writeCancellationError) return Result.err(writeCancellationError);
-  const written = await runHostOperation({
-    operation: `writing ${target}`,
-    signal,
-    run: () => host.writeText(target, newContent, { createParents: true }),
-  });
-  const writeError = written.match({ ok: () => null, err: (error) => error });
-  if (writeError) return Result.err(writeError);
-  if (moveToResolvedPath && moveToResolvedPath !== resolvedPath) {
-    const removeCancellation = checkApplyPatchCancellation(signal);
-    const removeCancellationError = removeCancellation.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (removeCancellationError) return Result.err(removeCancellationError);
-    const removed = await runHostOperation({
-      operation: `removing moved source ${resolvedPath}`,
-      signal,
-      run: () => removeIfPresent(host, resolvedPath),
-    });
-    const removeError = removed.match({ ok: () => null, err: (error) => error });
-    if (removeError) return Result.err(removeError);
-  }
-  return Result.ok({ modifiedPath: target });
 }
 
 function isDeniedPath(resolvedPath: string, denyAbs: readonly string[]): boolean {
@@ -467,6 +418,189 @@ async function assertAllowed(
   );
 }
 
+type PatchStep = {
+  readonly operation: string;
+  readonly run: () => Promise<ResultType<void, FileSystemOperationFailed>>;
+  /** Names the change in the error of a later step. */
+  readonly change: string;
+};
+
+type PatchPlan = {
+  readonly host: FileSystemHost;
+  readonly baseDir: string;
+  readonly denyAbs: readonly string[];
+  readonly signal?: AbortSignal;
+  /** What the hunks so far leave in each file, or null where they leave none. */
+  readonly contents: Map<string, string | null>;
+  readonly steps: PatchStep[];
+  readonly summary: string[];
+};
+
+/** Hunks can name one file through different symlinks, and can delete a symlink without its target. */
+async function plannedFileKeys(
+  plan: PatchPlan,
+  resolvedPath: string,
+): Promise<{ entry: string; content: string }> {
+  const canonicalize = async (target: string) =>
+    // Reading or writing the file reports why its path does not resolve.
+    (await plan.host.canonicalizeAsFarAsExists(target)).match({
+      ok: (value) => value,
+      err: () => target,
+    });
+  const [directory, target] = await Promise.all([
+    canonicalize(path.dirname(resolvedPath)),
+    canonicalize(resolvedPath),
+  ]);
+  const entry = path.join(directory, path.basename(resolvedPath));
+  return { entry, content: plan.contents.has(entry) ? entry : target };
+}
+
+async function planWrite(plan: PatchPlan, target: string, content: string, change: string) {
+  const keys = await plannedFileKeys(plan, target);
+  plan.contents.set(keys.content, content);
+  plan.steps.push({
+    operation: `writing ${target}`,
+    run: () => plan.host.writeText(target, content, { createParents: true }),
+    change,
+  });
+  plan.summary.push(change);
+}
+
+async function planAdd(
+  plan: PatchPlan,
+  hunk: Extract<PatchHunk, { type: "add" }>,
+): Promise<ResultType<void, ApplyPatchError>> {
+  const target = resolvePath(plan.baseDir, hunk.path);
+  const allowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
+  if (allowed.isErr()) return Result.err(allowed.error);
+  await planWrite(plan, target, hunk.contents, `A ${toDisplayPath(target, plan.baseDir)}`);
+  return Result.ok();
+}
+
+async function planDelete(
+  plan: PatchPlan,
+  hunk: Extract<PatchHunk, { type: "delete" }>,
+): Promise<ResultType<void, ApplyPatchError>> {
+  const target = resolvePath(plan.baseDir, hunk.path);
+  const allowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
+  if (allowed.isErr()) return Result.err(allowed.error);
+  const keys = await plannedFileKeys(plan, target);
+  if (!plan.contents.has(keys.content)) {
+    const inspected = await runHostOperation({
+      operation: `inspecting ${target}`,
+      signal: plan.signal,
+      run: () => plan.host.stat(target),
+    });
+    const deletable = inspected.match<ResultType<void, ApplyPatchError>>({
+      ok: (value) => assertDeletable(hunk.path, value.type),
+      err: (error) => (ApplyPatchCancelled.is(error) ? Result.err(error) : Result.ok(undefined)),
+    });
+    if (deletable.isErr()) return Result.err(deletable.error);
+  }
+  const change = `D ${toDisplayPath(target, plan.baseDir)}`;
+  plan.contents.set(keys.entry, null);
+  plan.steps.push({
+    operation: `removing ${target}`,
+    run: () => removeIfPresent(plan.host, target),
+    change,
+  });
+  plan.summary.push(change);
+  return Result.ok();
+}
+
+async function planUpdate(
+  plan: PatchPlan,
+  hunk: Extract<PatchHunk, { type: "update" }>,
+): Promise<ResultType<void, ApplyPatchError>> {
+  const source = resolvePath(plan.baseDir, hunk.path);
+  const target = hunk.movePath ? resolvePath(plan.baseDir, hunk.movePath) : source;
+  const sourceAllowed = await assertAllowed(plan.host, source, plan.denyAbs, "patch");
+  if (sourceAllowed.isErr()) return Result.err(sourceAllowed.error);
+  const targetAllowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
+  if (targetAllowed.isErr()) return Result.err(targetAllowed.error);
+
+  const keys = await plannedFileKeys(plan, source);
+  const original = await readPlannedText(plan, source, plan.contents.get(keys.content));
+  if (original.isErr()) return Result.err(original.error);
+  const updated = updateContent(original.value, source, hunk.chunks);
+  if (updated.isErr()) return Result.err(updated.error);
+
+  await planWrite(plan, target, updated.value, `M ${toDisplayPath(target, plan.baseDir)}`);
+  if (target === source) return Result.ok();
+  plan.contents.set(keys.entry, null);
+  plan.steps.push({
+    operation: `removing moved source ${source}`,
+    run: () => removeIfPresent(plan.host, source),
+    change: `D ${toDisplayPath(source, plan.baseDir)}`,
+  });
+  return Result.ok();
+}
+
+async function readPlannedText(
+  plan: PatchPlan,
+  filePath: string,
+  planned: string | null | undefined,
+): Promise<ResultType<string, ApplyPatchError>> {
+  if (planned === null) {
+    return Result.err(
+      new ApplyPatchContentMismatch({
+        filePath,
+        message: `Failed to update ${filePath}: an earlier hunk of this patch deletes or moves it`,
+      }),
+    );
+  }
+  if (planned !== undefined) return Result.ok(planned);
+  return await runHostOperation({
+    operation: `reading ${filePath}`,
+    signal: plan.signal,
+    run: () => plan.host.readText(filePath),
+  });
+}
+
+function planHunk(plan: PatchPlan, hunk: PatchHunk): Promise<ResultType<void, ApplyPatchError>> {
+  switch (hunk.type) {
+    case "add":
+      return planAdd(plan, hunk);
+    case "delete":
+      return planDelete(plan, hunk);
+    case "update":
+      return planUpdate(plan, hunk);
+  }
+}
+
+function namingEarlierChanges(
+  error: ApplyPatchOperationError | ApplyPatchCancelled,
+  stopped: string,
+  changes: readonly string[],
+): ApplyPatchOperationError | ApplyPatchCancelled {
+  if (changes.length === 0) return error;
+  const message = [
+    error.message,
+    `The patch stopped ${stopped}. It has already changed these files:`,
+    ...changes,
+  ].join("\n");
+  return ApplyPatchCancelled.is(error)
+    ? new ApplyPatchCancelled({ cause: error, message })
+    : new ApplyPatchOperationError({ operation: error.operation, cause: error, message });
+}
+
+async function runPatchSteps(
+  steps: readonly PatchStep[],
+  signal: AbortSignal | undefined,
+): Promise<ResultType<void, ApplyPatchError>> {
+  const changes: string[] = [];
+  for (const { operation, run, change } of steps) {
+    const ready = checkApplyPatchCancellation(signal);
+    if (ready.isErr())
+      return Result.err(namingEarlierChanges(ready.error, `before ${operation}`, changes));
+    const done = await runHostOperation({ operation, signal, run });
+    if (done.isErr())
+      return Result.err(namingEarlierChanges(done.error, `while ${operation}`, changes));
+    changes.push(change);
+  }
+  return Result.ok();
+}
+
 export type ApplyHunksOptions = {
   denyPaths?: readonly string[];
   signal?: AbortSignal;
@@ -496,87 +630,25 @@ export async function applyHunksResult(
     denyAbs.push(resolvedPath);
     if (canonicalPath !== resolvedPath) denyAbs.push(canonicalPath);
   }
-  const touched: string[] = [];
-
+  const plan: PatchPlan = {
+    host,
+    baseDir: baseResolved,
+    denyAbs,
+    signal: options?.signal,
+    contents: new Map(),
+    steps: [],
+    summary: [],
+  };
   for (const hunk of hunks) {
-    const cancellation = checkApplyPatchCancellation(options?.signal);
-    const cancellationError = cancellation.match({ ok: () => null, err: (error) => error });
-    if (cancellationError) return Result.err(cancellationError);
-    switch (hunk.type) {
-      case "add": {
-        const dst = resolvePath(baseResolved, hunk.path);
-        const allowed = await assertAllowed(host, dst, denyAbs, "patch");
-        const allowError = allowed.match({ ok: () => null, err: (error) => error });
-        if (allowError) return Result.err(allowError);
-        const written = await runHostOperation({
-          operation: `writing ${dst}`,
-          signal: options?.signal,
-          run: () => host.writeText(dst, hunk.contents, { createParents: true }),
-        });
-        const writeError = written.match({ ok: () => null, err: (error) => error });
-        if (writeError) return Result.err(writeError);
-        touched.push(`A ${toDisplayPath(dst, baseResolved)}`);
-        break;
-      }
-      case "delete": {
-        const target = resolvePath(baseResolved, hunk.path);
-        const allowed = await assertAllowed(host, target, denyAbs, "patch");
-        const allowError = allowed.match({ ok: () => null, err: (error) => error });
-        if (allowError) return Result.err(allowError);
-        const inspected = await runHostOperation({
-          operation: `inspecting ${target}`,
-          signal: options?.signal,
-          run: () => host.stat(target),
-        });
-        const inspectResult = inspected.match<ResultType<void, ApplyPatchError>>({
-          ok: (value) => assertDeletable(hunk.path, value.type),
-          err: (error) =>
-            ApplyPatchCancelled.is(error) ? Result.err(error) : Result.ok(undefined),
-        });
-        const inspectError = inspectResult.match({ ok: () => null, err: (error) => error });
-        if (inspectError) return Result.err(inspectError);
-        const removed = await runHostOperation({
-          operation: `removing ${target}`,
-          signal: options?.signal,
-          run: () => removeIfPresent(host, target),
-        });
-        const removeError = removed.match({ ok: () => null, err: (error) => error });
-        if (removeError) return Result.err(removeError);
-        touched.push(`D ${toDisplayPath(target, baseResolved)}`);
-        break;
-      }
-      case "update": {
-        const src = resolvePath(baseResolved, hunk.path);
-        const moveTo = hunk.movePath ? resolvePath(baseResolved, hunk.movePath) : undefined;
-        const sourceAllowed = await assertAllowed(host, src, denyAbs, "patch");
-        const sourceAllowError = sourceAllowed.match({ ok: () => null, err: (error) => error });
-        if (sourceAllowError) return Result.err(sourceAllowError);
-        if (moveTo) {
-          const destinationAllowed = await assertAllowed(host, moveTo, denyAbs, "patch");
-          const destinationAllowError = destinationAllowed.match({
-            ok: () => null,
-            err: (error) => error,
-          });
-          if (destinationAllowError) return Result.err(destinationAllowError);
-        }
-        const updated = await applyUpdateHunk({
-          host,
-          resolvedPath: src,
-          moveToResolvedPath: moveTo,
-          chunks: hunk.chunks,
-          signal: options?.signal,
-        });
-        const updateError = updated.match({ ok: () => null, err: (error) => error });
-        if (updateError) return Result.err(updateError);
-        touched.push(`M ${toDisplayPath(selectResultValue(updated).modifiedPath, baseResolved)}`);
-        break;
-      }
-    }
+    const ready = checkApplyPatchCancellation(options?.signal);
+    if (ready.isErr()) return Result.err(ready.error);
+    const planned = await planHunk(plan, hunk);
+    if (planned.isErr()) return Result.err(planned.error);
   }
-
-  return Result.ok(
-    touched.length > 0
-      ? `Success. Updated the following files:\n${touched.join("\n")}`
+  const applied = await runPatchSteps(plan.steps, options?.signal);
+  return applied.map(() =>
+    plan.summary.length > 0
+      ? `Success. Updated the following files:\n${plan.summary.join("\n")}`
       : "No files were modified.",
   );
 }

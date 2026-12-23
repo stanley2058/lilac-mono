@@ -469,6 +469,47 @@ describe("remote filesystem parity", () => {
   );
 
   it(
+    "stops a patch that cannot be applied the same way",
+    async () => {
+      const updatePlain = ["*** Update File: plain.txt", "@@", "-alpha", "+ALPHA"];
+      const cases = [
+        {
+          name: "mismatch",
+          hunks: [...updatePlain, "*** Update File: crlf.txt", "@@", "-missing", "+x"],
+          plain: "alpha\nbeta\ngamma\n",
+          error: "Failed to find expected lines in <root>/crlf.txt:\nmissing",
+        },
+        {
+          name: "write-error",
+          hunks: [...updatePlain, "*** Add File: src", "+x"],
+          plain: "ALPHA\nbeta\ngamma\n",
+          error:
+            "EISDIR: illegal operation on a directory, open '<root>/src'\nThe patch stopped while writing <root>/src. It has already changed these files:\nM plain.txt",
+        },
+      ];
+      for (const { name, hunks, plain, error } of cases) {
+        const localTree = path.join(tempDir, `patch-${name}-local`);
+        const remoteTree = path.join(tempDir, `patch-${name}-remote`);
+        await cp(tree, localTree, { recursive: true, verbatimSymlinks: true });
+        await cp(tree, remoteTree, { recursive: true, verbatimSymlinks: true });
+        const patchText = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
+
+        const locally = await applyHunksResult(localTree, unwrap(parsePatchResult(patchText)));
+        const remotely = await remoteApplyPatch({ host: HOST, cwd: remoteTree, patchText });
+
+        expect({
+          local: locally.isErr() && locally.error.message.replaceAll(localTree, "<root>"),
+          remote: !remotely.ok && remotely.error.replaceAll(remoteTree, "<root>"),
+        }).toEqual({ local: error, remote: error });
+        for (const root of [localTree, remoteTree]) {
+          expect(await readFile(path.join(root, "plain.txt"), "utf8")).toBe(plain);
+        }
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
     "applies patches the same way",
     async () => {
       const localTree = path.join(tempDir, "patch-local");
