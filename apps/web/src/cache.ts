@@ -17,6 +17,7 @@ import {
 export { mergeCachePatches };
 import {
   bootstrapReplySchema,
+  catalogIdentifierSchema,
   replayCheckpointSchema,
   deferredTurnSlotSchema,
   displayMessageSchema,
@@ -104,15 +105,20 @@ const bootstrapRowSchema = z.strictObject({
   bootstrap: bootstrapReplySchema,
   savedAt: revisionSchema,
 });
+// A stored choice that no longer decodes falls away, so that it does not take the text with it.
+const draftChoiceSchema = z.union([
+  catalogIdentifierSchema,
+  z.unknown().transform(() => undefined),
+]);
 const draftRowSchema = z.strictObject({
   key: z.string(),
   scopeKey: z.string(),
   text: z.string().max(65_536),
   skillIds: z.array(identitySchema).max(32).default([]),
-  commandId: identitySchema.optional(),
+  commandId: draftChoiceSchema.optional(),
   savedText: z.string().max(65_536).optional(),
   title: z.string().max(512).optional(),
-  modelId: identitySchema.optional(),
+  modelId: draftChoiceSchema.optional(),
   attachmentReferences: z
     .array(
       z.strictObject({

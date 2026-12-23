@@ -312,6 +312,20 @@ test("structured composer identities survive cache reload", async () => {
   expect(await cache(factory).readDraft(scope, "thread")).toEqual(draft);
 });
 
+test.each([
+  { modelId: "openai/gpt-5.1", commandId: "custom:review" },
+  { modelId: "", commandId: "" },
+])("a draft keeps its text with model $modelId and command $commandId", async (choice) => {
+  const factory = new IDBFactory();
+  const first = cache(factory);
+  await first.saveDraft(scope, "draft:new", { text: "Unsent", skillIds: [], ...choice });
+  first.close();
+  const [saved] = await cache(factory).listLocalDrafts(scope);
+  expect(saved?.draft.text).toBe("Unsent");
+  expect(saved?.draft.modelId).toBe(choice.modelId || undefined);
+  expect(saved?.draft.commandId).toBe(choice.commandId || undefined);
+});
+
 test("ready attachment references survive draft reload and are cleared with the draft", async () => {
   const factory = new IDBFactory();
   const first = cache(factory);
