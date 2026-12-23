@@ -684,6 +684,7 @@ export function createToolServer(options: ToolServerOptions) {
 
   const staticTools = options.tools ?? [];
   const serverStartedAt = Date.now();
+  const buildInfo = getBuildInfo({ cwd: MODULE_DIR });
   const reportFatalToolCallDefect =
     options.reportFatalToolCallDefect ?? signalFatalToolCallDefectToProcess;
 
@@ -1281,7 +1282,6 @@ export function createToolServer(options: ToolServerOptions) {
   app.get(
     "/versionz",
     async () => {
-      const buildInfo = getBuildInfo({ cwd: MODULE_DIR });
       const loadedExternalPlugins = countLoadedExternalPlugins(
         options.pluginManager?.getStatuses?.(),
       );

@@ -1765,7 +1765,7 @@ describe("createToolServer", () => {
     expect(await freshCall.json()).toEqual({ status: "ok", value: { value: "two" } });
   });
 
-  it("reports build metadata and loaded external plugin count from /versionz", async () => {
+  it("reports the build it started with and the loaded external plugin count from /versionz", async () => {
     const originalEnv = snapshotBuildEnv();
     process.env.LILAC_BUILD_VERSION = "2026.03.22";
     process.env.LILAC_BUILD_COMMIT = "abc123def456";
@@ -1800,6 +1800,11 @@ describe("createToolServer", () => {
         plugins: {
           loadedExternal: 1,
         },
+      });
+
+      process.env.LILAC_BUILD_COMMIT = "fed654cba321";
+      expect(await (await getPath(server, "/versionz")).json()).toMatchObject({
+        commit: "abc123def456",
       });
     } finally {
       restoreBuildEnv(originalEnv);

@@ -211,8 +211,8 @@ export class StressCore {
         env: {
           ...this.layout.env,
           REDIS_URL: this.redisProxy.url,
-          // Without it, each probe of the sampler makes Core run git in this checkout. Core then waits
-          // for it, and a crash can leave the lock of the index behind.
+          // Without it, each start of Core runs git in this checkout, and a crash can leave the lock of
+          // the index behind.
           LILAC_BUILD_COMMIT: "stress",
           DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
           XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
