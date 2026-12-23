@@ -3,11 +3,12 @@ import { type ModelMessage } from "ai";
 import {
   consumeAssistantTextDelta,
   consumeReasoningChunkEvent,
-  type ReasoningChunkState,
+  createReasoningChunkState,
   createAssistantTextPartBoundaryState,
   markAssistantTextPartEnded,
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
+  resetReasoningChunks,
   withBlankLineBetweenTextParts,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import { clampReasoningDetail } from "../../../src/surface/bridge/relay-output-reducer";
@@ -17,7 +18,7 @@ useTestBlobStore();
 
 describe("reasoning chunk streaming", () => {
   it("publishes accumulated snapshots before thinking_end without duplicating on end", () => {
-    const state = { chunks: new Map<string, string>(), seq: 0 };
+    const state = createReasoningChunkState();
 
     expect(
       consumeReasoningChunkEvent(state, {
@@ -60,25 +61,39 @@ describe("reasoning chunk streaming", () => {
 });
 
 describe("reasoning snapshot cap", () => {
-  it("caps published snapshots at the relay limit and keeps the full chunk", () => {
-    const state: ReasoningChunkState = { chunks: new Map(), seq: 0 };
+  it("publishes nothing more once a chunk is past the relay limit, and keeps the full chunk", () => {
+    const state = createReasoningChunkState();
     consumeReasoningChunkEvent(state, { type: "start", chunkId: "r" });
-    let snapshot: { delta: string; seq: number } | null = null;
-    for (let index = 0; index < 50; index += 1) {
-      snapshot = consumeReasoningChunkEvent(state, {
-        type: "delta",
-        chunkId: "r",
-        delta: "x".repeat(200),
-      }).snapshot;
-    }
+    const snapshots = Array.from(
+      { length: 50 },
+      () =>
+        consumeReasoningChunkEvent(state, {
+          type: "delta",
+          chunkId: "r",
+          delta: "x".repeat(200),
+        }).snapshot,
+    ).filter((snapshot) => snapshot !== null);
     expect(state.chunks.get("r")).toHaveLength(10_000);
-    expect(snapshot?.delta).toHaveLength(4_000);
-    expect(snapshot?.delta.endsWith("…")).toBe(true);
-    expect(snapshot?.seq).toBe(50);
+    expect(snapshots).toHaveLength(21);
+    expect(snapshots.at(-1)).toEqual({ delta: `${"x".repeat(3_999)}…`, seq: 21 });
+  });
+
+  it("publishes a long chunk again after another chunk or a retry replaced it", () => {
+    const state = createReasoningChunkState();
+    const long = "x".repeat(4_100);
+    const publish = (chunkId: string, delta: string) =>
+      consumeReasoningChunkEvent(state, { type: "delta", chunkId, delta }).snapshot?.delta;
+    const shown = `${"x".repeat(3_999)}…`;
+    expect(publish("a", long)).toBe(shown);
+    expect(publish("a", "more")).toBeUndefined();
+    expect(publish("b", "short")).toBe("short");
+    expect(publish("a", "more")).toBe(shown);
+    resetReasoningChunks(state);
+    expect(publish("a", long)).toBe(shown);
   });
 
   it("keeps the relay truncation marker when the cut lands on whitespace", () => {
-    const state: ReasoningChunkState = { chunks: new Map(), seq: 0 };
+    const state = createReasoningChunkState();
     const input = `${"a".repeat(4_000)} more reasoning`;
     const snapshot = consumeReasoningChunkEvent(state, {
       type: "delta",

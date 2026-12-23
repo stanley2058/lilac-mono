@@ -272,13 +272,14 @@ import type {
 import { type CoreNamedClaudeRuntime } from "../../agent/core-named-continuation";
 import { type CorePrimaryClaudeRuntime } from "../../agent/core-primary-continuation";
 import {
-  type ReasoningChunkState,
   consumeAssistantTextDelta,
   consumeReasoningChunkEvent,
+  createReasoningChunkState,
   createAssistantTextPartBoundaryState,
   markAssistantTextPartEnded,
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
+  resetReasoningChunks,
 } from "./bus-agent-runner/agent-event-projector";
 import {
   BusAgentRunnerAuthenticationProjectionInvalid,
@@ -383,13 +384,14 @@ export {
 } from "./bus-agent-runner/errors";
 export {
   type AssistantTextPartBoundaryState,
-  type ReasoningChunkState,
   consumeAssistantTextDelta,
   consumeReasoningChunkEvent,
+  createReasoningChunkState,
   createAssistantTextPartBoundaryState,
   markAssistantTextPartEnded,
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
+  resetReasoningChunks,
   withBlankLineBetweenTextParts,
 } from "./bus-agent-runner/agent-event-projector";
 
@@ -5984,10 +5986,7 @@ export async function startBusAgentRunner(params: {
             }
             pendingNoReplyTurnOutputs = [];
           };
-          const reasoningChunkState: ReasoningChunkState = {
-            chunks: new Map<string, string>(),
-            seq: 0,
-          };
+          const reasoningChunkState = createReasoningChunkState();
           let retryAttemptHadReasoning = false;
 
           const toolStartMs = new Map<string, number>();
@@ -6284,8 +6283,7 @@ export async function startBusAgentRunner(params: {
               }
 
               if (retryAttemptHadReasoning) {
-                reasoningChunkState.chunks.clear();
-                reasoningChunkState.seq += 1;
+                resetReasoningChunks(reasoningChunkState);
                 void publishAuxiliaryOutput("failed to clear reasoning after model retry", () =>
                   outputPublisher.publishReasoningBoundary({
                     delta: "",
