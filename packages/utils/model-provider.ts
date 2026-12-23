@@ -26,6 +26,11 @@ import { withLlmWireDebugFetch } from "./llm-wire-debug";
 import { captureResultOutcome, isPanic, isRecord } from "./runtime-utils";
 import { withServerCompactionRequestFetch } from "./server-compaction-request";
 import type { OpenAICompatibleServerConfig } from "./core-config/types";
+import {
+  isImageFile,
+  isOpenAICompatibleFile,
+  moveToolMediaToUserMessages,
+} from "./tool-media-prompt";
 
 export { claudeCodeExecutableSettings } from "./claude-code-executable";
 export { configureOpenAICompatibleServers, type OpenAICompatibleServers };
@@ -719,3 +724,25 @@ export function getModelProviders() {
 }
 
 export const providers = getModelProviders();
+
+/** These adapters write the media of a tool result as text. */
+const TOOL_MEDIA_AS_USER_MESSAGE = {
+  "openai-compatible": isOpenAICompatibleFile,
+  groq: isImageFile,
+} as const;
+
+export function withToolMediaInUserMessages(
+  provider: keyof typeof TOOL_MEDIA_AS_USER_MESSAGE,
+  model: Parameters<(typeof import("ai"))["wrapLanguageModel"]>[0]["model"],
+) {
+  const accepts = TOOL_MEDIA_AS_USER_MESSAGE[provider];
+  return loadAi().wrapLanguageModel({
+    model,
+    middleware: {
+      transformParams: async ({ params }) => ({
+        ...params,
+        prompt: moveToolMediaToUserMessages(params.prompt, accepts),
+      }),
+    },
+  });
+}

@@ -28,8 +28,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "edit-invalid-text": ["FAILED"],
   // Linux takes at most 128 KiB for one argument.
   "large-command": ["OPAQUE"],
-  // OpenAI-compatible providers get the image as base64 text, which no context window holds.
-  "tool-image": ["FAILED", "POISON"],
   // Each of the 505 agents takes about 2 MiB while it waits for the model.
   "full-pool-mentions": ["MEMORY"],
   // The output that a command had written so far stays in /tmp.

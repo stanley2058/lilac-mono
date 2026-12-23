@@ -6,6 +6,7 @@ import {
   routeOpenAICompatibleModel,
   type OpenAICompatibleServers,
   type Providers,
+  withToolMediaInUserMessages,
 } from "./model-provider";
 import type {
   ConfiguredModelChainEntry,
@@ -544,7 +545,9 @@ function createProviderModelResult(
 ): ResultType<LanguageModel, ModelResolutionFailed> {
   if (provider === "openai-compatible") {
     return routeOpenAICompatibleModel(modelId, openAICompatibleServers)
-      .map((route) => route.provider(route.modelId))
+      .map((route) =>
+        withToolMediaInUserMessages("openai-compatible", route.provider(route.modelId)),
+      )
       .mapError((error) =>
         error.reason === "no-model"
           ? new ModelResolutionFailed({ issue: "invalid-spec", source, message: error.message })
@@ -555,6 +558,8 @@ function createProviderModelResult(
             }),
       );
   }
+  if (provider === "groq" && providers.groq)
+    return Result.ok(withToolMediaInUserMessages("groq", providers.groq(modelId)));
   const p = providers[provider as Providers];
   if (typeof p !== "function") {
     return Result.err(

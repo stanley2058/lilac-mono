@@ -1,7 +1,9 @@
-import { describe, expect, it } from "bun:test";
-import { streamText } from "ai";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { generateText, streamText, type ToolModelMessage } from "ai";
 
 import type { CodexOAuthTokens } from "../codex-oauth";
+import { parseCoreConfigV3ToUniversal } from "../core-config";
+import { env } from "../env";
 import {
   CodexRequestInvalid,
   createCodexOAuthProvider,
@@ -9,9 +11,11 @@ import {
   getModelProviders,
   normalizeCodexResponsesRequestRecord,
   normalizeCodexResponsesRequestRecordResult,
+  providers,
   refreshCodexOAuthTokens,
   shouldRefreshCodexOAuthTokens,
 } from "../model-provider";
+import { resolveModelRefResult } from "../model-slot";
 
 describe("claude-code provider", () => {
   it("is available without API credentials and uses isolated utility defaults", () => {
@@ -30,6 +34,139 @@ describe("cerebras provider", () => {
 
     expect(model.provider).toBe("cerebras.chat");
     expect(model.modelId).toBe("gpt-oss-120b");
+  });
+});
+
+describe("media of tool results over chat completions", () => {
+  type ToolOutput = Extract<ToolModelMessage["content"][number], { type: "tool-result" }>["output"];
+  type SentMessage = { role: string; content: unknown };
+  const original = { env: env.providers.groq, groq: providers.groq };
+  let sent: SentMessage[] = [];
+  let server: ReturnType<typeof Bun.serve>;
+
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        sent = ((await request.json()) as { messages: SentMessage[] }).messages;
+        return Response.json({
+          id: "chat-1",
+          object: "chat.completion",
+          created: 0,
+          model: "vision",
+          choices: [
+            { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        });
+      },
+    });
+    Object.assign(env.providers, { groq: { baseUrl: `${server.url}v1`, apiKey: "test" } });
+    providers.groq = getModelProviders().groq;
+  });
+  beforeEach(() => {
+    sent = [];
+  });
+  afterAll(async () => {
+    Object.assign(env.providers, { groq: original.env });
+    providers.groq = original.groq;
+    await server.stop(true);
+  });
+
+  const file = (mediaType: string, data: string) => ({
+    type: "file" as const,
+    mediaType,
+    data: { type: "data" as const, data },
+  });
+  const image = file("image/png", "aW1hZ2U=");
+
+  async function sendToolOutputs(model: string, outputs: Record<string, ToolOutput>) {
+    const cfg = parseCoreConfigV3ToUniversal({
+      configVersion: 3,
+      models: { providers: { openaiCompatible: { vllm: { baseUrl: `${server.url}v1` } } } },
+    });
+    const resolved = resolveModelRefResult(cfg, { model }, "test");
+    if (resolved.status === "error") throw new Error(resolved.error.message);
+    const calls = Object.entries(outputs).map(([toolCallId, output]) => ({
+      toolCallId,
+      toolName: "read",
+      output,
+    }));
+    await generateText({
+      model: resolved.value.model,
+      messages: [
+        { role: "user", content: "Compare them." },
+        {
+          role: "assistant",
+          content: calls.map(({ toolCallId, toolName }) => ({
+            type: "tool-call" as const,
+            toolCallId,
+            toolName,
+            input: {},
+          })),
+        },
+        ...calls.map((call) => ({
+          role: "tool" as const,
+          content: [{ type: "tool-result" as const, ...call }],
+        })),
+        { role: "assistant", content: "They differ." },
+        { role: "user", content: "How?" },
+      ],
+    });
+    return sent;
+  }
+
+  it.each(["openai-compatible/vllm/vision", "groq/vision"])(
+    "sends images of %s after the tool messages of the step",
+    async (model) => {
+      const messages = await sendToolOutputs(model, {
+        first: { type: "content", value: [{ type: "text", text: "a.png" }, image] },
+        second: { type: "content", value: [image] },
+        third: { type: "text", value: "no file" },
+      });
+
+      const imagePart = {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,aW1hZ2U=" },
+      };
+      expect(messages.map((message) => message.role)).toEqual([
+        "user",
+        "assistant",
+        "tool",
+        "tool",
+        "tool",
+        "user",
+        "assistant",
+        "user",
+      ]);
+      expect(messages.slice(2, 6).map((message) => message.content)).toEqual([
+        "a.png\n[File 1 follows in the next user message.]",
+        "[File 2 follows in the next user message.]",
+        "no file",
+        [
+          { type: "text", text: "Files that the tool calls above returned:" },
+          { type: "text", text: "File 1:" },
+          imagePart,
+          { type: "text", text: "File 2:" },
+          imagePart,
+        ],
+      ]);
+    },
+  );
+
+  it("does not fail for a file that the adapter cannot put in a user message", async () => {
+    const pdf = file("application/pdf", "cGRm");
+    const archive = file("application/zip", "emlw");
+    const outputs = { first: { type: "content" as const, value: [pdf, archive] } };
+
+    const compatible = await sendToolOutputs("openai-compatible/vllm/vision", outputs);
+    expect(compatible[2]?.content).toContain("emlw");
+    expect(compatible[2]?.content).not.toContain("cGRm");
+    expect(JSON.stringify(compatible[3])).toContain("data:application/pdf;base64,cGRm");
+
+    const groq = await sendToolOutputs("groq/vision", outputs);
+    expect(groq).toHaveLength(5);
+    expect(groq[2]?.content).toContain("cGRm");
   });
 });
 

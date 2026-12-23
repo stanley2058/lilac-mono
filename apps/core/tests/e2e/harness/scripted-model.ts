@@ -54,37 +54,43 @@ export type ScenarioScript = (
   model: ModelView,
 ) => ModelReply | Promise<ModelReply>;
 
+/** Chat completions take no media in a tool result, so Core sends it in a user message after them. */
+function holdsToolMedia(message: ModelMessage): boolean {
+  return message.role === "user" && message.text.startsWith("Files that the tool calls above");
+}
+
 export class ModelView {
-  constructor(readonly request: ModelRequest) {}
+  private readonly messages: ModelMessage[];
+  constructor(readonly request: ModelRequest) {
+    this.messages = request.messages.filter((message) => !holdsToolMedia(message));
+  }
   get step(): number {
     let step = 0;
-    for (let index = this.request.messages.length - 1; index >= 0; index--) {
-      const message = this.request.messages[index]!;
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      const message = this.messages[index]!;
       if (message.role === "user") return step;
       if (message.role === "assistant") step++;
     }
     return step;
   }
   get lastUserText(): string {
-    for (let index = this.request.messages.length - 1; index >= 0; index--) {
-      const message = this.request.messages[index]!;
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      const message = this.messages[index]!;
       if (message.role === "user") return message.text;
     }
     return "";
   }
   get userTexts(): string[] {
-    return this.request.messages.flatMap((message) =>
-      message.role === "user" ? [message.text] : [],
-    );
+    return this.messages.flatMap((message) => (message.role === "user" ? [message.text] : []));
   }
   get lastToolResults(): { name: string; args: unknown; output: string }[] {
     const calls = new Map<string, ModelToolCall>();
-    for (const message of this.request.messages)
+    for (const message of this.messages)
       if (message.role === "assistant")
         for (const call of message.toolCalls) calls.set(call.id, call);
     const results: { name: string; args: unknown; output: string }[] = [];
-    for (let index = this.request.messages.length - 1; index >= 0; index--) {
-      const message = this.request.messages[index]!;
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      const message = this.messages[index]!;
       if (message.role !== "tool") break;
       const call = calls.get(message.callId);
       results.unshift({ name: call?.name ?? "unknown", args: call?.args, output: message.output });

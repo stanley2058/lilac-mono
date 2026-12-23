@@ -277,8 +277,7 @@ test("an image that a tool reads", async () => {
     id,
     payloadBytes: image.length,
     expected: DONE,
-    // Core may compact twice after a request that is too large.
-    modelCalls: 4,
+    modelCalls: 2,
     script: (_request, model) =>
       model.step === 0 ? { toolCalls: [{ name: "read", args: { path: file } }] } : { text: "done" },
   });
