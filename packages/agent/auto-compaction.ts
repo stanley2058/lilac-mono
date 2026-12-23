@@ -2386,6 +2386,7 @@ export async function attachAutoCompaction(
 
         const replaced = resultOutcome(agent.replaceMessages(compacted, { reason: "compaction" }));
         if (!replaced.ok) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
+        lastTurnInputTokens = null;
 
         const refreshedOverlay = options.buildEphemeralOverlay
           ? await options.buildEphemeralOverlay(context)

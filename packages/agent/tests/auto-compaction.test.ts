@@ -2400,6 +2400,66 @@ it("counts tool results that came after the last known usage", async () => {
   expect(requests[1]).toBeLessThan(40_000);
 });
 
+it("does not compact again when the call after a compaction is retried", async () => {
+  let calls = 0;
+  const mainModel = new MockLanguageModelV4({
+    doStream: async () => {
+      calls += 1;
+      if (calls === 2) {
+        return {
+          stream: simulateReadableStream({
+            chunks: [{ type: "error" as const, error: new Error("server overloaded") }],
+          }),
+        };
+      }
+      if (calls > 2) return summaryResponse("done");
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
+            {
+              type: "finish" as const,
+              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
+              usage: {
+                ...zeroUsage(),
+                inputTokens: { total: 9_000, noCache: 9_000, cacheRead: 0, cacheWrite: 0 },
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+  const summaryModel = new MockLanguageModelV4({ doStream: async () => summaryResponse() });
+  const agent = new AiSdkPiAgent({
+    system: "test",
+    model: mainModel,
+    modelSpecifier: "test/main",
+    tools: {
+      read: tool({ inputSchema: jsonSchema({ type: "object" }), execute: async () => "ok" }),
+    },
+    messages: [
+      { role: "user", content: "earlier request" },
+      { role: "assistant", content: "earlier answer" },
+    ],
+  });
+  const detach = await attachAutoCompaction(agent, {
+    model: "test/main",
+    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    summaryModel,
+    baseTurnErrorHandler: async () => "retry" as const,
+    keepRecentTurns: 1,
+    resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+  });
+  try {
+    await agent.prompt("read the file");
+  } finally {
+    detach();
+  }
+  expect(calls).toBe(3);
+  expect(summaryModel.doStreamCalls).toHaveLength(1);
+});
+
 describe("tool definition estimate", () => {
   const inputSchema = z.object(
     Object.fromEntries(
