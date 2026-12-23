@@ -634,22 +634,17 @@ export class WorkflowEngine {
     const active = [...this.active.values()];
     for (const run of active) run.controller.abort("shutdown");
     const cancellations = await Promise.allSettled(
-      [...this.active.entries()].flatMap(([runId, run]) => [
+      active.map((run) =>
         Promise.resolve().then(() => cancelWorkflowSandboxForEngineHost(run.sandbox)),
-        Promise.resolve().then(async () =>
-          signalWorkflowExecutionFailureToHost(await this.stopAgentRequests(runId)),
-        ),
-      ]),
+      ),
     );
     for (const cancellation of cancellations) {
       if (cancellation.status === "rejected") failures.push(cancellation.reason);
     }
     await Promise.allSettled(active.map((run) => run.promise));
     this.active.clear();
-    const wasStarted = this.lifecycleSubscription !== null;
     await stopSubscription("workflow lifecycle", this.lifecycleSubscription);
     this.lifecycleSubscription = null;
-    if (wasStarted) this.input.store.releaseRunClaims(this.workerId);
     if (failures.length > 0) {
       adaptToolResultToHost(
         Result.err(

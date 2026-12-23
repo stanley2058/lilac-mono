@@ -971,6 +971,7 @@ describe("unified workflow integration", () => {
         migratedWorkflowDb(workflowDbPath),
       );
       workflowStore = recoveredWorkflowStore;
+      workflowStore.releaseClaimsOfEndedProcess();
       requestDelivery = createCoreRequestDelivery({ dbPath: requestDbPath, blobStore });
       journal = new SqliteAgentRunJournal({ dbPath: requestDbPath });
       const loaded = resultValue(journal.loadRecoveryHeads());
@@ -1031,11 +1032,23 @@ describe("unified workflow integration", () => {
       expect(recovery).toMatchObject({ resumed: 1, terminalized: 0, failures: [] });
       expect(resumedDeliveries).toBe(1);
 
+      restartedEngine = new WorkflowEngine({
+        bus,
+        store: workflowStore,
+        blobStore,
+        dataDir,
+        subscriptionId: "workflow-wal-second",
+        pollMs: 5,
+        now: () => 60_101,
+      });
+      await restartedEngine.start();
+      await waitFor(() => workflowStoreValue(workflowStore.getRun(runId))?.claimedAt === 60_101);
       runner.activate();
       await runner.waitForIdle();
       expect(runnerPanic).toBeNull();
       expect(modelCalls).toBe(1);
       expect(recoveredWorkflowStore.requestClaims).toEqual([
+        { requestId: child.requestId, claimed: true },
         { requestId: child.requestId, claimed: true },
       ]);
       expect(recoveredWorkflowStore.terminalRequests).toEqual([
@@ -1049,16 +1062,6 @@ describe("unified workflow integration", () => {
         state: "resolved",
         output: "recovered workflow child",
       });
-      restartedEngine = new WorkflowEngine({
-        bus,
-        store: workflowStore,
-        blobStore,
-        dataDir,
-        subscriptionId: "workflow-wal-second",
-        pollMs: 5,
-        now: () => 60_101,
-      });
-      await restartedEngine.start();
       await waitFor(() => {
         const state = workflowStoreValue(workflowStore.getRun(runId))?.state;
         return state === "succeeded" || state === "failed" || state === "cancelled";

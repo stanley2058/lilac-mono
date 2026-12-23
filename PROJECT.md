@@ -192,6 +192,8 @@ Workflow SQLite state is authoritative for execution and recovery. Do not reintr
 
 ## Storage And Durability
 
+Only one Core at a time uses a `DATA_DIR`, so what an earlier process claimed there is free at the next start.
+
 `DATA_DIR` defaults to `data/` and groups several categories:
 
 - Operator-managed configuration and extensions: Core/MCP config, prompt workspace, skills, plugins, custom commands, personal workflow definitions, web themes (`themes/`), and the default tool workspace.

@@ -3,7 +3,7 @@ import type { ModelView } from "../e2e/harness";
 import { Lane, reportTo, withLane, type Finding, type Report } from "./harness/audit";
 import { poll } from "./harness/core";
 import { withDiscord } from "./harness/discord";
-import { crash } from "./harness/faults";
+import { crash, start, stop } from "./harness/faults";
 import { check } from "./harness/known";
 import { MAX_HISTORY_GROWTH_PER_DOUBLING, growth } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
@@ -26,7 +26,8 @@ afterAll(async () => {
 }, 120_000);
 
 function numberIn(model: ModelView): string {
-  return /#(\S+)/u.exec(model.lastUserText)?.[1] ?? "none";
+  // After a restart, the last user message is a note from Core.
+  return /#(\S+)/u.exec(model.userTexts.join("\n"))?.[1] ?? "none";
 }
 
 type Fanout = {
@@ -307,10 +308,58 @@ fanoutTest("a crash in the middle of a workflow", "crash-workflow", async (own) 
     await crash(crashed.core, report);
     await crashed.reconnect();
   };
-  // A run waits 60 s for its dead owner.
-  const fan = { id: "crash-workflow", agents: 64, answerMs: 500, budgetMs: 180_000, fault };
+  const fan = { id: "crash-workflow", agents: 64, answerMs: 500, budgetMs: 30_000, fault };
   return (await fanout(own, fan)).findings;
 });
+
+/** Core ends while an agent answers. The agent has to go on from there, and not repeat its command. */
+function resumedAgentTest(
+  name: string,
+  id: string,
+  restart: (core: Lane["core"], report: Report) => Promise<void>,
+): void {
+  fanoutTest(name, id, async (own) => {
+    const effects = Bun.file(`${own.core.layout.workspace}/${id}.txt`);
+    let restarted = false;
+    const tag = own.core.model.script(`${id}-child`, async (request) => {
+      if (!request.messages.some((message) => message.role === "tool"))
+        return { toolCalls: [{ name: "bash", args: { command: `echo ran >> ${id}.txt` } }] };
+      // test-wait-justification: the answer has to be on its way for as long as Core takes to end
+      if (!restarted) await Bun.sleep(10_000);
+      return { text: "done" };
+    });
+    const answering = () => own.core.model.forScenario(`${id}-child`).length === 2;
+    const { findings } = await own.observe({
+      id,
+      payloadBytes: AGENT_BYTES,
+      action: async (report) => {
+        const body = `return agent("${tag} go", { profile: "full" });`;
+        const runs = await startRuns(own, { name: id, body });
+        await poll(answering, 30_000);
+        restarted = true;
+        await restart(own.core, report);
+        await own.reconnect();
+        const [run] = await ended(own, runs, 15_000);
+        if (run?.result !== "done") report("LOSS", `the run is ${run?.state}: ${run?.detail}`);
+        const ran = (await effects.text()).trim().split("\n").length;
+        if (ran > 1) report("REPEAT", `the command ran ${ran} times`);
+        return true;
+      },
+    });
+    return findings;
+  });
+}
+
+resumedAgentTest("a crash while an agent of a workflow answers", "crash-agent", crash);
+
+resumedAgentTest(
+  "a stop while an agent of a workflow answers",
+  "stop-agent",
+  async (core, report) => {
+    await stop(core, report);
+    await start(core, report);
+  },
+);
 
 fanoutTest("a pause after many operations", "pause-workflow", async (own) => {
   const id = "pause-workflow";

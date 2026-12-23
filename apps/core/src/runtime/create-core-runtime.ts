@@ -1041,6 +1041,7 @@ export async function createCoreRuntime(
       });
       transcriptStore?.initializeStartupRecovery();
       durableWorkflowStore?.initializeStartupRecovery();
+      durableWorkflowStore?.releaseClaimsOfEndedProcess();
     },
     catch: captureRuntimeError,
   }).mapError((captured) =>

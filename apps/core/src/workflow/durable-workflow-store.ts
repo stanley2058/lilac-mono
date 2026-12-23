@@ -369,6 +369,26 @@ export class DurableWorkflowStore {
     this.startupRecoveryInitialized = true;
   }
 
+  /**
+   * Only one Core at a time uses a data directory, so every claim found at start belongs to a process
+   * that has ended. Without this, the new process waits until each claim looks abandoned.
+   */
+  releaseClaimsOfEndedProcess(): void {
+    runWorkflowTransactionForStoreHost(this.db, "release-claims-of-ended-process", () => {
+      this.db.run(`UPDATE workflow_runs SET claimed_at = 0 WHERE state = 'running'`);
+      this.db.run(`UPDATE workflow_waits SET claimed_at = 0 WHERE state = 'claimed'`);
+      this.db.run(
+        `UPDATE workflow_triggers SET claimed_by = NULL, claimed_at = NULL
+         WHERE claimed_at IS NOT NULL`,
+      );
+      this.db.run(
+        `UPDATE workflow_request_dispatches SET owner_id = NULL, owner_heartbeat_at = NULL
+         WHERE active = 1 AND owner_id IS NOT NULL`,
+      );
+      this.db.run("DELETE FROM workflow_wait_resolver_lease");
+    });
+  }
+
   close(): void {
     this.db.close();
   }
@@ -2044,14 +2064,6 @@ export class DurableWorkflowStore {
            WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
         )
         .run(now, now, runId, claimerId).changes === 1
-    );
-  }
-
-  /** Dates the claims back, so the next engine takes the runs without waiting for them to look abandoned. */
-  releaseRunClaims(claimerId: string): void {
-    this.db.run(
-      `UPDATE workflow_runs SET claimed_at = 0 WHERE state = 'running' AND claimed_by = ?`,
-      [claimerId],
     );
   }
 

@@ -8756,6 +8756,16 @@ export async function startBusAgentRunner(params: {
         : {}),
       ...(recoveryHead ? { journalHandle: recoveryHead.handle } : {}),
     };
+    // The workflow engine starts before this runner is activated. It repeats a request without an owner.
+    const workflowHint = parseWorkflowRequestHintFromRaw(raw);
+    if (workflowHint) {
+      params.durableWorkflowStore?.claimWorkflowRequest({
+        requestId: work.requestId,
+        dispatchEpoch: workflowHint.dispatchEpoch,
+        ownerId: workflowRunnerOwnerId,
+        now: Date.now(),
+      });
+    }
     const state = bySession.get(work.sessionId) ?? createSessionQueue(work.sessionId);
     state.queue.push(entry);
     bySession.set(work.sessionId, state);

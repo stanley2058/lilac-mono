@@ -1502,6 +1502,93 @@ describe("workflow audit recovery invariants", () => {
     store.close();
   });
 
+  it("lets a new process take over everything that the ended one had claimed", () => {
+    const file = dbPath("ended-process");
+    const store = new DurableWorkflowStore(file);
+    const db = new Database(file);
+    try {
+      workflowStoreValue(store.createInvocation({ revision: revision(), run: run() }));
+      store.tryClaimRun({ runId: "run-1", claimerId: "ended", now: 60_000 });
+      for (const id of ["agent", "sleep"]) store.createOperation(operation("run-1", id), "ended");
+      db.run(
+        `INSERT INTO workflow_request_dispatches
+         (request_id, run_id, operation_id, session_id, platform, policy_json, active, created_at, updated_at, dispatch_epoch)
+         VALUES ('request', 'run-1', 'agent', 'session', 'discord', '{}', 1, 20, 20, 'epoch')`,
+      );
+      store.createWait(
+        {
+          runId: "run-1",
+          operationId: "sleep",
+          state: "pending",
+          match: { kind: "sleep" },
+          matchKey: "sleep:30",
+          dueAt: 30,
+          deadlineAt: null,
+          resolverCursor: null,
+          result: null,
+          resolvedBy: null,
+          claimedBy: null,
+          claimedAt: null,
+          createdAt: 20,
+          updatedAt: 20,
+          resolvedAt: null,
+        },
+        "ended",
+      );
+      store.createTrigger({
+        triggerId: "trigger-1",
+        revisionId: "revision-1",
+        state: "active",
+        definition: { kind: "timestamp", at: 30 },
+        args: {},
+        argsSha256: canonicalJsonSha256({}),
+        schedulingPolicy: { skipMissed: true, overlap: "coalesce" },
+        origin: run().origin,
+        completionTarget: { kind: "detached" },
+        progressTarget: null,
+        nextFireAt: 30,
+        lastFireAt: null,
+        lastRunId: null,
+        claimedBy: null,
+        claimedAt: null,
+        createdAt: 20,
+        updatedAt: 20,
+      });
+      const now = 60_001;
+      const claimedBy = (process: string) => ({
+        request: store.claimWorkflowRequest({
+          requestId: "request",
+          dispatchEpoch: "epoch",
+          ownerId: process,
+          now,
+        }),
+        wait:
+          store.tryClaimWait({
+            runId: "run-1",
+            operationId: "sleep",
+            claimerId: process,
+            runOwnerId: process,
+            now,
+          }) !== null,
+        trigger:
+          store.tryClaimDueTrigger({ triggerId: "trigger-1", claimerId: process, now }) !== null,
+        resolver: store.claimWorkflowWaitResolverLease({ ownerId: process, now, staleBefore: 0 }),
+      });
+      const all = { request: true, wait: true, trigger: true, resolver: true };
+      const takesRun = () => store.tryClaimRun({ runId: "run-1", claimerId: "new", now }) !== null;
+
+      expect(claimedBy("ended")).toEqual(all);
+      expect(takesRun()).toBe(false);
+      store.releaseClaimsOfEndedProcess();
+      expect(takesRun()).toBe(true);
+      expect(claimedBy("new")).toEqual(all);
+    } finally {
+      db.close();
+      store.close();
+      rmSync(file, { force: true });
+    }
+  });
+
   it("rolls back the operation when journaling its wait fails", () => {
     const file = dbPath("atomic-wait");
     const store = new DurableWorkflowStore(file);

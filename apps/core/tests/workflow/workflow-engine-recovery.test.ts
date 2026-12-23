@@ -944,16 +944,10 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("continues the runs of a stopped engine at once", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-stop-${crypto.randomUUID()}.sqlite`);
+  it("continues the runs of an ended process at once", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-ended-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
-    raw.openTestSubscription = async (topic) => ({
-      stop: async () => {
-        // test-wait-justification: simulates a reader that ends after the runs, as one in Redis does
-        if (topic === "evt.workflow") await Bun.sleep(300);
-      },
-    });
     const bus = createLilacBus(raw);
     createApprovedRun(store);
     const engine = (
@@ -972,15 +966,12 @@ describe("WorkflowEngine", () => {
         dispatchAgentRequest,
       });
     const dispatched = Promise.withResolvers<void>();
-    const first = engine("stopped-engine", async ({ signal }) => {
+    const first = engine("ended-engine", async ({ signal }) => {
       dispatched.resolve();
-      return await new Promise((resolve) => {
-        signal.addEventListener(
-          "abort",
-          () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
-          { once: true },
-        );
-      });
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      // test-wait-justification: the agent is still ending when the engine stops its active runs
+      await Bun.sleep(50);
+      return { state: "cancelled", output: "", detail: "stopped", usage: null };
     });
     const next = engine("next-engine", async () => ({
       state: "resolved",
@@ -993,6 +984,8 @@ describe("WorkflowEngine", () => {
       await dispatched.promise;
       await first.stop();
       expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+      expect(raw.messages.filter(({ type }) => type === "cmd.request.message")).toEqual([]);
+      store.releaseClaimsOfEndedProcess();
       await next.start();
       await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
       expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("continued");
