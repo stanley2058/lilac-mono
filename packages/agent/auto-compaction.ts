@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isGeneratedMessage } from "./generated-message";
-import { streamText, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
+import { asSchema, streamText, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type {
@@ -313,20 +313,44 @@ function estimateMessagesTokens(messages: readonly ModelMessage[]): number {
   return total;
 }
 
-function estimateModelInputTokens(params: {
+const toolDefinitionTokens = new WeakMap<ToolSet[string], number>();
+
+/** Counts what a request carries of a tool. The live object also holds the schema library's state. */
+async function estimateToolTokens(name: string, tool: ToolSet[string]): Promise<number> {
+  const nameTokens = estimateTokensFromText(name);
+  const cached = toolDefinitionTokens.get(tool);
+  if (cached !== undefined) return nameTokens + cached;
+  const serialized = resultOutcome(
+    await captureAgentPromise(async () =>
+      JSON.stringify({
+        description: tool.description,
+        inputSchema: await asSchema(tool.inputSchema).jsonSchema,
+      }),
+    ),
+  );
+  if (!serialized.ok) {
+    rethrowAgentPanic(serialized.error);
+    return nameTokens;
+  }
+  const tokens = estimateTokensFromText(serialized.value);
+  toolDefinitionTokens.set(tool, tokens);
+  return nameTokens + tokens;
+}
+
+async function estimateModelInputTokens(params: {
   messages: readonly ModelMessage[];
   context: Pick<TransformMessagesContext, "system" | "tools">;
-}): number {
+}): Promise<number> {
+  const toolTokens = await Promise.all(
+    Object.entries(params.context.tools).map(([name, tool]) => estimateToolTokens(name, tool)),
+  );
   // Provider usage is authoritative for multimodal occupancy. This fallback is
   // intentionally text-only: image tokens are provider-specific and must never
   // be inferred from encoded bytes, dimensions, or attachment count.
-  return estimateTokensFromText(
-    stringifyTextOnly({
-      system: params.context.system,
-      messages: params.messages,
-      tools: params.context.tools,
-    }),
+  const textTokens = estimateTokensFromText(
+    stringifyTextOnly({ system: params.context.system, messages: params.messages }),
   );
+  return toolTokens.reduce((total, tokens) => total + tokens, textTokens);
 }
 
 function resolveThresholdInputTokens(params: {
@@ -1689,7 +1713,7 @@ async function compactCanonicalMessages(options: {
   onProgress?: CompactionStreamHooks["onProgress"];
   onSummaryDelta?: CompactionStreamHooks["onSummaryDelta"];
 }): Promise<ResultType<CompactCanonicalMessagesResult | null, AutoCompactionFailed>> {
-  const fixedTokens = estimateModelInputTokens({ messages: [], context: options.context });
+  const fixedTokens = await estimateModelInputTokens({ messages: [], context: options.context });
   const availableBudget = options.budget.inputBudget - fixedTokens;
   const overlayTokens = estimateMessagesTokens(options.overlay);
   if (overlayTokens >= availableBudget) {
@@ -1779,14 +1803,14 @@ async function compactCanonicalMessages(options: {
       ? [...compactedPrefix.serverMessages, ...transformedSuffix]
       : [summaryMessage, ...transformedSuffix];
     let usesServerCompaction = compactedPrefix.serverMessages !== undefined;
-    let estimate = estimateModelInputTokens({
+    let estimate = await estimateModelInputTokens({
       messages: [...preparedMessages, ...options.overlay],
       context: options.context,
     });
     if (estimate > options.budget.inputBudget && usesServerCompaction) {
       usesServerCompaction = false;
       preparedMessages = [summaryMessage, ...transformedSuffix];
-      estimate = estimateModelInputTokens({
+      estimate = await estimateModelInputTokens({
         messages: [...preparedMessages, ...options.overlay],
         context: options.context,
       });
@@ -1798,7 +1822,7 @@ async function compactCanonicalMessages(options: {
       );
       summaryMessage = buildCompactionSummaryMessage(summary);
       preparedMessages = [summaryMessage, ...transformedSuffix];
-      estimate = estimateModelInputTokens({
+      estimate = await estimateModelInputTokens({
         messages: [...preparedMessages, ...options.overlay],
         context: options.context,
       });
@@ -2089,7 +2113,7 @@ export async function attachAutoCompaction(
       AutoCompactionFailed
     >
   > => {
-    const ordinary = estimateModelInputTokens({
+    const ordinary = await estimateModelInputTokens({
       messages: [...input.preparedFullView, ...input.overlay],
       context: input.context,
     });
@@ -2430,6 +2454,7 @@ export const __autoCompactionInternals = {
   hasCompletedAssistantToolTurn,
   estimateMessageTokens,
   estimateMessagesTokens,
+  estimateModelInputTokens,
   isValidSuffix,
   normalizeThresholdFraction,
   repairTranscriptForCompaction,

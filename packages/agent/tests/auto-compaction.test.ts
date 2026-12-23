@@ -2,8 +2,17 @@ import { lengthRecoveryContinueMessage } from "../agent-runtime-support";
 import { Result } from "better-result";
 import { AgentStateTransitionFailed } from "../agent-runtime-support";
 import { describe, expect, it, spyOn } from "bun:test";
-import { APICallError, jsonSchema, tool, type LanguageModel, type ModelMessage } from "ai";
+import {
+  APICallError,
+  asSchema,
+  jsonSchema,
+  tool,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { z } from "zod";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { ModelCapability } from "@stanley2058/lilac-utils/model-capability";
@@ -2277,6 +2286,71 @@ describe("auto-compaction internals", () => {
       errorSpy.mockRestore();
       detach();
     }
+  });
+});
+
+describe("tool definition estimate", () => {
+  const inputSchema = z.object(
+    Object.fromEntries(
+      Array.from({ length: 240 }, (_, index) => [
+        `field${index}`,
+        z.string().min(1).max(200).optional(),
+      ]),
+    ),
+  );
+  const description = "Reads a file. ".repeat(20);
+
+  it("counts the name, description, and JSON schema of each tool, and builds the schema once", async () => {
+    let builds = 0;
+    const lazy = jsonSchema(async () => {
+      builds += 1;
+      return await asSchema(inputSchema).jsonSchema;
+    });
+    const sent = JSON.stringify([
+      { name: "read", description, inputSchema: await asSchema(inputSchema).jsonSchema },
+    ]);
+    const estimate = (tools: ToolSet) =>
+      __autoCompactionInternals.estimateModelInputTokens({
+        messages: [],
+        context: { system: "", tools },
+      });
+    const empty = await estimate({});
+    const lazyTools = { read: tool({ description, inputSchema: lazy }) };
+
+    for (const tools of [{ read: tool({ description, inputSchema }) }, lazyTools, lazyTools]) {
+      const tokens = (await estimate(tools)) - empty;
+      expect(Math.abs(tokens - sent.length / 4)).toBeLessThan(10);
+    }
+    expect(builds).toBe(1);
+  });
+
+  it("does not compact because of the schema library's own objects", async () => {
+    const summaryModel = new MockLanguageModelV4({ doStream: async () => summaryResponse() });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") }),
+      modelSpecifier: "test/main",
+      tools: { read: tool({ description, inputSchema, execute: async () => "ok" }) },
+      messages: [
+        { role: "user", content: "earlier request" },
+        { role: "assistant", content: "earlier answer" },
+      ],
+    });
+    expect(JSON.stringify(agent.state.tools).length / 4).toBeGreaterThan(8_000);
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      keepRecentTurns: 1,
+      summaryModel,
+      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+    });
+    try {
+      await agent.prompt("next request");
+    } finally {
+      detach();
+    }
+    expect(summaryModel.doStreamCalls).toHaveLength(0);
+    expect(JSON.stringify(agent.state.messages)).toContain("earlier request");
   });
 });
 

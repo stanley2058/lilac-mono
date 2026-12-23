@@ -59,11 +59,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "tool-image": ["FAILED", "POISON"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.
   "slow-compaction": ["FAILED", "LOSS", "POISON"],
-  // Core counts its instructions and tools as about four times what they are. In a small context, it
-  // therefore compacts too early, and puts a summary in the place of a prompt that would have fit.
-  "small-context-turns": ["AMPLIFY"],
-  "small-context-prompt": ["LOSS"],
-  "smaller-context": ["FAILED"],
   // One reader applies the text of all threads, about 11 ms for each paragraph.
   "many-threads": ["BLEED"],
   // The child process of a run does not wait for a write to end before it starts the next one.
