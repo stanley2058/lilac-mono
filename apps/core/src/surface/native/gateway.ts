@@ -6,8 +6,10 @@ import { RPCHandler as HttpRPCHandler, BodyLimitPlugin } from "@orpc/server/fetc
 import { AsyncIteratorClass, onError, ORPCError, ValidationError } from "@orpc/server";
 import {
   bootstrapInputSchema,
+  bootstrapReplySchema,
   type NativeUser,
   type BootstrapInput,
+  type BootstrapReply,
 } from "@stanley2058/lilac-client-protocol";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result, TaggedError } from "better-result";
@@ -115,13 +117,13 @@ function validateNativeFrame(message: string): Result<void, NativeGatewayError> 
 
 type FailedCall = { procedure: readonly string[]; report: (error: Error) => void };
 
-function logRejectedReply(rejected: ValidationError, procedure: readonly string[]): void {
-  const paths = rejected.issues.map(({ path = [] }) =>
+function logRejectedReply(issues: ValidationError["issues"], procedure: readonly string[]): void {
+  const paths = issues.map(({ path = [] }) =>
     path.map((part) => String(typeof part === "object" ? part.key : part)).join("."),
   );
   logger.error("native reply rejected by its own schema", {
     procedure: procedure.join("."),
-    issueCount: rejected.issues.length,
+    issueCount: issues.length,
     issuePaths: [...new Set(paths)].slice(0, MAX_LOGGED_PATHS),
   });
 }
@@ -130,7 +132,7 @@ function observeNativeGatewayFailure(error: unknown, { procedure, report }: Fail
   // Input that fails its schema has the same cause, but that is the caller's mistake.
   if (error instanceof ORPCError && error.code === "BAD_REQUEST") return;
   if (error instanceof ORPCError && error.cause instanceof ValidationError) {
-    logRejectedReply(error.cause, procedure);
+    logRejectedReply(error.cause.issues, procedure);
     return;
   }
   if (error instanceof ORPCError && error.code !== "INTERNAL_SERVER_ERROR") return;
@@ -191,6 +193,13 @@ function privateJson(value: object, status = 200, headers?: HeadersInit): Respon
     status,
     headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers },
   });
+}
+
+function bootstrapResponse(reply: BootstrapReply): Response {
+  const checked = bootstrapReplySchema.safeParse(reply);
+  if (checked.success) return privateJson(checked.data);
+  logRejectedReply(checked.error.issues, ["bootstrap", "get"]);
+  return privateJson({ error: "Internal server error" }, 500);
 }
 
 function httpFailure(error: NativeServiceError): Response {
@@ -561,7 +570,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       });
       if ("response" in input) return input.response;
       return (await options.services.bootstrap.get(user, input.input, request.signal)).match({
-        ok: (value) => privateJson(value),
+        ok: bootstrapResponse,
         err: httpFailure,
       });
     }

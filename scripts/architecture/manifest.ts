@@ -3869,6 +3869,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               category: "request" as const,
             },
             {
+              identity: {
+                module: "src/surface/native/gateway.ts",
+                exportName: "bootstrapResponse",
+              },
+              category: "wire" as const,
+            },
+            {
               identity: { module: "src/surface/native/gateway.ts", exportName: "isLogoutReceipt" },
               category: "wire" as const,
             },

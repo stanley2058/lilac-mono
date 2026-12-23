@@ -860,6 +860,35 @@ describe("native gateway", () => {
     );
   });
 
+  test("bootstrap logs a reply that its schema rejects instead of sending it", async () => {
+    const f = await fixture();
+    const logged = spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    cleanup.push(() => logged.mockRestore());
+    f.services.bootstrap.get = () =>
+      Result.ok({
+        installationId: "",
+        viewer: { id: "owner", displayName: "", role: "owner", toolMode: "full" },
+        threads: { items: [] },
+        catalog: { kind: "unchanged", revision: "catalog1" },
+        catalogCursor: "catalog1",
+      });
+    const response = await fetch(new URL("api/bootstrap", f.url), {
+      headers: { authorization: `Bearer ${f.token}` },
+    });
+    expect(response.status).toBe(500);
+    expect(logged.mock.calls).toEqual([
+      [
+        "native reply rejected by its own schema",
+        {
+          procedure: "bootstrap.get",
+          issueCount: 3,
+          issuePaths: ["installationId", "viewer.displayName"],
+        },
+      ],
+    ]);
+    expect(f.fatalErrors).toEqual([]);
+  });
+
   test("logout revokes open sockets and subsequent HTTP requests", async () => {
     const { url, token } = await fixture();
     const { socket, client } = connect(url, token);
