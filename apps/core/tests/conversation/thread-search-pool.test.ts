@@ -66,7 +66,7 @@ test("shutdown settles in-flight work and rejects subsequent requests", async ()
   const { pool } = setup();
   const pending = Promise.allSettled([
     pool.strings({ type: "prepare" }),
-    pool.strings({ type: "corpus" }),
+    pool.corpus({ type: "corpus", tokens: [] }),
   ]);
   pool.close();
   pool.close();

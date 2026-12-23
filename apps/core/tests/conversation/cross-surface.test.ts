@@ -41,6 +41,7 @@ const aboutness = {
   userWouldAskForThisAs: [],
   intentSummary: "deployment",
 };
+const rankingPlan = { searches: [{ queries: ["deployment moonlight"], aboutness }] };
 let summarize: ConversationThreadSummarizer;
 let hydrate: ConversationThreadAttachmentHydrator;
 let duringEmbedding: (() => void) | undefined;
@@ -222,7 +223,7 @@ test("unchanged native sources skip rescanning across hybrid query variants", as
     // The service still checks the recalled hit's revision after the network wait.
     expect(getThread).toHaveBeenCalledTimes(1);
     getThread.mockClear();
-    await service.getAutoInjectRankingCorpusDocuments();
+    await service.getAutoInjectRankingCorpus(rankingPlan);
     expect(getThread).not.toHaveBeenCalled();
     createNative("bob");
     index.refreshNativeThreads();
@@ -243,7 +244,7 @@ test("search observes deletion committed during an embedding request", async () 
     await service.search({ query: "deployment", mode: "hybrid", queryAboutness: aboutness })
   ).unwrap();
   expect(result.results).toEqual([]);
-  expect(await service.getAutoInjectRankingCorpusDocuments()).toEqual([]);
+  expect((await service.getAutoInjectRankingCorpus(rankingPlan)).documentCount).toBe(0);
 });
 
 test("a source commit only reloads messages for changed threads", async () => {
@@ -553,7 +554,7 @@ test("native revisions discard removed text, pending rewind and deletion disappe
     removed.ref,
   ]);
   expect(index.getSummary(removed.ref).unwrap()).toBeNull();
-  expect(await service.getAutoInjectRankingCorpusDocuments()).toEqual([]);
+  expect((await service.getAutoInjectRankingCorpus(rankingPlan)).documentCount).toBe(0);
 });
 test("a concurrent source change cannot publish a stale summary or embedding", async () => {
   const item = createNative();
@@ -804,6 +805,11 @@ test("worker searches preserve cross-surface results and observe concurrent nati
       })
     ).unwrap();
     expect(actual.results).toEqual(expected.results);
+    // The worker counts the words, so the summaries themselves do not reach the main thread.
+    expect(await workerService.getAutoInjectRankingCorpus(rankingPlan)).toEqual({
+      documentCount: 2,
+      documentFrequencies: new Map([["deployment", 2]]),
+    });
     duringEmbedding = () => removeThread(item);
     const after = (
       await workerService.search({
@@ -899,7 +905,7 @@ test("a thread with several subjects is recalled per entry and points at each st
   // An ordinal outside the transcript leaves the entry pointing at the thread start.
   expect(await search("vacation")).toMatchObject([{ threadId: ref, entryId: `${ref}#2` }]);
   expect((await search("vacation"))[0]).not.toHaveProperty("offset");
-  expect(await service.getAutoInjectRankingCorpusDocuments()).toHaveLength(3);
+  expect((await service.getAutoInjectRankingCorpus(rankingPlan)).documentCount).toBe(3);
   const semantic = (
     await service.search({
       query: "anything",

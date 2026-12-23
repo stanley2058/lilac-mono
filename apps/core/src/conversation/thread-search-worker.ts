@@ -98,8 +98,8 @@ async function execute(request: ThreadSearchRequest): Promise<ThreadSearchRespon
     case "corpus":
       return {
         id: request.id,
-        type: "strings",
-        strings: activeStore.listAutoInjectRankingDocuments(op.allowlist),
+        type: "corpus",
+        corpus: activeStore.countAutoInjectRankingTokens(op),
       };
     case "current":
       return { id: request.id, type: "hits", hits: activeStore.filterCurrentSearchHits(op) };

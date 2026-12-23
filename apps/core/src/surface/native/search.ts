@@ -137,8 +137,7 @@ export class NativeSearchService {
       read: (input) => service().read(input),
       runSummarization: (input) => service().runSummarization(input),
       planAutoInjectSearch: (input) => service().planAutoInjectSearch(input),
-      getAutoInjectRankingCorpusDocuments: () =>
-        service().getAutoInjectRankingCorpusDocuments?.() ?? [],
+      getAutoInjectRankingCorpus: async (plan) => service().getAutoInjectRankingCorpus?.(plan),
       shortlistAutoInjectCandidates: async (input) =>
         (await service().shortlistAutoInjectCandidates?.(input)) ?? {
           source: "none",

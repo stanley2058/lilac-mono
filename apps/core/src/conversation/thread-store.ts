@@ -8,6 +8,10 @@ import {
   readNativeDmContextGapMs,
 } from "../surface/native/conversation-source";
 import { startsContextWindow } from "@stanley2058/lilac-client-protocol/outline";
+import {
+  countAutoInjectRankingTokens,
+  type AutoInjectRankingCorpus,
+} from "./thread-auto-inject-ranking";
 import { SUMMARY_QUIET_MS } from "./thread-summary-policy";
 import { CONVERSATION_FACET_WEIGHTS as FACET_WEIGHTS } from "./thread-search-weights";
 import { Database } from "bun:sqlite";
@@ -2406,20 +2410,25 @@ export class ConversationThreadStore {
     }));
   }
 
-  listAutoInjectRankingDocuments(allowlist?: ConversationThreadSearchAllowlist): string[] {
+  countAutoInjectRankingTokens(input: {
+    tokens: readonly string[];
+    allowlist?: ConversationThreadSearchAllowlist;
+  }): AutoInjectRankingCorpus {
     this.refreshNativeThreads();
-    const filter = buildSearchFilterClause(undefined, allowlist);
+    const filter = buildSearchFilterClause(undefined, input.allowlist);
     const rows = this.db
       .query(
         `
         SELECT f.text
         FROM conversation_thread_facets f JOIN conversation_threads t ON t.thread_id=f.thread_id
         WHERE f.facet = 'combined' AND ${filter.sql}
-        ORDER BY f.thread_id ASC, f.entry_ordinal ASC
         `,
       )
       .all(...filter.values) as Array<{ text: string }>;
-    return rows.map((row) => row.text);
+    return countAutoInjectRankingTokens(
+      rows.map((row) => row.text),
+      input.tokens,
+    );
   }
 
   computeEmbeddingInputHash(threadId: string): string | null {

@@ -79,7 +79,11 @@ const operation = z.discriminatedUnion("type", [
     excludeThreadIds: z.array(z.string()).readonly().optional(),
   }),
   z.strictObject({ type: z.literal("current"), ...scope, hits: z.array(hit).readonly() }),
-  z.strictObject({ type: z.literal("corpus"), allowlist: allowlist.optional() }),
+  z.strictObject({
+    type: z.literal("corpus"),
+    tokens: z.array(z.string()).readonly(),
+    allowlist: allowlist.optional(),
+  }),
 ]);
 const persistedError = z.strictObject({
   _tag: z.enum(["UnsupportedVersion", "MalformedSerialization", "CorruptPersistedFields"]),
@@ -118,6 +122,14 @@ const requestSchema = z.strictObject({
 const responseSchema = z.discriminatedUnion("type", [
   z.strictObject({ id: z.string(), type: z.literal("hits"), hits: z.array(hit) }),
   z.strictObject({ id: z.string(), type: z.literal("strings"), strings: z.array(z.string()) }),
+  z.strictObject({
+    id: z.string(),
+    type: z.literal("corpus"),
+    corpus: z.strictObject({
+      documentCount: z.number().int().nonnegative(),
+      documentFrequencies: z.map(z.string(), z.number().int().positive()),
+    }),
+  }),
   z.strictObject({ id: z.string(), type: z.literal("persisted-error"), error: persistedError }),
   z.strictObject({ id: z.string(), type: z.literal("open-failed"), message: z.string() }),
   z.strictObject({ id: z.string(), type: z.literal("failed"), message: z.string() }),

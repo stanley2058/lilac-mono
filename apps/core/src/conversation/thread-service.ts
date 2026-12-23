@@ -1,3 +1,7 @@
+import {
+  autoInjectRankingTokens,
+  type AutoInjectRankingCorpus,
+} from "./thread-auto-inject-ranking";
 import type { ConversationThreadSearchPool } from "./thread-search-pool";
 import type { ThreadSearchOperation } from "./thread-search-protocol";
 import { SUMMARY_QUIET_MS } from "./thread-summary-policy";
@@ -256,7 +260,9 @@ export type ConversationThreadToolService = {
   planAutoInjectSearch(
     input: Parameters<ConversationThreadService["planAutoInjectSearch"]>[0],
   ): Promise<ConversationThreadAutoInjectQueryPlan>;
-  getAutoInjectRankingCorpusDocuments?(): readonly string[] | Promise<readonly string[]>;
+  getAutoInjectRankingCorpus?(
+    plan: ConversationThreadAutoInjectQueryPlan,
+  ): Promise<AutoInjectRankingCorpus | undefined>;
   shortlistAutoInjectCandidates?(
     input: Parameters<ConversationThreadService["shortlistAutoInjectCandidates"]>[0],
   ): Promise<ConversationThreadAutoInjectShortlist>;
@@ -2419,12 +2425,15 @@ export class ConversationThreadService {
     return { source, results: hits.map((hit) => this.formatSearchHit(hit, true)) };
   }
 
-  async getAutoInjectRankingCorpusDocuments(): Promise<readonly string[]> {
+  async getAutoInjectRankingCorpus(
+    plan: ConversationThreadAutoInjectQueryPlan,
+  ): Promise<AutoInjectRankingCorpus> {
     const cfg = await this.params.getConfig();
     const allowlist = buildSearchAllowlist(cfg);
+    const tokens = autoInjectRankingTokens(plan);
     if (this.params.searchPool)
-      return this.params.searchPool.strings({ type: "corpus", allowlist });
-    return this.params.store.listAutoInjectRankingDocuments(allowlist);
+      return this.params.searchPool.corpus({ type: "corpus", tokens, allowlist });
+    return this.params.store.countAutoInjectRankingTokens({ tokens, allowlist });
   }
 
   async read(input: {
@@ -3626,7 +3635,7 @@ export function createConversationThreadToolService(
     runSummarization: (input) => service.runSummarization(input),
     planAutoInjectSearch: (input) =>
       resolvePersistenceOperation(service.planAutoInjectSearch(input)),
-    getAutoInjectRankingCorpusDocuments: () => service.getAutoInjectRankingCorpusDocuments(),
+    getAutoInjectRankingCorpus: (plan) => service.getAutoInjectRankingCorpus(plan),
     shortlistAutoInjectCandidates: (input) =>
       resolvePersistenceOperation(service.shortlistAutoInjectCandidates(input)),
   };

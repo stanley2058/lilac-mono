@@ -615,14 +615,13 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
         }
         usageStatus = fulfilledSearches === plan.searches.length ? "completed" : "partial";
         const corpusStartedAt = performance.now();
-        const corpusDocuments =
-          (await conversationThreads.getAutoInjectRankingCorpusDocuments?.()) ?? [];
+        const corpus = await conversationThreads.getAutoInjectRankingCorpus?.(plan);
         autoInjectUsage.recordTiming("corpus", performance.now() - corpusStartedAt);
         const rankingStartedAt = performance.now();
         const rankingResult = rankAutoInjectedThreadSearchResults({
           plan,
           searches: successfulSearches,
-          corpusDocuments,
+          corpus,
           excludedEntryIds: previouslyInjectedEntryIds,
           limit: autoInject.limit,
           expansionMinConfidence: autoInject.expansionMinConfidence,
@@ -673,7 +672,7 @@ export async function maybeBuildAutoInjectedThreadSearchMessages(
                     }
                   : null,
                 expansionMinConfidence: autoInject.expansionMinConfidence,
-                corpusDocumentCount: corpusDocuments.length,
+                corpusDocumentCount: corpus?.documentCount ?? 0,
               });
             },
             catch: captureError,

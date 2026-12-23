@@ -14,6 +14,7 @@ import {
   type ThreadSearchRequest,
   type ThreadSearchResponse,
 } from "./thread-search-protocol";
+import type { AutoInjectRankingCorpus } from "./thread-auto-inject-ranking";
 import type { ConversationThreadSearchHit } from "./thread-store";
 import {
   createWorkerMemoryTracker,
@@ -288,11 +289,18 @@ export class ConversationThreadSearchPool {
     sent.match({ ok: () => undefined, err: (error) => this.stop(error) });
     return result;
   }
-  async strings(
-    operation: Extract<ThreadSearchOperation, { type: "prepare" | "corpus" }>,
-  ): Promise<string[]> {
+  async strings(operation: Extract<ThreadSearchOperation, { type: "prepare" }>): Promise<string[]> {
     const response = await this.request(operation);
     if (response.type === "strings") return response.strings;
+    return adaptToolResultToHost(
+      Result.err(new Panic({ message: "Unexpected thread search response" })),
+    );
+  }
+  async corpus(
+    operation: Extract<ThreadSearchOperation, { type: "corpus" }>,
+  ): Promise<AutoInjectRankingCorpus> {
+    const response = await this.request(operation);
+    if (response.type === "corpus") return response.corpus;
     return adaptToolResultToHost(
       Result.err(new Panic({ message: "Unexpected thread search response" })),
     );

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
-import { rankAutoInjectedThreadSearchResults } from "../../src/conversation/thread-auto-inject-ranking";
+import {
+  autoInjectRankingTokens,
+  countAutoInjectRankingTokens,
+  rankAutoInjectedThreadSearchResults,
+} from "../../src/conversation/thread-auto-inject-ranking";
 import type {
   ConversationThreadAutoInjectQueryPlan,
   ConversationThreadSearchResult,
@@ -51,7 +55,30 @@ function search(
   };
 }
 
+function corpusOf(queryPlan: ConversationThreadAutoInjectQueryPlan, documents: string[]) {
+  return countAutoInjectRankingTokens(documents, autoInjectRankingTokens(queryPlan));
+}
+
 describe("auto-injected thread ranking", () => {
+  it("counts only the words of the plan, once for each summary", () => {
+    const queryPlan = plan({
+      queries: ["deploy the server"],
+      domains: ["operations"],
+      situations: ["release night"],
+      targets: ["deploy script"],
+    });
+    expect(
+      corpusOf(queryPlan, ["Deploy, deploy, and deploy again", "server operations", "cooking"]),
+    ).toEqual({
+      documentCount: 3,
+      documentFrequencies: new Map([
+        ["deploy", 1],
+        ["server", 1],
+        ["operations", 1],
+      ]),
+    });
+  });
+
   it("ranks and excludes each entry of one thread separately", () => {
     const queryPlan = plan();
     const entry = (entryId: string, title: string) => ({
@@ -109,7 +136,10 @@ describe("auto-injected thread ranking", () => {
           ]),
         },
       ],
-      corpusDocuments: ["common project discussion", "another common project discussion"],
+      corpus: corpusOf(queryPlan, [
+        "common project discussion",
+        "another common project discussion",
+      ]),
       limit: 3,
       expansionMinConfidence: EXPANSION_MIN_CONFIDENCE,
     });
@@ -177,11 +207,11 @@ describe("auto-injected thread ranking", () => {
           ]),
         },
       ],
-      corpusDocuments: [
+      corpus: corpusOf(queryPlan, [
         "authentication project notes",
         "OAuth callback login loop cookie Safari",
         "OAuth callback cookie session incident",
-      ],
+      ]),
       limit: 3,
       expansionMinConfidence: EXPANSION_MIN_CONFIDENCE,
     });
@@ -270,10 +300,10 @@ describe("auto-injected thread ranking", () => {
           ]),
         },
       ],
-      corpusDocuments: [
+      corpus: corpusOf(queryPlan, [
         ...Array.from({ length: 99 }, () => "Discord discussion"),
         "Discord OAuth callback",
-      ],
+      ]),
       limit: 1,
       expansionMinConfidence: EXPANSION_MIN_CONFIDENCE,
     });

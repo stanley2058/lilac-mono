@@ -67,6 +67,14 @@ export type AutoInjectRankingResult = {
   highestRejectedByConfidence: RankedAutoInjectCandidate | null;
 };
 
+/** The number of summaries, and in how many of them each word of a query occurs. */
+export type AutoInjectRankingCorpus = {
+  documentCount: number;
+  documentFrequencies: Map<string, number>;
+};
+
+type SearchPlan = ConversationThreadAutoInjectQueryPlan["searches"][number];
+
 type InverseDocumentFrequency = {
   weight(token: string): number;
 };
@@ -79,14 +87,39 @@ function rankingTokens(input: string): Set<string> {
   return new Set(tokens ?? []);
 }
 
-function buildInverseDocumentFrequency(documents: readonly string[]): InverseDocumentFrequency {
+function askPhrases(plan: SearchPlan): string[] {
+  return [...plan.queries, ...plan.aboutness.userWouldAskForThisAs, plan.aboutness.intentSummary];
+}
+
+export function autoInjectRankingTokens(plan: ConversationThreadAutoInjectQueryPlan): string[] {
+  const phrases = plan.searches.flatMap((search) => [
+    ...search.aboutness.domains,
+    ...search.aboutness.targets,
+    ...search.aboutness.situations,
+    ...askPhrases(search),
+  ]);
+  return [...rankingTokens(phrases.join(" "))];
+}
+
+export function countAutoInjectRankingTokens(
+  documents: readonly string[],
+  tokens: readonly string[],
+): AutoInjectRankingCorpus {
   const documentFrequencies = new Map<string, number>();
   for (const document of documents) {
-    for (const token of rankingTokens(document)) {
+    const documentTokens = rankingTokens(document);
+    for (const token of tokens) {
+      if (!documentTokens.has(token)) continue;
       documentFrequencies.set(token, (documentFrequencies.get(token) ?? 0) + 1);
     }
   }
-  const documentCount = Math.max(1, documents.length);
+  return { documentCount: documents.length, documentFrequencies };
+}
+
+function buildInverseDocumentFrequency({
+  documentCount,
+  documentFrequencies,
+}: AutoInjectRankingCorpus): InverseDocumentFrequency {
   return {
     weight: (token) =>
       Math.log((documentCount + 1) / ((documentFrequencies.get(token) ?? 0) + 1)) + 1,
@@ -154,7 +187,7 @@ function rankCandidate(input: {
   result: SearchEntry;
   rank: number;
   searchIndex: number;
-  plan: ConversationThreadAutoInjectQueryPlan["searches"][number];
+  plan: SearchPlan;
   idf: InverseDocumentFrequency;
 }): RankedAutoInjectCandidate {
   const candidateAboutness = input.result.aboutness;
@@ -182,11 +215,7 @@ function rankCandidate(input: {
     input.idf,
   );
   const askPhraseCoverage = weightedQueryCoverage(
-    [
-      ...input.plan.queries,
-      ...input.plan.aboutness.userWouldAskForThisAs,
-      input.plan.aboutness.intentSummary,
-    ],
+    askPhrases(input.plan),
     [
       ...(candidateAboutness?.userWouldAskForThisAs ?? []),
       ...(input.result.retrievalHints ?? []),
@@ -242,7 +271,7 @@ function compareRankedCandidates(
 export function rankAutoInjectedThreadSearchResults(input: {
   plan: ConversationThreadAutoInjectQueryPlan;
   searches: readonly AutoInjectRankingSearchResult[];
-  corpusDocuments?: readonly string[];
+  corpus?: AutoInjectRankingCorpus;
   excludedEntryIds?: ReadonlySet<string>;
   limit: number;
   expansionMinConfidence: number;
@@ -256,11 +285,14 @@ export function rankAutoInjectedThreadSearchResults(input: {
     return { selected: [], highestRejectedByConfidence: null };
   }
 
-  const corpusDocuments =
-    input.corpusDocuments && input.corpusDocuments.length > 0
-      ? input.corpusDocuments
-      : candidates.map((candidate) => candidateDocument(candidate.result));
-  const idf = buildInverseDocumentFrequency(corpusDocuments);
+  const corpus =
+    input.corpus && input.corpus.documentCount > 0
+      ? input.corpus
+      : countAutoInjectRankingTokens(
+          candidates.map((candidate) => candidateDocument(candidate.result)),
+          autoInjectRankingTokens(input.plan),
+        );
+  const idf = buildInverseDocumentFrequency(corpus);
   const bestByEntryId = new Map<string, RankedAutoInjectCandidate>();
   for (const candidate of candidates) {
     const plan = input.plan.searches[candidate.searchIndex];
