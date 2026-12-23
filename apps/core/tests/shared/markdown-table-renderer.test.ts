@@ -177,4 +177,18 @@ describe("markdown-table-renderer", () => {
     const matches = output.match(/```text/g) ?? [];
     expect(matches.length).toBe(2);
   });
+
+  it("renders a table with many cells in linear time", () => {
+    const rows = Array.from(
+      { length: 2_500 },
+      (_, index) => `| row${index} |${" cell |".repeat(7)}`,
+    );
+    const input = `|${" Head |".repeat(8)}\n|${" --- |".repeat(8)}\n${rows.join("\n")}`;
+
+    const startedAt = performance.now();
+    const output = renderMarkdownTablesAsCodeBlocks(input);
+
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(rows.filter((_, index) => !output.includes(`row${index} `))).toEqual([]);
+  });
 });
