@@ -38,8 +38,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "crash-artifact-close": ["LEAK"],
   // The page puts each row of a table in the document.
   "browser-table": ["STALL"],
-  // The Markdown parser takes quadratic time for this.
-  "browser-emphasis": ["STALL"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */

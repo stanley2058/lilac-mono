@@ -1,4 +1,5 @@
 import { Component, memo, useCallback, useMemo, type ReactNode } from "react";
+import { isCostlyMarkdown } from "../costly-markdown";
 import { createMarkdownSource, registerMarkdownSource } from "../markdown-source";
 
 import { MarkdownWrapContext } from "./markdown-layout";
@@ -32,9 +33,10 @@ export const Markdown = memo(function Markdown({
   preserveLineBreaks?: boolean;
   sourcePositions?: boolean;
 }) {
+  const plain = useMemo(() => isCostlyMarkdown(text), [text]);
   const source = useMemo(
-    () => (sourcePositions ? createMarkdownSource(text) : undefined),
-    [sourcePositions, text],
+    () => (sourcePositions && !plain ? createMarkdownSource(text) : undefined),
+    [sourcePositions, plain, text],
   );
   const register = useCallback(
     (element: HTMLDivElement | null) => {
@@ -51,9 +53,13 @@ export const Markdown = memo(function Markdown({
       data-markdown-source={source ? "" : undefined}
     >
       <MarkdownWrapContext value={wrap}>
-        <RichRenderBoundary resetKey={text} fallback={fallback}>
-          <MarkdownContent text={text} preserveLineBreaks={preserveLineBreaks} source={source} />
-        </RichRenderBoundary>
+        {plain ? (
+          fallback
+        ) : (
+          <RichRenderBoundary resetKey={text} fallback={fallback}>
+            <MarkdownContent text={text} preserveLineBreaks={preserveLineBreaks} source={source} />
+          </RichRenderBoundary>
+        )}
       </MarkdownWrapContext>
     </div>
   );

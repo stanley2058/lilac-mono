@@ -6,6 +6,7 @@ import remarkMath from "remark-math";
 import MarkdownContent from "../src/components/MarkdownContent";
 import { createMarkdownSource } from "../src/markdown-source";
 import { Markdown } from "../src/components/Markdown";
+import { isCostlyMarkdown } from "../src/costly-markdown";
 import MathExpression, { sanitizeMathTree } from "../src/components/rich-math";
 import { highlightCode } from "../src/components/rich-code";
 import { remarkChatMath } from "../src/components/remark-chat-math";
@@ -15,6 +16,26 @@ import { HtmlPreviewMessageContext } from "../src/components/HtmlPreview";
 import { RequestActiveContext } from "../src/components/ActivityLog";
 
 describe("markdown", () => {
+  test.each([
+    ["emphasis that never closes", "*a_".repeat(4_000)],
+    ["brackets without a link", `**bold**\n\n${"a]".repeat(3_000)}`],
+    ["nested quotes", `${">".repeat(200)} **bold**`],
+    ["one costly table cell", `| a |\n| --- |\n| ${"*a_".repeat(2_000)} |`],
+  ])("shows a message with %s as its source text", (_name, text) => {
+    const html = renderToStaticMarkup(<Markdown text={text} sourcePositions />);
+    expect(html).toContain(`<div class="markdown-source">${text.replaceAll(">", "&gt;")}</div>`);
+    expect(html).not.toContain("data-markdown-source");
+  });
+
+  test.each([
+    ["table", `| a | b |\n| --- | --- |\n${"| **x** | [y](z) |\n".repeat(600)}`],
+    ["tight list", "- **Name**: some _text_\n".repeat(600)],
+    ["code block", `\`\`\`json\n${'  "some_key_name": [1, 2],\n'.repeat(1_000)}\`\`\``],
+    ["answer", "Some words with **bold** and a [link](https://example.com).\n\n".repeat(2_000)],
+  ])("formats a long %s", (_name, text) => {
+    expect(isCostlyMarkdown(text)).toBe(false);
+  });
+
   test("renders exact catalog skill mentions in user messages as badges", () => {
     const skills = [
       { id: "browser", name: "agent-browser", description: "Browser automation", source: "user" },
