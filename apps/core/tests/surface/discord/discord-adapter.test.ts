@@ -383,6 +383,24 @@ describe("Discord relay messages", () => {
     store.close();
   });
 
+  it("counts the characters of a relay that Discord gets", async () => {
+    const { adapter, store, sends } = relayAdapter();
+    Object.assign(adapter, {
+      entityMapper: { rewriteOutgoingText: (text: string) => text.replaceAll("@Al", "<@1234>") },
+    });
+    const send = (nonce: string, text: string) =>
+      adapter.sendRelayMessage({ channelId: "c1", text, origin: { ...origin, nonce } });
+
+    const longer = await send("nonce-1", `@Al ${"x".repeat(1_995)}`);
+    expect(longer.isErr() && longer.error).toMatchObject({
+      _tag: "SurfaceInvalidInput",
+      message: "Discord messages hold 2000 characters; this relay needs 2003",
+    });
+    expect(sends).toEqual([]);
+    expect((await send("nonce-2", "x".repeat(2_000))).isOk()).toBe(true);
+    store.close();
+  });
+
   it("cancels a running request with the Cancel button's event", async () => {
     const { adapter, store } = relayAdapter();
     const events: AdapterEvent[] = [];

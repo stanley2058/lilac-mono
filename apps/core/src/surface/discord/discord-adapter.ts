@@ -295,6 +295,7 @@ import { getSessionMode, resolveSessionConfigId } from "./discord-request-router
 import type { DiscordContextReportProvider } from "./discord-context-report";
 import { THREAD_SEND_DISPOSITIONS, type ThreadSendResult } from "../thread-control";
 import {
+  DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayBody,
   discordRelayFromRow,
   type DiscordRelayOrigin,
@@ -1692,6 +1693,18 @@ export class DiscordAdapter
     const botUserId = client?.user?.id;
     if (!store || !client || !botUserId) return unavailable("DiscordAdapter not connected");
 
+    const content = this.entityMapper?.rewriteOutgoingText(input.text) ?? input.text;
+    if (content.length > DISCORD_RELAY_MAX_MESSAGE_CHARS) {
+      return Result.err(
+        new SurfaceInvalidInput({
+          platform: "discord",
+          operation: "send-message",
+          field: "message",
+          message: `Discord messages hold ${DISCORD_RELAY_MAX_MESSAGE_CHARS} characters; this relay needs ${content.length}`,
+        }),
+      );
+    }
+
     const row = store.insertRelayMessage({
       nonce: input.origin.nonce,
       channelId: input.channelId,
@@ -1728,7 +1741,6 @@ export class DiscordAdapter
         }),
       );
     }
-    const content = this.entityMapper?.rewriteOutgoingText(input.text) ?? input.text;
     const sent = await captureDiscordOperation("send-message", async () => {
       const message = await channel.send({
         content,

@@ -30,7 +30,6 @@ import {
   discordToolTargetRouting,
 } from "./discord-tool-targets";
 import {
-  DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayNonce,
   formatDiscordRelayText,
   parseDiscordMessageTarget,
@@ -323,11 +322,6 @@ export function createDiscordThreadControl(input: {
           senderMention: `<@${caller.userId}>`,
           text: send.text,
         });
-        if (text.length > DISCORD_RELAY_MAX_MESSAGE_CHARS)
-          return invalidSend(
-            "message",
-            `Discord messages hold ${DISCORD_RELAY_MAX_MESSAGE_CHARS} characters; this relay needs ${text.length}`,
-          );
         const replyToMessageId = steerOutput ?? replyTo?.ref.messageId;
         const admission = input.router?.relayAdmission({
           sessionId: channelId,

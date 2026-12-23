@@ -574,20 +574,15 @@ describe("Discord thread control", () => {
     expect(activity.items[1]?.text).toContain("README.md");
   });
 
-  it("rejects queue mode, callers without a native source, and oversized relays", async () => {
+  it("rejects queue mode and callers without a native source", async () => {
     const { relay, sent } = fakeRelay();
     const { port } = control([], { relay });
 
     const queued = await port.send(NATIVE_CALLER, CHANNEL_ID, { text: "later", mode: "queue" });
     const sameSurface = await port.send(CALLER, CHANNEL_ID, { text: "hi", mode: "auto" });
-    const oversized = await port.send(NATIVE_CALLER, CHANNEL_ID, {
-      text: "x".repeat(2000),
-      mode: "auto",
-    });
 
     expect(queued.isErr() && queued.error._tag).toBe("SurfaceInvalidInput");
     expect(sameSurface.isErr() && sameSurface.error._tag).toBe("SurfacePermissionDenied");
-    expect(oversized.isErr() && oversized.error._tag).toBe("SurfaceInvalidInput");
     expect(sent).toEqual([]);
   });
 
