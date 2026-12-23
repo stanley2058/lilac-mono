@@ -629,6 +629,71 @@ describe("native gateway", () => {
     expect((await fetch(new URL("api/auth/info", restarted.url))).status).toBe(200);
   });
 
+  test("an upload is not kept in memory while it is read", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    const chunks = 64;
+    let received = 0;
+    let kept = 0;
+    const { url, token } = await fixture(undefined, {
+      async handle(request) {
+        Bun.gc(true);
+        const before = process.memoryUsage().heapUsed;
+        for await (const part of request.body!) received += part.byteLength;
+        Bun.gc(true);
+        kept = process.memoryUsage().heapUsed - before;
+        return new Response(null, { status: 204 });
+      },
+    });
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk);
+        if (++sent === chunks) controller.close();
+      },
+    });
+    const response = await fetch(new URL("api/uploads/large", url), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token}` },
+      body,
+    });
+    expect(response.status).toBe(204);
+    expect(received).toBe(chunks * chunk.byteLength);
+    expect(kept).toBeLessThan((chunks * chunk.byteLength) / 4);
+  });
+
+  test("an upload whose client goes away ends with an error", async () => {
+    const reading = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<{ failed: boolean; aborted: boolean }>();
+    const { url, token } = await fixture(undefined, {
+      async handle(request) {
+        const reader = request.body!.getReader();
+        await reader.read();
+        reading.resolve();
+        const failed = await reader.read().then(
+          () => false,
+          () => true,
+        );
+        ended.resolve({ failed, aborted: request.signal.aborted });
+        return new Response(null, { status: 204 });
+      },
+    });
+    const client = new AbortController();
+    const upload = fetch(new URL("api/uploads/cut-off", url), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token}` },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(1024));
+        },
+      }),
+      signal: client.signal,
+    }).catch((error: Error) => error.name);
+    await reading.promise;
+    client.abort();
+    expect(await upload).toBe("AbortError");
+    expect(await ended.promise).toEqual({ failed: true, aborted: true });
+  });
+
   test("SPA shell and immutable assets share the origin without filesystem traversal", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "native-gateway-"));
     cleanup.push(() => rmSync(temporary, { recursive: true, force: true }));

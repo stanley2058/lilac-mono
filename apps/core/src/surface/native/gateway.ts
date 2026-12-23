@@ -158,6 +158,11 @@ function isLogoutReceipt(message: string | ArrayBufferLike | Uint8Array): boolea
   }).match({ ok: (value) => logoutReceiptSchema.safeParse(value).success, err: () => false });
 }
 
+/** Bun splits the body of a wrapped request in two and keeps all of the half that nobody reads. */
+function takeRequest(request: Request, signal: AbortSignal): Request {
+  return new Request(request, { body: request.body, signal });
+}
+
 function privateJson(value: object, status = 200, headers?: HeadersInit): Response {
   return Response.json(value, {
     status,
@@ -459,7 +464,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
         if (!context.http.streaming) finish();
       },
     };
-    const result = await httpHandler.handle(new Request(request, { signal }), {
+    const result = await httpHandler.handle(takeRequest(request, signal), {
       prefix: "/api/rpc",
       context,
     });
@@ -594,9 +599,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
   ): Promise<Response | undefined> | Response {
     if (!accepting) return privateJson({ error: "Server stopping" }, 503);
     const controller = new AbortController();
-    const linked = new Request(request, {
-      signal: AbortSignal.any([request.signal, controller.signal]),
-    });
+    const linked = takeRequest(request, AbortSignal.any([request.signal, controller.signal]));
     requestControllers.add(controller);
     const operation = captureRequest(linked, running, request);
     requests.add(operation);
