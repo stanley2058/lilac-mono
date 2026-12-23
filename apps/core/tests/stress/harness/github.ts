@@ -1,4 +1,5 @@
-import { FakeGithub, unusedPort } from "../../e2e/harness";
+import { FakeGithub } from "../../e2e/harness";
+import { unusedPort } from "../../../../../packages/event-bus/tests/helpers/unused-port";
 import { withLane, type Finding, type Lane } from "./audit";
 
 const REPO = "acme/widgets";

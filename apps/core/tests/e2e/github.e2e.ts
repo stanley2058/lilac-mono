@@ -1,14 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, open } from "node:fs/promises";
 import path from "node:path";
-import {
-  FakeGithub,
-  startE2E,
-  unusedPort,
-  type E2E,
-  type GithubCall,
-  type ModelMessage,
-} from "./harness";
+import { FakeGithub, startE2E, type E2E, type GithubCall, type ModelMessage } from "./harness";
+import { unusedPort } from "../../../../packages/event-bus/tests/helpers/unused-port";
 
 const SECRET = "e2e-webhook-secret";
 const REPO = "acme/widgets";

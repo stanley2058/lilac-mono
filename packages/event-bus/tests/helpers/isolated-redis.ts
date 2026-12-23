@@ -1,5 +1,6 @@
 import { createServer, connect, type Socket } from "node:net";
 import Redis from "ioredis";
+import { unusedPort } from "./unused-port";
 
 export async function withinRedisDeadline<T>(
   operation: Promise<T>,
@@ -49,20 +50,6 @@ async function ready(url: string): Promise<void> {
   }
 }
 
-async function availablePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  if (!address || typeof address === "string") throw new Error("No available Redis TCP port");
-  return address.port;
-}
-
 /**
  * Runs a shell script whose input ends when `end` is called or this process is gone. An interrupt kills
  * the workers of `bun test --parallel` at once, so they cannot clean up themselves. The script has its
@@ -85,13 +72,14 @@ export function outliving(script: string, ...args: string[]) {
   };
 }
 
+// Docker prints the ID of a container also when it cannot start it.
 const CONTAINER = `docker run --detach --name "$1" --publish "127.0.0.1:$2:6379" redis:7-alpine \
-  redis-server --appendonly yes --appendfsync always --save "" && cat
+  redis-server --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
 docker rm --force --volumes "$1" >&2`;
 
 export async function createIsolatedRedis() {
   const name = `lilac-redis-test-${crypto.randomUUID()}`;
-  const port = await availablePort();
+  const port = await unusedPort();
   const url = `redis://127.0.0.1:${port}`;
   const container = outliving(CONTAINER, name, String(port));
   const close = () => withinRedisDeadline(container.end(), "docker rm", 30_000);

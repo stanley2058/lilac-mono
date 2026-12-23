@@ -3,7 +3,6 @@ import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createServer } from "node:net";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { ContractRouterClient } from "@orpc/contract";
@@ -12,19 +11,9 @@ import {
   createIsolatedRedis,
   withinRedisDeadline,
 } from "../../../../packages/event-bus/tests/helpers/isolated-redis";
+import { unusedPort } from "../../../../packages/event-bus/tests/helpers/unused-port";
 
 type NativeClient = ContractRouterClient<typeof nativeContract>;
-
-async function unusedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test listener address");
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  return address.port;
-}
 
 function startChild(env: Record<string, string | undefined>) {
   const phases = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();

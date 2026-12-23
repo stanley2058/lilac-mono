@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import path from "node:path";
-import { startE2E, unusedPort, type E2E, type NativeSession } from "./harness";
+import { startE2E, type E2E, type NativeSession } from "./harness";
+import { unusedPort } from "../../../../packages/event-bus/tests/helpers/unused-port";
 
 const FIXTURE = path.join(import.meta.dir, "fixtures/mcp-server.ts");
 
