@@ -88,8 +88,8 @@ that it can edit. An older Core refuses a larger request, also from a newer web 
 
 The browser now keeps drafts whose model or command ID has characters such as `/`, `.`, or `:`, for example
 `openai/gpt-5.1` or `custom:review`, or up to 512 characters. It also keeps up to 512 drafts of each user,
-and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty and leaves it
-in the browser. When it next saves a draft, it deletes all but the newest 24 of the drafts that it can read.
+and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty, and replaces
+it when the user writes another one there. It also trims the drafts that it can read to the newest 24.
 
 ### Tool server, login and review hardening
 
