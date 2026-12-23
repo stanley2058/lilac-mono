@@ -392,7 +392,8 @@ function argsForRipgrep(options: {
   readonly regex: boolean;
 }): string[] {
   // Hidden files hold most secrets, so `.gitignore` has to apply outside of a repository too.
-  const args = ["--json", "--color", "never", "--hidden", "--no-require-git", ...options.extraArgs];
+  const args = ["--no-config", "--json", "--color", "never", "--hidden", "--no-require-git"];
+  args.push(...options.extraArgs);
   args.push("--max-count", String(options.limit + 1));
   if (!options.regex) args.push("--fixed-strings");
   // `--glob` with a positive glob would override ignore rules, and a file type does not.

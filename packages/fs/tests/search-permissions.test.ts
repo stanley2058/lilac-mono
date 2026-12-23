@@ -216,3 +216,35 @@ describe("deny paths whose names look like patterns", () => {
     });
   }
 });
+
+describe("the user's ripgrep configuration", () => {
+  const configured = process.env.RIPGREP_CONFIG_PATH;
+
+  afterEach(() => {
+    if (configured === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+    else process.env.RIPGREP_CONFIG_PATH = configured;
+  });
+
+  it("does not bring back files that a search leaves out", async () => {
+    await using directory = await mkdtempDisposable(path.join(tmpdir(), "lilac-fs-rg-config-"));
+    const baseDir = path.join(directory.path, "project");
+    const secrets = path.join(directory.path, "secrets");
+    await mkdir(baseDir);
+    await mkdir(secrets);
+    await writeFile(path.join(baseDir, ".gitignore"), ".env\n");
+    await writeFile(path.join(baseDir, ".env"), "needle\n");
+    await writeFile(path.join(baseDir, "a.txt"), "needle\n");
+    await writeFile(path.join(secrets, "key.txt"), "needle\n");
+    await symlink(secrets, path.join(baseDir, "link"));
+    const config = path.join(directory.path, "ripgreprc");
+    await writeFile(config, "--no-ignore\n--follow\n");
+    process.env.RIPGREP_CONFIG_PATH = config;
+
+    const result = await new FileSystem(baseDir, { denyPaths: [secrets] }).grep({
+      pattern: "needle",
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.results.map(({ file }) => file)).toEqual(["./a.txt"]);
+  });
+});
