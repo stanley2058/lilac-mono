@@ -150,8 +150,11 @@ test("an answer with emphasis that never closes", async () => {
 
 test("an answer with many links to conversations", async () => {
   const threads: string[] = [];
-  for (let index = 0; index < 200; index++)
+  for (let index = 0; index < 200; index++) {
     threads.push(await lane.session.createThread(`Linked ${index}`));
+    // test-wait-justification: Core closes a connection that sends more than 120 messages in a second
+    await Bun.sleep(10);
+  }
   const text = threads
     .map((thread, index) => `- [Linked ${index}](/?ref=native:${thread})`)
     .join("\n");
