@@ -185,8 +185,8 @@ export const PRECISE_EXCEPTION_IDENTITIES = {
       "signal",
     ],
     [
-      "src/runtime/create-core-runtime.ts",
-      "createCoreRuntime.probeRedisHealth.try.<callback>.setTimeout.<callback@1>",
+      "src/runtime/redis-health-ping.ts",
+      "createRedisHealthPing.ping.setTimeout.<callback@1>.setTimeout.<callback@1>",
       "signal",
     ],
     ["src/surface/bridge/subscribe-from-bus.ts", "superviseBusToAdapterCleanup", "signal"],

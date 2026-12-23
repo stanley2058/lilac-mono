@@ -230,6 +230,7 @@ import {
   superviseCoreRouterDone,
 } from "./residual-discord-router";
 import { createCoreRuntimeCleanupSupervisor } from "./core-runtime-cleanup";
+import { createRedisHealthPing } from "./redis-health-ping";
 export {
   type CoreRuntimeCleanupFailure,
   type CoreRuntimeCleanupSupervisor,
@@ -1473,7 +1474,7 @@ export async function createCoreRuntime(
 
   const GRACEFUL_DRAIN_DEADLINE_MS = 3_000;
   const DEFAULT_HARD_SHUTDOWN_DEADLINE_MS = 5_000;
-  const REDIS_HEALTH_TIMEOUT_MS = 1_000;
+  const redisHealthPing = createRedisHealthPing(redis);
 
   async function probeRedisHealth(): Promise<{
     ok: boolean;
@@ -1481,22 +1482,9 @@ export async function createCoreRuntime(
     error?: string;
   }> {
     const startedAt = Date.now();
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const pinged = (
-      await Result.tryPromise({
-        try: async () => {
-          const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              reject(new Error(`redis ping timed out after ${REDIS_HEALTH_TIMEOUT_MS}ms`));
-            }, REDIS_HEALTH_TIMEOUT_MS);
-            timer.unref?.();
-          });
-          await Promise.race([redis.ping(), timeout]);
-        },
-        catch: captureRuntimeError,
-      })
+      await Result.tryPromise({ try: () => redisHealthPing.ping(), catch: captureRuntimeError })
     ).mapError((captured) => projectCapturedRuntimeError(captured, "Redis health probe failed"));
-    if (timer) clearTimeout(timer);
     return pinged.match({
       ok: () => () => ({ ok: true, durationMs: Date.now() - startedAt }),
       err: (error) => () => {
@@ -3408,6 +3396,7 @@ export async function createCoreRuntime(
         maintenanceOperation ? () => maintenanceOperation : undefined,
       );
       requestDeliveryMaintenanceOperation = null;
+      await safe("redisHealthPing.close", async () => redisHealthPing.close());
       await safe("bus.close", async () => {
         adaptCoreEventBusCleanupResultToHost(await captureCoreEventBusCleanup({ redis, raw, bus }));
       });
