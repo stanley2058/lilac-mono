@@ -337,17 +337,21 @@ function scanBlockquotes(
   return blockquotes;
 }
 
-function findFormattingMarkerRangeAt(
-  offset: number,
+interface FormattingMarker {
+  start: number;
+  end: number;
+  rangeIndex: number;
+}
+
+function listFormattingMarkers(
   formattingRanges: readonly MarkdownFormattingRange[],
-): MarkdownFormattingRange | null {
-  return (
-    formattingRanges.find(
-      (range) =>
-        (offset >= range.start && offset < range.openerEnd) ||
-        (offset >= range.closeStart && offset < range.end),
-    ) ?? null
-  );
+): FormattingMarker[] {
+  return formattingRanges
+    .flatMap((range, rangeIndex) => [
+      { start: range.start, end: range.openerEnd, rangeIndex },
+      { start: range.closeStart, end: range.end, rangeIndex },
+    ])
+    .sort((a, b) => a.start - b.start);
 }
 
 function delimiterAt(raw: string, pos: number): MarkdownDelimiter | null {
@@ -392,56 +396,73 @@ function toggleDelimiter(stack: MarkdownDelimiter[], delimiter: MarkdownDelimite
   stack.splice(index, 1);
 }
 
-function scanInlineState(
+interface InlineState {
+  /** The state holds for offsets after this one, up to the `after` of the next state. */
+  after: number;
+  formatting: readonly MarkdownDelimiter[];
+  inlineMarker: string | null;
+}
+
+/** Lists each change of the open markers in one pass. All ranges must be sorted by their start. */
+function scanInlineStates(
   raw: string,
-  offset: number,
   codeFences: readonly CodeFenceRange[],
-  blockquotes: readonly BlockquoteRange[],
   formattingRanges: readonly MarkdownFormattingRange[],
   inlineCodeRanges: readonly MarkdownInlineCodeRange[],
-): MarkdownState {
-  const end = Math.max(0, Math.min(offset, raw.length));
+): InlineState[] {
+  const states: InlineState[] = [{ after: -1, formatting: [], inlineMarker: null }];
+  const markers = listFormattingMarkers(formattingRanges);
   const openFormatting: MarkdownDelimiter[] = [];
   let openInlineMarker: string | null = null;
+  let nearbyMarkers: FormattingMarker[] = [];
+  let nextMarker = 0;
+  let nextInlineRange = 0;
+  let nextFence = 0;
   let pos = 0;
 
-  while (pos < end) {
-    const formattingMarkerRange = findFormattingMarkerRangeAt(pos, formattingRanges);
-    if (formattingMarkerRange) {
-      pos = Math.min(
-        end,
-        pos < formattingMarkerRange.openerEnd
-          ? formattingMarkerRange.openerEnd
-          : formattingMarkerRange.end,
-      );
+  while (pos < raw.length) {
+    for (; nextMarker < markers.length; nextMarker++) {
+      const next = markers[nextMarker];
+      if (!next || next.start > pos) break;
+      nearbyMarkers.push(next);
+    }
+    nearbyMarkers = nearbyMarkers.filter((marker) => marker.end > pos);
+    // Markers can overlap: each side of `~*a*~` has one tilde, but its marker is two characters wide.
+    const marker = nearbyMarkers.sort((a, b) => a.rangeIndex - b.rangeIndex)[0];
+    if (marker) {
+      pos = marker.end;
       continue;
     }
 
-    const inlineRange = inlineCodeRanges.find((range) => range.start === pos);
-    if (inlineRange) {
-      pos = Math.min(end, inlineRange.end);
+    while ((inlineCodeRanges[nextInlineRange]?.start ?? raw.length) < pos) nextInlineRange += 1;
+    const inlineRange = inlineCodeRanges[nextInlineRange];
+    if (inlineRange?.start === pos) {
+      pos = inlineRange.end;
       continue;
     }
 
-    const fenceLine = codeFences.find((fence) => fence.start === pos || fence.closeStart === pos);
-    if (fenceLine) {
-      pos = Math.min(end, fenceLine.start === pos ? fenceLine.openerEnd : (fenceLine.end ?? end));
+    while ((codeFences[nextFence]?.end ?? raw.length) <= pos) nextFence += 1;
+    const fence = codeFences[nextFence];
+    if (fence?.start === pos) {
+      pos = fence.openerEnd;
       continue;
     }
-
-    const activeFence = getActiveFence(pos, codeFences);
-    if (activeFence) {
-      pos = Math.min(end, activeFence.closeStart ?? raw.length);
+    if (fence?.closeStart === pos) {
+      pos = fence.end ?? raw.length;
+      continue;
+    }
+    if (fence && pos >= fence.openerEnd && pos < (fence.closeStart ?? raw.length)) {
+      pos = fence.closeStart ?? raw.length;
       continue;
     }
 
     const ch = raw[pos];
     if (ch === "`" && !isEscaped(raw, pos)) {
-      let runEnd = pos;
-      while (raw[runEnd] === "`") runEnd++;
-      const marker = raw.slice(pos, runEnd);
+      const after = pos;
+      while (raw[pos] === "`") pos++;
+      const marker = raw.slice(after, pos);
       openInlineMarker = openInlineMarker === marker ? null : marker;
-      pos = runEnd;
+      states.push({ after, formatting: [...openFormatting], inlineMarker: openInlineMarker });
       continue;
     }
 
@@ -453,12 +474,41 @@ function scanInlineState(
     const delimiter = delimiterAt(raw, pos);
     if (delimiter && canOpenDelimiter(raw, pos, delimiter)) {
       toggleDelimiter(openFormatting, delimiter);
+      states.push({ after: pos, formatting: [...openFormatting], inlineMarker: null });
       pos += delimiter.length;
       continue;
     }
 
     pos += 1;
   }
+
+  return states;
+}
+
+function findInlineState(offset: number, states: readonly InlineState[]): InlineState | undefined {
+  let low = 0;
+  let high = states.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if ((states[middle]?.after ?? offset) < offset) low = middle;
+    else high = middle - 1;
+  }
+  return states[low];
+}
+
+function getMarkdownState(
+  raw: string,
+  offset: number,
+  inlineStates: readonly InlineState[],
+  codeFences: readonly CodeFenceRange[],
+  blockquotes: readonly BlockquoteRange[],
+  formattingRanges: readonly MarkdownFormattingRange[],
+  inlineCodeRanges: readonly MarkdownInlineCodeRange[],
+): MarkdownState {
+  const end = Math.max(0, Math.min(offset, raw.length));
+  const inlineState = findInlineState(end, inlineStates);
+  const openFormatting = inlineState?.formatting ?? [];
+  const openInlineMarker = inlineState?.inlineMarker ?? null;
 
   const fence = getActiveFence(end, codeFences);
   const blockquote = getActiveBlockquote(end, blockquotes);
@@ -513,6 +563,8 @@ export function buildMarkdownIndex(raw: string): MarkdownIndex {
   formattingRanges.sort((a, b) => a.start - b.start || b.end - a.end);
   inlineCodeRanges.sort((a, b) => a.start - b.start || b.end - a.end);
 
+  const inlineStates = scanInlineStates(raw, codeFences, formattingRanges, inlineCodeRanges);
+
   return {
     unsafeZones,
     codeFences,
@@ -520,7 +572,15 @@ export function buildMarkdownIndex(raw: string): MarkdownIndex {
     formattingRanges,
     inlineCodeRanges,
     getStateAt: (offset) =>
-      scanInlineState(raw, offset, codeFences, blockquotes, formattingRanges, inlineCodeRanges),
+      getMarkdownState(
+        raw,
+        offset,
+        inlineStates,
+        codeFences,
+        blockquotes,
+        formattingRanges,
+        inlineCodeRanges,
+      ),
     isSafeOffset: (offset) => isSafeOffset(offset, unsafeZones),
   };
 }

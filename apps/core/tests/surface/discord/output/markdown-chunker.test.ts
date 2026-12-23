@@ -579,4 +579,25 @@ describe("markdown-chunker", () => {
     expect(chunks.join("\n")).toContain("change timeout from 30s to 60s");
     expect(chunks.join("\n")).toContain("room to improve the creature");
   });
+
+  it("should chunk a long formatted answer without scanning its start for each chunk", () => {
+    const sections = Array.from({ length: 300 }, (_, i) =>
+      [
+        `The \`handler${i}\` calls **publish** and then waits for the *result* of the step.`,
+        `- First, \`a${i}\` is read.\n- Then the **result** goes out.`,
+        `\`\`\`ts\nconst v${i} = await run(${i});\n\`\`\``,
+      ].join("\n\n"),
+    );
+
+    const startedAt = performance.now();
+    const chunks = chunkMarkdownForEmbeds(sections.join("\n\n"), {
+      maxChunkLength: 1990,
+      maxLastChunkLength: 1990,
+      useSmartSplitting: true,
+    });
+
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
+    const text = chunks.join("\n");
+    expect(sections.filter((_, i) => !text.includes(`const v${i} = await run(${i});`))).toEqual([]);
+  });
 });
