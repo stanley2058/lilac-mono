@@ -526,8 +526,8 @@ function normalizeNativeGlob(pattern: string): string {
     .join("/");
 }
 
-function supportsFdGlob(pattern: string): boolean {
-  return !/[+@?!*]\(/u.test(pattern);
+function usesExtendedGlob(pattern: string): boolean {
+  return /[+@?!*]\(/u.test(pattern);
 }
 
 function literalGlobSearchRoot(pattern: string): string {
@@ -565,6 +565,8 @@ function fdPrunedBasename(pattern: string): string | null {
 }
 
 function fdCandidatePatterns(pattern: string): string[] {
+  // fd does not read extended globs. It lists everything below the root, and each path is matched later.
+  if (usesExtendedGlob(pattern)) return [join(literalGlobSearchRoot(pattern), "**")];
   const withoutTrailingSlash = pattern.replace(/\/+$/u, "");
   const withoutTerminalGlobstar = withoutTrailingSlash.endsWith("/**")
     ? withoutTrailingSlash.slice(0, -3)
@@ -694,7 +696,6 @@ async function fdGlob(options: {
     .filter((pattern) => pattern.startsWith("!"))
     .map((pattern) => normalizeNativeGlob(pattern.slice(1)))
     .filter((pattern) => pattern.length > 0);
-  if (![...includes, ...excludes].every(supportsFdGlob)) return null;
 
   const denyPatterns = options.dangerouslyAllow
     ? []

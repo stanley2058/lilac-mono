@@ -124,18 +124,23 @@ describe("files that a search leaves out", () => {
       if (place === "in a repository") await addGitDirectory();
 
       for (const search of searches()) {
-        for (const [pattern, expected] of [
-          ["**/*.ts", [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
-          ["**/.env", []],
-          ["build/*.ts", []],
-          ["private/**", []],
-          [".git/**", []],
-          ["build/**", ["build", "build/out.ts"]],
+        for (const [patterns, expected] of [
+          [["**/*.ts"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
+          [["**/*.@(ts|js)"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
+          [["src/!(b).ts"], ["src/.hidden.ts", "src/a.ts"]],
+          [["**/*.ts", "!**/@(ci|a).ts"], ["src/.hidden.ts"]],
+          [["**/.env"], []],
+          [["**/.@(env|gitignore)"], [".gitignore"]],
+          [["build/*.ts"], []],
+          [["private/**"], []],
+          [["@(private|src)/**"], ["src", "src/.hidden.ts", "src/a.gen.ts", "src/a.ts"]],
+          [[".git/**"], []],
+          [["build/**"], ["build", "build/out.ts"]],
         ] as const) {
-          const result = await search.glob({ patterns: [pattern] });
+          const result = await search.glob({ patterns: [...patterns] });
           expect(result.error).toBeUndefined();
-          expect({ pattern, paths: result.mode === "default" && result.paths }).toEqual({
-            pattern,
+          expect({ patterns, paths: result.mode === "default" && result.paths }).toEqual({
+            patterns,
             paths: [...expected],
           });
         }
