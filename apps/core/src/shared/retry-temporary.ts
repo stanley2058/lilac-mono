@@ -49,8 +49,10 @@ export class RetryBudget {
     if (now + delayMs > this.deadline) return false;
     this.delayMs = Math.min(this.delayMs * 2, MAX_DELAY_MS);
     const cancelled = Promise.withResolvers<void>();
-    this.cancellation.signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
+    const onCancel = () => cancelled.resolve();
+    this.cancellation.signal.addEventListener("abort", onCancel);
     await Promise.race([this.clock.sleep(delayMs), cancelled.promise]);
+    this.cancellation.signal.removeEventListener("abort", onCancel);
     return !this.cancelled;
   }
 }

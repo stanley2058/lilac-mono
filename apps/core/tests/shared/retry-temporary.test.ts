@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 
 import { RetryBudget, retryTemporary } from "../../src/shared/retry-temporary";
@@ -87,6 +87,20 @@ it("gives a fork a limit of its own, and cancels it too", async () => {
   expect(await fork.wait(100_000)).toBe(true);
   budget.cancel();
   expect(await fork.wait(0)).toBe(false);
+});
+
+it("leaves no listener behind after a wait", async () => {
+  const cancellation = new AbortController();
+  const added = spyOn(cancellation.signal, "addEventListener");
+  const removed = spyOn(cancellation.signal, "removeEventListener");
+  const budget = new RetryBudget(instantClock(), 30_000, cancellation);
+
+  expect(await budget.wait(0)).toBe(true);
+  expect(await budget.fork().wait(0)).toBe(true);
+
+  const listeners = added.mock.calls.map(([, listener]) => listener);
+  expect(listeners).toHaveLength(2);
+  expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(listeners);
 });
 
 it("does not repeat a permanent failure", async () => {
