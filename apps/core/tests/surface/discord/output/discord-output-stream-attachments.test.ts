@@ -237,6 +237,27 @@ describe.concurrent("attachment single-event safety", () => {
     expect(allUploadedFileNames(operations)).toEqual(["image-10.png"]);
   });
 
+  it.each(["cancel", "reanchor"])("fits the text of a %s into one message", async (reason) => {
+    const { client, operations } = createFakeDiscordClient();
+    const out = new DiscordOutputStream({
+      client,
+      sessionRef: { platform: "discord", channelId: "chan" },
+      useSmartSplitting: false,
+      outputMode: "inline",
+      reasoningDisplayMode: "none",
+      workingIndicators: ["Working"],
+    });
+
+    await out.push({ type: "text.delta", delta: "" });
+    await out.push({ type: "text.delta", delta: `${"a".repeat(3_000)} the end` });
+    await out.abort(reason);
+
+    const texts = operations.map(({ options }) => contentFromOptions(options) ?? "");
+    const last = texts.findLast((text) => text.includes("the end"));
+    expect(last).toStartWith("...aaa");
+    expect(last).toHaveLength(2_000);
+  });
+
   it("attaches attachment-only cancel output once", async () => {
     const { client, operations, createdMessageIds } = createFakeDiscordClient();
 

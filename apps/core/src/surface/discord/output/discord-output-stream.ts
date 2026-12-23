@@ -1962,9 +1962,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     if ((isReanchor || isCancel) && this.firstMsg && !this.embedPusher) {
       await safeEdit(this.firstMsg, {
-        content: isReanchor
-          ? this.getStreamingDisplayText(false) || reanchorPlaceholder
-          : this.textAcc || "Cancelled.",
+        content: toPreviewTail(
+          isReanchor
+            ? this.getStreamingDisplayText(false) || reanchorPlaceholder
+            : this.textAcc || "Cancelled.",
+        ),
       });
     }
 
