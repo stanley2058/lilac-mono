@@ -96,6 +96,7 @@ function createTool(
     direct?: DirectHttpPageAcquisition["acquire"];
     browser?: BrowserPageAcquisition["acquire"];
     extract?: ProviderPageExtractor["extract"];
+    pageContent?: PageContent;
     fetchPermits?: FirecrawlPermitPool;
     searchPermits?: FirecrawlPermitPool;
     firecrawlPolicy?: { maxConcurrency: number; queueTtlMs: number };
@@ -116,6 +117,7 @@ function createTool(
       })),
     getProviderEnvironment: params.getProviderEnvironment ?? (() => emptyEnvironment),
     createSearchProviders: () => providers,
+    createPageContent: () => params.pageContent ?? new PageContent(),
     createDirectPageAcquisition: () => ({
       acquire:
         params.direct ??
@@ -456,6 +458,41 @@ describe("web tool mode orchestration", () => {
       content: expect.stringContaining("Play the kana quiz"),
     });
   });
+
+  const strongPage = "Useful sentence with many words. ".repeat(40);
+  it.each([
+    { page: "a strong page", rendered: strongPage, expected: strongPage },
+    {
+      page: "a page that a provider has",
+      provided: "From the provider",
+      expected: "From the provider",
+    },
+    { page: "a weak page", parses: 1, expected: "Everything on the page" },
+    { page: "a weak page over the size limit", bytes: 750 * 1024, expected: "Sign in" },
+  ])(
+    "auto parses $page again only as the last resort",
+    async ({ rendered = "Sign in", provided, bytes = 0, parses = 0, expected }) => {
+      const parsePage = jest.fn(async () => content("Everything on the page"));
+      const tool = createTool({
+        providers: [configuredProvider("exa")],
+        pageContent: new PageContent(parsePage),
+        browser: async () => ({
+          isError: false,
+          content: content(rendered),
+          rawHtml: `<body>${" ".repeat(bytes)}</body>`,
+        }),
+        extract: async () =>
+          provided
+            ? { isError: false, content: content(provided) }
+            : { isError: true, error: "provider unavailable" },
+      });
+
+      await expect(
+        toolValue(tool.call("fetch", { url: "https://example.com", mode: "auto" })),
+      ).resolves.toMatchObject({ content: expected });
+      expect(parsePage).toHaveBeenCalledTimes(parses);
+    },
+  );
 
   it("uses the configured mode when mode is omitted", async () => {
     const direct = jest.fn(async (): Promise<PageContentResult> => ({

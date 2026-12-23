@@ -43,6 +43,7 @@ import {
 import {
   assessPageContent,
   buildSimpleHtmlContent,
+  MAX_FULL_DOM_PARSE_BYTES,
   normalizePageWhitespace,
   PageContent,
   slicePageContent,
@@ -909,16 +910,9 @@ export class Web implements ServerTool {
       ? { isError: true, error: "Browser mode is unavailable to restricted requests" }
       : await this.browserPageAcquisition.acquire(acquisitionInput, opts);
     let browserParsedFallbackContent: ParsedPageContent | null = null;
-    let browserWholePageFallbackContent: ParsedPageContent | null = null;
     let browserRawFallbackContent: ParsedPageContent | null = null;
     if (!browserResult.isError) {
       browserParsedFallbackContent = browserResult.content;
-      if (browserResult.rawHtml) {
-        browserWholePageFallbackContent = await this.pageContent.parse(browserResult.rawHtml, url, {
-          preprocessor: "none",
-          signal: opts?.signal,
-        });
-      }
       browserRawFallbackContent = browserResult.rawHtml
         ? buildSimpleHtmlContent(browserResult.rawHtml, url)
         : browserResult.content;
@@ -959,6 +953,14 @@ export class Web implements ServerTool {
         });
       }
 
+      const browserHtml = browserResult.isError ? undefined : browserResult.rawHtml;
+      const browserWholePageFallbackContent =
+        browserHtml && Buffer.byteLength(browserHtml, "utf8") <= MAX_FULL_DOM_PARSE_BYTES
+          ? await this.pageContent.parse(browserHtml, url, {
+              preprocessor: "none",
+              signal: opts?.signal,
+            })
+          : null;
       const preferredBrowserFallback =
         browserWholePageFallbackContent &&
         normalizePageWhitespace(browserWholePageFallbackContent.text).length >

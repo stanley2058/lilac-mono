@@ -391,6 +391,9 @@ export class Attachment implements ServerTool {
     const files = loadedBranch.value;
 
     for (const file of files) {
+      if (signal?.aborted) {
+        return Result.err(attachmentFailure("cancelled", "The operation was aborted"));
+      }
       const publishedBranch = resultBranch(await this.publishFile(file, ctx, headers));
       if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
     }

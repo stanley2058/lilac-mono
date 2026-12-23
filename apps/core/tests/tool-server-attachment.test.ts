@@ -494,6 +494,38 @@ describe("tool-server attachment", () => {
     }
   });
 
+  it("publishes no more files after a cancel, and fails like a cancelled read", async () => {
+    const root = await fs.mkdtemp(join(tmpdir(), "lilac-att-cancel-"));
+    const paths = ["a.txt", "b.txt", "c.txt"];
+    const controller = new AbortController();
+    let publishCount = 0;
+    const raw = createInMemoryRawBus(() => {
+      publishCount += 1;
+      controller.abort();
+    });
+    const tool = createAttachment(createLilacBus(raw));
+    const context = {
+      requestId: "discord:c1:m1",
+      sessionId: "c1",
+      requestClient: "discord" as const,
+      cwd: root,
+    };
+
+    try {
+      for (const name of paths) await fs.writeFile(join(root, name), name, "utf8");
+      const addFiles = () =>
+        tool.call("attachment.add_files", { paths }, { context, signal: controller.signal });
+      const cancelled = await addFiles();
+      const cancelledBeforeRead = await addFiles();
+
+      expect(cancelled).toMatchObject({ status: "error", error: { kind: "cancelled" } });
+      expect(cancelled).toEqual(cancelledBeforeRead);
+      expect(publishCount).toBe(1);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("attaches transient resource URIs only within their session scope", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "lilac-att-transient-resource-"));
     try {

@@ -8,13 +8,12 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import {
   buildSimpleHtmlContent,
   checkPageSignal,
+  MAX_FULL_DOM_PARSE_BYTES,
   type PageAcquisitionInput,
   type PageContent,
   type PageContentResult,
 } from "./page-content";
 import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
-
-const MAX_FULL_DOM_PARSE_BYTES = 750 * 1024;
 
 export interface BrowserPageAcquisition {
   acquire(input: PageAcquisitionInput, opts?: { signal?: AbortSignal }): Promise<PageContentResult>;

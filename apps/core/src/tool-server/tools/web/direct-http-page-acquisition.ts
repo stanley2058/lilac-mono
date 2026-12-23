@@ -3,6 +3,7 @@ import {
   buildTextContent,
   checkPageSignal,
   getAbortReasonError,
+  MAX_FULL_DOM_PARSE_BYTES,
   type PageAcquisitionInput,
   type PageContent,
   type PageContentResult,
@@ -15,7 +16,6 @@ const PUBLIC_PAGE_UNAVAILABLE =
   "The page is unreachable, or it redirects to an address that restricted requests cannot fetch";
 const MAX_FETCH_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_ERROR_RESPONSE_BYTES = 64 * 1024;
-const MAX_FULL_DOM_PARSE_BYTES = 750 * 1024;
 const SUPPORTED_TEXT_MEDIA_TYPES = new Set([
   "text/html",
   "text/plain",

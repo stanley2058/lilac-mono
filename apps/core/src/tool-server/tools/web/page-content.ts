@@ -41,6 +41,7 @@ export type PageContentResult = PageContentSuccess | PageContentError;
 
 // Large pages of real sites take 1 to 3 seconds, also on a busy machine.
 const PARSE_TIMEOUT_MS = 10_000;
+export const MAX_FULL_DOM_PARSE_BYTES = 750 * 1024;
 const MIN_EXTRACT_USEFUL_CHARACTERS = 200;
 const STRONG_EXTRACT_CHARACTERS = 600;
 const WEAK_CONTENT_PATTERNS = [
