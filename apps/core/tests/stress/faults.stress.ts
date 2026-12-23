@@ -1,4 +1,6 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, test } from "bun:test";
+import path from "node:path";
 import { Lane, withLane } from "./harness/audit";
 import { poll } from "./harness/core";
 import { handsOutPiece, replyRequested, start, work } from "./harness/faults";
@@ -54,6 +56,25 @@ test("Redis restarts while the model has the request", async () => {
       await Bun.sleep(3_000);
       await core.redisServer.start();
       gate.release();
+    },
+  });
+  check(id, findings);
+});
+
+test("another process reads the native database during a reply", async () => {
+  const id = "slow-backup";
+  const { findings } = await lane.run({
+    ...work(id, 5_000),
+    fault: async (core) => {
+      await replyRequested(core, id);
+      using backup = new Database(path.join(core.dataDir, "native-surface.db"), {
+        readonly: true,
+      });
+      backup.run("BEGIN");
+      backup.query("SELECT COUNT(*) FROM native_records").get();
+      // test-wait-justification: Core gives up on a locked database after 10 s
+      await Bun.sleep(12_000);
+      backup.run("COMMIT");
     },
   });
   check(id, findings);
