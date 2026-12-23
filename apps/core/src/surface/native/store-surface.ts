@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { DisplayMessage, DisplayPart } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
+import { SQL_WHITESPACE } from "../../shared/sqlite";
 import type { LimitOpts, SurfaceReactionDetail, SurfaceSessionParticipantsResult } from "../types";
 import type { ThreadTimelineView } from "../thread-control";
 import { decodeNativeRecord, type NativePersistedRow } from "./codec";
@@ -25,10 +26,7 @@ export type NativeSurfaceMessage = { message: DisplayMessage; position: number; 
 type MessageRow = NativePersistedRow & { position: number; message_index: number };
 const MESSAGE_SELECT = `SELECT r.position,CAST(m.key AS INTEGER) AS message_index,1 AS format_version,json_object('kind','message','value',json(m.value)) AS data_json FROM native_records r,json_each(r.data_json,'$.value.messages') m WHERE r.kind='turn' AND r.thread_id=?`;
 
-// SQLite's trim() takes the characters to drop; these are the ones JavaScript's trim() drops.
-const WHITESPACE =
-  "char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)";
-const HAS_TEXT_OR_FILE = `json_extract(p.value,'$.type')='data-resource' OR (json_extract(p.value,'$.type')='text' AND trim(json_extract(p.value,'$.text'),${WHITESPACE})<>'')`;
+const HAS_TEXT_OR_FILE = `json_extract(p.value,'$.type')='data-resource' OR (json_extract(p.value,'$.type')='text' AND trim(json_extract(p.value,'$.text'),${SQL_WHITESPACE})<>'')`;
 /** Matches the messages that `projectThreadTimeline` gives an item in each view. */
 const SHOWN_IN_VIEW: Record<ThreadTimelineView, string> = {
   messages: ` AND EXISTS (SELECT 1 FROM json_each(m.value,'$.parts') p WHERE ${HAS_TEXT_OR_FILE})`,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { NativeStore } from "./store";
 import { NativeSearchStore } from "./store-search";
@@ -474,6 +475,27 @@ test("DM summary previews its latest text message", () => {
   const thread = store.createThread("alice", { commandId: "create" }).unwrap();
   store.acceptInput("alice", prompt(thread.id, "ordinary")).unwrap();
   expect(store.getThread("alice", thread.id).unwrap().preview).toBeUndefined();
+  store.close();
+});
+
+test("DM summary skips messages whose text is only whitespace", () => {
+  const { store } = fixture();
+  const dm = store.ensureDirectThread("alice").unwrap();
+  const turn = store.acceptInput("alice", prompt(dm.id, "send", "Plan the launch")).unwrap();
+  const whitespace = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code))
+    .filter((character) => /\s/u.test(character))
+    .join("");
+  for (const [index, text] of ["\n\n", whitespace].entries())
+    store
+      .appendMessage(dm.id, 0, turn.turnId!, {
+        id: `blank-${index}`,
+        role: "assistant",
+        parts: [{ type: "text", text }],
+      })
+      .unwrap();
+  const summary = store.getThread("alice", dm.id).unwrap();
+  expect(summary.preview).toEqual({ role: "user", text: "Plan the launch" });
+  expect(nativeThreadSchema.safeParse(summary).success).toBe(true);
   store.close();
 });
 
