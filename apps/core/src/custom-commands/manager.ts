@@ -344,50 +344,48 @@ function parseArgValue(
   return parseBooleanToken(raw);
 }
 
-function tokenize(text: string): ResultType<string[], CustomCommandUnterminatedQuoteError> {
-  const out: string[] = [];
-  let cur = "";
-  let quote: "'" | '"' | null = null;
+type CommandToken = {
+  text: string;
+  end: number;
+  /** A quote that is never closed. The token then ends at the next space. */
+  openQuote: "'" | '"' | null;
+};
 
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
+function readToken(text: string, from: number): CommandToken | null {
+  const start = from + /^\s*/u.exec(text.slice(from))![0].length;
+  if (start === text.length) return null;
+
+  let quote: "'" | '"' | null = null;
+  let end = start;
+  for (; end < text.length; end += 1) {
+    const ch = text[end]!;
     if (quote) {
-      if (ch === quote) {
-        quote = null;
-        cur += ch;
-        continue;
-      }
-      cur += ch;
+      if (ch === quote) quote = null;
       continue;
     }
-
     if (ch === '"' || ch === "'") {
       quote = ch;
-      cur += ch;
       continue;
     }
-
-    if (/\s/u.test(ch)) {
-      if (cur.length > 0) {
-        out.push(cur);
-        cur = "";
-      }
-      continue;
-    }
-
-    cur += ch;
+    if (/\s/u.test(ch)) break;
   }
+  if (!quote) return { text: text.slice(start, end), end, openQuote: null };
+  const word = /^\S+/u.exec(text.slice(start))![0];
+  return { text: word, end: start + word.length, openQuote: quote };
+}
 
-  if (quote) {
-    return Result.err(
-      new CustomCommandUnterminatedQuoteError({
-        quote,
-        message: `Unterminated ${quote} quote in command input.`,
-      }),
-    );
-  }
-  if (cur.length > 0) out.push(cur);
-  return Result.ok(out);
+function unterminatedQuote(quote: "'" | '"'): CustomCommandUnterminatedQuoteError {
+  return new CustomCommandUnterminatedQuoteError({
+    quote,
+    message: `Unterminated ${quote} quote in command input.`,
+  });
+}
+
+/** Keeps the indentation of a prompt that starts on its own line. */
+function cutPrompt(text: string, from: number): string {
+  const rest = text.slice(from);
+  const blankLines = /^(?:[^\S\n]*\n)+/u.exec(rest)?.[0];
+  return blankLines === undefined ? rest.trimStart() : rest.slice(blankLines.length);
 }
 
 export type LoadedCustomCommand = DiscoveredCustomCommand & {
@@ -477,25 +475,19 @@ export class CustomCommandManager {
     const trimmed = text.trim();
     if (!trimmed.startsWith(`/${CUSTOM_COMMAND_TEXT_PREFIX}`)) return Result.ok(null);
 
-    const tokenized = tokenize(trimmed.slice(1));
-    return continueInvocation(tokenized, (tokens) => {
-      const head = tokens.shift();
-      if (!head || !head.startsWith(CUSTOM_COMMAND_TEXT_PREFIX)) return Result.ok(null);
-
-      const name = head.slice(CUSTOM_COMMAND_TEXT_PREFIX.length);
-      const command = this.get(name);
-      if (!command) return Result.ok(null);
-      const parsed = this.parseArgsAndPrompt(command, tokens);
-      return continueInvocation(parsed, (value) =>
-        Result.ok({
-          command,
-          args: value.args,
-          prompt: value.prompt,
-          text: trimmed,
-          source: "text",
-        }),
-      );
-    });
+    const head = trimmed.split(/\s/u, 1)[0]!;
+    const command = this.get(head.slice(1 + CUSTOM_COMMAND_TEXT_PREFIX.length));
+    if (!command) return Result.ok(null);
+    const parsed = this.parseArgsAndPrompt(command, trimmed.slice(head.length));
+    return continueInvocation(parsed, (value) =>
+      Result.ok({
+        command,
+        args: value.args,
+        prompt: value.prompt,
+        text: trimmed,
+        source: "text",
+      }),
+    );
   }
 
   parseSlash(params: {
@@ -604,21 +596,20 @@ export class CustomCommandManager {
 
   private parseArgsAndPrompt(
     command: LoadedCustomCommand,
-    tokens: readonly string[],
+    text: string,
   ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationError> {
     const out: ParsedCustomCommandArgument[] = Array.from({
       length: command.def.args.length,
     });
     let pos = 0;
-    let promptStartIndex: number | null = null;
+    let prompt: string | null = null;
 
-    const parseAt = (i: number): ResultType<void, CustomCommandInvocationError> => {
-      const token = tokens[i];
-      if (token === undefined) return Result.ok(undefined);
-      const eq = token.indexOf("=");
-      if (eq > 0) {
-        const key = token.slice(0, eq);
-        const raw = token.slice(eq + 1);
+    const parseAt = (from: number): ResultType<void, CustomCommandInvocationError> => {
+      const token = readToken(text, from);
+      if (!token) return Result.ok(undefined);
+      const key = /^([^\s"'=]+)=/u.exec(token.text)?.[1];
+      if (key !== undefined) {
+        const raw = token.text.slice(key.length + 1);
         const index = command.def.args.findIndex((arg) => arg.key === key);
         if (index < 0) {
           return Result.err(
@@ -629,13 +620,14 @@ export class CustomCommandManager {
             }),
           );
         }
+        if (token.openQuote) return Result.err(unterminatedQuote(token.openQuote));
         const arg = command.def.args[index]!;
         const parsedValue = parseArgValue(arg.type, raw);
         return continueInvocation(parsedValue, (value) => {
           const choice = validateArgChoice(arg, value);
           return continueInvocation(choice, (selected) => {
             out[index] = selected;
-            return parseAt(i + 1);
+            return parseAt(token.end);
           });
         });
       }
@@ -645,25 +637,29 @@ export class CustomCommandManager {
       }
       const arg = command.def.args[pos];
       if (!arg) {
-        promptStartIndex = i;
+        prompt = cutPrompt(text, from);
         return Result.ok(undefined);
       }
 
-      const parsedValue = parseArgValue(arg.type, token);
+      const parsedValue = parseArgValue(arg.type, token.text);
       const continueParsed = parsedValue.match<
         () => ResultType<void, CustomCommandInvocationError>
       >({
         err: (error) => () => {
-          if (arg.required) return Result.err(error);
-          promptStartIndex = i;
+          if (arg.required) {
+            return Result.err(token.openQuote ? unterminatedQuote(token.openQuote) : error);
+          }
+          prompt = cutPrompt(text, from);
           return Result.ok(undefined);
         },
-        ok: (value) => () =>
-          continueInvocation(validateArgChoice(arg, value), (selected) => {
+        ok: (value) => () => {
+          if (token.openQuote) return Result.err(unterminatedQuote(token.openQuote));
+          return continueInvocation(validateArgChoice(arg, value), (selected) => {
             out[pos] = selected;
             pos += 1;
-            return parseAt(i + 1);
-          }),
+            return parseAt(token.end);
+          });
+        },
       });
       return continueParsed();
     };
@@ -673,10 +669,7 @@ export class CustomCommandManager {
     ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationError> => {
       const arg = command.def.args[index];
       if (!arg) {
-        return Result.ok({
-          args: out,
-          prompt: promptStartIndex === null ? null : tokens.slice(promptStartIndex).join(" "),
-        });
+        return Result.ok({ args: out, prompt });
       }
       if (arg.required && out[index] === undefined) {
         return Result.err(

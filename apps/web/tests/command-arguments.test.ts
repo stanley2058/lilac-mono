@@ -107,6 +107,9 @@ describe("validateCommandArguments", () => {
     expect(validateCommandArguments(tarot, "3")).toBeUndefined();
     expect(validateCommandArguments(tarot, "count=2 mode=single")).toBeUndefined();
     expect(validateCommandArguments(tarot, "3 single Please read this")).toBeUndefined();
+    expect(
+      validateCommandArguments(tarot, "3 single I can't decide, and x=1 doesn't help. It's hard"),
+    ).toBeUndefined();
   });
 
   it("rejects input that Core rejects", () => {
@@ -117,5 +120,6 @@ describe("validateCommandArguments", () => {
       "Unknown argument 'extra'.",
     );
     expect(validateCommandArguments(tarot, '3 "unterminated')?.message).toBe("Close the quote.");
+    expect(validateCommandArguments(tarot, "3 mode='single")?.message).toBe("Close the quote.");
   });
 });

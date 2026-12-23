@@ -66,10 +66,13 @@ function valueError(arg: CommandArgument, raw: string): string | undefined {
 type NamedToken = { key: string; index: number; raw: string };
 
 function namedToken(args: readonly CommandArgument[], token: string): NamedToken | undefined {
-  const eq = token.indexOf("=");
-  if (eq <= 0) return undefined;
-  const key = token.slice(0, eq);
-  return { key, index: args.findIndex((arg) => arg.key === key), raw: token.slice(eq + 1) };
+  const key = /^([^\s"'=]+)=/u.exec(token)?.[1];
+  if (key === undefined) return undefined;
+  return {
+    key,
+    index: args.findIndex((arg) => arg.key === key),
+    raw: token.slice(key.length + 1),
+  };
 }
 
 function unknownArgument(key: string): ArgumentError {
@@ -114,8 +117,8 @@ export function validateCommandArguments(
   text: string,
 ): ArgumentError | undefined {
   const { tokens, open } = tokenize(text);
-  if (open) return { message: "Close the quote." };
   const parsed = parseTokens(args, tokens);
+  if (open && parsed.promptStart === undefined) return { message: "Close the quote." };
   if (parsed.error) return parsed.error;
   const missing = args.findIndex(
     (arg, index) => arg.required && parsed.values[index] === undefined,

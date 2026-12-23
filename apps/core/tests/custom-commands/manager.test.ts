@@ -165,6 +165,59 @@ describe("CustomCommandManager", () => {
     });
   });
 
+  it("takes the prompt from the message as it was written", async () => {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
+    const dataDir = path.join(tmp, "data");
+    const define = async (name: string, args: readonly object[]) => {
+      const dir = await writeCommandModule({
+        dataDir,
+        name,
+        source: "export function execute() {}\n",
+      });
+      await fs.writeFile(
+        path.join(dir, "def.json"),
+        JSON.stringify({ name, description: `Test ${name}`, args }),
+        "utf8",
+      );
+    };
+    await define("plain", []);
+    await define("counted", [{ key: "count", type: "number" }]);
+    await define("topic", [{ key: "topic", type: "string" }]);
+    const manager = new CustomCommandManager(dataDir);
+    await initializeManager(manager);
+
+    const code = "    if ready:\n        print('go')\n\n    # it's done";
+    const cases: ReadonlyArray<
+      readonly [text: string, args: ParsedCustomCommandInvocation["args"], prompt: string | null]
+    > = [
+      [`/lilac:plain\n${code}`, [], code],
+      [`/lilac:plain  \n \n${code}\n`, [], code],
+      ["/lilac:plain fix  this:\n\tone\r\n\ttwo", [], "fix  this:\n\tone\r\n\ttwo"],
+      ["/lilac:plain don't stop", [], "don't stop"],
+      [
+        "/lilac:plain I don't think x=1 is right, it can't be",
+        [],
+        "I don't think x=1 is right, it can't be",
+      ],
+      ["/lilac:plain don't set x=1, it won't work", [], "don't set x=1, it won't work"],
+      ['/lilac:plain a 5" disk', [], 'a 5" disk'],
+      [`/lilac:counted count=2\n${code}`, [2], code],
+      ["/lilac:counted 2  don't\n  stop", [2], "don't\n  stop"],
+      ["/lilac:counted don't stop", [undefined], "don't stop"],
+      ['/lilac:topic "career change" it\'s time', ["career change"], "it's time"],
+      ["/lilac:topic topic='a b'\nit's time", ["a b"], "it's time"],
+      ['/lilac:topic "a=b"', ["a=b"], null],
+    ];
+    for (const [text, args, prompt] of cases) {
+      const parsed = parseTextSuccessfully(manager, text);
+      expect({ text, args: parsed?.args, prompt: parsed?.prompt }).toEqual({ text, args, prompt });
+    }
+    for (const text of ["/lilac:topic it's time", "/lilac:topic topic='a b", '/lilac:topic "a b']) {
+      const parsed = manager.parseText(text);
+      expect(parsed.isErr() ? parsed.error._tag : text).toBe("CustomCommandUnterminatedQuoteError");
+    }
+  });
+
   it("treats non-matching optional args as transcript prompt text", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
     const dataDir = path.join(tmp, "data");
