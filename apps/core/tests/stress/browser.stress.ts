@@ -21,7 +21,9 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await browser?.close();
+  await using cleanup = new AsyncDisposableStack();
+  // Core serves the web app from the directory of the browser.
+  cleanup.defer(() => browser?.close());
   if (lane) check("close", await lane.close());
 }, 120_000);
 
@@ -148,7 +150,7 @@ async function answerTest(
       await answered(id, thread);
       await checkPage(id, tab, options, report);
       await options.after?.(tab, report);
-      await tab.page.close();
+      await tab.close();
     },
   });
   check(id, findings);
@@ -235,31 +237,41 @@ test("a page that opens while other threads stream", async () => {
       const threads = await Promise.all(
         Array.from({ length: 4 }, (_, index) => lane.session.createThread(`Other ${index}`)),
       );
-      const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
-      const settled = Promise.allSettled(answers);
-      // Otherwise a case that fails leaves its load to the next one.
-      cleanup.defer(async () => {
-        checked.resolve();
-        await settled;
-      });
+      const ask = (thread: string, text: string) => {
+        const answer = lane.ask(thread, text, 60_000);
+        const settled = Promise.allSettled([answer]);
+        // Otherwise a case that fails leaves its load to the next one.
+        cleanup.defer(async () => void (await settled));
+        return answer;
+      };
+      const answers = threads.map((thread) => ask(thread, `${others} go`));
+      cleanup.defer(() => checked.resolve());
       const stores = threads.map((thread) => lane.session.watch(thread));
       const lengths = () => stores.map(streamedLength);
       const allGrewSince = (before: number[]) =>
         lengths().every((length, index) => length > before[index]!);
+      const grewAt: number[] = [];
+      for (const store of stores) {
+        let length = 0;
+        const unsubscribe = store.subscribe(() => {
+          if (streamedLength(store) > length) grewAt.push(Date.now());
+          length = streamedLength(store);
+        });
+        cleanup.defer(unsubscribe);
+      }
       if (!(await poll(() => Math.min(...lengths()) > 5 * KIB, 10_000)))
         throw new Error("The other threads do not stream");
       const openWhileOneGrows = async () => {
-        const before = lengths();
         const tab = await browser.open(lane, opened);
-        if (lengths().some((length, index) => length > before[index]!)) return tab;
-        await tab.page.close();
+        const { from, to } = await tab.loading();
+        if (grewAt.some((at) => at >= from && at <= to)) return tab;
+        await tab.close();
       };
       // Core sends a growing answer about every 500 ms, and a page can open between those of all four.
       let tab = await openWhileOneGrows();
       for (let more = 4; !tab && more > 0; more--) tab = await openWhileOneGrows();
       if (!tab) throw new Error("The other threads did not stream while the page opened");
-      const { page } = tab;
-      cleanup.defer(() => page.close());
+      cleanup.adopt(tab, (tab) => tab.close());
       const open = lengths();
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
@@ -268,7 +280,7 @@ test("a page that opens while other threads stream", async () => {
       const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
       if (loads === 0) throw new Error("The page did not load");
       if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
-      const answer = lane.ask(opened, `${later} go`, 60_000);
+      const answer = ask(opened, `${later} go`);
       await checkGrowth("later", opened, tab, record(20), report);
       await answer;
       await checkPage(id, tab, whole(small), report);
@@ -332,7 +344,7 @@ test("a page that opens in the middle of a long turn", async () => {
           "AMPLIFY",
           `${steps.after} tool calls made the page load the thread ${loads} times, ${Math.round(receivedBytes / KIB)} KiB`,
         );
-      await tab.page.close();
+      await tab.close();
     },
   });
   check(id, findings);
@@ -402,7 +414,7 @@ test("a scroll back through a long thread", async () => {
       }, 60_000);
       if (!reached) found("LOSS", "the page never shows the first question");
       await measure(id, tab, found);
-      await tab.page.close();
+      await tab.close();
       return true;
     },
   });

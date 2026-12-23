@@ -26,10 +26,11 @@ const MEASURED: Partial<Record<Verdict, RegExp>> = {
 
 /** What it looks like in one case only. */
 const MEASURED_IN: Readonly<Record<string, Partial<Record<Verdict, RegExp>>>> = {
-  // The reply meets a closed bus. Core reports that with its last message, and ends with 1.
+  // The reply meets a closed bus. Core reports that as its only fatal error, with its last message, and
+  // ends with 1.
   "stop-while-busy": {
     SHUTDOWN:
-      /^SIGTERM took (\d+) ms and exited with (?:0:|1: .*Fatal process error during shutdown; exiting immediately \{ trigger: 'fatalReporter', error: 'Native output publication failed', causes: \[\] \}$)/u,
+      /^SIGTERM took (\d+) ms and exited with (?:0:|1: \S+ \[ERROR\] \[core-main\] Fatal process error during shutdown; exiting immediately \{ trigger: 'fatalReporter', error: 'Native output publication failed', causes: \[\] \}$)/u,
   },
 };
 

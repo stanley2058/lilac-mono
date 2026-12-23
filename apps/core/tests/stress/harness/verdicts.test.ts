@@ -46,6 +46,11 @@ describe("known stress failures", () => {
       "SHUTDOWN",
       `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS} Shutdown failed`,
     ],
+    [
+      "stop-while-busy",
+      "SHUTDOWN",
+      `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS.replace("Native output publication failed", "Another error")}\n${CLOSED_BUS}`,
+    ],
     ["index-while-active", "SHUTDOWN", `SIGTERM took 900 ms and exited with 1: ${CLOSED_BUS}`],
     ["stop-while-busy", "MEMORY", "RSS went from 401.48 MiB to 3395.12 MiB"],
     ["wide-workflows", "BLEED", 'the canary got ""'],

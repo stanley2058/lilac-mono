@@ -56,7 +56,8 @@ async function ready(url: string): Promise<void> {
  * own session, which the interrupt does not reach.
  */
 export function outliving(script: string, ...args: string[]) {
-  const child = Bun.spawn(["sh", "-c", script, "sh", ...args], {
+  // When a test times out, Bun sends SIGTERM to all processes that the test started.
+  const child = Bun.spawn(["sh", "-c", `trap '' TERM\n${script}`, "sh", ...args], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

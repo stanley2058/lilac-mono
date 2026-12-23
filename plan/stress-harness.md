@@ -208,9 +208,13 @@ search. A fresh client must reach the same state as the client that was connecte
 
 ### Known failures
 
-A test asserts that its verdict list equals its entry in `known.ts`. A new verdict fails the run. A fixed bug also
-fails it, until the entry is removed. `test.failing` is not enough here, because a second fault would hide behind
+A test asserts that its verdict list equals its `KNOWN` entry in `known.ts`. A new verdict fails the run. A fixed bug
+also fails it, until the entry is removed. `test.failing` is not enough here, because a second fault would hide behind
 the first.
+
+Some known failures appear only in some runs, because of random timing or a value near a bound. `POSSIBLE` lists them
+with a limit. Such a failure may be absent. It fails the run when it is over its limit, or when its detail does not
+have the expected form.
 
 ### Changes to shared test helpers
 

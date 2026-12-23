@@ -22,6 +22,8 @@ type Observed = {
   closes: number[];
   offline: boolean;
   sockets: Set<WebSocket>;
+  /** When the page began to follow a thread. */
+  followedAt?: number;
 };
 
 declare global {
@@ -65,6 +67,7 @@ function observePage(): void {
     override send(data: Parameters<WebSocket["send"]>[0]): void {
       const method = typeof data === "string" ? /"u":"([^"]+)"/u.exec(data)?.[1] : undefined;
       if (method) observed.calls[method] = (observed.calls[method] ?? 0) + 1;
+      if (method === "/streams/watch") observed.followedAt ??= Date.now();
       super.send(data);
     }
   };
@@ -75,6 +78,18 @@ export class Tab {
 
   async open(url: string): Promise<void> {
     await this.page.goto(url, { waitUntil: "commit" });
+  }
+
+  /** From when until when the page loaded what it needs to follow its thread. */
+  loading(): Promise<{ from: number; to: number }> {
+    return this.page.evaluate(() => ({
+      from: performance.timeOrigin,
+      to: window.stress.followedAt ?? 0,
+    }));
+  }
+
+  close(): Promise<void> {
+    return this.page.context().close();
   }
 
   /** Waits until the page shows `text`, and returns how long that took, or nothing if it never did. */
@@ -221,14 +236,15 @@ export class Browser {
       viewport: { width: 1280, height: 900 },
       serviceWorkers: "block",
     });
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => context.close());
     const [name, value] = lane.session.credentials.cookie.split(";")[0]!.split(/=(.*)/su);
     await context.addCookies([{ name: name!, value: value!, url: nativeUrl }]);
     await context.addInitScript(observePage);
     const tab = new Tab(await context.newPage());
     await tab.open(`${nativeUrl}/threads/${thread}`);
-    await tab.page.waitForFunction(() => window.stress.calls["/streams/watch"], undefined, {
-      timeout: 30_000,
-    });
+    await tab.page.waitForFunction(() => window.stress.followedAt, undefined, { timeout: 30_000 });
+    cleanup.move();
     return tab;
   }
 

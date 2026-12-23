@@ -35,7 +35,6 @@ systemctl --user stop "$2-*.scope" && exec rm -rf "$1"`;
 
 const scopePrefix = (directory: string) => `lilac-stress-${path.basename(directory)}`;
 
-/** Runs a command in a scope that ends when the case directory is removed. */
 export function inScope(directory: string, name: string, properties: string[] = []): string[] {
   const unit = `--unit=${scopePrefix(directory)}-${name}`;
   // A scope that appears after the removal looked for them does not run its command.
@@ -503,14 +502,13 @@ export class StressCore {
     return undefined;
   }
 
-  /** The last lines that Core logged, without stack traces. */
+  /** What Core logged from its first fatal error on, or else its last lines, without stack traces. */
   async log(): Promise<string> {
     const file = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
-    const lines = (await file.text().catch(() => "")).trimEnd().split("\n");
-    return lines
-      .filter((line) => !/^\S+\s+\[\w+\]\s+\[[^\]]+\]\s{2,}/u.test(line))
-      .slice(-5)
-      .join("\n");
+    const logged = (await file.text().catch(() => "")).trimEnd().split("\n");
+    const lines = logged.filter((line) => !/^\S+\s+\[\w+\]\s+\[[^\]]+\]\s{2,}/u.test(line));
+    const fatal = lines.findIndex((line) => line.includes("Fatal process error"));
+    return lines.slice(fatal < 0 ? -5 : fatal).join("\n");
   }
 
   /** Replies that Core's own schema rejected. The caller can take such an error for a lost connection. */

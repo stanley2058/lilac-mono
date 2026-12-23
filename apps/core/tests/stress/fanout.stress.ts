@@ -15,6 +15,8 @@ const KIB = 1024;
 const FULL = process.env.LILAC_STRESS_TIER === "full";
 /** What the audit allows an agent to store for each child: its request, its transcript, and its events. */
 const AGENT_BYTES = 8 * KIB;
+/** How many connections to Redis Core may use to read streams. */
+const CONNECTIONS = 384;
 
 let lane: Lane;
 beforeAll(async () => {
@@ -225,8 +227,8 @@ fanoutTest("three wide workflows at once", "wide-workflows", async (own) => {
 
 test.concurrent("mentions while agents hold every connection", async () => {
   const id = "full-pool-mentions";
-  // Together they are the 64 runs that may be active, and hold most of the 384 connections. Core needs the
-  // rest for itself.
+  // Together they are the 64 runs that may be active, and hold most of the connections. Core needs the rest
+  // for itself.
   const wideRuns = 5;
   const singleRuns = 59;
   const channels = ["one", "two", "three", "four"];
@@ -259,8 +261,14 @@ test.concurrent("mentions while agents hold every connection", async () => {
         const runs = await startRuns(own, agents("wide", 64), wideRuns);
         await poll(() => asked.size === wideRuns * 64, 240_000);
         const single = await startRuns(own, agents("single", 1), singleRuns);
-        const full = () => single.some((run) => readRun(own, run).state === "failed");
-        if (!(await poll(full, 30_000))) throw new Error("The agents left connections free");
+        const isRefused = () => single.some((run) => readRun(own, run).state === "failed");
+        // Core reads streams from these connections only.
+        const hasNoneLeft = async () => {
+          const clients = String(await own.core.redis.client("LIST"));
+          return (clients.match(/ cmd=xread(?:group)? /gu) ?? []).length >= CONNECTIONS;
+        };
+        if (!(await poll(isRefused, 30_000)) || !(await poll(hasNoneLeft, 10_000)))
+          throw new Error("The agents left connections free");
 
         for (const name of channels)
           discord.userMessage({
@@ -281,8 +289,9 @@ test.concurrent("mentions while agents hold every connection", async () => {
         );
         const results = await ended(own, [...runs, ...single], 240_000);
         for (const { id: run, state, detail } of results) {
-          const isRefused = single.includes(run) && detail?.includes("acquire a Redis delivery");
-          if (state !== "succeeded" && !(state === "failed" && isRefused))
+          const lacksConnection =
+            single.includes(run) && detail?.includes("acquire a Redis delivery");
+          if (state !== "succeeded" && !(state === "failed" && lacksConnection))
             report("FAILED", `a run is ${state}: ${detail}`);
         }
         const missing = channels.filter((name) => answers(name) === 0);
