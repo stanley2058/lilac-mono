@@ -138,6 +138,9 @@ class LiveRawBus implements RawBus {
   async fetch(_topic: string, _options: FetchOptions) {
     return { messages: [] };
   }
+  async watermark(_topic: string) {
+    return this.sequence ? `${this.sequence}-0` : null;
+  }
   async close() {
     this.subscriptions.clear();
   }

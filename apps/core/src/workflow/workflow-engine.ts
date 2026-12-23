@@ -18,6 +18,7 @@ import {
   lilacEventTypes,
   outReqTopic,
   type LilacBus,
+  type Offset,
 } from "@stanley2058/lilac-event-bus";
 import {
   createLogger,
@@ -2159,13 +2160,17 @@ export class WorkflowEngine {
         usage = message.data.usage ?? null;
       }
     };
-    const handleLifecycleMessages = async (
-      entries: readonly { readonly msg: DecodedLilacMessageForTopic<"evt.request"> }[],
-    ): Promise<void> => {
-      for (const entry of entries) {
-        const handled = await handleLifecycleMessage(entry.msg);
-        if (handled.isErr()) return;
-      }
+    const startOperation = async (): Promise<void> => {
+      const started = this.input.store.transitionOperation({
+        runOwnerId: this.workerId,
+        runId: input.run.runId,
+        operationId: input.operation.operationId,
+        from: "dispatched",
+        to: "running",
+        now: this.now(),
+      });
+      if (!started) return;
+      await this.publishOperation(input.revision, input.operation, "running", "dispatched");
     };
     const handleLifecycleMessage = async (
       message: DecodedLilacMessageForTopic<"evt.request">,
@@ -2196,15 +2201,7 @@ export class WorkflowEngine {
       if (currentOutcome.kind === "error") return Result.err(currentOutcome.error);
       const current = currentOutcome.operation;
       if (message.data.state === "running" && current?.state === "dispatched") {
-        this.input.store.transitionOperation({
-          runOwnerId: this.workerId,
-          runId: input.run.runId,
-          operationId: input.operation.operationId,
-          from: "dispatched",
-          to: "running",
-          now: this.now(),
-        });
-        await this.publishOperation(input.revision, input.operation, "running", "dispatched");
+        await startOperation();
       }
       const terminalState = message.data.state;
       if (
@@ -2268,6 +2265,22 @@ export class WorkflowEngine {
       if (outcome.status === "return") return outcome.value;
       return Result.ok(undefined);
     };
+    // The topic holds every request, so reading it from the start makes each dispatch pay for all of
+    // them. An earlier end of this dispatch has a durable receipt.
+    const lifecycleWatermark = await this.input.bus.getTopicWatermark("evt.request");
+    const lifecycleStart = lifecycleWatermark.match<
+      | { readonly kind: "ok"; readonly offset: Offset }
+      | { readonly kind: "error"; readonly detail: string }
+    >({
+      ok: (cursor) => ({
+        kind: "ok",
+        offset: cursor ? { type: "cursor", cursor } : { type: "begin" },
+      }),
+      err: (error) => ({ kind: "error", detail: error.message }),
+    });
+    if (lifecycleStart.kind === "error") {
+      return failedAgentRequest(`Workflow lifecycle watermark failed: ${lifecycleStart.detail}`);
+    }
     const outSubscription = await this.input.bus.subscribeTopic(
       outReqTopic(input.requestId),
       { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
@@ -2301,7 +2314,7 @@ export class WorkflowEngine {
       "evt.request",
       {
         mode: "tail",
-        offset: { type: "begin" },
+        offset: lifecycleStart.offset,
         batch: { maxWaitMs: 100 },
       },
       async (message): Promise<ResultType<void, WorkflowLifecycleDeliveryFailed>> => {
@@ -2365,6 +2378,10 @@ export class WorkflowEngine {
           });
           armIdle();
           await pollReceipt();
+          // A live owner can have published its start before the watermark.
+          if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
+            await startOperation();
+          }
           const receiptPollingDefect = pollReceipts();
           if (input.reconcile || input.publishRequest) {
             let outputCursor: string | undefined;
@@ -2407,51 +2424,6 @@ export class WorkflowEngine {
                 break;
               }
             } while (!settled);
-
-            if (terminal === null) {
-              let lifecycleCursor: string | undefined;
-              do {
-                const fetched = await this.input.bus.fetchTopic("evt.request", {
-                  offset: lifecycleCursor
-                    ? { type: "cursor", cursor: lifecycleCursor }
-                    : { type: "begin" },
-                  limit: 1_000,
-                });
-                const fetchOutcome = fetched.match<
-                  | {
-                      readonly kind: "ok";
-                      readonly messages: Array<{
-                        readonly msg: DecodedLilacMessageForTopic<"evt.request">;
-                        readonly cursor: string;
-                      }>;
-                      readonly next?: string;
-                    }
-                  | { readonly kind: "error"; readonly error: WorkflowReconciliationFetchFailed }
-                >({
-                  ok: ({ messages, next }) => ({ kind: "ok", messages, next }),
-                  err: (error) => ({
-                    kind: "error",
-                    error: toWorkflowReconciliationFetchFailed(error),
-                  }),
-                });
-                if (fetchOutcome.kind === "error") {
-                  const fetchFailure = fetchOutcome.error;
-                  terminal = failedAgentRequest(fetchFailure.message);
-                  finishResult(terminal);
-                  break;
-                }
-                await handleLifecycleMessages(fetchOutcome.messages);
-                const previous = lifecycleCursor;
-                lifecycleCursor = fetchOutcome.next;
-                if (
-                  fetchOutcome.messages.length < 1_000 ||
-                  !lifecycleCursor ||
-                  lifecycleCursor === previous
-                ) {
-                  break;
-                }
-              } while (!settled);
-            }
           }
           if (input.publishRequest && !settled) {
             await this.input.beforePromptPublication?.({

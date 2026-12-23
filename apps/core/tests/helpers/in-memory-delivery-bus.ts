@@ -251,6 +251,7 @@ export function createInMemoryDeliveryBus(
         next: existing.length > 0 ? existing[existing.length - 1]!.id : undefined,
       };
     },
+    watermark: async (topic) => topics.get(topic)?.at(-1)?.id ?? null,
     close: async () => undefined,
   };
 }

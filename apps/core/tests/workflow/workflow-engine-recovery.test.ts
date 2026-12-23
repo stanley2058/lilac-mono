@@ -290,6 +290,104 @@ describe("WorkflowEngine", () => {
       }
     });
   }
+  it("shows an adopted request as running when its live owner started it earlier", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-live-adoption-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new LiveCapturingRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const dispatched = Promise.withResolvers<{
+      requestId: string;
+      runId: string;
+      operationId: string;
+      dispatchEpoch: string;
+    }>();
+    const options = {
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+    };
+    const first = new WorkflowEngine({
+      ...options,
+      subscriptionId: "live-adoption-first",
+      now: () => 10,
+      dispatchAgentRequest: async (request) => {
+        const runOwnerId = workflowStoreValue(store.getRun("run-1"))?.claimedBy;
+        if (!runOwnerId) throw new Error("Missing initial run owner");
+        expect(
+          store.claimWorkflowRequestPromptPublication({
+            requestId: request.requestId,
+            runId: request.run.runId,
+            operationId: request.operation.operationId,
+            runOwnerId,
+            now: 10,
+          }),
+        ).toBe(true);
+        expect(
+          store.claimWorkflowRequest({
+            requestId: request.requestId,
+            dispatchEpoch: request.dispatchEpoch,
+            ownerId: "live-runner",
+            now: 10,
+          }),
+        ).toBe(true);
+        dispatched.resolve({
+          requestId: request.requestId,
+          runId: request.run.runId,
+          operationId: request.operation.operationId,
+          dispatchEpoch: request.dispatchEpoch,
+        });
+        return await new Promise((resolve) => {
+          request.signal.addEventListener(
+            "abort",
+            () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
+            { once: true },
+          );
+        });
+      },
+    });
+    const replacement = new WorkflowEngine({
+      ...options,
+      subscriptionId: "live-adoption-second",
+      now: () => 70_000,
+    });
+    try {
+      await first.start();
+      const request = await dispatched.promise;
+      await first.stop();
+      expect(store.refreshWorkflowRequestClaim(request.requestId, "live-runner", 70_000)).toBe(
+        true,
+      );
+      await replacement.start();
+      await waitFor(
+        () => workflowStoreValue(store.listOperations("run-1"))[0]?.state === "running",
+      );
+      expect(
+        store.recordWorkflowRequestTerminal({
+          ...request,
+          ownerId: "live-runner",
+          state: "resolved",
+          output: "adopted result",
+          now: 70_001,
+        }),
+      ).toBe(true);
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("adopted result");
+      expect(raw.messages.map((message) => message.data)).not.toContainEqual(
+        expect.objectContaining({ queue: "prompt" }),
+      );
+    } finally {
+      await first.stop();
+      await replacement.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("keeps the exact dispatch alive when its receipt commits immediately after pause", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-pause-receipt-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -1017,7 +1115,7 @@ describe("WorkflowEngine", () => {
       );
       expect(lifecycleSubscription?.options).toEqual({
         mode: "tail",
-        offset: { type: "begin" },
+        offset: { type: "cursor", cursor: expect.any(String) },
         batch: { maxWaitMs: 100 },
       });
       expect(

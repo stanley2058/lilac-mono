@@ -81,8 +81,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "large-prompts": ["FAILED"],
   // Each agent holds two of the 256 connections that wait for events.
   "wide-workflows": ["FAILED"],
-  // Each agent reads the lifecycle events of all requests since the deployment began, twice.
-  "agents-after-history": ["GROWTH"],
   // A run of Chinese characters is one word to the full-text index.
   "chinese-search": ["LOSS"],
   // A search that fails stops the search workers for good.
@@ -119,10 +117,6 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   // Each new message makes Core read the delivery of every one that waits. It takes over 100 to notice.
   steers: ["STALL"],
   "wide-workflows": ["BLEED"],
-  // The cause of `agents-after-history`, where each agent adds to what the others read. Small runs hide it.
-  "many-agents": ["BLEED", "GROWTH"],
-  // While the agents read, three health checks of Redis in a row can take over 1 s. Core then ends itself.
-  "agents-after-history": ["EXIT", "POISON", "SHUTDOWN", "STUCK"],
   "many-threads": ["STALL"],
   // Turns and maintenance block Core, as in `turn-in-long-thread` and `old-turns-maintenance`.
   "index-while-active": ["SHUTDOWN", "STALL"],

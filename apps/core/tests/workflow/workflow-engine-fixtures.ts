@@ -138,6 +138,9 @@ export class LiveCapturingRawBus implements RawBus {
   async fetch(_topic: string, _options: FetchOptions) {
     return { messages: [] };
   }
+  async watermark(_topic: string) {
+    return this.sequence ? `${this.sequence}-0` : null;
+  }
   async trimBeforeCheckpoint() {
     return 0;
   }

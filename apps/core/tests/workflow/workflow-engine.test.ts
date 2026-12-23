@@ -700,38 +700,33 @@ describe("WorkflowEngine", () => {
         `workflow-engine-terminal-${terminalState}-${crypto.randomUUID()}.sqlite`,
       );
       const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      const raw = new CapturingRawBus();
+      const raw = new LiveCapturingRawBus();
       const bus = createLilacBus(raw);
       createApprovedRun(store);
       const source = agentWorkflowSource();
       const operationId = firstOperationId(source);
       const requestId = workflowAgentRequestId("run-1", operationId, 0);
-      const dispatchEpoch = `historical-epoch-${terminalState}`;
-      const headers = {
-        request_id: requestId,
-        session_id: `workflow:run-1:${operationId}`,
-        request_client: "unknown",
-        workflow_dispatch_epoch: dispatchEpoch,
-      };
-      raw.history.push(
-        {
-          topic: outReqTopic(requestId),
-          id: "1-0",
-          ts: 10,
-          type: lilacEventTypes.EvtAgentOutputResponseText,
-          key: requestId,
-          headers,
-          data: { finalText: "historical result" },
-        },
-        {
-          topic: "evt.request",
-          id: "2-0",
-          ts: 11,
-          type: lilacEventTypes.EvtRequestLifecycleChanged,
-          key: requestId,
-          headers,
-          data: { state: terminalState, ts: 11 },
-        },
+      const responder = await startResultForTest(
+        bus.subscribeTopic(
+          "cmd.request",
+          { mode: "fanout", subscriptionId: `receiptless-${terminalState}` },
+          async (message) => {
+            if (message.data.queue !== "prompt") return okResultForTest();
+            const { headers } = message;
+            await bus.publish(
+              lilacEventTypes.EvtAgentOutputResponseText,
+              { finalText: "result without a receipt" },
+              { headers },
+            );
+            await bus.publish(
+              lilacEventTypes.EvtRequestLifecycleChanged,
+              { state: terminalState, ts: 11 },
+              { headers },
+            );
+            return okResultForTest();
+          },
+          () => "commit",
+        ),
       );
       const engine = new WorkflowEngine({
         bus,
@@ -742,7 +737,6 @@ describe("WorkflowEngine", () => {
         pollMs: 5,
         loadSnapshot: async () => source,
         compileSource: compileTestWorkflow,
-        createDispatchEpoch: () => dispatchEpoch,
       });
       try {
         await engine.start();
@@ -760,7 +754,7 @@ describe("WorkflowEngine", () => {
           false,
         );
         expect(
-          raw.messages.some(
+          raw.messages.filter(
             (message) =>
               message.type === lilacEventTypes.CmdRequestMessage &&
               message.headers?.request_id === requestId &&
@@ -769,9 +763,10 @@ describe("WorkflowEngine", () => {
               "queue" in message.data &&
               message.data.queue === "prompt",
           ),
-        ).toBe(false);
+        ).toHaveLength(1);
       } finally {
         await engine.stop();
+        await stopResultForTest(responder.stop());
         await bus.close();
         store.close();
         rmSync(dbPath, { force: true });
@@ -779,86 +774,119 @@ describe("WorkflowEngine", () => {
     };
     await Promise.all((["resolved", "failed", "cancelled"] as const).map(failsClosed));
   });
-  it("fails both reconciliation fetches on contract-invalid events without exposing payloads", async () => {
-    for (const invalidTopic of ["output", "lifecycle"] as const) {
-      const dbPath = join(
-        tmpdir(),
-        `workflow-engine-invalid-${invalidTopic}-fetch-${crypto.randomUUID()}.sqlite`,
+  it("fails the output reconciliation fetch on a contract-invalid event without exposing its payload", async () => {
+    const dbPath = join(
+      tmpdir(),
+      `workflow-engine-invalid-output-fetch-${crypto.randomUUID()}.sqlite`,
+    );
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new CapturingRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const source = agentWorkflowSource();
+    const operationId = firstOperationId(source);
+    const requestId = workflowAgentRequestId("run-1", operationId, 0);
+    const topic = outReqTopic(requestId);
+    raw.history.push({
+      topic,
+      id: "invalid-output-1",
+      ts: 10,
+      type: lilacEventTypes.EvtAgentOutputResponseText,
+      key: requestId,
+      headers: {
+        request_id: requestId,
+        session_id: `workflow:run-1:${operationId}`,
+        request_client: "unknown",
+        workflow_dispatch_epoch: "invalid-fetch-epoch",
+      },
+      data: { finalText: { secretUndecodedPayload: "must-not-escape" } },
+    });
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "invalid-output-fetch",
+      pollMs: 5,
+      loadSnapshot: async () => source,
+      compileSource: compileTestWorkflow,
+      createDispatchEpoch: () => "invalid-fetch-epoch",
+    });
+    try {
+      await engine.start();
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
+        `Workflow reconciliation rejected an invalid ${topic} event`,
       );
-      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      class ContractInvalidFetchRawBus extends CapturingRawBus {
-        readonly fetchedTopics: string[] = [];
-        override async fetch(topic: string, options: FetchOptions) {
-          this.fetchedTopics.push(topic);
-          return await super.fetch(topic, options);
-        }
+      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).not.toContain(
+        "secretUndecodedPayload",
+      );
+      expect(
+        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+      ).toBe(false);
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("reads the request lifecycle only from its own dispatch on", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-lifecycle-tail-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const fetchedTopics: string[] = [];
+    class HistoryRawBus extends CapturingRawBus {
+      override async fetch(topic: string, options: FetchOptions) {
+        fetchedTopics.push(topic);
+        return await super.fetch(topic, options);
       }
-      const raw = new ContractInvalidFetchRawBus();
-      const bus = createLilacBus(raw);
-      createApprovedRun(store);
-      const source = agentWorkflowSource();
-      const operationId = firstOperationId(source);
-      const requestId = workflowAgentRequestId("run-1", operationId, 0);
-      const topic = invalidTopic === "output" ? outReqTopic(requestId) : "evt.request";
+    }
+    const raw = new HistoryRawBus();
+    for (let id = 1; id <= 3; id++) {
       raw.history.push({
-        topic,
-        id: `invalid-${invalidTopic}-1`,
-        ts: 10,
-        type:
-          invalidTopic === "output"
-            ? lilacEventTypes.EvtAgentOutputResponseText
-            : lilacEventTypes.EvtRequestLifecycleChanged,
-        key: requestId,
+        topic: "evt.request",
+        id: `${id}-0`,
+        ts: id,
+        type: lilacEventTypes.EvtRequestLifecycleChanged,
+        key: `older-${id}`,
         headers: {
-          request_id: requestId,
-          session_id: `workflow:run-1:${operationId}`,
-          request_client: "unknown",
-          workflow_dispatch_epoch: "invalid-fetch-epoch",
+          request_id: `older-${id}`,
+          session_id: "older-session",
+          request_client: "discord",
         },
-        data:
-          invalidTopic === "output"
-            ? { finalText: { secretUndecodedPayload: "must-not-escape" } }
-            : { state: { secretUndecodedPayload: "must-not-escape" } },
+        data: { state: "resolved", ts: id },
       });
-      const engine = new WorkflowEngine({
-        bus,
-        store,
-        blobStore,
-        dataDir: dirname(dbPath),
-        subscriptionId: `invalid-${invalidTopic}-fetch`,
-        pollMs: 5,
-        loadSnapshot: async () => source,
-        compileSource: compileTestWorkflow,
-        createDispatchEpoch: () => "invalid-fetch-epoch",
-      });
-      try {
-        await engine.start();
-        await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-        expect(raw.fetchedTopics).toEqual(
-          invalidTopic === "output" ? [outReqTopic(requestId)] : [outReqTopic(requestId), topic],
-        );
-        expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
-          `Workflow reconciliation rejected an invalid ${topic} event`,
-        );
-        expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).not.toContain(
-          "secretUndecodedPayload",
-        );
-        expect(
-          raw.messages.some(
-            (message) =>
-              message.type === lilacEventTypes.CmdRequestMessage &&
-              typeof message.data === "object" &&
-              message.data !== null &&
-              "queue" in message.data &&
-              message.data.queue === "prompt",
-          ),
-        ).toBe(false);
-      } finally {
-        await engine.stop();
-        await bus.close();
-        store.close();
-        rmSync(dbPath, { force: true });
-      }
+    }
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "lifecycle-tail",
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+    });
+    try {
+      await engine.start();
+      await waitFor(() =>
+        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+      );
+      expect(
+        raw.subscriptionOptions
+          .filter(({ topic }) => topic === "evt.request")
+          .map(({ options }) => options),
+      ).toEqual([
+        { mode: "tail", offset: { type: "cursor", cursor: "3-0" }, batch: { maxWaitMs: 100 } },
+      ]);
+      expect(fetchedTopics).not.toContain("evt.request");
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
     }
   });
   it("fails closed for every terminal lifecycle state that mismatches its exact receipt", async () => {
