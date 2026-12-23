@@ -144,6 +144,9 @@ describe("bash output sanitizer stream", () => {
   it.each([
     ["https://[dead]:secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
     ["https://[::1]:80secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
+    ["https://[::1]:80-secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
+    ["https://[::1],secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
+    [`https://user:80"secret@x.test/ end`, "https://<redacted>:<redacted>@x.test/ end"],
     ["http://[2001:db8::1]:8080/a end", "http://[2001:db8::1]:8080/a end"],
     ["http://[::1] end", "http://[::1] end"],
   ])(

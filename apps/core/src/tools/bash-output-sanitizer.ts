@@ -362,9 +362,10 @@ type OpenSecret = {
 const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
-const NOT_A_PORT = String.raw`(?!\d{1,5}[/?#"'])`;
-// A cut right after the bracket or the port can hide that a password follows.
-const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[(?:[\da-f.]*:){2,}[\da-f.]*\](?:[^:]|:\d{1,5}[^\w@]))`;
+// Only `/`, `?`, or `#` ends an address. After any other character, the text so far can be the first part
+// of a password, unless more text without a space or `@` follows than a password has.
+const NOT_A_PORT = String.raw`(?!\d{1,5}(?:[/?#]|["'][^\s@]{1024}))`;
+const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[(?:[\da-f.]*:){2,}[\da-f.]*\](?::\d{1,5})?(?:[/?#]|[^\w@:][^\s@]{1024}))`;
 const OPEN_USERINFO = new RegExp(
   String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)${NOT_AN_IPV6_ADDRESS}[^\s/:@]*(?::${NOT_A_PORT}|$))`,
   "gi",
