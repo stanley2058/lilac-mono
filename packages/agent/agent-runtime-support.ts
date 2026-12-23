@@ -22,11 +22,12 @@ import {
   rethrowAgentPanic,
   type OpaqueAgentValue,
 } from "./failure-adapters";
-import { cloneAgentMessage as cloneQueuedMessageValue } from "./message-clone";
+import { cloneAgentMessage as cloneQueuedMessageValue, cloneMessage } from "./message-clone";
 import type { AgentToolCall } from "./tool-call";
 import type { ToolBatchExecutionFailed } from "./agent-tool-host";
 import type { AgentRecoveryRequired } from "./agent-adapter";
 export type { StepToolSnapshot, ExternalToolExecutionOutcome } from "./agent-tool-host";
+export { cloneMessage } from "./message-clone";
 export const LENGTH_RECOVERY_CONTINUE_TEXT =
   "Continue from the compacted context. Do not retry any tool call that was truncated unless it is still necessary.";
 export const LENGTH_RECOVERY_PROVIDER_OPTIONS = {
@@ -454,33 +455,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
     captureModelViewMessages?: boolean;
   };
 };
-
-export function cloneMessage(message: AssistantModelMessage): AssistantModelMessage;
-export function cloneMessage(message: ToolModelMessage): ToolModelMessage;
-export function cloneMessage(message: ModelMessage): ModelMessage;
-export function cloneMessage(message: ModelMessage): ModelMessage {
-  if (message.role === "assistant") {
-    return {
-      ...message,
-      content: Array.isArray(message.content)
-        ? message.content.map((part) => Object.assign({}, part))
-        : message.content,
-    };
-  }
-  if (message.role === "tool") {
-    return {
-      ...message,
-      content: message.content.map((p) => ({ ...p })),
-    };
-  }
-  if (message.role === "user" && Array.isArray(message.content)) {
-    return {
-      ...message,
-      content: message.content.map((p) => ({ ...p })),
-    };
-  }
-  return { ...message };
-}
 
 export class AgentStateTransitionFailed extends TaggedError("AgentStateTransitionFailed")<{
   readonly operation: string;

@@ -508,7 +508,7 @@ export class AgentAttempt {
     const invalidInputs = this.validateCommittedInputs(messages, inputIds);
     if (invalidInputs) return invalidState(invalidInputs);
     return Result.gen(function* (this: AgentAttempt) {
-      const cloned = yield* Result.all(history.map(cloneAgentMessage)).mapError(
+      const added = yield* Result.all(messages.map(cloneAgentMessage)).mapError(
         (error) =>
           new AgentAdapterFailure({
             reason: "invalid-state",
@@ -517,7 +517,7 @@ export class AgentAttempt {
           }),
       );
       yield* this.transition(inputIds, ["reserved", "provider-owned"], "committed");
-      this.history = cloned;
+      this.history = [...this.history, ...added];
       return Result.ok(undefined);
     }, this);
   }

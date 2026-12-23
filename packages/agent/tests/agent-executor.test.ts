@@ -1028,7 +1028,7 @@ describe("provider-neutral agent executor", () => {
     ).toBe(true);
   });
 
-  test("adapter state views cannot mutate canonical history or nested message content", async () => {
+  test("adapter state views share canonical messages but not the state around them", async () => {
     const controlled = new ControlledAdapter();
     const hostCreated = Promise.withResolvers<AgentExecutionHost>();
     const adapter: AgentAdapter<AgentExecutionHost> = {
@@ -1059,12 +1059,6 @@ describe("provider-neutral agent executor", () => {
         },
       ],
     });
-    const first = view.messages[0];
-    if (first?.role !== "user" || typeof first.content === "string")
-      throw new Error("Expected multipart user message");
-    const part = first.content[0];
-    if (part?.type !== "text") throw new Error("Expected user text part");
-    part.text = "mutated";
     const system = view.system;
     if (typeof system === "string" || !("role" in system))
       throw new Error("Expected system message");
@@ -1076,6 +1070,7 @@ describe("provider-neutral agent executor", () => {
     expect(host.readState().messages).toEqual([
       { role: "user", content: [{ type: "text", text: "question" }] },
     ]);
+    expect(view.messages[0]).toBe(agent.state.messages[0]!);
     expect(host.readState().system).toEqual({ role: "system", content: "original system" });
     expect(host.readState().providerOptions).toEqual({
       test: { nested: { value: "original option" } },

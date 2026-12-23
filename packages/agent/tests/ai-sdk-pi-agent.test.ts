@@ -643,6 +643,38 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     expect(withResult?.slice(0, -1)).toEqual(beforeRun!);
   });
 
+  it("shares committed messages between the history and its checkpoints without a copy", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const question: ModelMessage = {
+      role: "user",
+      content: [{ type: "file", mediaType: "image/png", data: bytes }],
+    };
+    const checkpoints: (readonly ModelMessage[])[] = [];
+    const agent = createAgent({
+      model: mockModel([
+        toolCallStream("lookup-1", "lookup"),
+        toolCallStream("lookup-2", "lookup"),
+        textStream("answer", "done"),
+      ]),
+      messages: [question, { role: "assistant", content: "seen" }],
+      tools: { lookup: noInputTool(() => "found") },
+      recoveryCheckpointHandler: (messages) => {
+        checkpoints.push(messages);
+      },
+    });
+
+    await agent.prompt("look it up twice");
+
+    const history = agent.state.messages;
+    expect(history).toHaveLength(8);
+    expect(history[0]).not.toBe(question);
+    expect(history[0]).toMatchObject({ content: [{ data: bytes }] });
+    const [first, last] = [checkpoints[0]!, checkpoints.at(-1)!];
+    expect(first).toHaveLength(3);
+    for (const [index, message] of first.entries()) expect(message).toBe(history[index]!);
+    for (const [index, message] of last.entries()) expect(message).toBe(history[index]!);
+  });
+
   it("checkpoints delivered steering and its follow-up before the next model call", async () => {
     const checkpointEntered = deferred();
     const releaseCheckpoint = deferred();

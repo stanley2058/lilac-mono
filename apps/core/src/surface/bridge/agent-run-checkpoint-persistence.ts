@@ -71,6 +71,19 @@ function containsStoredBlob(messages: readonly StoredMessageV1[]): boolean {
   return false;
 }
 
+function unchangedStoredMessages(
+  previous: PreviousCheckpointProjection,
+  messages: readonly ModelMessage[],
+): readonly StoredMessageV1[] {
+  const { providerMessages, storedMessages } = previous;
+  if (providerMessages.length !== storedMessages.length) return [];
+  const changed = providerMessages.findIndex((message, index) => {
+    const next = messages[index];
+    return message !== next && !isDeepStrictEqual(message, next);
+  });
+  return changed < 0 ? storedMessages : storedMessages.slice(0, changed);
+}
+
 async function projectCheckpointMessages(input: {
   readonly messages: readonly ModelMessage[];
   readonly previousCheckpoint?: PreviousCheckpointProjection;
@@ -88,18 +101,8 @@ async function projectCheckpointMessages(input: {
     );
   }
   const previous = input.previousCheckpoint;
-  const canReusePrevious =
-    previous !== undefined &&
-    previous.providerMessages.length === previous.storedMessages.length &&
-    previous.providerMessages.length <= input.messages.length &&
-    previous.providerMessages.every((message, index) => {
-      const next = input.messages[index];
-      return message === next || isDeepStrictEqual(message, next);
-    });
-  const reusableMessages = canReusePrevious ? previous.storedMessages : [];
-  const messagesToProject = canReusePrevious
-    ? input.messages.slice(previous.providerMessages.length)
-    : input.messages;
+  const reusableMessages = previous ? unchangedStoredMessages(previous, input.messages) : [];
+  const messagesToProject = input.messages.slice(reusableMessages.length);
   const direct = input.identityProjection.project(messagesToProject);
   const directDecision = direct.match<
     | { readonly kind: "projected"; readonly messages: StoredMessageV1[] }

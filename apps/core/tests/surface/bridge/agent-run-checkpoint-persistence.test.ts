@@ -15,6 +15,7 @@ import {
   agentRunCheckpointV1Schema,
   AgentRunJournalConflict,
   SqliteAgentRunJournal,
+  type AgentRunJournalHandle,
 } from "../../../src/surface/bridge/agent-run-journal";
 import {
   createStoredMessageIdentityProjectionV1,
@@ -206,6 +207,73 @@ describe("blob-backed agent run checkpoints", () => {
     );
 
     expect(persisted.messages).toEqual(storedMessages);
+    journal.close();
+    transcriptStore.close();
+    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+  });
+
+  it("keeps the stored form of the messages before the first change", async () => {
+    const { blobStore, transcriptStore, owner, journal, identityProjection } =
+      await checkpointFixture();
+    const projected: unknown[] = [];
+    const persist = async (
+      handle: AgentRunJournalHandle,
+      messages: readonly ModelMessage[],
+      previousCheckpoint?: Parameters<
+        typeof persistBlobBackedAgentRunCheckpoint
+      >[0]["previousCheckpoint"],
+    ) =>
+      resultValue(
+        await persistBlobBackedAgentRunCheckpoint({
+          handle,
+          journal,
+          messages,
+          ...(previousCheckpoint ? { previousCheckpoint } : {}),
+          identityProjection: {
+            ...identityProjection,
+            project: (input) => {
+              projected.push(input);
+              return identityProjection.project(input);
+            },
+          },
+          blobStore,
+          transcriptStore,
+          retainedRequestDeliveries: [],
+        }),
+      );
+    const result = (toolCallId: string): ModelMessage => ({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId,
+          toolName: "lookup",
+          output: { type: "text", value: toolCallId },
+        },
+      ],
+    });
+    const call: ModelMessage = {
+      role: "assistant",
+      content: ["first", "second"].map((toolCallId) => ({
+        type: "tool-call" as const,
+        toolCallId,
+        toolName: "lookup",
+        input: {},
+      })),
+    };
+    const question: ModelMessage = { role: "user", content: "question" };
+
+    const before = [question, call, result("second")];
+    const saved = await persist(resultValue(journal.openRun(owner)), before);
+    const after = [question, call, result("first"), result("second")];
+    const next = await persist(saved.handle, after, {
+      providerMessages: before,
+      storedMessages: saved.messages,
+    });
+
+    expect(projected).toEqual([before, after.slice(2)]);
+    expect(next.messages.slice(0, 2)).toEqual(saved.messages.slice(0, 2));
+    expect(next.messages).toHaveLength(4);
     journal.close();
     transcriptStore.close();
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));

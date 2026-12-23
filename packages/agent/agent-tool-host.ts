@@ -21,6 +21,7 @@ import {
 import { captureAgentPromise, rethrowAgentPanic, type OpaqueAgentValue } from "./failure-adapters";
 import type { AgentToolCall } from "./tool-call";
 import { cloneMessage, canonicalToolName } from "./agent-runtime-support";
+import { commitMessage } from "./message-clone";
 
 type AssistantContentParts = Extract<AssistantContent, unknown[]>;
 export type StepToolSnapshot<TOOLS extends ToolSet = ToolSet> = {
@@ -345,10 +346,7 @@ export class AgentToolHost<TOOLS extends ToolSet> {
         const part = settledParts[nextAppendIndex];
         if (!part) break;
 
-        const toolMessage: ModelMessage = {
-          role: "tool",
-          content: [part],
-        };
+        const toolMessage = commitMessage({ role: "tool", content: [part] });
 
         this.host.readState().messages.push(toolMessage);
         this.host.emit({ type: "message_start", message: cloneMessage(toolMessage) });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isGeneratedMessage } from "./generated-message";
+import { cloneMessage, isCommittedMessage } from "./message-clone";
 import { asSchema, streamText, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -109,30 +110,6 @@ function resultOutcome<T, E>(
     ok: (value) => ({ ok: true, value }),
     err: (error) => ({ ok: false, error }),
   });
-}
-
-function cloneMessage(message: ModelMessage): ModelMessage {
-  if (message.role === "assistant") {
-    return {
-      ...message,
-      content: Array.isArray(message.content)
-        ? message.content.map((part) => Object.assign({}, part))
-        : message.content,
-    };
-  }
-  if (message.role === "tool") {
-    return {
-      ...message,
-      content: message.content.map((p) => ({ ...p })),
-    };
-  }
-  if (message.role === "user" && Array.isArray(message.content)) {
-    return {
-      ...message,
-      content: message.content.map((p) => ({ ...p })),
-    };
-  }
-  return { ...message };
 }
 
 function cloneMessages(messages: readonly ModelMessage[]): ModelMessage[] {
@@ -290,6 +267,22 @@ export function stringifyTextOnly(value: unknown, space?: number): string {
   return "[unserializable text content omitted]";
 }
 
+/** Remembers a size of each committed message. Other messages can still change. */
+function rememberSize(measure: (message: ModelMessage) => number) {
+  const sizes = new WeakMap<ModelMessage, number>();
+  return (message: ModelMessage): number => {
+    const known = sizes.get(message);
+    if (known !== undefined) return known;
+    const size = measure(message);
+    if (isCommittedMessage(message)) sizes.set(message, size);
+    return size;
+  };
+}
+
+const serializedWeight = rememberSize((message) => textWeight(stringifyTextOnly(message)));
+
+const messageTokens = rememberSize(estimateMessageTokens);
+
 function estimateMessageTokens(message: ModelMessage): number {
   if (message.role === "user") {
     if (typeof message.content === "string") {
@@ -344,18 +337,22 @@ function estimateMessageTokens(message: ModelMessage): number {
 function estimateMessagesTokens(messages: readonly ModelMessage[]): number {
   let total = 0;
   for (const message of messages) {
-    total += estimateMessageTokens(message);
+    total += messageTokens(message);
   }
   return total;
 }
 
-const toolDefinitionTokens = new WeakMap<ToolSet[string], number>();
+/** By schema, because each step makes new tool objects around the same schemas. */
+const toolDefinitionTokens = new WeakMap<
+  object,
+  { readonly description: ToolSet[string]["description"]; readonly tokens: number }
+>();
 
 /** Counts what a request carries of a tool. The live object also holds the schema library's state. */
 async function estimateToolTokens(name: string, tool: ToolSet[string]): Promise<number> {
   const nameTokens = estimateTokensFromText(name);
-  const cached = toolDefinitionTokens.get(tool);
-  if (cached !== undefined) return nameTokens + cached;
+  const cached = toolDefinitionTokens.get(tool.inputSchema);
+  if (cached && cached.description === tool.description) return nameTokens + cached.tokens;
   const serialized = resultOutcome(
     await captureAgentPromise(async () =>
       JSON.stringify({
@@ -369,7 +366,8 @@ async function estimateToolTokens(name: string, tool: ToolSet[string]): Promise<
     return nameTokens;
   }
   const tokens = estimateTokensFromText(serialized.value);
-  toolDefinitionTokens.set(tool, tokens);
+  if (tool.inputSchema)
+    toolDefinitionTokens.set(tool.inputSchema, { description: tool.description, tokens });
   return nameTokens + tokens;
 }
 
@@ -383,9 +381,11 @@ async function estimateModelInputTokens(params: {
   // Provider usage is authoritative for multimodal occupancy. This fallback is
   // intentionally text-only: image tokens are provider-specific and must never
   // be inferred from encoded bytes, dimensions, or attachment count.
-  const textTokens = estimateTokensFromText(
-    stringifyTextOnly({ system: params.context.system, messages: params.messages }),
-  );
+  const { system } = params.context;
+  let weight = textWeight(stringifyTextOnly({ system, messages: [] }));
+  weight += Math.max(0, params.messages.length - 1) * ",".length;
+  for (const message of params.messages) weight += serializedWeight(message);
+  const textTokens = Math.ceil(weight / ASCII_CHARS_PER_TOKEN);
   return toolTokens.reduce((total, tokens) => total + tokens, textTokens);
 }
 
@@ -809,7 +809,7 @@ function chunkMessagesByEstimatedTokens(
   let currentTokens = 0;
 
   for (const message of messages) {
-    const tokens = Math.max(1, estimateMessageTokens(message));
+    const tokens = Math.max(1, messageTokens(message));
     if (current.length > 0 && currentTokens + tokens > budget) {
       chunks.push(current);
       current = [];
@@ -1220,7 +1220,7 @@ function retainServerCompactionUserMessages(
     ) {
       continue;
     }
-    const tokens = Math.max(1, estimateMessageTokens(message));
+    const tokens = Math.max(1, messageTokens(message));
     if (tokens > remaining) break;
     retained.push(cloneMessage(message));
     remaining -= tokens;

@@ -1,6 +1,6 @@
 import { groupToolCalls } from "./tool-call-scheduling";
 import { projectAgentOutput } from "./agent-output-projection";
-import { snapshotAgentMessage } from "./message-clone";
+import { commitMessage, snapshotAgentMessage } from "./message-clone";
 import { asSchema } from "ai";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -239,7 +239,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       system: options.system,
       modelSpecifier: options.modelSpecifier,
       tools: (options.tools ?? ({} as TOOLS)) as TOOLS,
-      messages: normalizeReplayMessages(options.messages ?? []),
+      messages: normalizeReplayMessages(options.messages ?? []).map(commitMessage),
       providerOptions: options.providerOptions,
       reasoning: options.reasoning,
       isStreaming: false,
@@ -465,7 +465,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
     const previousMessageCount = this.state.messages.length;
     const hadRecoveryCheckpoint = this.recoveryCheckpoint !== null;
-    this.state.messages = normalizeReplayMessages(messages);
+    this.state.messages = normalizeReplayMessages(messages).map(commitMessage);
     this.state.streamMessage = null;
     this.state.pendingToolCalls = new Set();
     this.recoveryCheckpoint =
@@ -802,10 +802,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   private appendMessage(message: ModelMessage) {
-    const normalizedMessage = normalizeAssistantToolCallInputMessage(message);
-    this.state.messages.push(normalizedMessage);
-    this.emit({ type: "message_start", message: cloneMessage(normalizedMessage) });
-    this.emit({ type: "message_end", message: cloneMessage(normalizedMessage) });
+    const committed = commitMessage(normalizeAssistantToolCallInputMessage(message));
+    this.state.messages.push(committed);
+    this.emit({ type: "message_start", message: cloneMessage(committed) });
+    this.emit({ type: "message_end", message: cloneMessage(committed) });
   }
 
   private selectSteeringDelivery(
@@ -1050,7 +1050,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       ...(checkpoint === null ? truncated.messages : cloneMessages(checkpoint.baseMessages)),
       ...appendBeforeRecovery,
       ...retryableSuffix,
-    ];
+    ].map(commitMessage);
     this.state.streamMessage = null;
     this.state.pendingToolCalls = new Set();
     this.recoveryCheckpoint = null;
@@ -1352,7 +1352,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         deferredTools,
       }) ?? canonicalMessages;
     if (seededMessages !== canonicalMessages)
-      this.state.messages = seededMessages.map(cloneMessage);
+      this.state.messages = seededMessages.map(commitMessage);
     canonicalMessages = seededMessages;
 
     const suffixStart =
@@ -1440,7 +1440,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       ? await this.normalizeNewToolMessage(truncatedToolResult)
       : null;
     for (const added of turn.newMessages) {
-      this.state.messages.push(added);
+      this.state.messages.push(commitMessage(added));
     }
     if (normalizedTruncatedToolResult) {
       this.appendMessage(normalizedTruncatedToolResult);
@@ -1941,7 +1941,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (!attempt) return;
     const canonical = truncateToLastValidBoundary(this.state.messages).messages;
     const previous = attempt.messages;
-    const prefixMatches = isDeepStrictEqual(canonical.slice(0, previous.length), previous);
+    const prefixMatches = previous.every(
+      (message, index) =>
+        message === canonical[index] || isDeepStrictEqual(message, canonical[index]),
+    );
     if (!prefixMatches) {
       const rebased = resultOutcome(attempt.rebase(canonical));
       if (!rebased.ok) this.failAdapter(rebased.error);
@@ -2184,7 +2187,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       projectToolContext ? projectToolContext(context) : Result.ok(context),
     );
     if (!seeded.ok) this.failAdapter(seeded.error);
-    if (!inherited) this.state.messages = seeded.value.canonicalMessages.map(cloneMessage);
+    if (!inherited) this.state.messages = seeded.value.canonicalMessages.map(commitMessage);
     this.synchronizeCanonicalHistory();
     this.activeExecutionFailurePhase = "model-call";
     return seeded.value;
@@ -2659,7 +2662,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         const started = resultOutcome(execution.start());
         if (!started.ok) this.failAdapter(started.error);
         for await (const received of execution.events) {
-          const event = this.expandNativeInputIds(received);
+          const event = this.commitEventMessages(this.expandNativeInputIds(received));
           this.requireActiveAttempt(attemptId);
           if (event.sequence !== this.adapterSequence)
             this.failAdapter(
@@ -2849,10 +2852,15 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     ];
     return { ...event, inputIds };
   }
+  /** The attempt and the history then hold the same messages. */
+  private commitEventMessages(event: AgentExecutionEvent): AgentExecutionEvent {
+    if (event.type !== "history-commit") return event;
+    return { ...event, messages: event.messages.map(commitMessage) };
+  }
   private async projectExecutionEvent(event: AgentExecutionEvent): Promise<void> {
     switch (event.type) {
       case "history-commit":
-        for (const message of event.messages) this.appendMessage(cloneMessage(message));
+        for (const message of event.messages) this.appendMessage(message);
         this.recoveryCheckpoint = null;
         this.markInputsCanonical(event.inputIds);
         this.steeringQueue = this.steeringQueue.filter(

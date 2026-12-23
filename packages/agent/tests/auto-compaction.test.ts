@@ -24,6 +24,7 @@ import {
   __autoCompactionInternals,
 } from "../auto-compaction";
 import { AiSdkPiAgent } from "../ai-sdk-pi-agent";
+import { commitMessage } from "../message-clone";
 import {
   hasMatchingOpenAIServerCompaction,
   materializeOpenAIServerCompaction,
@@ -2494,6 +2495,29 @@ describe("tool definition estimate", () => {
       expect(Math.abs(tokens - sent.length / 4)).toBeLessThan(10);
     }
     expect(builds).toBe(1);
+  });
+
+  it("serializes a committed message and a tool schema for one estimate only", async () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "Où est la gare ? ".repeat(100) },
+      { role: "assistant", content: [{ type: "text", text: "東京駅".repeat(100) }] },
+    ];
+    const committed = messages.map(commitMessage);
+    const estimate = (input: readonly ModelMessage[]) =>
+      __autoCompactionInternals.estimateModelInputTokens({
+        messages: input,
+        context: { system: "system", tools: { read: tool({ description, inputSchema }) } },
+      });
+    const expected = await estimate(messages);
+    expect(await estimate(committed)).toBe(expected);
+
+    const stringify = spyOn(JSON, "stringify");
+    const repeated = await estimate(committed);
+    const written = stringify.mock.results.map((result) => String(result.value)).join("");
+    stringify.mockRestore();
+
+    expect(repeated).toBe(expected);
+    expect(written.length).toBeLessThan(100);
   });
 
   it("does not compact because of the schema library's own objects", async () => {

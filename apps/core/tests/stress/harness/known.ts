@@ -36,8 +36,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
 const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
-  // Each step decodes, hashes, copies, and stores the whole history again. With 1,000 turns, that takes
-  // about 0.6 s at a time, and more on a busy machine.
+  // Each step decodes, hashes, and stores the whole history again. With 1,000 turns, that takes about
+  // 0.5 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],
   // 192 agents start at once and share one thread with everything else. A busy machine needs seconds for it.
   "wide-workflows": ["BLEED"],
