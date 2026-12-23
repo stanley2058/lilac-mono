@@ -25,6 +25,7 @@ import { getPreOverflowRawByteLimit } from "../../src/tools/bash-output-sanitize
 import { bashToolWithCwd } from "../../src/tools/bash";
 import {
   executeRestrictedBash,
+  prepareRestrictedBackgroundLaunch,
   RESTRICTED_BASH_WALL_TIMEOUT_MS,
 } from "../../src/tools/restricted-bash";
 import { resolveRestrictedSessionTmpDir } from "../../src/shared/attachment-utils";
@@ -733,6 +734,41 @@ describe("executeRestrictedBash", () => {
       expect(RESTRICTED_BASH_WALL_TIMEOUT_MS).toBe(3 * 60 * 1000);
     } finally {
       await fs.rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("names the size limit for a file that restricted Bash cannot read", async () => {
+    await using directory = await fs.mkdtempDisposable(
+      path.join(await fs.realpath(tmpdir()), "lilac-restricted-large-file-"),
+    );
+    const workspace = directory.path;
+    await fs.writeFile(path.join(workspace, "small.txt"), "line\n");
+    await fs.writeFile(path.join(workspace, "large.txt"), "line\n".repeat(2_200_000));
+    const requestId = crypto.randomUUID();
+    for (const workspaceWritable of [false, true]) {
+      const context = { requestId, sessionId: requestId, workspaceWritable };
+      const run = (command: string) =>
+        executeRestrictedBash({ command, cwd: workspace }, { workspaceRoot: workspace, context });
+      const [large, redirected, small, missing] = await Promise.all([
+        run("cat large.txt | wc -l"),
+        run("wc -l < large.txt"),
+        run("cat small.txt"),
+        run("cat missing.txt"),
+      ]);
+      const note = "bash: /workspace/large.txt: File is too large, the limit is 10 MiB\n";
+      expect(large.stderr).toEndWith(note);
+      expect(redirected.stderr).toEndWith(note);
+      expect(redirected.exitCode).toBe(1);
+      expect(small).toMatchObject({ stdout: "line\n", stderr: "", exitCode: 0 });
+      expect(missing.stderr).toBe("cat: missing.txt: No such file or directory\n");
+
+      const background = prepareRestrictedBackgroundLaunch(
+        { command: "cat large.txt", cwd: workspace },
+        { workspaceRoot: workspace, context, toolCallId: "background" },
+      );
+      if (background.kind !== "ready") throw new Error("expected a job");
+      const job = await background.launch.run(new AbortController().signal);
+      expect(job.stderr).toEndWith(note);
     }
   });
 

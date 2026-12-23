@@ -11,6 +11,7 @@ import {
   opaqueErrorMessage,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { posix as posixPath } from "node:path";
@@ -41,6 +42,7 @@ import {
   OverlayFs,
   ReadWriteFs,
   unsafeBytesFromLatin1,
+  type BashExecResult,
   type CommandContext,
   type ExecResult,
   type FsStat,
@@ -396,6 +398,49 @@ class RestrictedReadFs implements IFileSystem {
     await this.assertWritable(pathName);
     return await this.inner.utimes(pathName, atime, mtime);
   }
+}
+
+const oversizedReads = new AsyncLocalStorage<Set<string>>();
+
+/**
+ * Commands of just-bash report each file that they cannot read as a missing one, so this notes the files
+ * over the size limit for `execNamingOversizedFiles`.
+ */
+class OversizedReadNotingFs extends MountableFs {
+  override readFile(...args: Parameters<MountableFs["readFile"]>) {
+    return this.#noteOversized(args[0], () => super.readFile(...args));
+  }
+
+  override readFileBytes(pathName: string) {
+    return this.#noteOversized(pathName, () => super.readFileBytes(pathName));
+  }
+
+  override readFileBuffer(pathName: string) {
+    return this.#noteOversized(pathName, () => super.readFileBuffer(pathName));
+  }
+
+  async #noteOversized<T>(pathName: string, read: () => Promise<T>): Promise<T> {
+    const content = await captureRestrictedHostPromise(read);
+    const noted = content.tapError((error) => {
+      if (!error.message.startsWith("EFBIG:")) return;
+      oversizedReads.getStore()?.add(normalizeVirtualPath(pathName));
+    });
+    return adaptToolResultToHost(noted);
+  }
+}
+
+async function execNamingOversizedFiles(
+  bash: Bash,
+  ...args: Parameters<Bash["exec"]>
+): Promise<BashExecResult> {
+  const oversized = new Set<string>();
+  const result = await oversizedReads.run(oversized, () => bash.exec(...args));
+  const limit = `${MAX_RESTRICTED_FILE_READ_BYTES / 1024 / 1024} MiB`;
+  const notes = Array.from(
+    oversized,
+    (pathName) => `bash: ${pathName}: File is too large, the limit is ${limit}\n`,
+  );
+  return { ...result, stderr: `${result.stderr}${notes.join("")}` };
 }
 
 type NestedToolResponse = z.infer<typeof nestedToolResponseSchema>;
@@ -1044,7 +1089,7 @@ async function createRestrictedBash(params: {
     allowSymlinks: false,
   });
 
-  const mountable = new MountableFs({
+  const mountable = new OversizedReadNotingFs({
     base: new RestrictedReadFs(new InMemoryFs(), true),
     mounts: [
       { mountPoint: WORKSPACE_MOUNT, filesystem: workspaceFs },
@@ -1200,7 +1245,7 @@ export async function executeRestrictedBash(
       context,
       classifyTermination,
     });
-    const result = await bash.exec(command, {
+    const result = await execNamingOversizedFiles(bash, command, {
       cwd: restrictedCwd,
       replaceEnv: false,
       signal: controller.signal,
@@ -1356,7 +1401,7 @@ export function prepareRestrictedBackgroundLaunch(
           context,
           classifyTermination: () => (signal.aborted ? "aborted" : undefined),
         });
-        const result = await bash.exec(command, {
+        const result = await execNamingOversizedFiles(bash, command, {
           cwd: restrictedCwd,
           replaceEnv: false,
           signal,
