@@ -16,13 +16,22 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 
-import type { DiscordSearchStore } from "../surface/store/discord-search-store";
-import type { TranscriptStore } from "../transcript/transcript-store";
+import {
+  DISCOVERY_TIME_SUM_MODULUS,
+  type DiscordDiscoveryCursor,
+  type DiscordDiscoveryTotals,
+  type DiscordSearchStore,
+} from "../surface/store/discord-search-store";
+import type { TranscriptDiscoveryRecord, TranscriptStore } from "../transcript/transcript-store";
 import { bestEffortAliasForDiscordChannelId } from "../surface/discord/discord-tool-targets";
 import { rethrowPanic } from "../mcp/error-format";
 
 export const DISCOVERY_LIMIT_MAX = 100;
 export const DISCOVERY_SURROUNDING_MAX = 20;
+
+// Indexing one page blocks Core for some tens of milliseconds.
+const SYNC_PAGE_DOCUMENTS = 250;
+const SYNC_PAGE_CHARS = 500_000;
 
 export type DiscoverySource = "conversation" | "prompt" | "heartbeat";
 export type DiscoveryOrderBy = "relevance" | "time";
@@ -123,6 +132,16 @@ export type DiscoverySearchResult = {
     };
   };
   groups: DiscoveryResultGroup[];
+};
+
+type FileSource = Exclude<DiscoverySource, "conversation">;
+
+type FileSourceDocuments = {
+  documents: IndexedDocument[];
+  changedDocuments: IndexedDocument[];
+  filePaths: string[];
+  hasChanges: boolean;
+  cacheUpdates: Map<string, { mtimeMs: number; size: number; documents: IndexedDocument[] }>;
 };
 
 type IndexedDocument = {
@@ -625,6 +644,62 @@ function hasIndexedSurfaceCoverage(record: {
   return record.surfaceRefs.some((ref) => ref.platform === "discord");
 }
 
+function transcriptDocumentKey(request: {
+  requestClient: AdapterPlatform;
+  sessionId: string;
+  requestId: string;
+}): string {
+  return `conversation:transcript:${request.requestClient}:${request.sessionId}:${request.requestId}`;
+}
+
+function buildTranscriptDocument(record: TranscriptDiscoveryRecord): IndexedDocument | null {
+  const text = record.finalText?.trim();
+  if (!text) return null;
+  if (record.requestClient === "native" || hasIndexedSurfaceCoverage(record)) return null;
+  return {
+    docKey: transcriptDocumentKey(record),
+    source: "conversation",
+    kind: "transcript_request",
+    platform: record.requestClient,
+    sessionId: record.sessionId,
+    requestId: record.requestId,
+    text,
+    ts: record.updatedTs,
+    updatedTs: record.updatedTs,
+  };
+}
+
+function splitIntoPages<T>(items: readonly T[], size: number): T[][] {
+  const pages: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    pages.push(items.slice(offset, offset + size));
+  }
+  return pages;
+}
+
+function splitDocumentsIntoPages(documents: readonly IndexedDocument[]): IndexedDocument[][] {
+  const pages: IndexedDocument[][] = [];
+  let page: IndexedDocument[] = [];
+  let chars = 0;
+  for (const document of documents) {
+    const isFull =
+      page.length === SYNC_PAGE_DOCUMENTS || chars + document.text.length > SYNC_PAGE_CHARS;
+    if (page.length > 0 && isFull) {
+      pages.push(page);
+      page = [];
+      chars = 0;
+    }
+    page.push(document);
+    chars += document.text.length;
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
+}
+
+function letOtherWorkRun(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 function mergeLineWindows(
   windows: Array<{
     startLine: number;
@@ -987,59 +1062,62 @@ class SqliteDiscoveryStore {
     tx(documents);
   }
 
-  applyDocumentDelta(params: {
-    upsert: readonly IndexedDocument[];
-    deleteKeys: readonly string[];
-  }): void {
-    if (params.upsert.length === 0 && params.deleteKeys.length === 0) return;
-    const tx = this.db.transaction(
-      (delta: { upsert: readonly IndexedDocument[]; deleteKeys: readonly string[] }) => {
-        if (delta.upsert.length > 0) {
-          this.upsertDocumentsInTransaction(delta.upsert);
-        }
-        if (delta.deleteKeys.length > 0) {
-          const del = this.db.prepare("DELETE FROM discovery_documents WHERE doc_key = ?");
-          for (const key of delta.deleteKeys) {
-            del.run(key);
-          }
-        }
-      },
-    );
-
-    tx(params);
+  deleteDocuments(docKeys: readonly string[]): void {
+    if (docKeys.length === 0) return;
+    const tx = this.db.transaction((keys: readonly string[]) => {
+      const del = this.db.query("DELETE FROM discovery_documents WHERE doc_key = ?");
+      for (const key of keys) del.run(key);
+    });
+    tx(docKeys);
   }
 
-  replaceDocumentsWhere(params: {
-    source: DiscoverySource;
-    kind?: IndexedDocument["kind"];
-    documents: readonly IndexedDocument[];
-    changedDocuments?: readonly IndexedDocument[];
-  }): void {
-    const clauses: string[] = [];
-    const values: string[] = [];
-    clauses.push("source = ?");
-    values.push(params.source);
-    if (params.kind) {
-      clauses.push("kind = ?");
-      values.push(params.kind);
-    }
-    const where = ` WHERE ${clauses.join(" AND ")}`;
+  highestSurfaceMessageUpdatedTs(): number | undefined {
+    const row = this.db
+      .query<{ highest: number | null }, []>(
+        `
+        SELECT MAX(updated_ts) AS highest FROM discovery_documents
+        WHERE source = 'conversation' AND kind = 'surface_message'
+        `,
+      )
+      .get();
+    return row?.highest ?? undefined;
+  }
 
-    const tx = this.db.transaction((docs: readonly IndexedDocument[]) => {
-      const existingRows = this.db
-        .query(`SELECT doc_key FROM discovery_documents${where}`)
-        .all(...values) as Array<{ doc_key: string }>;
-      const documentKeys = new Set(docs.map((doc) => doc.docKey));
+  surfaceMessageTotals(): DiscordDiscoveryTotals {
+    return this.db
+      .query<DiscordDiscoveryTotals, [number]>(
+        `
+        SELECT COUNT(*) AS messages, COALESCE(SUM(updated_ts % ?), 0) AS timeSum
+        FROM discovery_documents
+        WHERE source = 'conversation' AND kind = 'surface_message'
+        `,
+      )
+      .get(DISCOVERY_TIME_SUM_MODULUS)!;
+  }
 
-      this.upsertDocumentsInTransaction(params.changedDocuments ?? docs);
-      for (const row of existingRows) {
-        if (!documentKeys.has(row.doc_key)) {
-          this.db.run("DELETE FROM discovery_documents WHERE doc_key = ?", [row.doc_key]);
-        }
-      }
-    });
+  listTranscriptVersions(): Array<{ docKey: string; updatedTs: number }> {
+    return this.db
+      .query<{ docKey: string; updatedTs: number }, []>(
+        `
+        SELECT doc_key AS docKey, updated_ts AS updatedTs FROM discovery_documents
+        WHERE source = 'conversation' AND kind = 'transcript_request'
+        `,
+      )
+      .all();
+  }
 
-    tx(params.documents);
+  listFileBlockKeys(params: { source: FileSource; after?: string; limit: number }): string[] {
+    return this.db
+      .query<{ doc_key: string }, [string, string, number]>(
+        `
+        SELECT doc_key FROM discovery_documents
+        WHERE doc_key > ? AND doc_key < ?
+        ORDER BY doc_key ASC
+        LIMIT ?
+        `,
+      )
+      .all(params.after ?? `${params.source}:file:`, `${params.source}:file;`, params.limit)
+      .map((row) => row.doc_key);
   }
 
   searchDocuments(params: {
@@ -1213,23 +1291,17 @@ export class DiscoveryService {
   private readonly store: SqliteDiscoveryStore;
   private lastDiscordUpdatedTs: number | undefined;
   private lastDiscordVersion: string | undefined;
+  private discordReconciled = false;
   private readonly fileDocuments = new Map<
     string,
     { mtimeMs: number; size: number; documents: IndexedDocument[] }
   >();
   private promptWorkspaceEnsured = false;
-  private promptSynced = false;
-  private heartbeatSynced = false;
   private promptFilePaths: string[] = [];
   private heartbeatFilePaths: string[] = [];
   private transcriptWatermark = 0;
-  private transcriptSnapshot = new Map<string, { updatedTs: number; fingerprint: string }>();
+  private transcriptUpdatedTsByKey: Map<string, number> | undefined;
   private lastTranscriptVersion: string | undefined;
-  private transcriptSyncInitialized = false;
-  private readonly transcriptDocuments = new Map<
-    string,
-    { updatedTs: number; text: string; document: IndexedDocument }
-  >();
   private sourceSyncPromise: Promise<void> | undefined;
 
   constructor(
@@ -1274,174 +1346,140 @@ export class DiscoveryService {
   }
 
   private async syncConversationFromDiscord(): Promise<void> {
-    if (!this.params.discordSearchStore) return;
-    const version = this.params.discordSearchStore.getDiscoveryVersion?.();
-    if (version !== undefined && version === this.lastDiscordVersion) return;
+    const source = this.params.discordSearchStore;
+    if (!source) return;
+    const version = source.getDiscoveryVersion();
+    if (version === this.lastDiscordVersion) return;
 
-    const rows = this.params.discordSearchStore.listMessagesForDiscovery(
-      this.lastDiscordUpdatedTs,
-      { includeAttachments: false },
-    );
-    if (rows.length > 0) {
-      const documents: IndexedDocument[] = rows.map((row) => ({
-        docKey: `conversation:surface:${row.ref.platform}:${row.ref.channelId}:${row.ref.messageId}`,
-        source: "conversation",
-        kind: "surface_message",
-        platform: row.ref.platform,
-        sessionId: row.ref.channelId,
-        messageId: row.ref.messageId,
-        text: row.text,
-        ts: row.ts,
-        updatedTs: row.updatedTs,
-        authorId: row.userId,
-        authorName: row.userName,
-        deleted: row.deleted,
-      }));
-
-      this.store.upsertDocuments(documents);
-      this.lastDiscordUpdatedTs = rows.reduce(
-        (max, row) => Math.max(max, row.updatedTs),
-        this.lastDiscordUpdatedTs ?? 0,
-      );
+    const startedAt = Date.now();
+    const since = this.discordReconciled
+      ? this.lastDiscordUpdatedTs
+      : this.store.highestSurfaceMessageUpdatedTs();
+    let highest = await this.indexDiscordMessages(source, since);
+    if (!this.discordReconciled && !this.hasAllDiscordMessages(source)) {
+      highest = await this.indexDiscordMessages(source, undefined);
     }
+
+    this.discordReconciled = true;
+    // A change during the copy can have the time of a page that was already read.
+    this.lastDiscordUpdatedTs = highest === undefined ? undefined : Math.min(highest, startedAt);
     this.lastDiscordVersion = version;
   }
 
-  private async syncConversationFromTranscripts(): Promise<void> {
-    const version = this.params.transcriptStore?.getDiscoveryVersion?.();
-    if (version !== undefined && version === this.lastTranscriptVersion) return;
-    const snapshot = this.params.transcriptStore?.getDiscoverySnapshot?.();
-    const changedIds = snapshot
-      ?.filter((row) => {
-        const previous = this.transcriptSnapshot.get(row.requestId);
-        return (
-          !previous ||
-          previous.updatedTs !== row.updatedTs ||
-          previous.fingerprint !== row.fingerprint ||
-          row.updatedTs >= this.transcriptWatermark
-        );
-      })
-      .map((row) => row.requestId);
-    const records = this.params.transcriptStore?.listDiscoveryRecords?.(changedIds) ?? [];
-    const liveSnapshotIds = snapshot ? new Set(snapshot.map((row) => row.requestId)) : undefined;
-    const changedIdSet = new Set(changedIds ?? []);
-
-    const removedRequestIds = new Set<string>();
-    const removedDocKeys: string[] = [];
-    const updatedEntries = new Map<
-      string,
-      { updatedTs: number; text: string; document: IndexedDocument }
-    >();
-
-    if (liveSnapshotIds) {
-      for (const [requestId, cached] of this.transcriptDocuments) {
-        if (liveSnapshotIds.has(requestId)) continue;
-        removedRequestIds.add(requestId);
-        removedDocKeys.push(cached.document.docKey);
-      }
-    }
-
-    const changedDocuments: IndexedDocument[] = [];
-    const seenLiveRequests = new Set<string>();
-
-    for (const record of records) {
-      const text = record.finalText?.trim();
-      if (!text) continue;
-      if (record.requestClient === "native" || hasIndexedSurfaceCoverage(record)) continue;
-      seenLiveRequests.add(record.requestId);
-      const docKey = `conversation:transcript:${record.requestClient}:${record.sessionId}:${record.requestId}`;
-      const cached = this.transcriptDocuments.get(record.requestId);
-      if (
-        cached &&
-        cached.document.docKey === docKey &&
-        cached.updatedTs === record.updatedTs &&
-        cached.text === text
-      ) {
-        continue;
-      }
-      const document: IndexedDocument = {
-        docKey,
-        source: "conversation",
-        kind: "transcript_request",
-        platform: record.requestClient,
-        sessionId: record.sessionId,
-        requestId: record.requestId,
-        text,
-        ts: record.updatedTs,
-        updatedTs: record.updatedTs,
-      };
-      if (cached && cached.document.docKey !== docKey) {
-        removedDocKeys.push(cached.document.docKey);
-      }
-      updatedEntries.set(record.requestId, {
-        updatedTs: record.updatedTs,
-        text,
-        document,
+  private async indexDiscordMessages(
+    source: DiscordSearchStore,
+    since: number | undefined,
+  ): Promise<number | undefined> {
+    let after: DiscordDiscoveryCursor | undefined =
+      since === undefined ? undefined : { updatedTs: since, channelId: "", messageId: "" };
+    for (;;) {
+      const rows = source.listMessagesForDiscovery({
+        after,
+        limit: SYNC_PAGE_DOCUMENTS,
+        includeAttachments: false,
       });
-      changedDocuments.push(document);
-    }
-
-    if (liveSnapshotIds) {
-      for (const requestId of changedIdSet) {
-        if (seenLiveRequests.has(requestId) || removedRequestIds.has(requestId)) continue;
-        const previous = this.transcriptDocuments.get(requestId);
-        if (!previous) continue;
-        removedRequestIds.add(requestId);
-        removedDocKeys.push(previous.document.docKey);
-      }
-    } else {
-      for (const requestId of this.transcriptDocuments.keys()) {
-        if (!seenLiveRequests.has(requestId)) removedRequestIds.add(requestId);
-      }
-    }
-
-    if (this.transcriptSyncInitialized && snapshot) {
-      this.store.applyDocumentDelta({
-        upsert: changedDocuments,
-        deleteKeys: removedDocKeys,
-      });
-    } else {
-      const nextDocuments: IndexedDocument[] = [];
-      for (const [requestId, cached] of this.transcriptDocuments) {
-        if (removedRequestIds.has(requestId)) continue;
-        nextDocuments.push((updatedEntries.get(requestId) ?? cached).document);
-      }
-      for (const [requestId, entry] of updatedEntries) {
-        if (this.transcriptDocuments.has(requestId)) continue;
-        nextDocuments.push(entry.document);
-      }
-      this.store.replaceDocumentsWhere({
-        source: "conversation",
-        kind: "transcript_request",
-        documents: nextDocuments,
-        changedDocuments: this.transcriptSyncInitialized ? changedDocuments : nextDocuments,
-      });
-    }
-
-    for (const requestId of removedRequestIds) {
-      this.transcriptDocuments.delete(requestId);
-    }
-    for (const [requestId, entry] of updatedEntries) {
-      this.transcriptDocuments.set(requestId, entry);
-    }
-    this.transcriptSyncInitialized = true;
-    if (snapshot) {
-      this.transcriptSnapshot = new Map(snapshot.map((row) => [row.requestId, row]));
-      this.transcriptWatermark = snapshot.reduce(
-        (maximum, row) => Math.max(maximum, row.updatedTs),
-        this.transcriptWatermark,
+      this.store.upsertDocuments(
+        rows.map((row) => ({
+          docKey: `conversation:surface:${row.ref.platform}:${row.ref.channelId}:${row.ref.messageId}`,
+          source: "conversation",
+          kind: "surface_message",
+          platform: row.ref.platform,
+          sessionId: row.ref.channelId,
+          messageId: row.ref.messageId,
+          text: row.text,
+          ts: row.ts,
+          updatedTs: row.updatedTs,
+          authorId: row.userId,
+          authorName: row.userName,
+          deleted: row.deleted,
+        })),
       );
+      const last = rows.at(-1);
+      if (last) {
+        after = {
+          updatedTs: last.updatedTs,
+          channelId: last.ref.channelId,
+          messageId: last.ref.messageId,
+        };
+      }
+      if (rows.length < SYNC_PAGE_DOCUMENTS) return after?.updatedTs;
+      await letOtherWorkRun();
     }
+  }
+
+  // A message that was changed under an older clock is not found from the highest time on.
+  private hasAllDiscordMessages(source: DiscordSearchStore): boolean {
+    const expected = source.getDiscoveryTotals();
+    const indexed = this.store.surfaceMessageTotals();
+    return expected.messages === indexed.messages && expected.timeSum === indexed.timeSum;
+  }
+
+  private async syncConversationFromTranscripts(): Promise<void> {
+    const source = this.params.transcriptStore;
+    const version = source?.getDiscoveryVersion?.();
+    if (version !== undefined && version === this.lastTranscriptVersion) return;
+    const snapshot = source?.getDiscoverySnapshot?.() ?? [];
+
+    const updatedTsByKey = this.loadIndexedTranscripts();
+    const live = snapshot
+      .filter((row) => row.requestClient !== "native" && !row.onDiscord)
+      .map((row) => ({
+        requestId: row.requestId,
+        updatedTs: row.updatedTs,
+        docKey: transcriptDocumentKey(row),
+      }));
+    const liveKeys = new Set(live.map((row) => row.docKey));
+    const removedKeys = [...updatedTsByKey.keys()].filter((docKey) => !liveKeys.has(docKey));
+    for (const page of splitIntoPages(removedKeys, SYNC_PAGE_DOCUMENTS)) {
+      this.store.deleteDocuments(page);
+      for (const docKey of page) updatedTsByKey.delete(docKey);
+      await letOtherWorkRun();
+    }
+
+    const changed = live.filter(
+      (row) =>
+        updatedTsByKey.get(row.docKey) !== row.updatedTs ||
+        row.updatedTs >= this.transcriptWatermark,
+    );
+    for (const page of splitIntoPages(changed, SYNC_PAGE_DOCUMENTS)) {
+      const records = source?.listDiscoveryRecords?.(page.map((row) => row.requestId)) ?? [];
+      const documents = records
+        .map(buildTranscriptDocument)
+        .filter((document) => document !== null)
+        .sort((left, right) => left.updatedTs - right.updatedTs);
+      await this.indexDocuments(documents);
+
+      const indexedKeys = new Set(documents.map((document) => document.docKey));
+      this.store.deleteDocuments(
+        page.map((row) => row.docKey).filter((docKey) => !indexedKeys.has(docKey)),
+      );
+      for (const row of page) updatedTsByKey.set(row.docKey, row.updatedTs);
+      for (const document of documents) updatedTsByKey.set(document.docKey, document.updatedTs);
+    }
+
+    this.transcriptWatermark = snapshot.at(-1)?.updatedTs ?? this.transcriptWatermark;
     this.lastTranscriptVersion = version;
   }
 
-  private async buildPromptDocuments(): Promise<{
-    documents: IndexedDocument[];
-    changedDocuments: IndexedDocument[];
-    filePaths: string[];
-    hasChanges: boolean;
-    cacheUpdates: Map<string, { mtimeMs: number; size: number; documents: IndexedDocument[] }>;
-  }> {
+  private loadIndexedTranscripts(): Map<string, number> {
+    if (this.transcriptUpdatedTsByKey) return this.transcriptUpdatedTsByKey;
+    const updatedTsByKey = new Map<string, number>();
+    for (const row of this.store.listTranscriptVersions()) {
+      updatedTsByKey.set(row.docKey, row.updatedTs);
+      this.transcriptWatermark = Math.max(this.transcriptWatermark, row.updatedTs);
+    }
+    this.transcriptUpdatedTsByKey = updatedTsByKey;
+    return updatedTsByKey;
+  }
+
+  private async indexDocuments(documents: readonly IndexedDocument[]): Promise<void> {
+    for (const page of splitDocumentsIntoPages(documents)) {
+      this.store.upsertDocuments(page);
+      await letOtherWorkRun();
+    }
+  }
+
+  private async buildPromptDocuments(): Promise<FileSourceDocuments> {
     const promptDir = resolvePromptDir({ dataDir: this.params.dataDir });
     const filePaths = CORE_PROMPT_FILES.map((fileName) => path.join(promptDir, fileName));
     const documents: IndexedDocument[] = [];
@@ -1498,13 +1536,7 @@ export class DiscoveryService {
     return { documents, changedDocuments, filePaths, hasChanges, cacheUpdates };
   }
 
-  private async buildHeartbeatDocuments(): Promise<{
-    documents: IndexedDocument[];
-    changedDocuments: IndexedDocument[];
-    filePaths: string[];
-    hasChanges: boolean;
-    cacheUpdates: Map<string, { mtimeMs: number; size: number; documents: IndexedDocument[] }>;
-  }> {
+  private async buildHeartbeatDocuments(): Promise<FileSourceDocuments> {
     const paths = resolveHeartbeatPromptPaths({ dataDir: this.params.dataDir });
     const filePaths = [
       paths.heartbeatFilePath,
@@ -1595,32 +1627,12 @@ export class DiscoveryService {
       this.buildHeartbeatDocuments(),
     ]);
 
-    if (!this.promptSynced || promptResult.hasChanges) {
-      this.store.replaceDocumentsWhere({
-        source: "prompt",
-        documents: promptResult.documents,
-        changedDocuments: this.promptSynced
-          ? promptResult.changedDocuments
-          : promptResult.documents,
-      });
-      for (const [filePath, entry] of promptResult.cacheUpdates) {
-        this.fileDocuments.set(filePath, entry);
-      }
-      this.promptSynced = true;
+    if (promptResult.hasChanges) {
+      await this.indexFileSource("prompt", promptResult);
       this.promptFilePaths = promptResult.filePaths;
     }
-    if (!this.heartbeatSynced || heartbeatResult.hasChanges) {
-      this.store.replaceDocumentsWhere({
-        source: "heartbeat",
-        documents: heartbeatResult.documents,
-        changedDocuments: this.heartbeatSynced
-          ? heartbeatResult.changedDocuments
-          : heartbeatResult.documents,
-      });
-      for (const [filePath, entry] of heartbeatResult.cacheUpdates) {
-        this.fileDocuments.set(filePath, entry);
-      }
-      this.heartbeatSynced = true;
+    if (heartbeatResult.hasChanges) {
+      await this.indexFileSource("heartbeat", heartbeatResult);
       this.heartbeatFilePaths = heartbeatResult.filePaths;
     }
 
@@ -1630,21 +1642,35 @@ export class DiscoveryService {
     }
   }
 
-  private async syncAllSources(): Promise<void> {
-    if (this.sourceSyncPromise) {
-      await this.sourceSyncPromise;
-      return;
+  private async indexFileSource(source: FileSource, result: FileSourceDocuments): Promise<void> {
+    await this.indexDocuments(result.changedDocuments);
+
+    const liveKeys = new Set(result.documents.map((document) => document.docKey));
+    let after: string | undefined;
+    for (;;) {
+      const keys = this.store.listFileBlockKeys({ source, after, limit: SYNC_PAGE_DOCUMENTS });
+      this.store.deleteDocuments(keys.filter((docKey) => !liveKeys.has(docKey)));
+      if (keys.length < SYNC_PAGE_DOCUMENTS) break;
+      after = keys.at(-1);
+      await letOtherWorkRun();
     }
 
-    const syncPromise = (async () => {
-      await this.syncConversationFromDiscord();
-      await this.syncConversationFromTranscripts();
-      await this.syncFileSources();
-    })();
-    this.sourceSyncPromise = syncPromise;
-    await syncPromise.finally(() => {
-      if (this.sourceSyncPromise === syncPromise) this.sourceSyncPromise = undefined;
+    for (const [filePath, entry] of result.cacheUpdates) this.fileDocuments.set(filePath, entry);
+  }
+
+  private async syncAllSources(): Promise<void> {
+    // The running sync may have passed a source that changed before this search.
+    if (this.sourceSyncPromise) await this.sourceSyncPromise;
+    this.sourceSyncPromise ??= this.runSourceSync().finally(() => {
+      this.sourceSyncPromise = undefined;
     });
+    await this.sourceSyncPromise;
+  }
+
+  private async runSourceSync(): Promise<void> {
+    await this.syncConversationFromDiscord();
+    await this.syncConversationFromTranscripts();
+    await this.syncFileSources();
   }
 
   private buildConversationOriginGroup(params: {

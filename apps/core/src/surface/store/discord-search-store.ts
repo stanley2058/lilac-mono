@@ -63,6 +63,17 @@ export type DiscordSearchMessageMutation = {
   changed: boolean;
 };
 
+export type DiscordDiscoveryCursor = {
+  updatedTs: number;
+  channelId: string;
+  messageId: string;
+};
+
+export type DiscordDiscoveryTotals = { messages: number; timeSum: number };
+
+// A plain sum of millisecond times would overflow SQLite's integer in a large history.
+export const DISCOVERY_TIME_SUM_MODULUS = 1_000_003;
+
 export type DiscordSearchHealResult = {
   attempted: boolean;
   skipped: boolean;
@@ -557,55 +568,50 @@ export class DiscordSearchStore {
     return `${local?.changes ?? 0}:${external?.data_version ?? 0}`;
   }
 
-  listMessagesForDiscovery(
-    sinceUpdatedTs?: number,
-    options?: { includeAttachments?: boolean },
-  ): DiscordSearchIndexedMessage[] {
-    const rows =
-      sinceUpdatedTs === undefined
-        ? this.db
-            .query<RawIndexedRow, []>(
-              `
-            SELECT
-              channel_id,
-              guild_id,
-              message_id,
-              user_id,
-              user_name,
-              text,
-              ts,
-              edited_ts,
-              deleted,
-              updated_ts
-              , attachments_hash
-            FROM discord_search_messages
-            ORDER BY updated_ts ASC, channel_id ASC, message_id ASC
-            `,
-            )
-            .all()
-        : this.db
-            .query<RawIndexedRow, [number]>(
-              `
-            SELECT
-              channel_id,
-              guild_id,
-              message_id,
-              user_id,
-              user_name,
-              text,
-              ts,
-              edited_ts,
-              deleted,
-              updated_ts
-              , attachments_hash
-            FROM discord_search_messages
-            WHERE updated_ts >= ?
-            ORDER BY updated_ts ASC, channel_id ASC, message_id ASC
-            `,
-            )
-            .all(sinceUpdatedTs);
+  getDiscoveryTotals(): DiscordDiscoveryTotals {
+    return this.db
+      .query<DiscordDiscoveryTotals, [number]>(
+        `
+        SELECT COUNT(*) AS messages, COALESCE(SUM(updated_ts % ?), 0) AS timeSum
+        FROM discord_search_messages
+        `,
+      )
+      .get(DISCOVERY_TIME_SUM_MODULUS)!;
+  }
 
-    const includeAttachments = options?.includeAttachments ?? true;
+  /** Lists messages in the order of their last change. */
+  listMessagesForDiscovery(
+    input: {
+      after?: DiscordDiscoveryCursor;
+      limit?: number;
+      includeAttachments?: boolean;
+    } = {},
+  ): DiscordSearchIndexedMessage[] {
+    const after = input.after ?? { updatedTs: 0, channelId: "", messageId: "" };
+    const rows = this.db
+      .query<RawIndexedRow, [number, string, string, number]>(
+        `
+        SELECT
+          channel_id,
+          guild_id,
+          message_id,
+          user_id,
+          user_name,
+          text,
+          ts,
+          edited_ts,
+          deleted,
+          updated_ts,
+          attachments_hash
+        FROM discord_search_messages
+        WHERE (updated_ts, channel_id, message_id) > (?, ?, ?)
+        ORDER BY updated_ts ASC, channel_id ASC, message_id ASC
+        LIMIT ?
+        `,
+      )
+      .all(after.updatedTs, after.channelId, after.messageId, input.limit ?? -1);
+
+    const includeAttachments = input.includeAttachments ?? true;
     return rows.map((row) =>
       asDiscordSearchIndexedMessage(
         row,

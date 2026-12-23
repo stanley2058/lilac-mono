@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
+import { writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -1062,6 +1063,250 @@ describe("tool-server discovery", () => {
       }
     } finally {
       listSpy.mockRestore();
+      fixture.discordSearchStore.close();
+      fixture.transcriptStore.close();
+    }
+  });
+
+  function makeMessages(count: number, text = "bulkneedle") {
+    return Array.from({ length: count }, (_, index) => ({
+      ref: { platform: "discord" as const, channelId: "c-bulk", messageId: `b${1000 + index}` },
+      session: { platform: "discord" as const, channelId: "c-bulk" },
+      userId: "u1",
+      userName: "alice",
+      text: `${text} ${index}`,
+      ts: 1_700_000_000_000 + index,
+    }));
+  }
+
+  function saveTranscript(store: SqliteTranscriptStore, requestId: string, finalText: string) {
+    store.saveRequestTranscript({
+      requestId,
+      sessionId: "owner/repo#7",
+      requestClient: "github",
+      messages: [],
+      finalText,
+      modelLabel: "test",
+    });
+  }
+
+  function countDocuments(db: Database, prefix: string): number {
+    return db
+      .query<{ count: number }, [string, string]>(
+        "SELECT COUNT(*) AS count FROM discovery_documents WHERE substr(doc_key, 1, length(?)) = ?",
+      )
+      .get(prefix, prefix)!.count;
+  }
+
+  /** Runs `onTurn` in every turn of the event loop until `work` ends. */
+  async function watchTurns<T>(work: Promise<T>, onTurn: () => void): Promise<T> {
+    let running = true;
+    const turn = () => {
+      if (!running) return;
+      onTurn();
+      setImmediate(turn);
+    };
+    setImmediate(turn);
+    return await work.finally(() => {
+      running = false;
+    });
+  }
+
+  it("lets other work run while the first search copies a large history", async () => {
+    const fixture = await makeFixture();
+    const index = new Database(path.join(fixture.root, "discovery.db"));
+    const filePath = path.join(fixture.dataDir, "prompts", "heartbeat", "archive", "large.md");
+    try {
+      fixture.discordSearchStore.upsertMessages(makeMessages(900));
+      for (let request = 0; request < 900; request += 1) {
+        saveTranscript(fixture.transcriptStore, `bulk-${request}`, `bulkrun ${request}`);
+      }
+      await Bun.write(filePath, Array.from({ length: 900 }, (_, i) => `block ${i}`).join("\n\n"));
+
+      let indexed = 0;
+      let largestStep = 0;
+      const note = () => {
+        const count = countDocuments(index, "");
+        largestStep = Math.max(largestStep, Math.abs(count - indexed));
+        indexed = count;
+      };
+      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
+      note();
+      expect(countDocuments(index, "conversation:surface:discord:c-bulk:")).toBe(900);
+      expect(countDocuments(index, "conversation:transcript:github:owner/repo#7:")).toBe(900);
+      expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(900);
+      expect(largestStep).toBeLessThanOrEqual(500);
+
+      await fs.rm(filePath);
+      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
+      note();
+      expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(0);
+      expect(largestStep).toBeLessThanOrEqual(500);
+    } finally {
+      index.close();
+      fixture.discoveryService.close();
+      fixture.discordSearchStore.close();
+      fixture.transcriptStore.close();
+    }
+  });
+
+  it("finds messages, transcripts, and files that change while the first search copies them", async () => {
+    const fixture = await makeFixture();
+    const index = new Database(path.join(fixture.root, "discovery.db"));
+    const filePath = path.join(fixture.dataDir, "prompts", "heartbeat", "archive", "large.md");
+    const copyTime = Date.now() + 60_000;
+    const clock = spyOn(Date, "now").mockReturnValue(copyTime);
+    const matches = async (query: string) =>
+      (await fixture.discoveryService.search({ query, groupBy: "none" })).groups.length;
+    try {
+      const messages = makeMessages(900);
+      fixture.discordSearchStore.upsertMessages(messages);
+      for (let request = 0; request < 900; request += 1) {
+        saveTranscript(fixture.transcriptStore, `bulk-${1000 + request}`, `bulkrun ${request}`);
+      }
+      await Bun.write(filePath, Array.from({ length: 900 }, (_, i) => `block ${i}`).join("\n\n"));
+
+      const changes: Array<{ indexedPrefix: string; change: () => void }> = [
+        {
+          indexedPrefix: "conversation:surface:discord:c-bulk:",
+          change: () => {
+            fixture.discordSearchStore.upsertMessages([
+              { ...messages[0]!, text: "changedmessage in the same millisecond" },
+            ]);
+            clock.mockReturnValue(copyTime + 1);
+            fixture.discordSearchStore.upsertMessages([
+              { ...messages[1]!, text: "latermessage in the next millisecond" },
+            ]);
+          },
+        },
+        {
+          indexedPrefix: "conversation:transcript:github:owner/repo#7:",
+          change: () => saveTranscript(fixture.transcriptStore, "bulk-1000", "changedtranscript"),
+        },
+        {
+          indexedPrefix: `heartbeat:file:${filePath}:`,
+          change: () => writeFileSync(filePath, "changedfile"),
+        },
+      ];
+      const indexedAtChange: number[] = [];
+      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), () => {
+        const next = changes[0];
+        const indexed = next ? countDocuments(index, next.indexedPrefix) : 0;
+        if (!next || indexed === 0) return;
+        changes.shift();
+        indexedAtChange.push(indexed);
+        next.change();
+      });
+      expect(indexedAtChange).toHaveLength(3);
+      for (const indexed of indexedAtChange) expect(indexed).toBeLessThan(900);
+      expect(countDocuments(index, "conversation:surface:discord:c-bulk:")).toBe(900);
+
+      for (const query of ["changedmessage", "latermessage", "changedtranscript", "changedfile"]) {
+        expect(await matches(query)).toBe(1);
+      }
+      expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(1);
+    } finally {
+      clock.mockRestore();
+      index.close();
+      fixture.discoveryService.close();
+      fixture.discordSearchStore.close();
+      fixture.transcriptStore.close();
+    }
+  });
+
+  it("syncs again for a search that arrives while an older sync runs", async () => {
+    const fixture = await makeFixture();
+    const index = new Database(path.join(fixture.root, "discovery.db"));
+    try {
+      saveTranscript(fixture.transcriptStore, "bulk", "bulkrun");
+      let second: Promise<number> | undefined;
+      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), () => {
+        if (second || countDocuments(index, "conversation:transcript:") === 0) return;
+        fixture.discordSearchStore.upsertMessages(makeMessages(1, "arrivedneedle"));
+        second = fixture.discoveryService
+          .search({ query: "arrivedneedle", groupBy: "none" })
+          .then((result) => result.groups.length);
+      });
+      expect(second).toBeDefined();
+      expect(await second).toBe(1);
+    } finally {
+      index.close();
+      fixture.discoveryService.close();
+      fixture.discordSearchStore.close();
+      fixture.transcriptStore.close();
+    }
+  });
+
+  it("continues an interrupted first copy, and reads only new changes after a restart", async () => {
+    const fixture = await makeFixture();
+    const index = new Database(path.join(fixture.root, "discovery.db"));
+    const listRecords = spyOn(fixture.transcriptStore, "listDiscoveryRecords");
+    const startTime = Date.now() + 60_000;
+    const clock = spyOn(Date, "now").mockReturnValue(startTime);
+    let readMessages = 0;
+    const listAll = fixture.discordSearchStore.listMessagesForDiscovery.bind(
+      fixture.discordSearchStore,
+    );
+    const listMessages = spyOn(
+      fixture.discordSearchStore,
+      "listMessagesForDiscovery",
+    ).mockImplementation((input) => {
+      const messages = listAll(input);
+      readMessages += messages.length;
+      return messages;
+    });
+    const restart = () =>
+      new DiscoveryService({
+        dbPath: path.join(fixture.root, "discovery.db"),
+        dataDir: fixture.dataDir,
+        discordSearchStore: fixture.discordSearchStore,
+        transcriptStore: fixture.transcriptStore,
+      });
+    let service = fixture.discoveryService;
+    try {
+      makeMessages(900).forEach((message, position) => {
+        clock.mockReturnValue(startTime + position);
+        fixture.discordSearchStore.upsertMessages([message]);
+      });
+      saveTranscript(fixture.transcriptStore, "removed", "removedtranscript");
+      clock.mockReturnValue(startTime + 2_000);
+      saveTranscript(fixture.transcriptStore, "newest", "newesttranscript");
+
+      index.run(`
+        CREATE TRIGGER fail_copy BEFORE INSERT ON discovery_documents
+        WHEN new.message_id = 'b1600'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected copy failure');
+        END;
+      `);
+      expect((await service.searchResult({ query: "deploy" })).status).toBe("error");
+      expect(countDocuments(index, "conversation:surface:")).toBe(500);
+      index.run("DROP TRIGGER fail_copy");
+      service.close();
+
+      readMessages = 0;
+      service = restart();
+      await service.search({ query: "deploy" });
+      expect(countDocuments(index, "conversation:surface:discord:c-bulk:")).toBe(900);
+      expect(readMessages).toBeLessThan(500);
+      service.close();
+
+      const source = new Database(path.join(fixture.root, "transcripts.db"));
+      source.run("DELETE FROM request_transcripts WHERE request_id = 'removed'");
+      source.close();
+      readMessages = 0;
+      listRecords.mockClear();
+      service = restart();
+      await service.search({ query: "deploy" });
+      expect(readMessages).toBe(1);
+      expect(listRecords.mock.calls).toEqual([[["newest"]]]);
+      expect(countDocuments(index, "conversation:transcript:github:owner/repo#7:")).toBe(1);
+    } finally {
+      clock.mockRestore();
+      listMessages.mockRestore();
+      listRecords.mockRestore();
+      index.close();
+      service.close();
       fixture.discordSearchStore.close();
       fixture.transcriptStore.close();
     }

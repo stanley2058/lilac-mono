@@ -1010,8 +1010,10 @@ export type RecentAgentWriteSnapshot = {
 
 export type TranscriptDiscoverySnapshot = {
   requestId: string;
+  sessionId: string;
+  requestClient: AdapterPlatform;
   updatedTs: number;
-  fingerprint: string;
+  onDiscord: boolean;
 };
 
 export type TranscriptDiscoveryRecord = {
@@ -4834,18 +4836,21 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return `${local?.changes ?? 0}:${external?.data_version ?? 0}`;
   }
 
+  /** Lists all retained requests in the order of their last change. */
   getDiscoverySnapshot(): TranscriptDiscoverySnapshot[] {
-    return this.db
-      .query<TranscriptDiscoverySnapshot, []>(`
-      SELECT rt.request_id AS requestId, rt.updated_ts AS updatedTs,
-        json_array(rt.session_id, rt.request_client, (
-          SELECT json_group_array(json_array(sm.platform, sm.channel_id, sm.message_id, sm.created_ts))
-          FROM surface_message_to_request sm
-          WHERE sm.request_id = rt.request_id AND sm.deleted_ts IS NULL
-        )) AS fingerprint
+    const rows = this.db
+      .query<Omit<TranscriptDiscoverySnapshot, "onDiscord"> & { onDiscord: number }, []>(`
+      SELECT rt.request_id AS requestId, rt.session_id AS sessionId,
+        rt.request_client AS requestClient, rt.updated_ts AS updatedTs,
+        EXISTS (
+          SELECT 1 FROM surface_message_to_request sm
+          WHERE sm.request_id = rt.request_id AND sm.platform = 'discord' AND sm.deleted_ts IS NULL
+        ) AS onDiscord
       FROM request_transcripts rt
+      ORDER BY rt.updated_ts ASC, rt.request_id ASC
     `)
       .all();
+    return rows.map((row) => ({ ...row, onDiscord: row.onDiscord !== 0 }));
   }
 
   listDiscoveryRecords(requestIds?: readonly string[]): TranscriptDiscoveryRecord[] {
