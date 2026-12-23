@@ -53,6 +53,7 @@ const FILES: Record<string, string | Uint8Array> = {
   "secret/key.txt": "alpha secret\n",
   ".ignore": "ignored.txt\n",
   "ignored.txt": "alpha ignored\n",
+  "repeated.txt": `${"z".repeat(100_000)}\nlast z\n`,
 };
 
 async function writeTree(root: string) {
@@ -287,6 +288,8 @@ describe("remote filesystem parity", () => {
         { pattern: "emoji", cwd: path.join(tree, "unicode.txt"), mode: "detailed" },
         { pattern: "x", cwd: path.join(tree, "long.txt"), mode: "hashline" },
         { pattern: "nothing-matches-this" },
+        { pattern: "b", cwd: path.join(tree, "invalid.txt"), mode: "detailed" },
+        { pattern: "z", cwd: path.join(tree, "repeated.txt") },
         { pattern: "c", cwd: path.join(tree, "invalid.txt"), mode: "hashline" },
       ];
       const compareGrep = async (input: (typeof cases)[number]) => {

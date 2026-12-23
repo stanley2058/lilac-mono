@@ -17,6 +17,12 @@ use serde::Serialize;
 use crate::errors::FsError;
 use crate::protocol::GrepRequest;
 
+/// Like `MAX_OUTPUT_LINE_BYTES` in `packages/fs/src/ripgrep.ts`: each match of a line repeats part of
+/// it, so a longer record is left out and the result is reported as truncated.
+const MAX_RECORD_BYTES: usize = 1024 * 1024;
+/// What `rg --json` prints for a submatch besides its text.
+const SUBMATCH_OVERHEAD_BYTES: usize = 48;
+
 #[derive(Debug, Serialize)]
 pub struct Submatch {
     #[serde(rename = "match")]
@@ -68,6 +74,7 @@ pub fn grep(request: &GrepRequest) -> Result<GrepOutput, FsError> {
     };
 
     let mut matches = Vec::new();
+    let mut omitted_line = false;
     for (path, reported) in targets {
         if matches.len() as u64 > limit {
             break;
@@ -79,7 +86,12 @@ pub fn grep(request: &GrepRequest) -> Result<GrepOutput, FsError> {
                 // Like ripgrep's printer, find submatches in the line without its terminator.
                 let content = line.strip_suffix(b"\n").unwrap_or(line);
                 let mut submatches = Vec::new();
+                let mut record_bytes = line.len();
                 let _ = matcher.find_iter(content, |found| {
+                    record_bytes += SUBMATCH_OVERHEAD_BYTES + found.end() - found.start();
+                    if record_bytes > MAX_RECORD_BYTES {
+                        return false;
+                    }
                     submatches.push(Submatch {
                         text: String::from_utf8_lossy(&content[found.start()..found.end()])
                             .into_owned(),
@@ -88,6 +100,10 @@ pub fn grep(request: &GrepRequest) -> Result<GrepOutput, FsError> {
                     });
                     true
                 });
+                if record_bytes > MAX_RECORD_BYTES {
+                    omitted_line = true;
+                    return Ok(true);
+                }
                 matches.push(GrepMatch {
                     file: reported.clone(),
                     line: line_number,
@@ -109,7 +125,10 @@ pub fn grep(request: &GrepRequest) -> Result<GrepOutput, FsError> {
     }
     let truncated = matches.len() as u64 > limit;
     matches.truncate(limit as usize);
-    Ok(GrepOutput { matches, truncated })
+    Ok(GrepOutput {
+        matches,
+        truncated: truncated || omitted_line,
+    })
 }
 
 fn walk_files(cwd: &Path, globs: &[String]) -> Result<Vec<(PathBuf, String)>, FsError> {

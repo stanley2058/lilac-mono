@@ -37,6 +37,7 @@ export type GrepOptions = {
   dangerouslyAllow?: boolean;
   contextLines?: number;
   fffCacheDir?: string;
+  signal?: AbortSignal;
 };
 
 export type RipgrepResult = {
@@ -62,8 +63,22 @@ export class RipgrepExecutionFailed extends TaggedError("RipgrepExecutionFailed"
 
 export type RipgrepError = RipgrepExecutionFailed | RipgrepLineMalformed;
 
+/**
+ * ripgrep repeats every match of a line next to the line, so a long line with many matches becomes
+ * far longer. A longer line of output is left out, and the result is reported as truncated.
+ */
+const MAX_OUTPUT_LINE_BYTES = 1024 * 1024;
+
+/** ripgrep sends what is not valid UTF-8 as base64. */
+const ripgrepTextSchema = z.union([
+  z.object({ text: z.string() }).transform(({ text }) => text),
+  z
+    .object({ bytes: z.base64() })
+    .transform(({ bytes }) => Buffer.from(bytes, "base64").toString("utf8")),
+]);
+
 const ripgrepSubmatchSchema = z.object({
-  match: z.object({ text: z.string() }),
+  match: ripgrepTextSchema,
   start: z.number(),
   end: z.number(),
 });
@@ -71,13 +86,9 @@ const ripgrepSubmatchSchema = z.object({
 const ripgrepMatchEventSchema = z.object({
   type: z.literal("match"),
   data: z.object({
-    path: z.object({ text: z.string().min(1) }),
+    path: ripgrepTextSchema.refine((path) => path.length > 0),
     line_number: z.number(),
-    lines: z
-      .object({
-        text: z.string(),
-      })
-      .optional(),
+    lines: ripgrepTextSchema.optional(),
     submatches: z.array(ripgrepSubmatchSchema).optional().default([]),
   }),
 });
@@ -111,11 +122,11 @@ export function decodeRipgrepMatchLine(
   }
 
   const data = parsed.data.data;
-  const file = data.path.text;
+  const file = data.path;
   const lineValue = data.line_number;
-  const text = data.lines?.text ?? "";
+  const text = data.lines ?? "";
   const submatches = data.submatches.map((item) => ({
-    match: item.match.text,
+    match: item.match,
     start: item.start,
     end: item.end,
   }));
@@ -141,6 +152,7 @@ export async function ripgrep(
     extraArgs = [],
     regex = false,
     maxMatches = 200,
+    signal,
   } = options;
   const limit = Math.max(1, maxMatches);
 
@@ -148,8 +160,8 @@ export async function ripgrep(
     try: () => {
       const args = [...argsForRipgrep({ extraArgs, globs, limit, pattern, regex }), searchPath];
       return input === undefined
-        ? spawn("rg", args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
-        : spawn("rg", args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+        ? spawn("rg", args, { cwd, stdio: ["ignore", "pipe", "pipe"], signal })
+        : spawn("rg", args, { cwd, stdio: ["pipe", "pipe", "pipe"], signal });
     },
     catch: (cause) => ({ cause }),
   });
@@ -182,7 +194,9 @@ export async function ripgrep(
   return await new Promise<ResultType<RipgrepResult, RipgrepError>>((resolve) => {
     const matches: GrepMatch[] = [];
     let stderrBuf = "";
-    let stdoutRemainder = "";
+    let lineChunks: Buffer[] = [];
+    let lineBytes = 0;
+    let omittedLine = false;
     let reachedLimit = false;
     let outputFailed = false;
     let stdinFailure: RipgrepExecutionFailed | undefined;
@@ -249,21 +263,34 @@ export async function ripgrep(
       handle();
     };
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      if (reachedLimit || outputFailed) return;
-
-      stdoutRemainder += chunk;
-      while (!reachedLimit && !outputFailed) {
-        const newlineIndex = stdoutRemainder.indexOf("\n");
-        if (newlineIndex === -1) break;
-        const line = stdoutRemainder.slice(0, newlineIndex);
-        stdoutRemainder = stdoutRemainder.slice(newlineIndex + 1);
-        processLine(line);
+    const collectLine = (chunk: Buffer) => {
+      lineBytes += chunk.length;
+      if (lineBytes <= MAX_OUTPUT_LINE_BYTES) {
+        lineChunks.push(chunk);
+        return;
       }
+      lineChunks = [];
+      omittedLine = true;
+    };
 
-      if (reachedLimit || outputFailed) {
-        stdoutRemainder = "";
+    const finishLine = () => {
+      const line = Buffer.concat(lineChunks).toString("utf8");
+      lineChunks = [];
+      lineBytes = 0;
+      processLine(line);
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      let start = 0;
+      while (!reachedLimit && !outputFailed) {
+        const newlineIndex = chunk.indexOf(0x0a, start);
+        if (newlineIndex === -1) {
+          collectLine(chunk.subarray(start));
+          return;
+        }
+        collectLine(chunk.subarray(start, newlineIndex));
+        finishLine();
+        start = newlineIndex + 1;
       }
     });
 
@@ -296,10 +323,7 @@ export async function ripgrep(
         return;
       }
 
-      if (!reachedLimit && stdoutRemainder.length > 0) {
-        processLine(stdoutRemainder);
-        stdoutRemainder = "";
-      }
+      if (!reachedLimit) finishLine();
 
       const exitedNormally = code === 0 || code === 1;
       const exitedAtLimit = reachedLimit && (signal === "SIGTERM" || signal === "SIGKILL");
@@ -309,7 +333,7 @@ export async function ripgrep(
         settle(
           Result.ok({
             matches: truncated ? matches.slice(0, limit) : matches,
-            truncated,
+            truncated: truncated || omittedLine,
             effectiveBackend: "node-rg",
           }),
         );

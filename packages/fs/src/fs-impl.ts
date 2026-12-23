@@ -514,6 +514,7 @@ export type GlobOpts = {
   maxEntries?: number;
   mode?: SearchMode;
   dangerouslyAllow?: boolean;
+  signal?: AbortSignal;
 };
 
 export type GrepOpts = {
@@ -527,6 +528,7 @@ export type GrepOpts = {
   includeContextLines?: number;
   mode?: GrepMode;
   dangerouslyAllow?: boolean;
+  signal?: AbortSignal;
 };
 
 export type FileSystemEventType = "readFile" | "writeFile" | "editFile" | "deleteFile";
@@ -1798,6 +1800,7 @@ export class FileSystem {
       denyPaths: this.denyPaths,
       dangerouslyAllow,
       cacheDir: this.fffCacheDir,
+      signal: opts.signal,
     });
     if (!backendResult && this.fsBackend === "fff") {
       backendResult = await this.host.searchBackend("node-rg").glob({
@@ -1806,7 +1809,19 @@ export class FileSystem {
         maxEntries,
         denyPaths: this.denyPaths,
         dangerouslyAllow,
+        signal: opts.signal,
       });
+    }
+
+    if (opts.signal?.aborted) {
+      return this.globFailure(
+        mode,
+        new FileSystemOperationFailed({
+          operation: "glob",
+          code: "ABORT_ERR",
+          message: "The operation was aborted",
+        }),
+      );
     }
 
     if (backendResult) {
@@ -2012,6 +2027,7 @@ export class FileSystem {
         dangerouslyAllow,
         contextLines: includeContextLines,
         fffCacheDir: this.fffCacheDir,
+        signal: opts.signal,
       }),
     );
     if (!searched.ok) return this.grepFailure(mode, searched.error.message);

@@ -1582,6 +1582,7 @@ export function fsTool(
           baseDir: tempFile,
           reportedFilePath: uri,
           mode,
+          signal: options.abortSignal,
         });
         resourceOutput = stripGrepMetadata(searched);
       }
@@ -2184,6 +2185,7 @@ export function fsTool(
           baseDir: opCwd,
           mode,
           dangerouslyAllow,
+          signal: options.abortSignal,
         });
 
         logger.info("fs.glob done", {
@@ -2342,6 +2344,7 @@ export function fsTool(
             pattern: input.pattern,
             regex: input.regex,
             maxMatches: input.maxResults ?? 100,
+            signal: options.abortSignal,
           });
           const searchError = searched.match({ ok: () => null, err: (error) => error });
           if (searchError) {
@@ -2437,6 +2440,7 @@ export function fsTool(
           baseDir: targetPath,
           mode,
           dangerouslyAllow,
+          signal: options.abortSignal,
         });
 
         logger.info("fs.grep done", {

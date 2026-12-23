@@ -63,6 +63,7 @@ export type SearchBackend = {
     denyPaths: readonly string[];
     dangerouslyAllow: boolean;
     cacheDir?: string;
+    signal?: AbortSignal;
   }): Promise<GlobSearchResult | null>;
 };
 
@@ -628,9 +629,11 @@ async function collectFdGlobPattern(params: {
   limit: number;
   paths: string[];
   seen: Set<string>;
+  signal?: AbortSignal;
 }): Promise<boolean | null> {
   const child = spawn("fd", fdGlobArgs(params), {
     stdio: ["ignore", "pipe", "ignore"],
+    signal: params.signal,
   });
   const stdout = child.stdout;
   if (!stdout) {
@@ -695,6 +698,7 @@ async function fdGlob(options: {
   maxEntries: number;
   denyPaths: readonly string[];
   dangerouslyAllow: boolean;
+  signal?: AbortSignal;
 }): Promise<GlobSearchResult | null> {
   if (shouldFallbackForDenyPaths(options)) return null;
 
