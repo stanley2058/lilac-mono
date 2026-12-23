@@ -30,6 +30,7 @@ import {
   type ResponsesDiagnosticFields,
   type ResponsesDiagnostics,
 } from "./diagnostics";
+import { openAIRequestCodec } from "./input";
 import type { OpenAIResponsesSocket } from "./socket";
 
 class Mailbox<T> {
@@ -1010,6 +1011,89 @@ describe("OpenAI Responses native execution", () => {
     expect(await run).toBeInstanceOf(AgentAdapterFailure);
     expect(fallbackStarts).toBe(0);
     expect(socket.sent).toHaveLength(1);
+  });
+
+  describe("a run with many responses", () => {
+    async function runSteps(steps: number) {
+      const requests: WeakRef<object>[] = [];
+      const seenSteps: number[] = [];
+      const { agent, socket } = fixture(
+        {
+          tools: { lookup: tool({ inputSchema: z.object({}), execute: () => "found" }) },
+          beforeStep: ({ step }) => {
+            seenSteps.push(step);
+          },
+        },
+        {
+          requestCodec: {
+            ...openAIRequestCodec,
+            request: async (input) =>
+              (await openAIRequestCodec.request(input)).map((request) => {
+                requests.push(new WeakRef(request));
+                return request;
+              }),
+          },
+        },
+      );
+      const run = agent.prompt("question").then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await socket.nextSend();
+      for (let step = 1; step <= steps; step++) {
+        socket.created(`r${step}`);
+        socket.finished(`r${step}`, "", false, [
+          {
+            type: "function_call",
+            id: `f${step}`,
+            call_id: `c${step}`,
+            name: "lookup",
+            arguments: "{}",
+          },
+        ]);
+        await socket.nextSend();
+      }
+      return { socket, run, requests, seenSteps };
+    }
+
+    test("releases the requests of older responses", async () => {
+      const { socket, run, requests, seenSteps } = await runSteps(20);
+      Bun.gc(true);
+      expect(requests.filter((request) => request.deref()).length).toBeLessThan(10);
+      socket.created("last");
+      socket.finished("last", "done");
+      expect(await run).toBeUndefined();
+      expect(seenSteps).toEqual(Array.from({ length: 21 }, (_, index) => index + 1));
+    });
+
+    test("ignores a repeated completion of an older response", async () => {
+      const { socket, run } = await runSteps(3);
+      socket.finished("r1", "again");
+      socket.created("last");
+      socket.finished("last", "done");
+      expect(await run).toBeUndefined();
+    });
+
+    test.each([
+      {
+        event: {
+          type: "response.steer.pending",
+          steer: { id: "s1", previous_response_id: "r1" },
+          required_input: [{ type: "function_call_output", call_id: "c1" }],
+        },
+        message: "Steering notification references an unknown response",
+      },
+      {
+        event: { type: "response.created", response: { id: "r1", status: "in_progress" } },
+        message: "OpenAI repeated a response creation",
+      },
+    ])("fails on a late $event.type of an older response", async ({ event, message }) => {
+      const { socket, run } = await runSteps(3);
+      socket.emit(
+        "response" in event ? { ...event, response: { ...event.response, output: [] } } : event,
+      );
+      expect(await run).toMatchObject({ reason: "protocol", message });
+    });
   });
 
   describe("a socket that closes because the request is too large", () => {

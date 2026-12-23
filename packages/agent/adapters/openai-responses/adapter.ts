@@ -127,6 +127,8 @@ class OpenAIResponsesExecution implements AgentExecution {
   private readonly inputs: AgentInput[] = [];
   private submitting: SubmittedInput | undefined;
   private readonly responses = new Map<string, ParentResponse>();
+  /** Responses with a committed child. Late events can still name them. */
+  private readonly retired = new Set<string>();
   private readonly outputMetadata = new Map<
     string,
     { callId?: string; toolName?: string; phase?: "commentary" | "final_answer" }
@@ -524,7 +526,7 @@ class OpenAIResponsesExecution implements AgentExecution {
           )
             ? prepareToolLoadingContext
             : undefined,
-        step: this.responses.size + 1,
+        step: this.retired.size + this.responses.size + 1,
         signal,
       }),
     );
@@ -844,7 +846,7 @@ class OpenAIResponsesExecution implements AgentExecution {
     response: OpenAIResponse,
     signal: AbortSignal,
   ): Promise<ResultType<"continue" | "complete", AgentAdapterFailure>> {
-    if (this.responses.has(response.id))
+    if (this.responses.has(response.id) || this.retired.has(response.id))
       return Result.err(failure("OpenAI repeated a response creation"));
     const pending = this.submitting;
     let prepared = this.pendingRequest?.prepared;
@@ -928,7 +930,7 @@ class OpenAIResponsesExecution implements AgentExecution {
     signal: AbortSignal,
   ): Promise<ResultType<"continue" | "complete", AgentAdapterFailure>> {
     const parent = this.responses.get(response.id);
-    if (parent?.response) return Result.ok("continue");
+    if (parent?.response || this.retired.has(response.id)) return Result.ok("continue");
     if (!parent || parent !== this.current)
       return Result.err(failure("OpenAI completed an unknown or inactive response"));
     const projected = resultOutcome(openAIResponseCodec.project(response));
@@ -1042,6 +1044,13 @@ class OpenAIResponsesExecution implements AgentExecution {
     this.committedLength = this.history.length;
     return Result.ok(undefined);
   }
+  private retireAncestors(committed: ParentResponse): void {
+    for (const id of this.responses.keys()) {
+      if (id === committed.id) continue;
+      this.responses.delete(id);
+      this.retired.add(id);
+    }
+  }
   private async advance(
     parent: ParentResponse,
     signal: AbortSignal,
@@ -1054,6 +1063,7 @@ class OpenAIResponsesExecution implements AgentExecution {
       const committed = resultOutcome(await this.commit([]));
       if (!committed.ok) return Result.err(committed.error);
       parent.committed = true;
+      this.retireAncestors(parent);
       const usage = parent.response!.usage;
       if (usage)
         this.emit({
