@@ -244,7 +244,8 @@ export function useTimelineScroll({
   }, []);
 
   const leaveEnd = useEventCallback(() => {
-    if (currentMode() !== "follow" || !viewport || viewport.scrollTop <= 0) return;
+    // One step can reach the top before its wheel event arrives, so `scrollTop` cannot tell a short thread.
+    if (currentMode() !== "follow" || pinnedTop.current <= 0) return;
     setMode("read");
     leaving.current = true;
   });
