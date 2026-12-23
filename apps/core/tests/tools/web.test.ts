@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { Result } from "better-result";
@@ -18,7 +18,12 @@ import {
   createDirectHttpPageAcquisition,
   type DirectHttpPageAcquisition,
 } from "../../src/tool-server/tools/web/direct-http-page-acquisition";
-import { PageContent, type PageContentResult } from "../../src/tool-server/tools/web/page-content";
+import {
+  createPageParser,
+  PageContent,
+  simpleHtmlToText,
+  type PageContentResult,
+} from "../../src/tool-server/tools/web/page-content";
 import {
   DefaultProviderPageExtractor,
   createProviderPageExtractor,
@@ -245,6 +250,78 @@ describe("web tool direct fetch", () => {
       content: { title: "Large Page", text: expect.stringContaining("Important content") },
     });
   });
+});
+
+describe("page parsing", () => {
+  const url = "https://example.com/page";
+  const article = "<p>Some <b>words</b> to read</p>";
+  const slowPage = `<title>Slow</title>${`<div>${article}</div>`.repeat(12_000)}`;
+
+  it("gives the text of a page that parses too slowly, and stays responsive", async () => {
+    const pages = new PageContent(createPageParser(1_500));
+    let ticks = 0;
+    const ticker = setInterval(() => ticks++, 10);
+    const [slow, next] = await Promise.all([
+      pages.parse(slowPage, url, { preprocessor: "readability" }),
+      pages.parse(article, url, { preprocessor: "none" }),
+    ]).finally(() => clearInterval(ticker));
+
+    expect(ticks).toBeGreaterThan(20);
+    expect(slow.title).toBe("Slow");
+    expect(slow.markdown).toStartWith("Slow Some words to read Some words to read");
+    expect(slow.markdown).toBe(slow.text);
+    expect(next.markdown).toBe("Some **words** to read");
+  });
+
+  it("gives the text of a page that the parser rejects", async () => {
+    const parsed = await new PageContent().parse(article, "no URL", { preprocessor: "none" });
+    expect(parsed.markdown).toBe("Some words to read");
+  });
+
+  it("ends the parse of an aborted request", async () => {
+    const pages = new PageContent(createPageParser(60_000));
+    const controller = new AbortController();
+    const dispatched = deferred();
+    const postMessage = Worker.prototype.postMessage;
+    using _post = spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+      this: Worker,
+      ...args: unknown[]
+    ) {
+      Reflect.apply(postMessage, this, args);
+      dispatched.resolve();
+    });
+    using terminate = spyOn(Worker.prototype, "terminate");
+    const parsing = pages.parse(slowPage, url, {
+      preprocessor: "readability",
+      signal: controller.signal,
+    });
+    await dispatched.promise;
+    controller.abort(new Error("the caller left"));
+    await expect(parsing).rejects.toThrow("the caller left");
+    expect(terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes tags, scripts, and styles from text", () => {
+    for (const [html, text] of [
+      ["<p>one</p><SCRIPT src='a'>two()</script>three<br>four", "one three four"],
+      ["one<style>a{}</STYLE>two<noscript>three</noscript> four", "one two four"],
+      ["a <script>b</script > c</script> d", "a d"],
+      ["a <scripts>b</script> c", "a b c"],
+      ["a < b, <> and c > d", "a and c > d"],
+      ["one <script>two", "one two"],
+      ["one <p two", "one <p two"],
+    ] as const)
+      expect(simpleHtmlToText(html)).toBe(text);
+  });
+
+  it.each(["<", "<script>", "<script ", "<style>", "<noscript "])(
+    "extracts text from a page of repeated %s in linear time",
+    (unit) => {
+      const startedAt = performance.now();
+      simpleHtmlToText(unit.repeat(1_000_000 / unit.length));
+      expect(performance.now() - startedAt).toBeLessThan(1_000);
+    },
+  );
 });
 
 describe("web tool mode orchestration", () => {

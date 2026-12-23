@@ -914,7 +914,7 @@ export class Web implements ServerTool {
     if (!browserResult.isError) {
       browserParsedFallbackContent = browserResult.content;
       if (browserResult.rawHtml) {
-        browserWholePageFallbackContent = this.pageContent.parse(browserResult.rawHtml, url, {
+        browserWholePageFallbackContent = await this.pageContent.parse(browserResult.rawHtml, url, {
           preprocessor: "none",
           signal: opts?.signal,
         });

@@ -48,6 +48,9 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   "many-threads": ["STALL"],
   // Turns block Core, as in `turn-in-long-thread`.
   "index-while-active": ["SHUTDOWN", "STALL"],
+  // The document of a page takes about 1,000 times its size until the parser is done. On a busy machine,
+  // the parser can meet its deadline before that.
+  "large-web-page": ["MEMORY"],
   // Reading 1,000 MiB back from memory gives other work few turns.
   "s3-large": ["STALL"],
 };

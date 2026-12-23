@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, test } from "bun:test";
 import path from "node:path";
 import type { ScenarioScript } from "../e2e/harness";
-import { Lane, withLane, type Finding, type StressCase } from "./harness/audit";
+import { Lane, withLane, type Finding, type Report, type StressCase } from "./harness/audit";
 import { poll } from "./harness/core";
 import { check } from "./harness/known";
 import { payload, verify, type Payload, type Shape } from "./harness/payload";
@@ -152,6 +152,33 @@ test("blank lines from Bash and MCP", async () => {
     const file = await writeFile(lane, `${id}.txt`, `${"\n".repeat(32 * KIB)}${sent.text}`);
     check(id, await runTools(lane, id, [{ label: "the end", sent, call: callOf(file) }]));
   }
+});
+
+test("a large web page while another thread works", async () => {
+  const id = "large-web-page";
+  const sent = payload("lines", 370 * KIB);
+  const blocks = sent.text.replaceAll(
+    /^.+$/gmu,
+    "<div class='s'><p>$& with <a href='/x'>a link</a></p></div>",
+  );
+  const requested = Promise.withResolvers<void>();
+  await using page = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      requested.resolve();
+      return new Response(`<title>Page</title>${blocks}`, {
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  const command = `tools fetch ${page.url} --format=text --max-characters=${MIB}`;
+  const call = { name: "bash", args: { command, timeoutMs: 60_000 } };
+  const fault = async (_core: unknown, report: Report) => {
+    await requested.promise;
+    await lane.checkCanary(report);
+  };
+  check(id, await runTools(lane, id, [{ label: "page", sent, call }], { fault }));
 });
 
 test("results that take more room than one session has", async () => {

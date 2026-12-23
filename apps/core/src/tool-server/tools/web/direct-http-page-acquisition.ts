@@ -322,7 +322,7 @@ export function createDirectHttpPageAcquisition(params: {
       } else if (body.bytesRead > MAX_FULL_DOM_PARSE_BYTES) {
         content = buildSimpleHtmlContent(body.text, url);
       } else {
-        content = params.pageContent.parse(body.text, url, {
+        content = await params.pageContent.parse(body.text, url, {
           preprocessor,
           signal: requestSignal,
         });

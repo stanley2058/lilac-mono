@@ -74,7 +74,7 @@ export class DefaultBrowserPageAcquisition implements BrowserPageAcquisition {
       const content =
         Buffer.byteLength(html, "utf8") > MAX_FULL_DOM_PARSE_BYTES
           ? buildSimpleHtmlContent(html, url)
-          : this.pageContent.parse(html, url, { preprocessor, signal });
+          : await this.pageContent.parse(html, url, { preprocessor, signal: opts?.signal });
       return { isError: false, content, rawHtml: html } as const;
     })().finally(async () => {
       signal.removeEventListener("abort", onAbort);
