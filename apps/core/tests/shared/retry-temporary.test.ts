@@ -97,9 +97,11 @@ it("leaves no listener behind after a wait", async () => {
 
   expect(await budget.wait(0)).toBe(true);
   expect(await budget.fork().wait(0)).toBe(true);
+  const broken = { now: Date.now, sleep: () => Promise.reject(new Error("The clock stopped")) };
+  await expect(new RetryBudget(broken, 30_000, cancellation).wait(0)).rejects.toThrow("stopped");
 
   const listeners = added.mock.calls.map(([, listener]) => listener);
-  expect(listeners).toHaveLength(2);
+  expect(listeners).toHaveLength(3);
   expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(listeners);
 });
 
