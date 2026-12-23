@@ -1,7 +1,8 @@
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser as Chromium, type LaunchOptions, type Page } from "playwright";
 import type { Lane } from "./audit";
-import { REPO_ROOT, caseDirectory } from "./core";
+import { REPO_ROOT, caseDirectory, inScope } from "./core";
 
 /** What the page went through since the last measurement. */
 export type Measured = {
@@ -180,19 +181,27 @@ export class Browser {
       const directory = await caseDirectory(cleanup);
       const webRoot = path.join(directory, "web");
       const root = process.env.LILAC_STRESS_ROOT ?? REPO_ROOT;
-      const build = await Bun.$`bunx vite build --outDir ${webRoot} --emptyOutDir`
-        .cwd(path.join(root, "apps/web"))
-        .quiet()
-        .nothrow();
+      const build =
+        await Bun.$`${inScope(directory, "build")} bunx vite build --outDir ${webRoot} --emptyOutDir`
+          .cwd(path.join(root, "apps/web"))
+          .quiet()
+          .nothrow();
       if (build.exitCode) throw new Error(`The web app did not build: ${build.stderr}`);
       const executablePath =
         process.env.CHROMIUM_PATH ??
         Bun.which("chromium") ??
         Bun.which("google-chrome-stable") ??
-        undefined;
+        chromium.executablePath();
+      const launcher = path.join(directory, "chromium");
+      // Chrome asks the session bus to move it to a scope of its own.
+      const withoutBus = ["env", "-u", "DBUS_SESSION_BUS_ADDRESS", "-u", "XDG_RUNTIME_DIR"];
+      const command = [...inScope(directory, "browser"), ...withoutBus, executablePath]
+        .map(Bun.$.escape)
+        .join(" ");
+      await writeFile(launcher, `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o700 });
       const browser = await launchIn(directory, {
         headless: true,
-        executablePath,
+        executablePath: launcher,
         // Otherwise headless Chromium gives scrollers layers of their own, which hides work that a
         // desktop browser has to do.
         args: ["--disable-prefer-compositing-to-lcd-text", "--enable-lcd-text"],

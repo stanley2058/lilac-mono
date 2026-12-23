@@ -24,20 +24,22 @@ const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
 const WEB_BUILD = "apps/web/dist";
 
-/**
- * A tool that left its process group outlives Core, but not the scope that Core ran in. A web build or a
- * browser that still runs would write the directory again.
- */
+/** A process that left its process group outlives the one that started it, but not the scope of both. */
 const REMOVAL = `cat
 systemctl --user kill --signal=KILL "$2-*.scope"
-while pkill -KILL -f "(--outDir |--user-data-dir=)$1/"; do sleep 0.05; done
 exec rm -rf "$1"`;
 
-/** Names what Core runs in, so that whoever has the case directory finds it. */
 const scopePrefix = (directory: string) => `lilac-stress-${path.basename(directory)}`;
+
+/** Runs a command in a scope that ends when the case directory is removed. */
+export function inScope(directory: string, name: string): string[] {
+  const unit = `--unit=${scopePrefix(directory)}-${name}`;
+  return ["systemd-run", "--user", "--scope", "--quiet", "--collect", unit];
+}
 
 /** A directory for one case. Its name starts with the process ID, which shows who left it behind. */
 export async function caseDirectory(cleanup: AsyncDisposableStack): Promise<string> {
+  requireIsolation();
   const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
   const removal = outliving(REMOVAL, directory, scopePrefix(directory));
   cleanup.defer(() => removal.end());
@@ -113,7 +115,6 @@ export class StressCore {
   }
 
   static async start(options: StressOptions = {}): Promise<StressCore> {
-    requireIsolation();
     const cleanup = new AsyncDisposableStack();
     try {
       const directory = await caseDirectory(cleanup);
@@ -189,12 +190,7 @@ export class StressCore {
     const log = Bun.file(path.join(this.directory, `core-${this.launches}.log`));
     const child = Bun.spawn(
       [
-        "systemd-run",
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--unit=${scopePrefix(this.directory)}-${this.launches}`,
+        ...inScope(this.directory, String(this.launches)),
         `--property=MemoryMax=${MEMORY_LIMIT}`,
         "--property=MemorySwapMax=0",
         ...(this.disk?.enter ?? []),

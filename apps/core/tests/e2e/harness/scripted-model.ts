@@ -33,6 +33,8 @@ export type ModelPacing = {
   delta: number;
   /** Spreads the whole reply over this time. Omit it to send as fast as Core reads. */
   durationMs?: number;
+  /** Ends the reply where it is when this resolves. */
+  until?: Promise<void>;
 };
 
 export type ModelReply = {
@@ -278,6 +280,8 @@ function pacedResponse(
   const total = ((reply.reasoning?.length ?? 0) + (reply.text?.length ?? 0)) / pace.delta;
   const began = performance.now();
   let sent = 0;
+  let isOver = false;
+  void pace.until?.then(() => (isOver = true));
   return new Response(
     new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -286,7 +290,7 @@ function pacedResponse(
           : sent + 16;
         let batch = "";
         for (let next = pieces.next(); ; next = pieces.next()) {
-          if (next.done) {
+          if (next.done || isOver) {
             const tail = chatChunks({ ...reply, text: undefined }, callIds, promptTokens)
               .map(event)
               .join("");

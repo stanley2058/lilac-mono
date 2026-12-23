@@ -213,8 +213,11 @@ test("a page that opens while other threads stream", async () => {
   const id = "browser-open-busy";
   const opened = await lane.session.createThread("Opened thread");
   const expected = payload("paragraphs", 128 * KIB);
-  const script = () => ({ text: expected.text, pace: { delta: 64, durationMs: 16_000 } });
-  const others = lane.core.model.script("others", script);
+  const checked = Promise.withResolvers<void>();
+  const others = lane.core.model.script("others", () => ({
+    text: expected.text.repeat(4),
+    pace: { delta: 64, durationMs: 64_000, until: checked.promise },
+  }));
   const small = payload("paragraphs", 16 * KIB);
   const later = lane.core.model.script("later", () => ({
     text: small.text,
@@ -225,7 +228,7 @@ test("a page that opens while other threads stream", async () => {
     expected,
     modelCalls: 1,
     payloadBytes: 5 * expected.text.length,
-    script,
+    script: () => ({ text: expected.text, pace: { delta: 64, durationMs: 16_000 } }),
     fault: async (_core, report) => {
       // With one thread, the page sometimes gets everything between two changes.
       const threads = await Promise.all(
@@ -234,22 +237,26 @@ test("a page that opens while other threads stream", async () => {
       const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
       const stores = threads.map((thread) => lane.session.watch(thread));
       const lengths = () => stores.map(streamedLength);
+      const whileTheyStream = async <T>(work: Promise<T>): Promise<T> => {
+        const before = lengths();
+        const result = await work;
+        if (lengths().every((length, index) => length > before[index]!)) return result;
+        throw new Error("The other threads did not stream all the time");
+      };
       if (!(await poll(() => Math.min(...lengths()) > 5 * KIB, 10_000)))
         throw new Error("The other threads do not stream");
-      const tab = await browser.open(lane, opened);
-      const before = lengths();
+      const tab = await whileTheyStream(browser.open(lane, opened));
       // test-wait-justification: this is how long the page is watched
-      await Bun.sleep(5_000);
+      await whileTheyStream(Bun.sleep(5_000));
       const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
       if (loads === 0) throw new Error("The page did not load");
-      if (lengths().some((length, index) => length <= before[index]!))
-        throw new Error("The other threads did not stream while the page was watched");
       if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
       const answer = lane.ask(opened, `${later} go`, 60_000);
       await checkGrowth("later", opened, tab, record(20), report);
       await answer;
       await checkPage(id, tab, whole(small), report);
       await tab.page.close();
+      checked.resolve();
       await Promise.all(answers);
     },
   });
