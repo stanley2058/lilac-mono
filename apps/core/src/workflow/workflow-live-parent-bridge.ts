@@ -65,6 +65,8 @@ type ParentSignal = {
   }) => Promise<void>;
 };
 
+const CHILD_OUTPUT_START_RETRY_MS = 500;
+
 type LiveParentTarget = Extract<WorkflowRun["completionTarget"], { kind: "live_parent" }>;
 type ChildOutputMessage = DecodedLilacMessageForTopic<OutReqTopic>;
 
@@ -498,7 +500,13 @@ export class WorkflowLiveParentBridge {
                   ),
                 );
               }
-            } else await this.ensureChildActivityForwarding(run, signal);
+            } else {
+              await this.forwardChildActivityWhenConnected(
+                run,
+                signal,
+                () => this.parents.get(input.parentRequestId) === signal,
+              );
+            }
           }),
         );
         const failed =
@@ -762,6 +770,37 @@ export class WorkflowLiveParentBridge {
       await this.reconcileOrphans();
     }
     return Result.ok(undefined);
+  }
+
+  /** Waits for a connection, because agents can hold all of them and a parent must not fail for that. */
+  private async forwardChildActivityWhenConnected(
+    run: WorkflowRun,
+    signal: ParentSignal,
+    isRegistered: () => boolean,
+  ): Promise<void> {
+    let waiting = false;
+    let current: WorkflowRun | null = run;
+    while (current && !isTerminalRun(current) && isRegistered()) {
+      const active: WorkflowRun = current;
+      const attempt = await Result.tryPromise({
+        try: () => this.ensureChildActivityForwarding(active, signal),
+        catch: captureError,
+      });
+      const failure = attempt.match({ ok: () => null, err: ({ cause }) => ({ cause }) });
+      if (!failure) return;
+      if (!EventDeliveryStartFailed.is(failure.cause)) {
+        return adaptToolResultToHost(Result.err(failure.cause));
+      }
+      if (!waiting) {
+        this.logger.warn("live parent waits for a connection", {
+          runId: run.runId,
+          ...formatTaggedErrorForLog(failure.cause),
+        });
+      }
+      waiting = true;
+      await Bun.sleep(CHILD_OUTPUT_START_RETRY_MS);
+      current = adaptToolResultToHost(this.input.store.getRun(run.runId));
+    }
   }
 
   private async ensureChildActivityForwarding(

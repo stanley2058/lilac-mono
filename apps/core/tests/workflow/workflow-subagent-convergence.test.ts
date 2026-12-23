@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { z } from "zod";
 import {
   createLilacBus,
-  EventDeliveryStartFailed,
   lilacEventTypes,
   outReqTopic,
   type Message,
@@ -264,13 +263,9 @@ describe("workflow subagent convergence", () => {
     const raw = createInMemoryRawBus();
     const bus = createLilacBus(raw);
     const subscribe = bus.subscribeTopic.bind(bus);
-    const subscriptionFailure = new EventDeliveryStartFailed({
-      cause: null,
-      topic: outReqTopic("sub:child:failed"),
-      message: "child subscription unavailable",
-    });
+    const subscriptionFailure = new Error("child subscription unavailable");
     const intercepted = spyOn(bus, "subscribeTopic").mockImplementation(async (...args) => {
-      if (args[0] === outReqTopic("sub:child:failed")) return Result.err(subscriptionFailure);
+      if (args[0] === outReqTopic("sub:child:failed")) throw subscriptionFailure;
       return await subscribe(...args);
     });
     const bridge = new WorkflowLiveParentBridge({
@@ -298,6 +293,55 @@ describe("workflow subagent convergence", () => {
       expect(raw.activeSubscriptions()).toBe(0);
     } finally {
       intercepted.mockRestore();
+      await bridge.stop();
+      await bus.close();
+      store.close();
+    }
+  });
+  it("keeps a parent waiting until a connection for its child is free or it closes", async () => {
+    const { store } = await createRun("parent:no-connection");
+    const childTopic = outReqTopic("sub:child:1");
+    let free = false;
+    let refused = Promise.withResolvers<void>();
+    const bus = createLilacBus(
+      createInMemoryDeliveryBus(undefined, undefined, undefined, (topic) => {
+        if (topic !== childTopic || free) return false;
+        refused.resolve();
+        return true;
+      }),
+    );
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "parent-no-connection",
+    });
+    try {
+      const closed = bridge.registerParent({ parentRequestId: "parent:no-connection" });
+      await refused.promise;
+      await closed.close();
+      await closed.ready;
+
+      refused = Promise.withResolvers<void>();
+      let activity = 0;
+      const parent = bridge.registerParent({
+        parentRequestId: "parent:no-connection",
+        onActivity: () => (activity += 1),
+      });
+      await refused.promise;
+      free = true;
+      await parent.ready;
+      const before = activity;
+      requireBusOk(
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputActivity,
+          { source: "model" },
+          { headers: { request_id: "sub:child:1" } },
+        ),
+      );
+      expect(activity).toBe(before + 1);
+      await parent.close();
+    } finally {
       await bridge.stop();
       await bus.close();
       store.close();
