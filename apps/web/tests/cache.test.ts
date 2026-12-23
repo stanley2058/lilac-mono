@@ -16,7 +16,12 @@ afterEach(() => {
 });
 function cache(
   factory: IDBFactory | null = new IDBFactory(),
-  options: { maxThreads?: number; maxBytes?: number; draftWriteDelayMs?: number } = {},
+  options: {
+    maxThreads?: number;
+    maxDrafts?: number;
+    maxBytes?: number;
+    draftWriteDelayMs?: number;
+  } = {},
 ) {
   const instance = new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0, ...options });
   caches.push(instance);
@@ -203,6 +208,7 @@ describe("WebNativeCache", () => {
     const factory = new IDBFactory();
     const first = cache(factory);
     await first.commit(scope, "thread", patch());
+    await first.saveDraft(scope, "draft:before", { text: "Before", skillIds: [] });
     const put = spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
       throw new DOMException("Quota full", "QuotaExceededError");
     });
@@ -210,8 +216,15 @@ describe("WebNativeCache", () => {
     put.mockRestore();
     expect(first.persistent).toBe(false);
     expect((await first.read(scope, "thread"))?.checkpoint.projectionRevision).toBe(2);
+    await first.saveDraft(scope, "draft:after", { text: "After", skillIds: [] });
+    first.close();
+    const reopened = cache(factory);
+    expect(await reopened.read(scope, "thread")).toBeUndefined();
+    expect((await reopened.readDraft(scope, "draft:before")).text).toBe("Before");
+    expect((await reopened.readDraft(scope, "draft:after")).text).toBe("After");
     await first.purge(scope);
     expect(await first.read(scope, "thread")).toBeUndefined();
+    expect(await draftRowKeys(factory)).toEqual([]);
   });
 
   test("bootstrap and drafts persist by principal and purge on logout", async () => {
@@ -488,7 +501,7 @@ test("local draft discovery ignores malformed keys and forged scope indexes", as
 
 test("draft writes avoid reading all draft bodies until the storage cap requires eviction", async () => {
   const factory = new IDBFactory();
-  const first = cache(factory, { maxThreads: 2 });
+  const first = cache(factory, { maxDrafts: 2 });
   const getAll = spyOn(IDBIndex.prototype, "getAll");
   await first.saveDraft(scope, "draft:first", { text: "First", skillIds: [] });
   await first.saveDraft(scope, "draft:second", { text: "Second", skillIds: [] });
@@ -498,7 +511,7 @@ test("draft writes avoid reading all draft bodies until the storage cap requires
   expect(getAll).toHaveBeenCalledTimes(1);
   getAll.mockRestore();
   first.close();
-  const reopened = cache(factory, { maxThreads: 2 });
+  const reopened = cache(factory, { maxDrafts: 2 });
   expect((await reopened.listLocalDrafts(scope)).length).toBe(2);
 });
 
@@ -535,7 +548,7 @@ async function draftRowKeys(factory: IDBFactory): Promise<string[]> {
 
 test("clearing a draft deletes its row so empty drafts never evict real ones", async () => {
   const factory = new IDBFactory();
-  const first = cache(factory, { maxThreads: 2 });
+  const first = cache(factory, { maxDrafts: 2 });
   await first.saveDraft(scope, "kept", { text: "Keep me", skillIds: [] });
   await first.saveDraft(scope, "question", { text: "Typed answer", skillIds: [] });
   await first.saveDraft(scope, "question", { text: "", skillIds: [] });
@@ -543,21 +556,21 @@ test("clearing a draft deletes its row so empty drafts never evict real ones", a
   await first.saveDraft(scope, "newer", { text: "Newer", skillIds: [] });
   first.close();
   expect(await draftRowKeys(factory)).toEqual(["kept", "newer"]);
-  const reopened = cache(factory, { maxThreads: 2 });
+  const reopened = cache(factory, { maxDrafts: 2 });
   expect((await reopened.readDraft(scope, "kept")).text).toBe("Keep me");
   expect((await reopened.readDraft(scope, "question")).text).toBe("");
 });
 
 test("draft eviction counts each principal separately", async () => {
   const factory = new IDBFactory();
-  const first = cache(factory, { maxThreads: 2 });
+  const first = cache(factory, { maxDrafts: 2 });
   const other = { ...scope, principalId: "other" };
   await first.saveDraft(scope, "draft:mine-1", { text: "Mine 1", skillIds: [] });
   await first.saveDraft(scope, "draft:mine-2", { text: "Mine 2", skillIds: [] });
   await first.saveDraft(other, "draft:theirs-1", { text: "Theirs 1", skillIds: [] });
   await first.saveDraft(other, "draft:theirs-2", { text: "Theirs 2", skillIds: [] });
   first.close();
-  const reopened = cache(factory, { maxThreads: 2 });
+  const reopened = cache(factory, { maxDrafts: 2 });
   expect((await reopened.listLocalDrafts(scope)).map((entry) => entry.threadId).sort()).toEqual([
     "draft:mine-1",
     "draft:mine-2",
@@ -565,7 +578,7 @@ test("draft eviction counts each principal separately", async () => {
 });
 
 test("in-memory drafts are capped per principal when IndexedDB is unavailable", async () => {
-  const first = cache(null, { maxThreads: 1 });
+  const first = cache(null, { maxDrafts: 1 });
   const other = { ...scope, principalId: "other" };
   await first.saveDraft(scope, "draft:mine", { text: "Mine", skillIds: [] });
   await first.saveDraft(other, "draft:theirs", { text: "Theirs", skillIds: [] });
@@ -791,5 +804,86 @@ describe("projection version changes", () => {
       "new conversation",
     ]);
     expect(await reopened.read(scope, "old")).toBeUndefined();
+  });
+});
+
+describe("failed draft storage", () => {
+  function failDraftWrites(times: number) {
+    const original = IDBObjectStore.prototype.put;
+    let failures = 0;
+    return spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (this.name === "drafts" && failures++ < times)
+        throw new DOMException("Quota full", "QuotaExceededError");
+      return original.apply(this, args);
+    });
+  }
+
+  test("a draft that does not fit takes the space of cached threads", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.commit(scope, "thread", patch());
+    const put = failDraftWrites(1);
+    await first.saveDraft(scope, "thread", { text: "Unsent", skillIds: [] });
+    put.mockRestore();
+    first.close();
+    const reopened = cache(factory);
+    expect((await reopened.readDraft(scope, "thread")).text).toBe("Unsent");
+    expect(await reopened.read(scope, "thread")).toBeUndefined();
+  });
+
+  test("a draft that cannot be stored is reported once and keeps the stored ones", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "draft:kept", { text: "Kept", skillIds: [] });
+    const put = failDraftWrites(4);
+    const save = (text: string) => first.saveDraft(scope, "draft:new", { text, skillIds: [] });
+    await expect(save("A")).rejects.toThrow("could not save your draft");
+    await save("AB");
+    put.mockRestore();
+    expect((await first.readDraft(scope, "draft:new")).text).toBe("AB");
+    first.close();
+    expect(await draftRowKeys(factory)).toEqual(["draft:kept"]);
+  });
+
+  test("a draft deleted while its write is retried stays deleted", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    const put = failDraftWrites(1);
+    const saved = first.saveDraft(scope, "draft:sent", { text: "Sent", skillIds: [] });
+    await Promise.all([saved, first.deleteDraft(scope, "draft:sent")]);
+    put.mockRestore();
+    first.close();
+    expect(await draftRowKeys(factory)).toEqual([]);
+  });
+
+  test("a connection that the browser closed is opened again", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.commit(scope, "thread", patch());
+    const transaction = spyOn(IDBDatabase.prototype, "transaction").mockImplementationOnce(() => {
+      throw new DOMException("The connection is closing", "InvalidStateError");
+    });
+    await first.saveDraft(scope, "thread", { text: "Unsent", skillIds: [] });
+    transaction.mockRestore();
+    expect(first.persistent).toBe(true);
+    first.close();
+    const reopened = cache(factory);
+    expect((await reopened.readDraft(scope, "thread")).text).toBe("Unsent");
+    expect(await reopened.read(scope, "thread")).toBeDefined();
+  });
+
+  test("a sign-out that cannot delete its rows deletes the database", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "thread", { text: "Private", skillIds: [] });
+    const remove = spyOn(IDBObjectStore.prototype, "delete").mockImplementation(() => {
+      throw new DOMException("Read failed", "UnknownError");
+    });
+    await first.purge(scope);
+    remove.mockRestore();
+    expect(await factory.databases()).toEqual([]);
   });
 });

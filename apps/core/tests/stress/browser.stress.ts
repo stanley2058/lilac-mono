@@ -246,6 +246,10 @@ test("a draft in a browser without space", async () => {
       await tab.fillStorage();
     },
     after: async (tab, report) => {
+      await tab.page.getByLabel("Message", { exact: true }).click();
+      await tab.page.keyboard.type(" and more");
+      if (!(await tab.shows("could not save your draft", 5_000)))
+        report("FAILED", "the page does not say that it cannot store the draft");
       await tab.page.reload();
       await tab.shows(whole(records).end, 20_000);
       if (!(await tab.shows(draft, 5_000))) report("LOSS", "the page lost the draft");

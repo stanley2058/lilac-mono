@@ -117,8 +117,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "browser-links": ["FAILED"],
   // A page that has only a part of the turn cannot add a message to it, and loads the thread again.
   "browser-open-long-turn": ["AMPLIFY"],
-  // One failed write makes the page delete its database, with all drafts.
-  "browser-no-space": ["LOSS"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
