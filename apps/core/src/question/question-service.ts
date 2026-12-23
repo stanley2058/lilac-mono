@@ -22,6 +22,7 @@ import {
   QuestionStoreCorrupt,
   QuestionStoreFailed,
   SqliteQuestionStore,
+  type InterruptedQuestions,
   type QuestionStoreError,
   type ValidateQuestionActivityResult,
 } from "./question-store";
@@ -223,15 +224,22 @@ export class QuestionService {
 
     const interrupted = this.input.store.interruptPending();
     const interruptedOutcome = interrupted.match<
-      | { readonly kind: "calls"; readonly calls: QuestionCall[] }
+      | { readonly kind: "interrupted"; readonly questions: InterruptedQuestions }
       | { readonly kind: "error"; readonly error: QuestionStoreError }
     >({
-      ok: (calls) => ({ kind: "calls", calls }),
+      ok: (questions) => ({ kind: "interrupted", questions }),
       err: (error) => ({ kind: "error", error }),
     });
     if (interruptedOutcome.kind === "error") return Result.err(interruptedOutcome.error);
 
-    this.#startupInterrupted.push(...interruptedOutcome.calls);
+    for (const error of interruptedOutcome.questions.unreadable) {
+      this.input.logger.warn("Skipped an unreadable question call at startup", {
+        questionCallId: error.questionCallId,
+        errorTag: error._tag,
+        errorMessage: error.message,
+      });
+    }
+    this.#startupInterrupted.push(...interruptedOutcome.questions.calls);
     return Result.ok(undefined);
   }
 

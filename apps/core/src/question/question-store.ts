@@ -166,6 +166,11 @@ export type ValidateQuestionActivityResult =
   | { readonly disposition: "not-found" | "stale" | "unauthorized" }
   | { readonly disposition: "accepted"; readonly questionCallId: string };
 
+export type InterruptedQuestions = {
+  readonly calls: readonly QuestionCall[];
+  readonly unreadable: readonly QuestionStoreCorrupt[];
+};
+
 export class SqliteQuestionStore {
   readonly #database: Database;
   readonly #now: () => number;
@@ -510,6 +515,20 @@ export class SqliteQuestionStore {
           };
         }
         const answers = [...call.answers, answer];
+        const answersJson = serializeQuestionAnswers(answers);
+        const readable = decodeQuestionCallRow({ ...row, answers_json: answersJson }).match({
+          ok: () => true,
+          err: () => false,
+        });
+        if (!readable) {
+          return Result.err(
+            new QuestionStoreFailed({
+              operation: "apply-answer",
+              code: "INVALID_ANSWER",
+              message: "The answer to the question is empty or too long",
+            }),
+          );
+        }
         const answered = call.currentIndex + 1 >= call.input.questions.length;
         const state: QuestionCallState = answered ? "answered" : "pending";
         const currentIndex = answered ? call.currentIndex : call.currentIndex + 1;
@@ -519,7 +538,7 @@ export class SqliteQuestionStore {
              SET current_index = ?, answers_json = ?, state = ?, updated_at = ?
              WHERE question_call_id = ? AND state = 'pending'`,
           )
-          .run(currentIndex, serializeQuestionAnswers(answers), state, now, call.questionCallId);
+          .run(currentIndex, answersJson, state, now, call.questionCallId);
         this.#database
           .query<never, [string]>("DELETE FROM agent_question_tokens WHERE question_call_id = ?")
           .run(call.questionCallId);
@@ -550,7 +569,7 @@ export class SqliteQuestionStore {
     });
   }
 
-  interruptPending(): ResultType<QuestionCall[], QuestionStoreError> {
+  interruptPending(): ResultType<InterruptedQuestions, QuestionStoreFailed> {
     return runBunSqliteTransaction(
       this.#database,
       () => {
@@ -559,20 +578,15 @@ export class SqliteQuestionStore {
             "SELECT * FROM agent_question_calls WHERE state = 'pending' ORDER BY created_at",
           )
           .all();
-        const calls: QuestionCall[] = [];
-        for (const row of rows) {
-          const decoded = decodeQuestionCallRow(row);
-          const outcome = decoded.match<
-            | { readonly kind: "call"; readonly call: QuestionCall }
-            | { readonly kind: "error"; readonly error: QuestionStoreCorrupt }
-          >({
-            ok: (call) => ({ kind: "call", call }),
-            err: (error) => ({ kind: "error", error }),
-          });
-          if (outcome.kind === "error") return Result.err(outcome.error);
-          calls.push(outcome.call);
-        }
         const now = this.#now();
+        const calls: QuestionCall[] = [];
+        const unreadable: QuestionStoreCorrupt[] = [];
+        for (const row of rows) {
+          decodeQuestionCallRow(row).match({
+            ok: (call) => calls.push({ ...call, state: "interrupted", updatedAt: now }),
+            err: (error) => unreadable.push(error),
+          });
+        }
         this.#database.run(
           "UPDATE agent_question_calls SET state = 'interrupted', updated_at = ? WHERE state = 'pending'",
           [now],
@@ -583,7 +597,7 @@ export class SqliteQuestionStore {
              SELECT question_call_id FROM agent_question_calls WHERE state = 'interrupted'
            )`,
         );
-        return Result.ok(calls.map((call) => ({ ...call, state: "interrupted", updatedAt: now })));
+        return Result.ok({ calls, unreadable });
       },
       (cause) => storeFailure("interrupt-pending", cause),
     );

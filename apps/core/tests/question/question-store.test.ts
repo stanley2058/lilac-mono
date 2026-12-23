@@ -184,6 +184,49 @@ describe("SQLite question store", () => {
 
     store.close();
   });
+
+  it("rejects an answer that it could not read back and keeps the prompt open", async () => {
+    const store = await createStore();
+    store.create({
+      questionCallId: "call-3",
+      requestDeliveryId: "delivery-1",
+      requestId: "request-1",
+      toolCallId: "tool-call-3",
+      sessionId: "channel-1",
+      userId: "user-1",
+      questionInput: questions,
+      tokens: [
+        { tokenSha256: "custom-token", questionIndex: 0, kind: "custom", optionIndex: null },
+      ],
+    });
+    store.bindMessage("call-3", "message-1");
+    const answer = (text: string) =>
+      store.applyAnswer({
+        tokenSha256: "custom-token",
+        platform: "discord",
+        channelId: "channel-1",
+        messageId: "message-1",
+        userId: "user-1",
+        answer: { kind: "custom", text },
+      });
+
+    for (const text of ["", "\u{1f600}".repeat(2_001)]) {
+      const rejected = answer(text);
+      expect(rejected.isErr() && rejected.error).toMatchObject({
+        _tag: "QuestionStoreFailed",
+        code: "INVALID_ANSWER",
+      });
+    }
+    expect(store.getById("call-3").unwrap()).toMatchObject({ currentIndex: 0, answers: [] });
+
+    const longest = "\u{1f600}".repeat(2_000);
+    expect(answer(longest).unwrap().disposition).toBe("accepted");
+    expect(store.getById("call-3").unwrap()).toMatchObject({
+      currentIndex: 1,
+      answers: [{ answer: { kind: "custom", text: longest } }],
+    });
+    store.close();
+  });
 });
 
 describe("question schema migration", () => {

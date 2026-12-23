@@ -197,7 +197,11 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
   }
 }
 
-function createService(store: SqliteQuestionStore, port: TestQuestionPort): QuestionService {
+function createService(
+  store: SqliteQuestionStore,
+  port: TestQuestionPort,
+  warn: (message: string, context: Readonly<Record<string, unknown>>) => void = () => undefined,
+): QuestionService {
   const resolved = {
     platform: "discord" as const,
     protocol: BUILTIN_SURFACE_PROTOCOLS.discord,
@@ -210,7 +214,7 @@ function createService(store: SqliteQuestionStore, port: TestQuestionPort): Ques
   return new QuestionService({
     store,
     surfaces,
-    logger: { warn: () => undefined },
+    logger: { warn },
   });
 }
 
@@ -255,6 +259,53 @@ afterEach(async () => {
 });
 
 describe("question service", () => {
+  it("starts when an open question cannot be read", async () => {
+    let dbPath = "";
+    const store = await createStore((created) => {
+      dbPath = created;
+      return new SqliteQuestionStore({ dbPath });
+    });
+    for (const id of ["unreadable", "readable"]) {
+      store
+        .create({
+          questionCallId: id,
+          requestDeliveryId: "delivery-1",
+          requestId: "request-1",
+          toolCallId: `tool-${id}`,
+          sessionId: "channel-1",
+          userId: "user-1",
+          questionInput: input,
+          tokens: [],
+        })
+        .unwrap();
+      store.bindMessage(id, `card-${id}`);
+    }
+    const db = new Database(dbPath);
+    db.run("UPDATE agent_question_calls SET answers_json = ? WHERE question_call_id = ?", [
+      JSON.stringify([
+        { questionId: "environment", answer: { kind: "custom", text: "x".repeat(4_001) } },
+      ]),
+      "unreadable",
+    ]);
+    const warnings: Array<Readonly<Record<string, unknown>>> = [];
+    const port = new TestQuestionPort();
+    const service = createService(store, port, (_message, context) => warnings.push(context));
+
+    expect((await service.start()).isOk()).toBe(true);
+    await service.finishStartupRecovery();
+
+    expect(warnings).toEqual([
+      expect.objectContaining({ questionCallId: "unreadable", errorTag: "QuestionStoreCorrupt" }),
+    ]);
+    expect(port.finishes.map((finish) => finish.messageRef.messageId)).toEqual(["card-readable"]);
+    expect(db.query("SELECT DISTINCT state FROM agent_question_calls").all()).toEqual([
+      { state: "interrupted" },
+    ]);
+    db.close();
+    await service.stop();
+    store.close();
+  });
+
   it("does not acknowledge dismissal when its durable transition fails", async () => {
     const store = await createStore((dbPath) => new TransitionFailingQuestionStore({ dbPath }));
     const port = new TestQuestionPort();
