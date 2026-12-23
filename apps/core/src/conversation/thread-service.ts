@@ -881,6 +881,19 @@ async function captureConversationThreadGeneration<T>(
   return failure ? Result.err(failure) : signalConversationThreadDefect(settled.reason);
 }
 
+/** The AI SDK passes network errors through unchanged, so a provider call can fail with any error. */
+async function captureConversationThreadProviderCall<T>(
+  run: () => Promise<T>,
+  operation: ConversationThreadOperationFailed["operation"],
+  message: string,
+): Promise<ResultType<T, ConversationThreadGenerationError>> {
+  const [settled] = await Promise.allSettled([run()]);
+  if (settled.status === "fulfilled") return Result.ok(settled.value);
+  if (Panic.is(settled.reason)) return signalConversationThreadDefect(settled.reason);
+  const failure = classifyConversationThreadGenerationFailure(settled.reason, operation, message);
+  return Result.err(failure ?? conversationThreadOperationFailed(operation, message));
+}
+
 function captureConversationThreadSqliteOperation(
   run: () => void,
   operation: ConversationThreadOperationFailed["operation"],
@@ -1752,7 +1765,7 @@ export async function defaultSummarizer(input: {
       onLanguageModelCallEnd,
     });
 
-    const text = await captureConversationThreadGeneration(
+    const text = await captureConversationThreadProviderCall(
       async () => await result.text,
       "summarize-thread",
       "Summary generation failed",
@@ -1760,9 +1773,9 @@ export async function defaultSummarizer(input: {
     return text.andThen(parseSummaryJson);
   }
 
-  const generated = await captureConversationThreadGeneration(
-    () =>
-      generateText({
+  const output = await captureConversationThreadProviderCall(
+    async () => {
+      const generated = await generateText({
         model: resolved.model,
         abortSignal: input.abortSignal,
         output: Output.object({ schema: threadSummarySchema }),
@@ -1772,11 +1785,13 @@ export async function defaultSummarizer(input: {
         reasoning: resolved.reasoning,
         providerOptions: resolved.providerOptions,
         onLanguageModelCallEnd,
-      }),
+      });
+      return generated.output;
+    },
     "summarize-thread",
     "Summary generation failed",
   );
-  return generated.map((value) => value.output.entries);
+  return output.map((value) => value.entries);
 }
 
 async function defaultQueryAboutnessSummarizer(input: {
@@ -1815,7 +1830,7 @@ async function defaultQueryAboutnessSummarizer(input: {
       providerOptions: resolved.providerOptions,
       onLanguageModelCallEnd,
     });
-    const text = await captureConversationThreadGeneration(
+    const text = await captureConversationThreadProviderCall(
       async () => await result.text,
       "capture-query-aboutness",
       "Query aboutness generation failed",
@@ -1823,9 +1838,9 @@ async function defaultQueryAboutnessSummarizer(input: {
     return text.andThen(parseQueryAboutnessJson);
   }
 
-  const generated = await captureConversationThreadGeneration(
-    () =>
-      generateText({
+  const output = await captureConversationThreadProviderCall(
+    async () => {
+      const generated = await generateText({
         model: resolved.model,
         output: Output.object({ schema: queryAboutnessSchema }),
         instructions,
@@ -1834,11 +1849,13 @@ async function defaultQueryAboutnessSummarizer(input: {
         reasoning: resolved.reasoning,
         providerOptions: resolved.providerOptions,
         onLanguageModelCallEnd,
-      }),
+      });
+      return generated.output;
+    },
     "capture-query-aboutness",
     "Query aboutness generation failed",
   );
-  return generated.map((value) => normalizeQueryAboutness(value.output));
+  return output.map(normalizeQueryAboutness);
 }
 
 async function defaultAutoInjectQueryPlanner(input: {
@@ -1889,7 +1906,7 @@ async function defaultAutoInjectQueryPlanner(input: {
       providerOptions: resolved.providerOptions,
       onLanguageModelCallEnd,
     });
-    const text = await captureConversationThreadGeneration(
+    const text = await captureConversationThreadProviderCall(
       async () => await result.text,
       "summarize-thread",
       "Query planning failed",
@@ -1897,9 +1914,9 @@ async function defaultAutoInjectQueryPlanner(input: {
     return text.andThen(parseAutoInjectQueryPlanJson);
   }
 
-  const generated = await captureConversationThreadGeneration(
-    () =>
-      generateText({
+  const output = await captureConversationThreadProviderCall(
+    async () => {
+      const generated = await generateText({
         model: resolved.model,
         output: Output.object({ schema: autoInjectQueryPlanSchema }),
         instructions,
@@ -1908,11 +1925,13 @@ async function defaultAutoInjectQueryPlanner(input: {
         reasoning: resolved.reasoning,
         providerOptions: resolved.providerOptions,
         onLanguageModelCallEnd,
-      }),
+      });
+      return generated.output;
+    },
     "summarize-thread",
     "Query planning failed",
   );
-  return generated.map((value) => normalizeAutoInjectQueryPlan(value.output));
+  return output.map(normalizeAutoInjectQueryPlan);
 }
 
 function buildQueryAboutnessInstructions(): string {
@@ -2306,7 +2325,7 @@ export class ConversationThreadService {
     );
     const usage = createThreadEmbeddingUsageAccumulator("search_query", input.autoInjectUsage);
     const [embedded, eligibleThreadIds] = await Promise.all([
-      captureConversationThreadGeneration(
+      captureConversationThreadProviderCall(
         () => adapter.embed({ text: input.text, facet: "query", onUsage: usage.record }),
         "search-embedding",
         "Search embedding failed",
@@ -3066,7 +3085,7 @@ export class ConversationThreadService {
     });
     const usage = createThreadEmbeddingUsageAccumulator("thread_facets");
     for (const facet of input.facets) {
-      const embedded = await captureConversationThreadGeneration(
+      const embedded = await captureConversationThreadProviderCall(
         () =>
           adapter.embed({
             text: facet.text,
@@ -3269,7 +3288,7 @@ export class ConversationThreadService {
           })
         : Promise.resolve(Result.ok<ConversationThreadSearchHit[]>([])),
       input.mode !== "lexical" && adapter && this.params.store.isVectorSearchAvailable()
-        ? captureConversationThreadGeneration(
+        ? captureConversationThreadProviderCall(
             () =>
               adapter.embed({ text: input.query, facet: "query", onUsage: input.onEmbeddingUsage }),
             "search-embedding",

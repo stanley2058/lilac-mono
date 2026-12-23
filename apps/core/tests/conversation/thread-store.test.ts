@@ -4,9 +4,13 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
+import {
+  configureOpenAICompatibleServers,
+  parseCoreConfigV1ToUniversal,
+  type CoreConfig,
+} from "@stanley2058/lilac-utils";
 import type { ModelMessage } from "ai";
-import { Result, type Result as ResultType } from "better-result";
+import { Panic, Result, type Result as ResultType } from "better-result";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { z } from "zod";
 
@@ -399,6 +403,43 @@ class ConversationThreadService extends RuntimeConversationThreadService {
     await this.materializeForTest();
     return await super.runSummarization(input);
   }
+}
+
+/** A model server whose replies have no text, because the output limit cut them off. */
+function useEmptyReplies(): AsyncDisposable & { config: CoreConfig; tlsConfig: CoreConfig } {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      Response.json({
+        id: "reply",
+        object: "chat.completion",
+        created: 1,
+        model: "test",
+        choices: [
+          { index: 0, message: { role: "assistant", content: "" }, finish_reason: "length" },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+  });
+  const openaiCompatible = {
+    plain: { baseUrl: `http://127.0.0.1:${server.port}/v1` },
+    tls: { baseUrl: `https://127.0.0.1:${server.port}/v1` },
+  };
+  configureOpenAICompatibleServers(openaiCompatible);
+  const config = (name: keyof typeof openaiCompatible): CoreConfig => {
+    const cfg = testConfig();
+    const fast = { ...cfg.models.fast, model: `openai-compatible/${name}/test` };
+    return { ...cfg, models: { ...cfg.models, fast, providers: { openaiCompatible } } };
+  };
+  return {
+    config: config("plain"),
+    tlsConfig: config("tls"),
+    async [Symbol.asyncDispose]() {
+      configureOpenAICompatibleServers({});
+      await server.stop(true);
+    },
+  };
 }
 
 function threadService(
@@ -1518,6 +1559,80 @@ describe("conversation thread store", () => {
 
     await expect(service.runSummarization({ now: Date.now() + 3 * HOUR })).rejects.toBe(busyDefect);
     expect(attemptedThreadIds).toEqual(["discord:channel:c1:busy-a1"]);
+  });
+
+  it.each(["config", "tlsConfig"] as const)(
+    "delays a thread whose summary call fails with an unknown error (%s)",
+    async (name) => {
+      using stores = await openStores();
+      await using replies = useEmptyReplies();
+      const { searchStore, threadStore } = stores;
+      searchStore.upsertMessages([
+        msg({ messageId: "p1", userId: "u1", text: "provider topic", ts: 1 }),
+        msg({ messageId: "p2", userId: "u2", text: "provider reply", ts: 2 }),
+      ]);
+      const service = threadService(threadStore, { getConfig: async () => replies[name] });
+
+      const now = Date.now() + 2 * HOUR;
+      expect(await service.runSummarization({ now })).toMatchObject({
+        failed: 1,
+        failures: [{ threadId: "discord:channel:c1:p1", error: "Summary generation failed" }],
+      });
+      expect(threadStore.listEligibleForSummarization({ now: now + 1 })).toEqual([]);
+    },
+  );
+
+  it("falls back when the planner model replies without text", async () => {
+    using stores = await openStores();
+    await using replies = useEmptyReplies();
+    const { searchStore, threadStore } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "e1", userId: "u1", text: "empty topic", ts: 1 }),
+      msg({ messageId: "e2", userId: "u2", text: "empty reply", ts: 2 }),
+      msg({ messageId: "e3", userId: "u1", text: "empty later", ts: 2 * HOUR }),
+      msg({ messageId: "e4", userId: "u2", text: "empty later reply", ts: 2 * HOUR + 1 }),
+    ]);
+    const service = threadService(threadStore, {
+      getConfig: async () => replies.config,
+      getEmbeddingAdapter: async () => equalEmbeddingAdapter,
+      summarizer: async () => ({ title: "Empty", brief: "Empty summary", topics: [] }),
+    });
+    await service.runSummarization({ now: Date.now() + 2 * HOUR });
+
+    const found = await serviceSearch(service, { query: "empty", verbose: true });
+    expect(found.results).toHaveLength(2);
+    expect(found.meta.queryAboutnessError).toBe("Query aboutness generation failed");
+    const planned = await service.planAutoInjectSearch({ text: "empty" });
+    expect(planned.isErr() && planned.error.message).toBe("Query planning failed");
+  });
+
+  it("treats every embedding error except a Panic as a failed embedding", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "n1", userId: "u1", text: "network topic", ts: 1 }),
+      msg({ messageId: "n2", userId: "u2", text: "network reply", ts: 2 }),
+    ]);
+    const embeddingFails = (cause: Error) =>
+      threadService(threadStore, {
+        getEmbeddingAdapter: async () => ({
+          ...equalEmbeddingAdapter,
+          embed: async () => {
+            throw cause;
+          },
+        }),
+        summarizer: async () => ({ title: "Network", brief: "Network summary", topics: [] }),
+      });
+    const now = Date.now() + 2 * HOUR;
+
+    const offline = embeddingFails(new Error("getaddrinfo ENOTFOUND"));
+    expect(await offline.runSummarization({ now })).toMatchObject({
+      failures: [{ error: "Thread embedding failed" }],
+    });
+    expect((await serviceSearch(offline, { query: "network" })).results).toHaveLength(1);
+
+    const defect = new Panic({ message: "embedding defect" });
+    await expect(serviceSearch(embeddingFails(defect), { query: "network" })).rejects.toBe(defect);
   });
 
   it("retries parse failures without aborting the summarization run", async () => {

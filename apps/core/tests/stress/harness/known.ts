@@ -90,8 +90,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "chinese-search": ["LOSS"],
   // A search that fails stops the search workers for good.
   "bad-search": ["POISON"],
-  // The reply without text throws where nothing catches it. The thread counts as not tried.
-  "empty-summary": ["EXIT", "POISON"],
   // The first search copies all messages into its own index in one step.
   "first-discovery": ["STALL"],
   // The cleanup treats an upload that was cut off as one that still runs.
