@@ -302,6 +302,46 @@ describe("workflow trigger scheduler", () => {
       rmSync(file, { force: true });
     }
   });
+  it("warns when a cron trigger loses its slot because all run slots are taken", async () => {
+    const file = join(tmpdir(), `workflow-scheduler-skip-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
+    const bus = createLilacBus(new CapturingRawBus());
+    const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const definition = { kind: "cron", expression: "* * * * *", timezone: "UTC" } as const;
+    try {
+      createRevision(store);
+      for (const triggerId of ["trigger-1", "trigger-2"])
+        store.createTrigger({ ...trigger(), triggerId, definition });
+      let now = 100;
+      const scheduler = new WorkflowTriggerScheduler({
+        bus,
+        store,
+        now: () => now,
+        getMaxActiveRuns: () => 1,
+      });
+
+      await scheduler.tick();
+      expect(warning.mock.calls).toEqual([
+        [
+          "Workflow trigger skipped a run because all run slots are taken",
+          { triggerId: "trigger-2", fireAt: 100, nextFireAt: 60_000, maxActiveRuns: 1 },
+        ],
+      ]);
+
+      // The first trigger has a run that is still active, which its policy lets skip the slot.
+      now = 60_000;
+      await scheduler.tick();
+      expect(warning.mock.calls.map(([, context]) => context)).toMatchObject([
+        { triggerId: "trigger-2", fireAt: 100 },
+        { triggerId: "trigger-2", fireAt: 60_000 },
+      ]);
+    } finally {
+      warning.mockRestore();
+      await bus.close();
+      store.close();
+      rmSync(file, { force: true });
+    }
+  });
   it("defers a timestamp trigger at global capacity and fires after capacity is released", async () => {
     const file = join(tmpdir(), `workflow-scheduler-cap-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(file));

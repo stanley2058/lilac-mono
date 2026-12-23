@@ -3692,7 +3692,7 @@ export class DurableWorkflowStore {
     now: number;
   }):
     | { status: "fired"; trigger: WorkflowTrigger; run: WorkflowRun }
-    | { status: "skipped"; trigger: WorkflowTrigger }
+    | { status: "skipped"; reason: "overlap" | "capacity"; trigger: WorkflowTrigger }
     | null {
     const requestedRun = input.run;
     const maxActiveRuns = input.maxActiveRuns;
@@ -3701,13 +3701,13 @@ export class DurableWorkflowStore {
     }
     return runWorkflowResultTransactionForStoreHost<
       | { status: "fired"; trigger: WorkflowTrigger; run: WorkflowRun }
-      | { status: "skipped"; trigger: WorkflowTrigger }
+      | { status: "skipped"; reason: "overlap" | "capacity"; trigger: WorkflowTrigger }
       | null,
       DurableWorkflowReadError | DurableWorkflowInvariantViolation
     >(this.db, "fire-claimed-trigger", () => {
       type FireClaimedTriggerResult =
         | { status: "fired"; trigger: WorkflowTrigger; run: WorkflowRun }
-        | { status: "skipped"; trigger: WorkflowTrigger }
+        | { status: "skipped"; reason: "overlap" | "capacity"; trigger: WorkflowTrigger }
         | null;
       const readTriggerInTransaction = (
         triggerId: string,
@@ -3743,10 +3743,8 @@ export class DurableWorkflowStore {
 
           const activeTriggerRuns = this.countActiveTriggerRuns(trigger.triggerId);
           const activeRuns = this.countActiveRuns();
-          if (
-            (trigger.schedulingPolicy.overlap === "coalesce" && activeTriggerRuns > 0) ||
-            activeRuns >= maxActiveRuns
-          ) {
+          const overlaps = trigger.schedulingPolicy.overlap === "coalesce" && activeTriggerRuns > 0;
+          if (overlaps || activeRuns >= maxActiveRuns) {
             const retryAt =
               trigger.definition.kind === "timestamp" && input.nextFireAt === null
                 ? input.expectedFireAt
@@ -3787,6 +3785,7 @@ export class DurableWorkflowStore {
             }
             return Result.ok<FireClaimedTriggerResult>({
               status: "skipped",
+              reason: overlaps ? "overlap" : "capacity",
               trigger: storedTrigger.value,
             });
           }

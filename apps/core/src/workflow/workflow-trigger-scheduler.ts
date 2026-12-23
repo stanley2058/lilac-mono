@@ -228,6 +228,15 @@ export class WorkflowTriggerScheduler {
       maxActiveRuns,
       now,
     });
+    // A timestamp trigger keeps its time and is tried again.
+    if (fired?.status === "skipped" && fired.reason === "capacity" && nextFireAt !== null) {
+      this.logger.warn("Workflow trigger skipped a run because all run slots are taken", {
+        triggerId: trigger.triggerId,
+        fireAt,
+        nextFireAt,
+        maxActiveRuns,
+      });
+    }
     const firedRun = firedTriggerRun(fired);
     if (!firedRun) return;
     if (firedRun.progressTarget && this.input.progressCards) {
