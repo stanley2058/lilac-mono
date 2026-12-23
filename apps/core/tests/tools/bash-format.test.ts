@@ -308,6 +308,30 @@ describe("bash output redaction", () => {
     );
   });
 
+  it.each([" ", "\n", '"', "'", "<", "@", "KEY", "?key", "&", "http://a:"])(
+    "reads a long run of %j in linear time",
+    (part) => {
+      const run = part.repeat((256 * 1024) / part.length);
+
+      expect(redactSecrets(`${run}\nAuthorization: Bearer header-value`)).toBe(
+        `${run}\nAuthorization: <redacted>`,
+      );
+      expect(redactSecrets(`${run}Authorization: Bearer header-value`)).not.toContain(
+        "header-value",
+      );
+    },
+  );
+
+  it.each([
+    "ghp_0123456789abcdefghij",
+    "github_pat_0123456789abcdefghij",
+    "xoxb-0123456789-abc",
+    "sk-proj-0123456789",
+    "AIza0123456789",
+  ])("redacts the access token %s", (token) => {
+    expect(redactSecrets(`before (${token}) after`)).toBe("before (<redacted>) after");
+  });
+
   it("redacts callback query secrets from blocked command and segment text", () => {
     const message = formatBlockedMessage({
       reason: "test block",

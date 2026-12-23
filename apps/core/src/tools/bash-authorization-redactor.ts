@@ -116,7 +116,7 @@ function openHeader(
 
 function headerPrefix(line: string, nameAt: number): HeaderPrefix {
   // `@@ -1 +1 @@` can be followed by an unchanged line of the file, which has a space for its sign.
-  const text = line.slice(0, nameAt).replace(/(@@+) [-+,\d ]+ \1 ?/, " ");
+  const text = line.slice(0, nameAt).replace(/(?<!@)(@@+) [-+,\d ]+ \1 ?/, " ");
   return { text, tokens: [...prefixTokens(text)] };
 }
 

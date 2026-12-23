@@ -45,22 +45,26 @@ function excerpt(text: string, maxLen: number): string {
 export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {
   let result = redactLiteralSecrets(text, literalSecrets);
 
+  // Each expression reads a run of characters once, however often a part of it repeats in the run.
   result = result.replace(
-    /(?<![?&])\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIALS)[A-Z0-9_]*)=([^\s]+)/gi,
+    /(?<![?&])\b(?=[A-Z0-9_]*(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS))([A-Z0-9_]+)=\S+/giu,
     "$1=<redacted>",
   );
 
   result = redactAuthorizationHeaders(result);
 
-  result = result.replace(/(https?:\/\/)([^\s/:@]+):([^\s@]+)@/gi, "$1<redacted>:<redacted>@");
+  result = result.replace(
+    /(https?:\/\/)[^\s/:@]+:[^\s@]+(@?)/gi,
+    (match: string, scheme: string, at: string) => (at ? `${scheme}<redacted>:<redacted>@` : match),
+  );
 
   result = result.replace(
-    /([?&](?:code|state|[a-z0-9_.%+-]*(?:token|secret|password|pass|key|credentials|verifier)[a-z0-9_.%+-]*)=)([^&#\s"']*)/gi,
+    /([?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=)[^&#\s"']*/gi,
     "$1<redacted>",
   );
 
-  result = result.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "<redacted>");
-  result = result.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "<redacted>");
-
-  return result;
+  return result.replace(
+    /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g,
+    "<redacted>",
+  );
 }

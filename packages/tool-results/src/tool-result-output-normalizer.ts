@@ -87,24 +87,7 @@ function utf8Bytes(value: string): number {
 }
 
 function removeUnsafeControls(value: string): string {
-  const withoutTerminalControls = stripVTControlCharacters(value);
-  const withoutUnsafeControls = Array.from(withoutTerminalControls)
-    .filter((character) => {
-      const code = character.codePointAt(0) ?? 0;
-      return code === 0x09 || code === 0x0a || code >= 0x20;
-    })
-    .join("");
-  return withoutUnsafeControls
-    .replace(
-      /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIALS)[A-Z0-9_]*)=([^\s]+)/giu,
-      "$1=<redacted>",
-    )
-    .replace(/(['"]?\s*authorization\s*:\s*)([^'"\n]+)(['"]?)/giu, "$1<redacted>$3")
-    .replace(/(https?:\/\/)([^\s/:@]+):([^\s@]+)@/giu, "$1<redacted>:<redacted>@")
-    .replace(
-      /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/gu,
-      "<redacted>",
-    );
+  return stripVTControlCharacters(value).replace(/[\0-\x08\x0b-\x1f]/g, "");
 }
 
 function buildOverflowReference(uri?: string): string {
@@ -158,20 +141,17 @@ export function createOverflowReferenceNormalizer(
 
   function prepareCapturedText(value: string): string {
     if (GENERATED_OVERFLOW_REFERENCE.test(value)) return value;
-    value = removeUnsafeControls(value);
-    if (params.sanitize) value = removeUnsafeControls(params.sanitize(value));
-    return value;
+    const withoutControls = removeUnsafeControls(value);
+    return params.sanitize?.(withoutControls) ?? withoutControls;
   }
 
-  async function normalizeCapturedText(
+  async function spillPreparedText(
     value: string,
     context: Parameters<NormalizeToolResultOutputFn>[1],
     spill: boolean,
-    config = resolveConfig(params.getOutputConfig()),
+    config: ToolResultOutputNormalizerConfig,
   ): Promise<string> {
-    if (GENERATED_OVERFLOW_REFERENCE.test(value)) return value;
-    value = prepareCapturedText(value);
-    if (!spill) return value;
+    if (!spill || GENERATED_OVERFLOW_REFERENCE.test(value)) return value;
 
     let uri: string | undefined;
     const artifact = await params.artifacts?.create({
@@ -266,6 +246,12 @@ export function createOverflowReferenceNormalizer(
     return itemIndex === undefined ? `${outputIndex}` : `${outputIndex}:${itemIndex}`;
   }
 
+  function preparedTexts(measured: readonly MeasuredText[]): ReadonlyMap<string, string> {
+    return new Map(
+      measured.map((item) => [measuredTextKey(item.outputIndex, item.itemIndex), item.value]),
+    );
+  }
+
   function selectSpills(measured: readonly MeasuredText[], maxInlineBytes: number): Set<string> {
     let inlineBytes = measured.reduce((sum, item) => sum + item.bytes, 0);
     const selected = new Set<string>();
@@ -291,19 +277,32 @@ export function createOverflowReferenceNormalizer(
     output: ToolResultOutput,
     context: Parameters<NormalizeToolResultOutputFn>[1],
     outputIndex: number,
+    prepared: ReadonlyMap<string, string>,
     selected: ReadonlySet<string>,
     config: ToolResultOutputNormalizerConfig,
   ): Promise<ToolResultOutput> {
     const spillOutput = selected.has(measuredTextKey(outputIndex));
+    const preparedText = (text: string, itemIndex?: number): string =>
+      prepared.get(measuredTextKey(outputIndex, itemIndex)) ?? prepareCapturedText(text);
 
     if (output.type === "text" || output.type === "error-text") {
-      const value = await normalizeCapturedText(output.value, context, spillOutput, config);
+      const value = await spillPreparedText(
+        preparedText(output.value),
+        context,
+        spillOutput,
+        config,
+      );
       return { ...output, value };
     }
 
     if (output.type === "execution-denied") {
       if (!output.reason) return output;
-      const reason = await normalizeCapturedText(output.reason, context, spillOutput, config);
+      const reason = await spillPreparedText(
+        preparedText(output.reason),
+        context,
+        spillOutput,
+        config,
+      );
       return { ...output, reason };
     }
 
@@ -321,7 +320,12 @@ export function createOverflowReferenceNormalizer(
       });
       if (!serializedOutcome.ok || serializedOutcome.value === undefined) return unserializable();
       if (!spillOutput) return output;
-      const value = await normalizeCapturedText(serializedOutcome.value, context, true, config);
+      const value = await spillPreparedText(
+        prepareCapturedText(serializedOutcome.value),
+        context,
+        true,
+        config,
+      );
       return output.type === "error-json"
         ? { ...output, type: "error-text", value }
         : { ...output, type: "text", value };
@@ -331,8 +335,8 @@ export function createOverflowReferenceNormalizer(
       const value = await Promise.all(
         output.value.map(async (item, itemIndex) => {
           if (item.type !== "text") return item;
-          const text = await normalizeCapturedText(
-            item.text,
+          const text = await spillPreparedText(
+            preparedText(item.text, itemIndex),
             context,
             selected.has(measuredTextKey(outputIndex, itemIndex)),
             config,
@@ -353,6 +357,7 @@ export function createOverflowReferenceNormalizer(
       output,
       context,
       0,
+      preparedTexts(measured),
       selectSpills(measured, config.maxInlineBytes),
       config,
     );
@@ -368,6 +373,7 @@ export function createOverflowReferenceNormalizer(
         ? []
         : measureOutput(entry.output, outputIndex),
     );
+    const prepared = preparedTexts(measured);
     const selected = selectSpills(measured, config.maxInlineBytes);
 
     return await Promise.all(
@@ -380,7 +386,14 @@ export function createOverflowReferenceNormalizer(
         if (!outputSelected && normalizeUnspilled !== normalize) {
           return await normalizeUnspilled(entry.output, entry.context);
         }
-        return await normalizeOutput(entry.output, entry.context, outputIndex, selected, config);
+        return await normalizeOutput(
+          entry.output,
+          entry.context,
+          outputIndex,
+          prepared,
+          selected,
+          config,
+        );
       }),
     );
   };

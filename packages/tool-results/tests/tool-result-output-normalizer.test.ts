@@ -298,6 +298,31 @@ describe("tool result output normalizer", () => {
     if (quoted.type === "text") expect(quoted.value).not.toBe(quotedEnvelope);
   });
 
+  it("sanitizes each text once", async () => {
+    const sanitized: string[] = [];
+    const normalize = createOverflowReferenceNormalizer({
+      owner: { requestId: "request-a", scopeId: "scope-a" },
+      getOutputConfig: outputConfig,
+      sanitize: (value) => {
+        sanitized.push(value);
+        return value;
+      },
+    });
+
+    await normalize(
+      {
+        type: "content",
+        value: [
+          { type: "text", text: "small\u0000" },
+          { type: "text", text: "longer than the limit" },
+        ],
+      },
+      { toolCallId: "content", toolName: "plugin" },
+    );
+
+    expect(sanitized).toEqual(["small", "longer than the limit"]);
+  });
+
   it("sanitizes controls and recognizable credentials before reference and persistence", async () => {
     const artifacts = createBlobBackedToolResultArtifactStore(
       path.join(baseDir, "tool-results"),

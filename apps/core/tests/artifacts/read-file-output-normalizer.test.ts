@@ -60,4 +60,29 @@ describe("Core read output normalization", () => {
     ).toEqual([readOutput, readOutput]);
     expect(await readdir(artifacts.rootDir)).toEqual([]);
   });
+
+  it("redacts plugin text without losing the line after an empty header", async () => {
+    const normalize = createToolResultOutputNormalizer({
+      owner: { requestId: "request-a", scopeId: "session-a" },
+      getOutputConfig: () => ({
+        maxPreviewBytes: 1024 * 1024,
+        artifactTtlMs: 60_000,
+        artifactMaxBytesPerSession: 1024 * 1024,
+      }),
+    });
+    const blankLines = "\n".repeat(200_000);
+
+    expect(
+      await normalize(
+        {
+          type: "text",
+          value: `${blankLines}start\nauthorization:\nstatus: ready\n\u001b[1mAPI_KEY=plugin-value\u001b[0m\u0000`,
+        },
+        { toolCallId: "plugin", toolName: "plugin" },
+      ),
+    ).toEqual({
+      type: "text",
+      value: `${blankLines}start\nauthorization:\nstatus: ready\nAPI_KEY=<redacted>`,
+    });
+  });
 });

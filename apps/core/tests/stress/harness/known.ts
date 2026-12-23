@@ -16,8 +16,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "bash-long-line": ["LOSS"],
   // Output and errors share one filter, so an escape that output leaves open hides the errors.
   "bash-open-escape": ["LOSS"],
-  // The search for authorization headers starts again at each blank line and runs through the rest.
-  "mcp-blank-lines": ["STALL"],
   // A new artifact removes older ones of the session, also those that the same step returned.
   "many-large-results": ["LOSS"],
   // The log keeps the first 50 MiB, so the report shows the end of those.
