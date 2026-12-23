@@ -1,11 +1,11 @@
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import Redis from "ioredis";
 import {
   createIsolatedRedis,
   createRedisFaultProxy,
+  outliving,
 } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
 import {
   NativeSession,
@@ -27,8 +27,9 @@ const WEB_BUILD = "apps/web/dist";
 /** A directory for one case. Its name starts with the process ID, which shows who left it behind. */
 export async function caseDirectory(cleanup: AsyncDisposableStack): Promise<string> {
   const directory = path.join(RUNS, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
+  const removal = outliving('cat; exec rm -rf "$1"', directory);
+  cleanup.defer(() => removal.end());
   await mkdir(directory, { recursive: true });
-  cleanup.defer(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
 
@@ -139,11 +140,7 @@ export class StressCore {
       cleanup.defer(() => core.kill());
       if (!(await core.launch(30_000)))
         throw new Error(`Core did not become ready:\n${await core.log()}`);
-      const owned = cleanup.move();
-      const interrupt = () => void owned.disposeAsync().finally(() => process.exit(130));
-      process.once("SIGINT", interrupt).once("SIGTERM", interrupt);
-      owned.defer(() => void process.off("SIGINT", interrupt).off("SIGTERM", interrupt));
-      core.cleanup = owned;
+      core.cleanup = cleanup.move();
       return core;
     } catch (error) {
       await cleanup.disposeAsync();
@@ -366,7 +363,10 @@ export class StressCore {
     return (await this.redis.keys("lilac:event-bus:dead-letter*")).length;
   }
 
-  /** The consumer groups of a stream, with how many entries each took and did not acknowledge, or has not read. */
+  /**
+   * The consumer groups of a stream, with how many entries each took and did not acknowledge, or has not
+   * read. The latter is 0 while Redis cannot tell, as for a group that was moved within its stream.
+   */
   async groups(stream: string): Promise<{ name: string; pending: number; unread: number }[]> {
     const groups = (await this.redis.xinfo("GROUPS", stream)) as unknown[][];
     return groups.map((group) => {
@@ -379,12 +379,13 @@ export class StressCore {
     });
   }
 
-  private async pendingEntries(): Promise<string[]> {
-    const found: string[] = [];
+  /** What the consumer groups did not read or acknowledge. Core has a reader for each of them. */
+  private async openEntries(): Promise<{ group: string; pending: number; unread: number }[]> {
+    const found = [];
     for (const key of await this.redis.keys("lilac:event-bus:*")) {
       if ((await this.redis.type(key)) !== "stream") continue;
-      for (const { name, pending } of await this.groups(key))
-        if (pending > 0) found.push(`${key} ${name}: ${pending}`);
+      for (const { name, pending, unread } of await this.groups(key))
+        if (pending + unread > 0) found.push({ group: `${key} ${name}`, pending, unread });
     }
     return found;
   }
@@ -401,7 +402,7 @@ export class StressCore {
 
   read<T>(file: string, query: (db: Database) => T): T {
     const db = this.disk
-      ? new Database(this.copyFromDisk(file))
+      ? new Database(this.copyFromDisk(this.disk, file))
       : new Database(path.join(this.dataDir, file), { readonly: true });
     try {
       db.run("PRAGMA busy_timeout=20000");
@@ -411,15 +412,20 @@ export class StressCore {
     }
   }
 
-  /** SQLite resolves the link to the other namespace and would open the directory under the disk. */
-  private copyFromDisk(file: string): string {
+  /**
+   * SQLite resolves the link to the other namespace and would open the directory under the disk, so a
+   * process on the disk reads the database, with its WAL, in one transaction.
+   */
+  private copyFromDisk(disk: SmallDisk, file: string): string {
     const target = path.join(this.directory, "copies", file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    for (const suffix of ["-shm", "-wal", ""]) {
-      rmSync(target + suffix, { force: true });
-      const source = path.join(this.dataDir, file) + suffix;
-      if (suffix !== "-shm" && existsSync(source)) copyFileSync(source, target + suffix);
-    }
+    const script = `import { Database } from "bun:sqlite";
+      const [source, target] = process.argv.slice(-2);
+      const db = new Database(source, { readonly: true });
+      db.run("PRAGMA busy_timeout=20000");
+      await Bun.write(target, db.serialize());`;
+    const source = path.join(this.layout.dataDir, file);
+    const copy = Bun.spawnSync([...disk.enter, process.execPath, "-e", script, source, target]);
+    if (copy.exitCode !== 0) throw new Error(`Cannot read ${file}: ${copy.stderr}`);
     return target;
   }
 
@@ -446,24 +452,37 @@ export class StressCore {
     );
   }
 
-  /** Waits until Core has handled every event. Returns what is left when the time is up. */
+  /**
+   * Waits until Core has handled every event. Returns what is left when that has not become less for
+   * `timeoutMs`. Redis syncs each write here, so a long backlog takes minutes on a busy disk.
+   */
   async unhandled(timeoutMs: number): Promise<string | undefined> {
     let left = "";
+    let least = Infinity;
     // The last event of a request comes a moment after the client sees its end.
     let quiet = 0;
     const began = performance.now();
-    const finished = await poll(async () => {
-      if (this.exitCode !== null) return true;
-      const pending = await this.pendingEntries();
+    let progressed = began;
+    while (this.exitCode === null && quiet <= 5) {
+      const entries = await this.openEntries();
       const requests = this.unfinishedRequests();
-      quiet = pending.length === 0 && requests === 0 ? quiet + 1 : 0;
-      if (quiet) return quiet > 5;
-      left = `${requests} unfinished requests, pending ${pending.join(", ") || "none"}`;
-      return false;
-    }, timeoutMs);
+      const open = entries.reduce((sum, { pending, unread }) => sum + pending + unread, requests);
+      if (open < least) {
+        least = open;
+        progressed = performance.now();
+      }
+      if (open > 0) {
+        const groups = entries.map((e) => `${e.group}: ${e.pending} pending, ${e.unread} unread`);
+        left = `${requests} unfinished requests, entries: ${groups.join(", ") || "none"}`;
+        if (performance.now() - progressed > timeoutMs) return left;
+      }
+      quiet = open === 0 ? quiet + 1 : 0;
+      // test-wait-justification: another process has no signal to await, so its state is polled
+      await Bun.sleep(20);
+    }
     const waitedMs = performance.now() - began;
     if (waitedMs > 5_000) console.log(`waited ${Math.round(waitedMs)} ms for ${left}`);
-    return finished ? undefined : left;
+    return undefined;
   }
 
   /** The last lines that Core logged, without stack traces. */

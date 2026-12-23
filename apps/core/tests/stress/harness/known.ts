@@ -16,28 +16,47 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "full-pool-mentions": ["MEMORY"],
 };
 
-/** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
-const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
+/** What a possible failure looks like, with the number that its limit applies to. */
+const MEASURED: Partial<Record<Verdict, RegExp>> = {
+  STALL: /^Core did not answer for (\d+) ms$/u,
+  SHUTDOWN: /^SIGTERM took (\d+) ms and exited with 0$/u,
+  MEMORY: /^RSS went from .+ to ([\d.]+) MiB$/u,
+  BLEED: /^the canary took (\d+) ms/u,
+};
+
+/**
+ * Known failures that a case only meets in some runs, because of random timing or a value near a bound,
+ * and how far they may go, in ms or MiB: twice the bound, or about 1.5 times the most that was seen.
+ */
+const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
   // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
-  "stop-while-busy": ["MEMORY"],
+  "stop-while-busy": { MEMORY: 2_000 },
   // Each step decodes, hashes, and stores the whole history again. With 1,000 turns, that takes about
   // 0.5 s at a time, and more on a busy machine.
-  "turn-in-long-thread": ["STALL"],
+  "turn-in-long-thread": { STALL: 3_000 },
   // 192 agents start at once and share one thread with everything else. A busy machine needs seconds for it.
-  "wide-workflows": ["BLEED"],
-  "many-threads": ["STALL"],
+  "wide-workflows": { BLEED: 15_000 },
+  "many-threads": { STALL: 3_000 },
+  // About 500 agents start, wait, and end together, on one thread with everything else.
+  "full-pool-mentions": { STALL: 3_000 },
   // Turns block Core, as in `turn-in-long-thread`.
-  "index-while-active": ["SHUTDOWN", "STALL"],
+  "index-while-active": { SHUTDOWN: 10_000, STALL: 3_000 },
   // The document of a page takes about 1,000 times its size until the parser is done. On a busy machine,
   // the parser can meet its deadline before that.
-  "large-web-page": ["MEMORY"],
+  "large-web-page": { MEMORY: 2_000 },
   // Reading 1,000 MiB back from memory gives other work few turns.
-  "s3-large": ["STALL"],
+  "s3-large": { STALL: 3_000 },
 };
+
+function isPossible(id: string, { verdict, detail }: Finding): boolean {
+  const limit = POSSIBLE[id]?.[verdict];
+  const measured = MEASURED[verdict]?.exec(detail)?.[1];
+  return limit !== undefined && measured !== undefined && Number(measured) <= limit;
+}
 
 export function check(id: string, findings: readonly Finding[]): void {
   const known = [...(KNOWN[id] ?? [])];
-  const found = verdicts(findings).filter((verdict) => !POSSIBLE[id]?.includes(verdict));
+  const found = verdicts(findings.filter((finding) => !isPossible(id, finding)));
   if (found.join() !== known.join())
     for (const { verdict, detail } of findings) console.log(`  ${id} ${verdict}: ${detail}`);
   expect({ id, verdicts: found }).toEqual({ id, verdicts: known });

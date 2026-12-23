@@ -8,7 +8,7 @@ import { BOUNDS, Lane, reportTo, withLane, type Finding, type StressCase } from 
 import { REPO_ROOT, poll, type StressOptions } from "./harness/core";
 import { askOnDiscord, withDiscord } from "./harness/discord";
 import { check } from "./harness/known";
-import { MAX_HISTORY_GROWTH_PER_DOUBLING, growth } from "./harness/ladder";
+import { HISTORY, growth, type Work } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
 import { Template, seedTurn } from "./harness/seed";
 
@@ -48,30 +48,22 @@ async function history(
   grown.push({ id, lane });
   const add = await seed(lane);
   let stored = 0;
-  let before: { start: number | null; turn: number | null } | undefined;
+  let before: { start: Work; turn: Work } | undefined;
   for (const size of sizes) {
     await lane.stop(report);
     await add(size - stored);
     stored = size;
     await lane.start(report);
     if (lane.dead) break;
-    const start = (await lane.core.work()).instructions;
+    const start = await lane.core.work();
     console.log(
-      `${id}/${size}: ready after ${Math.round(lane.core.startMs)} ms, ${((start ?? 0) / 1e9).toFixed(1)} G instructions`,
+      `${id}/${size}: ready after ${Math.round(lane.core.startMs)} ms, ${((start.instructions ?? 0) / 1e9).toFixed(1)} G instructions`,
     );
-    const { findings: turnFindings, instructions: turn } = await lane.run(
-      smallTurn(`${id}-${size}`),
-    );
+    const turn = await lane.run(smallTurn(`${id}-${size}`));
     findings.push(
-      ...turnFindings,
-      ...growth("instructions to start", before?.start, start),
-      ...growth(
-        "instructions for a small turn",
-        before?.turn,
-        turn,
-        1e9,
-        MAX_HISTORY_GROWTH_PER_DOUBLING,
-      ),
+      ...turn.findings,
+      ...growth("to start", before?.start, start),
+      ...growth("for a small turn", before?.turn, turn, HISTORY),
     );
     before = { start, turn };
   }

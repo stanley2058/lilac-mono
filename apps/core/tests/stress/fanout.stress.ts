@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, test } from "bun:test";
 import type { ModelView } from "../e2e/harness";
-import { Lane, reportTo, withLane, type Finding, type Report } from "./harness/audit";
+import { Lane, reportTo, withLane, type Finding, type Outcome, type Report } from "./harness/audit";
 import { poll } from "./harness/core";
 import { withDiscord } from "./harness/discord";
 import { crash, start, stop } from "./harness/faults";
 import { check } from "./harness/known";
-import { MAX_HISTORY_GROWTH_PER_DOUBLING, growth } from "./harness/ladder";
+import { HISTORY, growth } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
 import { Template } from "./harness/seed";
 import { agentRuns } from "./harness/tools";
@@ -99,11 +99,11 @@ async function fanout(own: Lane, fan: Fanout) {
 test("a workflow with many agents", async () => {
   const id = "many-agents";
   const findings: Finding[] = [];
-  let before: number | null | undefined;
+  let before: Outcome | undefined;
   for (const agents of FULL ? [125, 250, 500] : [50, 100, 200]) {
     const outcome = await fanout(lane, { id: `${id}-${agents}`, agents });
-    findings.push(...outcome.findings, ...growth("instructions", before, outcome.instructions));
-    before = outcome.instructions;
+    findings.push(...outcome.findings, ...growth("for the agents", before, outcome));
+    before = outcome;
   }
   check(id, findings);
 });
@@ -432,7 +432,7 @@ fanoutTest("a workflow after many old requests", "agents-after-history", async (
     await own.session.send(thread, `${tag} An old question.`);
     await own.session.settled(store, 1);
   });
-  let before: number | null | undefined;
+  let before: Outcome | undefined;
   let stored = 0;
   for (const count of FULL ? [2_500, 5_000, 10_000] : [1_000, 2_000, 4_000]) {
     await own.stop(report);
@@ -440,17 +440,8 @@ fanoutTest("a workflow after many old requests", "agents-after-history", async (
     stored = count;
     await own.start(report);
     const outcome = await fanout(own, { id: `${id}-${count}`, agents: 32 });
-    findings.push(
-      ...outcome.findings,
-      ...growth(
-        "instructions for 32 agents",
-        before,
-        outcome.instructions,
-        1e9,
-        MAX_HISTORY_GROWTH_PER_DOUBLING,
-      ),
-    );
-    before = outcome.instructions;
+    findings.push(...outcome.findings, ...growth("for 32 agents", before, outcome, HISTORY));
+    before = outcome;
   }
   for (const { verdict, detail } of findings) console.log(`  ${verdict}: ${detail}`);
   return findings;

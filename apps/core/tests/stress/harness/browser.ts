@@ -8,7 +8,7 @@ export type Measured = {
   /** The longest time for which the page could not react. */
   readonly frozenMs: number;
   readonly receivedBytes: number;
-  /** How often the page called each method of the server. */
+  /** How often the page called each method of the server, over WebSocket and HTTP. */
   readonly calls: Readonly<Record<string, number>>;
   /** Codes of connections that ended. */
   readonly closes: readonly number[];
@@ -38,6 +38,16 @@ function observePage(): void {
     for (const { duration } of list.getEntries())
       observed.frozenMs = Math.max(observed.frozenMs, Math.round(duration));
   }).observe({ type: "longtask", buffered: true });
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+      const { pathname } = new URL(entry.name);
+      if (!pathname.startsWith("/api/")) continue;
+      const method =
+        pathname === "/api/bootstrap" ? "/bootstrap/get" : pathname.replace(/^\/api(\/rpc)?/u, "");
+      observed.calls[method] = (observed.calls[method] ?? 0) + 1;
+      observed.receivedBytes += entry.decodedBodySize;
+    }
+  }).observe({ type: "resource", buffered: true });
   window.WebSocket = class extends WebSocket {
     constructor(url: string | URL, protocols?: string | string[]) {
       // Nothing listens on port 9, so this connection fails as it does without a network.
@@ -167,7 +177,13 @@ export class Browser {
         Bun.which("chromium") ??
         Bun.which("google-chrome-stable") ??
         undefined;
-      const browser = await chromium.launch({ headless: true, executablePath });
+      const browser = await chromium.launch({
+        headless: true,
+        executablePath,
+        // Otherwise headless Chromium gives scrollers layers of their own, which hides work that a
+        // desktop browser has to do.
+        args: ["--disable-prefer-compositing-to-lcd-text", "--enable-lcd-text"],
+      });
       cleanup.defer(() => browser.close());
       return new Browser(browser, cleanup, webRoot);
     } catch (error) {

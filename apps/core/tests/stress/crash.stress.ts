@@ -1,7 +1,16 @@
 import { test } from "bun:test";
+import { withinRedisDeadline } from "../../../../packages/event-bus/tests/helpers/isolated-redis";
 import { withLane, type Finding, type Lane, type Report } from "./harness/audit";
 import { poll, type StressCore } from "./harness/core";
-import { crash, letsPieceStart, start, stop, work } from "./harness/faults";
+import {
+  acceptsPublication,
+  checkpointed,
+  crash,
+  letsPieceStart,
+  start,
+  stop,
+  work,
+} from "./harness/faults";
 import { check } from "./harness/known";
 import { payload } from "./harness/payload";
 
@@ -26,10 +35,16 @@ crashTest("a crash while the request is published", "crash-publication", async (
     ...work(lane.name, 0),
     restart: true,
     fault: async (core, report) => {
-      core.redisProxy.blockReplies();
-      await poll(() => core.unfinishedRequests() > 0, 10_000);
+      // Core must not get the request back from the stream before it ends.
+      core.redisProxy.delayReplies(300);
+      await withinRedisDeadline(
+        core.redisProxy.onReply(acceptsPublication, "hold"),
+        "the publication of the request",
+      );
       await core.kill();
-      core.redisProxy.reconnect();
+      core.redisProxy.delayReplies(0);
+      const claims = await core.redis.keys("lilac:event-bus:v2:request-publication-claim:*");
+      if (claims.length === 0) throw new Error("Core ended without a claim on the publication");
       await start(core, report);
     },
   });
@@ -72,8 +87,7 @@ function toolCallTest(
       },
       fault: async (core, report) => {
         await poll(() => effects.exists(), 10_000);
-        // test-wait-justification: Core stores the run beside the command, not before it
-        await Bun.sleep(1_000);
+        await checkpointed(core, command);
         ended = true;
         await restart(core, report);
       },
@@ -166,9 +180,8 @@ crashTest("a crash while an answered turn waits for its agent", "crash-answered"
       return { toolCalls: [{ name: "subagent_delegate", args: task }] };
     },
     fault: async (core, report) => {
-      await poll(() => model.forScenario(id).length === 2, 20_000);
-      // test-wait-justification: Core stores the answer after the model has sent it, without a signal
-      await Bun.sleep(1_000);
+      // The child has no answer yet, so this is the answer of the parent.
+      await checkpointed(core, '"answerFinished":true');
       restarted = true;
       await crash(core, report);
     },

@@ -13,13 +13,14 @@ export type SmallDisk = {
 
 /** Mounts a memory disk over `directory` in a namespace of its own, which needs no root. */
 export async function mountSmallDisk(directory: string, bytes: number): Promise<SmallDisk> {
-  const script = `mount -t tmpfs -o size=${bytes} tmpfs "$1" && echo mounted && exec sleep infinity`;
+  const script = `mount -t tmpfs -o size=${bytes} tmpfs "$1" && echo mounted && exec cat`;
   const holder = Bun.spawn(
     [
       ...["unshare", "--user", "--map-current-user", "--keep-caps", "--mount"],
       ...["sh", "-c", script, "sh", directory],
     ],
-    { stdout: "pipe", stderr: "pipe" },
+    // The input ends with this process, and the disk with it.
+    { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
   const first = await holder.stdout.getReader().read();
   if (!first.value) throw new Error(`No small disk: ${await new Response(holder.stderr).text()}`);

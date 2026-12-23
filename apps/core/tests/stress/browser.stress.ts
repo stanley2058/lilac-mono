@@ -9,6 +9,8 @@ import { Template, seedTurn } from "./harness/seed";
 const KIB = 1024;
 /** How long the page may take to show what Core has sent. */
 const SHOWN_MS = 5_000;
+/** A page that follows a long turn without loading it again gets about 300 KiB. */
+const LONG_TURN_BYTES = 512 * KIB;
 
 let browser: Browser;
 let lane: Lane;
@@ -22,7 +24,7 @@ afterAll(async () => {
   if (lane) check("close", await lane.close());
 }, 120_000);
 
-async function measure(id: string, tab: Tab): Promise<Measured> {
+async function measure(id: string, tab: Tab, report: Report): Promise<Measured> {
   const measured = await tab.measure();
   const { frozenMs, receivedBytes, calls } = measured;
   const most = Object.entries(calls)
@@ -32,7 +34,23 @@ async function measure(id: string, tab: Tab): Promise<Measured> {
   console.log(
     `browser/${id}: page frozen for ${frozenMs} ms, received ${Math.round(receivedBytes / KIB)} KiB, most calls ${most.join(", ") || "none"}`,
   );
+  if (frozenMs > BOUNDS.stallMs) report("STALL", `the page was frozen for ${frozenMs} ms`);
   return measured;
+}
+
+/** Checks that the page shows `part` of an answer before Core has all of it. */
+async function checkGrowth(
+  id: string,
+  thread: string,
+  tab: Tab,
+  part: string,
+  report: Report,
+): Promise<void> {
+  const growing = await Promise.race([
+    tab.shows(part, 60_000).then((ms) => ms !== undefined),
+    answered(id, thread).then(() => false),
+  ]);
+  if (!growing) report("STALL", "the page does not show the answer while it grows");
 }
 
 /** Checks that the page shows all of an answer that Core has, and what that took. */
@@ -41,7 +59,7 @@ async function checkPage(
   tab: Tab,
   sent: { readonly end: string; readonly records?: Payload },
   report: Report,
-): Promise<void> {
+): Promise<Measured> {
   const began = performance.now();
   const shown = await poll(async () => {
     if (await tab.shows(sent.end, 1_000)) return true;
@@ -56,15 +74,17 @@ async function checkPage(
     report("STALL", `the page showed the end ${Math.round(waitedMs)} ms after Core had it`);
   for (const { verdict, detail } of sent.records ? verify(sent.records, await tab.text()) : [])
     report(verdict, `the page: ${detail}`);
-  const { frozenMs, closes } = await measure(id, tab);
-  if (frozenMs > BOUNDS.stallMs) report("STALL", `the page was frozen for ${frozenMs} ms`);
-  const refused = closes.filter((code) => code >= 4_000);
+  const measured = await measure(id, tab, report);
+  const refused = measured.closes.filter((code) => code >= 4_000);
   if (refused.length) report("FAILED", `Core closed the connection with ${refused.join(", ")}`);
+  return measured;
 }
+
+const record = (index: number) => `[r${String(index).padStart(7, "0")} `;
 
 /** The page shows the whole of `records` when it shows this. */
 function whole(records: Payload) {
-  return { end: `[r${String(records.records - 1).padStart(7, "0")} `, records };
+  return { end: record(records.records - 1), records };
 }
 
 /** Waits until Core has the whole answer, which the lane checks by itself. */
@@ -85,11 +105,13 @@ async function answerTest(
     readonly records?: Payload;
     readonly end: string;
     readonly durationMs?: number;
+    /** What the page has to show before the answer ends. */
+    readonly part?: string;
     readonly during?: (tab: Tab, report: Report) => Promise<void>;
     readonly after?: (tab: Tab, report: Report) => Promise<void>;
   },
 ): Promise<void> {
-  const { records, durationMs, during } = options;
+  const { records, durationMs, part, during } = options;
   const thread = await lane.session.createThread(id);
   const tab = await browser.open(lane, thread);
   const { findings } = await lane.run({
@@ -100,6 +122,7 @@ async function answerTest(
     modelCalls: 1,
     script: () => ({ text, pace: durationMs ? { delta: 64, durationMs } : undefined }),
     fault: async (_core, report) => {
+      if (part) await checkGrowth(id, thread, tab, part, report);
       await during?.(tab, report);
       await answered(id, thread);
       await checkPage(id, tab, options, report);
@@ -112,7 +135,11 @@ async function answerTest(
 
 test("a long answer that streams", async () => {
   const records = payload("paragraphs", 220 * KIB);
-  await answerTest("browser-stream", records.text, { ...whole(records), durationMs: 15_000 });
+  await answerTest("browser-stream", records.text, {
+    ...whole(records),
+    durationMs: 15_000,
+    part: record(1_000),
+  });
 });
 
 test("a page that loses its connection while an answer streams", async () => {
@@ -120,12 +147,12 @@ test("a page that loses its connection while an answer streams", async () => {
   await answerTest("browser-reconnect", records.text, {
     ...whole(records),
     durationMs: 10_000,
+    part: record(100),
     during: async (tab) => {
-      await tab.shows("[r0000100 ", 20_000);
       await tab.offline();
       // test-wait-justification: this is how long the network is gone
       await Bun.sleep(4_000);
-      if ((await tab.text()).includes("[r0000400 ")) throw new Error("The page was not offline");
+      if ((await tab.text()).includes(record(400))) throw new Error("The page was not offline");
       await tab.online();
     },
   });
@@ -167,6 +194,11 @@ test("a page that opens while other threads stream", async () => {
   const expected = payload("paragraphs", 128 * KIB);
   const script = () => ({ text: expected.text, pace: { delta: 64, durationMs: 10_000 } });
   const others = lane.core.model.script("others", script);
+  const small = payload("paragraphs", 16 * KIB);
+  const later = lane.core.model.script("later", () => ({
+    text: small.text,
+    pace: { delta: 64, durationMs: 4_000 },
+  }));
   const { findings } = await lane.run({
     id,
     expected,
@@ -182,8 +214,13 @@ test("a page that opens while other threads stream", async () => {
       const tab = await browser.open(lane, opened);
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
-      const loads = (await measure(id, tab)).calls["/bootstrap/get"] ?? 0;
+      const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
+      if (loads === 0) throw new Error("The page did not load");
       if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
+      const answer = lane.ask(opened, `${later} go`, 60_000);
+      await checkGrowth("later", opened, tab, record(20), report);
+      await answer;
+      await checkPage(id, tab, whole(small), report);
       await tab.page.close();
       await Promise.all(answers);
     },
@@ -195,6 +232,8 @@ test("a page that opens in the middle of a long turn", async () => {
   const id = "browser-open-long-turn";
   const thread = await lane.session.createThread(id);
   const steps = { before: 140, after: 60 };
+  const half = "Half of the work is done.";
+  const end = "All of the work is done.";
   const caughtUp = Promise.withResolvers<void>();
   const { findings } = await lane.run({
     id,
@@ -206,9 +245,11 @@ test("a page that opens in the middle of a long turn", async () => {
       if (model.step === steps.before) await caughtUp.promise;
       // test-wait-justification: the turn must go on while the page loads it
       if (model.step > steps.before) await Bun.sleep(200);
-      return model.step < steps.before + steps.after
-        ? { toolCalls: [{ name: "bash", args: { command: "true" } }] }
-        : { text: "done" };
+      if (model.step === steps.before + steps.after) return { text: end };
+      return {
+        text: model.step === steps.before + steps.after / 2 ? half : undefined,
+        toolCalls: [{ name: "bash", args: { command: "true" } }],
+      };
     },
     fault: async (_core, report) => {
       const store = lane.session.watch(thread);
@@ -219,10 +260,11 @@ test("a page that opens in the middle of a long turn", async () => {
       if (!stored) report("STUCK", "Core did not store the tool calls");
       const tab = await browser.open(lane, thread);
       caughtUp.resolve();
+      await checkGrowth(id, thread, tab, half, report);
       await answered(id, thread);
-      const { calls, receivedBytes } = await measure(id, tab);
+      const { calls, receivedBytes } = await checkPage(id, tab, { end }, report);
       const loads = calls["/streams/sync"] ?? 0;
-      if (loads > 5)
+      if (loads > 5 || receivedBytes > LONG_TURN_BYTES)
         report(
           "AMPLIFY",
           `${steps.after} tool calls made the page load the thread ${loads} times, ${Math.round(receivedBytes / KIB)} KiB`,
@@ -296,7 +338,7 @@ test("a scroll back through a long thread", async () => {
         return (await tab.text()).includes("The first question.");
       }, 60_000);
       if (!reached) found("LOSS", "the page never shows the first question");
-      await measure(id, tab);
+      await measure(id, tab, found);
       await tab.page.close();
       return true;
     },

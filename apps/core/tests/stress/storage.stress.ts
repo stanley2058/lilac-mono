@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { test } from "bun:test";
 import type { ScenarioScript } from "../e2e/harness";
-import { withLane, type Finding, type Lane, type Report } from "./harness/audit";
+import { BOUNDS, withLane, type Finding, type Lane, type Report } from "./harness/audit";
 import { FakeCdn } from "./harness/cdn";
 import { poll, type StressCore } from "./harness/core";
 import { askOnDiscord, withDiscord } from "./harness/discord";
@@ -244,6 +244,7 @@ test("large uploads over a slow connection", async () => {
     const observed = await lane.observe({
       id,
       payloadBytes: 0,
+      memoryBytes: BOUNDS.fileMemoryBytes,
       action: async (report) => {
         const thread = await lane.session.createThread(id);
         // Core ends itself when its heap is too large for three checks, 5 s apart, so these take longer.
@@ -271,6 +272,7 @@ test("uploads to slow S3 storage", async () => {
         const uploaded = await lane.observe({
           id: `${id}-upload`,
           payloadBytes: 0,
+          memoryBytes: BOUNDS.fileMemoryBytes,
           action: async () => {
             attachmentIds.push(
               ...(await Promise.all(sent.map((file) => upload(lane, thread, file)))),
@@ -296,6 +298,7 @@ test("uploads to slow S3 storage", async () => {
       const slow = await lane.observe({
         id: "s3-slow-upload",
         payloadBytes: 0,
+        memoryBytes: BOUNDS.fileMemoryBytes,
         action: async (report) => {
           const thread = await lane.session.createThread("s3-slow-upload");
           const uploads = files(2, 500 * MIB).map((file) => upload(lane, thread, file));

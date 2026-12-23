@@ -63,31 +63,51 @@ async function availablePort(): Promise<number> {
   return address.port;
 }
 
+/**
+ * Runs a shell script whose input ends when `end` is called or this process is gone. An interrupt kills
+ * the workers of `bun test --parallel` at once, so they cannot clean up themselves. The script has its
+ * own session, which the interrupt does not reach.
+ */
+export function outliving(script: string, ...args: string[]) {
+  const child = Bun.spawn(["sh", "-c", script, "sh", ...args], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
+  return {
+    child,
+    async end() {
+      await child.stdin.end();
+      const code = await child.exited;
+      if (code !== 0) throw new Error(`Cleanup of ${args[0]} exited with ${code}`);
+    },
+  };
+}
+
+const CONTAINER = `docker run --detach --name "$1" --publish "127.0.0.1:$2:6379" redis:7-alpine \
+  redis-server --appendonly yes --appendfsync always --save "" && cat
+docker rm --force --volumes "$1" >&2`;
+
 export async function createIsolatedRedis() {
   const name = `lilac-redis-test-${crypto.randomUUID()}`;
   const port = await availablePort();
   const url = `redis://127.0.0.1:${port}`;
-  let closed = false;
+  const container = outliving(CONTAINER, name, String(port));
+  const close = () => withinRedisDeadline(container.end(), "docker rm", 30_000);
   try {
-    await docker(
-      "run",
-      "--detach",
-      "--name",
-      name,
-      "--publish",
-      `127.0.0.1:${port}:6379`,
-      "redis:7-alpine",
-      "redis-server",
-      "--appendonly",
-      "yes",
-      "--appendfsync",
-      "always",
-      "--save",
-      "",
+    const started = await withinRedisDeadline(
+      container.child.stdout.getReader().read(),
+      "docker run",
+      30_000,
     );
+    if (!started.value)
+      throw new Error(
+        `Isolated Redis requires Docker with redis:7-alpine available: ${await new Response(container.child.stderr).text()}`,
+      );
     await ready(url);
   } catch (error) {
-    await docker("rm", "--force", "--volumes", name).catch(() => undefined);
+    await close().catch(() => undefined);
     throw error;
   }
   return {
@@ -101,11 +121,7 @@ export async function createIsolatedRedis() {
       await docker("start", name);
       await ready(url);
     },
-    async close() {
-      if (closed) return;
-      await docker("rm", "--force", "--volumes", name);
-      closed = true;
-    },
+    close,
   };
 }
 

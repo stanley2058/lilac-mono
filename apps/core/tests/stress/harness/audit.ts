@@ -2,6 +2,7 @@ import type { NativeThreadStore } from "../../../../../packages/client/src/index
 import type { NativeSession, ScenarioScript } from "../../e2e/harness";
 import { StressCore, poll, type StressOptions } from "./core";
 import { verify, type Payload } from "./payload";
+import type { Sample } from "./sampler";
 
 export type Verdict =
   /** A record is missing, altered, or arrived twice. */
@@ -36,11 +37,26 @@ export function reportTo(findings: Finding[]): Report {
     void findings.push({ verdict, detail: detail.replace(/\s+/gu, " ").slice(0, 600) });
 }
 
+type ProcessSample = Extract<Sample, { kind: "process" }>;
+
+function processSamples(samples: readonly Sample[]): ProcessSample[] {
+  return samples.flatMap((sample) => (sample.kind === "process" ? [sample] : []));
+}
+
+/** Core waits for the disk on its main thread. How long that takes depends on what else uses the disk. */
+function withoutDisk(from: number, to: number, samples: readonly ProcessSample[]): number {
+  const during = samples.filter(({ at }) => at >= from && at <= to);
+  const waited = during.filter(({ onDisk }) => onDisk).length / (during.length || 1);
+  return (to - from) * (1 - waited);
+}
+
 const MIB = 1024 * 1024;
 export const BOUNDS = {
   stallMs: 1_500,
   memoryBytes: 512 * MIB,
   memoryPerPayloadByte: 8,
+  /** Files go through Core in pieces, so their size does not matter. Two of 500 MiB took up to 154 MiB. */
+  fileMemoryBytes: 256 * MIB,
   storedPerPayloadByte: 20,
   /** What a turn stores whatever its size, so it does not count as amplification. */
   storedBytes: 256 * 1024,
@@ -277,6 +293,8 @@ export class Lane {
   async observe(observed: {
     readonly id: string;
     readonly payloadBytes: number;
+    /** How far RSS may grow, instead of what the payload allows. */
+    readonly memoryBytes?: number;
     readonly restart?: boolean;
     /** Returns whether the work ended, so that what it left can be checked. */
     readonly action: (report: Report) => Promise<boolean>;
@@ -300,6 +318,8 @@ export class Lane {
     const began = performance.now();
     const settled = await observed.action(report);
     const wallMs = performance.now() - began;
+    const stuck = findings.some(({ verdict }) => verdict === "STUCK");
+    if (settled && !stuck && core.exitCode === null) await this.idle(report);
     const work = await core.work();
     // The counters start again with each process.
     const start =
@@ -310,22 +330,19 @@ export class Lane {
         : work.instructions - start.instructions;
     const writtenBytes = Math.max(0, work.writtenBytes - start.writtenBytes);
     const samples = await core.samples(before.at);
-    const memory = samples.flatMap((sample) => (sample.kind === "process" ? [sample] : []));
-    // Core waits for the disk on its main thread. How long that takes depends on what else uses the disk.
-    const gaps = samples.flatMap((sample) => {
-      if (sample.kind !== "probe") return [];
-      const { from, to } = sample;
-      const during = memory.filter(({ at }) => at >= from && at <= to);
-      const waited = during.filter(({ onDisk }) => onDisk).length / (during.length || 1);
-      return [(to - from) * (1 - waited)];
-    });
+    const memory = processSamples(samples);
+    const gaps = samples.flatMap((sample) =>
+      sample.kind === "probe" ? [withoutDisk(sample.from, sample.to, memory)] : [],
+    );
     const cpuMs = (memory.at(-1)?.cpuMs ?? 0) - (memory[0]?.cpuMs ?? 0);
     const stallMs = Math.max(0, ...gaps);
     if (stallMs > BOUNDS.stallMs)
       report("STALL", `Core did not answer for ${Math.round(stallMs)} ms`);
     const baseline = memory[0]?.rss ?? 0;
     const peak = Math.max(0, ...memory.map((sample) => sample.rss));
-    const allowed = baseline + BOUNDS.memoryBytes + BOUNDS.memoryPerPayloadByte * payloadBytes;
+    const { memoryBytes = BOUNDS.memoryBytes + BOUNDS.memoryPerPayloadByte * payloadBytes } =
+      observed;
+    const allowed = baseline + memoryBytes;
     if (peak > allowed)
       report("MEMORY", `RSS went from ${megabytes(baseline)} to ${megabytes(peak)}`);
 
@@ -508,7 +525,9 @@ export class Lane {
   }
 
   async checkCanary(report: Report): Promise<void> {
-    const { ms, problem } = await this.canaryTurn();
+    const from = Date.now();
+    const { ms: totalMs, problem } = await this.canaryTurn();
+    const ms = withoutDisk(from, from + totalMs, processSamples(await this.core.samples(from)));
     const limit = Math.max(BOUNDS.canaryMs, this.canaryBaselineMs * 2);
     if (problem) report("BLEED", problem);
     if (ms > limit)
@@ -523,7 +542,9 @@ export class Lane {
     // An event that is cut off here would keep the next case waiting for its lease.
     await this.core.unhandled(5_000);
     if (this.core.exitCode !== null) return;
-    const { ms, code } = await this.core.terminate();
+    const from = Date.now();
+    const { ms: totalMs, code } = await this.core.terminate();
+    const ms = withoutDisk(from, from + totalMs, processSamples(await this.core.samples(from)));
     if (ms > BOUNDS.shutdownMs || code !== 0)
       report("SHUTDOWN", `SIGTERM took ${Math.round(ms)} ms and exited with ${code}`);
     if (code === null) await this.core.kill();

@@ -66,3 +66,21 @@ export function letsPieceStart(): (reply: string, before: string) => boolean {
     return false;
   };
 }
+
+/** The reply that tells Core that Redis has its request. */
+export function acceptsPublication(reply: string): boolean {
+  return reply.includes("\r\npublished\r\n");
+}
+
+/** Waits until a run that has not ended has stored `text` in what a restart continues from. */
+export async function checkpointed(core: StressCore, text: string): Promise<void> {
+  const stored = () =>
+    core.read("request-delivery.db", (db) =>
+      db
+        .query(
+          "SELECT 1 FROM agent_run_wal_events WHERE event_kind = 'checkpoint' AND instr(payload_json, ?)",
+        )
+        .get(text),
+    ) !== null;
+  if (!(await poll(stored, 20_000))) throw new Error(`Core did not store ${text}`);
+}
