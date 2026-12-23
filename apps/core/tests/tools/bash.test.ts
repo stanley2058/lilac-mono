@@ -18,6 +18,7 @@ import { isAlive, SETSID, useShortGracePeriods } from "../ssh/remote-runner-host
 import {
   BASH_NO_OUTPUT_TIMEOUT_MS,
   executeBash,
+  prepareBackgroundBashLaunch,
   withLimitedBashOutput,
 } from "../../src/tools/bash-impl";
 import { getPreOverflowRawByteLimit } from "../../src/tools/bash-output-sanitizer";
@@ -317,6 +318,34 @@ rmdir "$media_dir"`,
       expect(res.executionError.message).toContain("cwd does not exist");
     }
   });
+
+  it.if(process.platform === "linux")(
+    "names the size limit of a command that cannot be one argument",
+    async () => {
+      const largest = 128 * 1024 - 1 - "exec 0>/dev/null; ".length;
+      const fits = `: ${"x".repeat(largest - 2)}`;
+      expect(await executeBash({ command: fits })).toEqual({ stdout: "", stderr: "", exitCode: 0 });
+
+      for (const command of [`${fits}x`, `: ${"é".repeat(80 * 1024)}`]) {
+        const res = await executeBash({ command });
+        expect(res.exitCode).toBe(-1);
+        expect(res.executionError).toMatchObject({ type: "exception", code: "spawn_failed" });
+        const message =
+          res.executionError?.type === "exception" ? res.executionError.message : undefined;
+        expect(message).toContain("131071 bytes (128 KiB)");
+        expect(message).toContain("to a file first");
+
+        const background = await prepareBackgroundBashLaunch(
+          { command },
+          {
+            context: { requestId: "r", sessionId: "s", requestClient: "native" },
+            toolCallId: "call",
+          },
+        );
+        expect(background).toEqual({ kind: "unsupported", message: message! });
+      }
+    },
+  );
 
   it("defaults to strict stdin mode that fails stdin reads", async () => {
     const res = await executeBash({ command: STDIN_PROBE_COMMAND });

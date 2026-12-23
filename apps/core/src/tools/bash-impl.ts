@@ -885,6 +885,16 @@ function buildLocalSpawnArgs(command: string, stdinMode: BashStdinMode): string[
   return ["bash", "-c", `exec 0>/dev/null; ${command}`];
 }
 
+// One argument of a Linux process has room for 128 KiB, and its terminating zero byte needs one.
+const MAX_LINUX_ARGUMENT_BYTES = 128 * 1024 - 1;
+
+function describeOversizedCommand(args: readonly string[]): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  const bytes = Math.max(...args.map((arg) => Buffer.byteLength(arg, "utf8")));
+  if (bytes <= MAX_LINUX_ARGUMENT_BYTES) return undefined;
+  return `The command is too large to start: it has ${bytes} bytes, and the limit is ${MAX_LINUX_ARGUMENT_BYTES} bytes (128 KiB). Write the script or its data to a file first, then run a short command that uses the file.`;
+}
+
 export type BackgroundBashLaunch =
   | { readonly kind: "blocked"; readonly output: BashToolOutput }
   | { readonly kind: "unsupported"; readonly message: string }
@@ -919,6 +929,9 @@ export async function prepareBackgroundBashLaunch(
   if (cwdTarget.kind === "ssh") {
     return { kind: "unsupported", message: "Background commands cannot run on SSH targets." };
   }
+  const args = buildLocalSpawnArgs(command, stdinMode ?? DEFAULT_BASH_STDIN_MODE);
+  const oversized = describeOversizedCommand(args);
+  if (oversized) return { kind: "unsupported", message: oversized };
   const resolvedCwd = cwdTarget.cwd ? expandTilde(cwdTarget.cwd) : process.cwd();
   if (!dangerouslyAllow) {
     const blocked = analyzeBashCommand(command, {
@@ -956,7 +969,7 @@ export async function prepareBackgroundBashLaunch(
     kind: "ready",
     launch: {
       kind: "process",
-      args: buildLocalSpawnArgs(command, stdinMode ?? DEFAULT_BASH_STDIN_MODE),
+      args,
       cwd: resolvedCwd,
       env: buildBashChildEnv({
         toolEnv,
@@ -1047,6 +1060,28 @@ export async function executeBash(
     requestClient: context?.requestClient,
     toolCallId,
   });
+
+  const localArgs = buildLocalSpawnArgs(command, effectiveStdinMode);
+  const oversized = cwdTarget.kind === "local" ? describeOversizedCommand(localArgs) : undefined;
+  if (oversized) {
+    logger.warn("bash command too large", {
+      commandBytes: Buffer.byteLength(command, "utf8"),
+      requestId: context?.requestId,
+      toolCallId,
+    });
+    return {
+      stdout: "",
+      stderr: "",
+      exitCode: -1,
+      executionError: {
+        type: "exception",
+        code: "spawn_failed",
+        phase: "spawn",
+        message: oversized,
+        cwd: resolvedCwd,
+      },
+    };
+  }
 
   if (!dangerouslyAllow) {
     const safetyCwd =
@@ -1442,7 +1477,7 @@ export async function executeBash(
         .filter(([name]) => name.includes("TOKEN"))
         .map(([, value]) => value),
     ].map(stripAnsiEscapeSequences);
-    child = Bun.spawn(buildLocalSpawnArgs(command, effectiveStdinMode), {
+    child = Bun.spawn(localArgs, {
       cwd: resolvedCwd,
       stdout: "pipe",
       stderr: "pipe",

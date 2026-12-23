@@ -16,8 +16,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "many-large-results": ["LOSS"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
   "edit-invalid-text": ["FAILED"],
-  // Linux takes at most 128 KiB for one argument.
-  "large-command": ["OPAQUE"],
   // Each of the 505 agents takes about 2 MiB while it waits for the model.
   "full-pool-mentions": ["MEMORY"],
   // The output that a command had written so far stays in /tmp.
