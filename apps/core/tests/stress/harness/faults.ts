@@ -52,16 +52,17 @@ export async function replyRequested(core: StressCore, id: string): Promise<void
 }
 
 /** A reply from Redis that hands out a piece from the middle of what `work` answers. */
-export function handsOutPiece(reply: string): boolean {
-  return reply.includes("evt.native.output") && reply.includes("[r0002000 ");
+export function handsOutPiece(reply: string, before: string): boolean {
+  const received = before + reply;
+  return received.includes("evt.native.output") && received.includes("[r0002000 ");
 }
 
 /** The reply that follows it, which lets Core start with that piece. */
-export function letsPieceStart(): (reply: string) => boolean {
+export function letsPieceStart(): (reply: string, before: string) => boolean {
   let handedOut = false;
-  return (reply) => {
+  return (reply, before) => {
     if (handedOut) return reply.includes("invoke");
-    handedOut = handsOutPiece(reply);
+    handedOut = handsOutPiece(reply, before);
     return false;
   };
 }

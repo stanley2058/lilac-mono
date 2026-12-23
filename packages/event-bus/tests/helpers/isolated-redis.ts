@@ -109,6 +109,11 @@ export async function createIsolatedRedis() {
   };
 }
 
+const MATCHED_BEFORE_CHARS = 1024 * 1024;
+
+/** A large reply arrives in several parts. `before` is what the same connection received just before. */
+type ReplyMatcher = (reply: string, before: string) => boolean;
+
 export async function createRedisFaultProxy(targetUrl: string) {
   const target = new URL(targetUrl);
   const sockets = new Set<Socket>();
@@ -116,9 +121,7 @@ export async function createRedisFaultProxy(targetUrl: string) {
   let offline = false;
   let suppressReplies = false;
   let delayMs = 0;
-  let trap:
-    | { matches: (reply: string) => boolean; act: "cut" | "hold"; sprung: () => void }
-    | undefined;
+  let trap: { matches: ReplyMatcher; act: "cut" | "hold"; sprung: () => void } | undefined;
   const server = createServer((client) => {
     if (offline) {
       client.destroy();
@@ -137,15 +140,18 @@ export async function createRedisFaultProxy(targetUrl: string) {
     client.pipe(upstream);
     let sent = Promise.resolve();
     let held = false;
+    let before = "";
     upstream.on("data", (chunk: Buffer) => {
       if (suppressReplies || held) return;
-      if (trap?.matches(chunk.toString())) {
+      const reply = trap ? chunk.toString() : "";
+      if (trap?.matches(reply, before)) {
         held = true;
         if (trap.act === "cut") client.destroy();
         trap.sprung();
         trap = undefined;
         return;
       }
+      before = (before + reply).slice(-MATCHED_BEFORE_CHARS);
       const due = performance.now() + delayMs;
       // Each reply waits for the one before it, so a shorter delay cannot reorder them.
       sent = sent.then(async () => {
@@ -173,7 +179,7 @@ export async function createRedisFaultProxy(targetUrl: string) {
      * Keeps back the first reply that matches, and either closes its connection or leaves it open
      * and silent. Resolves when that happens.
      */
-    onReply(matches: (reply: string) => boolean, act: "cut" | "hold"): Promise<void> {
+    onReply(matches: ReplyMatcher, act: "cut" | "hold"): Promise<void> {
       return new Promise((sprung) => {
         trap = { matches, act, sprung };
       });
