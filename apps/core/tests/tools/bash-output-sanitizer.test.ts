@@ -210,6 +210,8 @@ describe("bash output sanitizer stream", () => {
         `"http://localhost:3000/a","https://x.test:65535#a","http://localhost:80",`.repeat(4_000),
         `http://[2001:db8::1]:8080/${segments}end`,
         `http://[::ffff:10.0.0.1]/${segments}end`,
+        `http://[::1]:80,${segments}end`,
+        `http://[::1],${segments}end`,
       ]) {
         expect(await sanitize(url)).toBe(url);
       }

@@ -363,8 +363,8 @@ const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
 const NOT_A_PORT = String.raw`(?!\d{1,5}[/?#"'])`;
-// A user name can have brackets too, so only what follows the address or its port tells them apart.
-const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[[\da-f:.]*\](?::\d{1,5})?[/?#"'\s])`;
+// A cut right after the bracket or the port can hide that a password follows.
+const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[(?:[\da-f.]*:){2,}[\da-f.]*\](?:[^:]|:\d{1,5}[^\w@]))`;
 const OPEN_USERINFO = new RegExp(
   String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)${NOT_AN_IPV6_ADDRESS}[^\s/:@]*(?::${NOT_A_PORT}|$))`,
   "gi",
