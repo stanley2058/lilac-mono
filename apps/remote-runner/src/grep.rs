@@ -1,8 +1,8 @@
 //! Grep with ripgrep's own crates, shaped like the `rg --json` matches `packages/fs` parses.
 //!
-//! Directory searches walk with ripgrep's defaults (ignore files, hidden files skipped, no symlink
-//! following) and report paths as `./relative/path`, like `rg` searching `.`. A single-file search
-//! reports the path as given. Line text keeps its line terminator, and submatch offsets are bytes.
+//! Directory searches walk like `rg --hidden --no-require-git` (ignore files, no symlink following)
+//! and report paths as `./relative/path`, like `rg` searching `.`. A single-file search reports the
+//! path as given. Line text keeps its line terminator, and submatch offsets are bytes.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,7 @@ use grep_searcher::sinks::Bytes;
 use grep_searcher::{BinaryDetection, SearcherBuilder};
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
+use ignore::types::TypesBuilder;
 use serde::Serialize;
 
 use crate::errors::FsError;
@@ -132,17 +133,26 @@ pub fn grep(request: &GrepRequest) -> Result<GrepOutput, FsError> {
 }
 
 fn walk_files(cwd: &Path, globs: &[String]) -> Result<Vec<(PathBuf, String)>, FsError> {
+    let invalid_glob =
+        |error: ignore::Error| search_failure(format!("rg exited with code 2: {error}"));
     let mut overrides = OverrideBuilder::new(cwd);
+    let mut types = TypesBuilder::new();
     for glob in globs {
-        overrides
-            .add(glob)
-            .map_err(|error| search_failure(format!("rg exited with code 2: {error}")))?;
+        if glob.starts_with('!') {
+            overrides.add(glob).map_err(invalid_glob)?;
+            continue;
+        }
+        // A positive override would bring back files that ignore rules exclude, and a type does not.
+        types.add("selected", glob).map_err(invalid_glob)?;
+        types.select("selected");
     }
-    let overrides = overrides
-        .build()
-        .map_err(|error| search_failure(format!("rg exited with code 2: {error}")))?;
+    let overrides = overrides.build().map_err(invalid_glob)?;
+    let types = types.build().map_err(invalid_glob)?;
     let walker = WalkBuilder::new(cwd)
+        .hidden(false)
+        .require_git(false)
         .overrides(overrides)
+        .types(types)
         .sort_by_file_name(|a, b| a.cmp(b))
         .build();
     let mut files = Vec::new();

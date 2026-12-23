@@ -17,6 +17,7 @@ import {
 } from "./hashline";
 
 import { canonicalizeLocalPathAsFarAsExists, nodeFileSystemHost } from "./node-host";
+import type { GrepMatch } from "./ripgrep";
 import {
   type EffectiveSearchBackend,
   type EffectiveFuzzySearchBackend,
@@ -504,6 +505,22 @@ export type FuzzySearchResult =
       effectiveBackend?: EffectiveFuzzySearchBackend;
       error: string;
     };
+
+const MAX_MATCH_TEXT_CHARS = 512;
+
+/** Shows only the start of a long line, so that one match does not take the room of all others. */
+function cutLongMatch(match: GrepMatch): GrepMatch {
+  if (match.text.length <= MAX_MATCH_TEXT_CHARS) return match;
+  const text = match.text.slice(0, MAX_MATCH_TEXT_CHARS).replace(/[\uD800-\uDBFF]$/u, "");
+  const textBytes = Buffer.byteLength(text);
+  const { submatches = [], ...rest } = match;
+  const shown = submatches.filter((submatch) => submatch.end <= textBytes);
+  return {
+    ...rest,
+    text: `${text}...[truncated]`,
+    ...(shown.length > 0 ? { submatches: shown } : {}),
+  };
+}
 
 export type GlobOpts = {
   /** Must be absolute path. Default is the root. */
@@ -1775,6 +1792,7 @@ export class FileSystem {
       }
       includes.push(normalizeGlobPatternForBase(pattern, resolvedBaseDir, this.host.homeDir));
     }
+    excludes.push("**/.git/**");
 
     if (includes.length === 0) {
       if (mode === "default") {
@@ -1792,27 +1810,14 @@ export class FileSystem {
     }
 
     const normalizedPatterns = [...includes, ...excludes.map((pattern) => `!${pattern}`)];
-    const selectedBackend = this.host.searchBackend(this.fsBackend);
-    let backendResult = await selectedBackend.glob({
+    const backendResult = await this.host.search.glob({
       cwd: canonicalBaseDir,
       patterns: normalizedPatterns,
       maxEntries,
       denyPaths: this.denyPaths,
       dangerouslyAllow,
-      cacheDir: this.fffCacheDir,
       signal: opts.signal,
     });
-    if (!backendResult && this.fsBackend === "fff") {
-      backendResult = await this.host.searchBackend("node-rg").glob({
-        cwd: canonicalBaseDir,
-        patterns: normalizedPatterns,
-        maxEntries,
-        denyPaths: this.denyPaths,
-        dangerouslyAllow,
-        signal: opts.signal,
-      });
-    }
-
     if (opts.signal?.aborted) {
       return this.globFailure(
         mode,
@@ -1997,6 +2002,7 @@ export class FileSystem {
     const reportedFilePath = opts.reportedFilePath ?? baseDir;
 
     const globs = fileExtensions.map((ext) => `**/*.${ext.replace(/^\./, "")}`);
+    globs.push("!.git");
 
     if (!dangerouslyAllow && !isFileTarget) {
       // Ensure ripgrep doesn't traverse blocked paths when searching from broad base dirs (e.g. "/").
@@ -2015,18 +2021,14 @@ export class FileSystem {
     }
 
     const searched = resultOutcome(
-      await this.host.searchBackend(this.fsBackend).grep({
+      await this.host.search.grep({
         pattern,
         regex,
         cwd: searchCwd,
         searchPath,
         maxMatches: maxResults,
-        globs: globs.length > 0 ? globs : undefined,
+        globs,
         extraArgs,
-        denyPaths: this.denyPaths,
-        dangerouslyAllow,
-        contextLines: includeContextLines,
-        fffCacheDir: this.fffCacheDir,
         signal: opts.signal,
       }),
     );
@@ -2046,14 +2048,12 @@ export class FileSystem {
       }));
     }
     const truncated = fileMatchesExtensions ? ripgrepResult.truncated : false;
+    const shownMatches = matches.map(cutLongMatch);
+    const shownTruncated =
+      truncated || shownMatches.some((match, index) => match !== matches[index]);
 
     if (mode === "hashline") {
       const warnings: HashlineWarning[] = [];
-      const rawResults = matches.map((match) => ({
-        file: match.file,
-        line: match.line,
-        text: match.text,
-      }));
       const hashlineResults: {
         file: string;
         resolvedPath: string;
@@ -2105,8 +2105,8 @@ export class FileSystem {
       if (warnings.length > 0) {
         return {
           mode: "default",
-          truncated,
-          results: rawResults,
+          truncated: shownTruncated,
+          results: shownMatches.map(({ file, line, text }) => ({ file, line, text })),
           effectiveBackend: ripgrepResult.effectiveBackend,
           warnings,
           degradedFromHashline: true,
@@ -2122,23 +2122,18 @@ export class FileSystem {
     }
 
     if (mode === "default") {
-      const results = matches.map((match) => ({
-        file: match.file,
-        line: match.line,
-        text: match.text,
-      }));
       return {
         mode,
-        truncated,
-        results,
+        truncated: shownTruncated,
+        results: shownMatches.map(({ file, line, text }) => ({ file, line, text })),
         effectiveBackend: ripgrepResult.effectiveBackend,
       };
     }
 
     return {
       mode,
-      truncated,
-      results: matches,
+      truncated: shownTruncated,
+      results: shownMatches,
       effectiveBackend: ripgrepResult.effectiveBackend,
     };
   }

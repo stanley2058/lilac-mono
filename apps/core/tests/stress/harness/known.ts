@@ -26,10 +26,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "mcp-blank-lines": ["STALL"],
   // A new artifact removes older ones of the session, also those that the same step returned.
   "many-large-results": ["LOSS"],
-  // The default search leaves out files of about 10 MB and more, and says that nothing was left out.
-  "search-large-file": ["LOSS"],
-  // The index follows files through a watcher, about 100 ms behind.
-  "search-after-write": ["LOSS"],
   // The log keeps the first 50 MiB, so the report shows the end of those.
   "large-job": ["LOSS"],
   // Pages are cut at a byte, which can be in the middle of a character.

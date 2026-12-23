@@ -4872,7 +4872,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             ),
             ...[
               "parsePositiveInt",
-              "parseBackend",
               "parseBenchmarkArgs",
               "countGlobResult",
               "countGrepResult",

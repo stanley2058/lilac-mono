@@ -15,7 +15,7 @@ import {
 import type { FileSystemHost, HostStats } from "./filesystem-host";
 import { collectLocalGlobMatches, fileTypeFromStats } from "./glob-walk";
 import { withRegularFile } from "./regular-file";
-import { fuzzyFileSearch, fzfFileSearch, getSearchBackend } from "./search-backend";
+import { fuzzyFileSearch, fzfFileSearch, nodeRgBackend } from "./search-backend";
 import { scanLocalTextFile } from "./text-scan";
 
 function resultOutcome<T, E>(
@@ -183,9 +183,7 @@ export const nodeFileSystemHost: FileSystemHost = {
     return captureFilesystemOperation("delete file", () => fs.unlink(path));
   },
 
-  searchBackend(backend) {
-    return getSearchBackend(backend);
-  },
+  search: nodeRgBackend,
 
   globWalk(params) {
     return collectLocalGlobMatches(params);

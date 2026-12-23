@@ -63,7 +63,7 @@ These are the limits that disagree with a neighbor or have no guard. "None" mean
 | Tools | Inline preview | 40 KiB per result | No limit per step |
 | Tools | Artifacts | 50 MiB per session | One larger artifact is accepted and evicts the rest |
 | Tools | Job log | First 50 MiB | The end event promises the last 4 KiB |
-| Tools | Default grep | Files under about 10 MB | `read` and ripgrep have no limit, and grep reports `truncated: false` |
+| Tools | grep | 512 units shown per line, 1 MiB of ripgrep output per line | A longer line is cut or left out, with `truncated: true` |
 | Tools | MCP result, tool count, schema size | None | Normalized synchronously |
 | Workflow | Operation error | None on write | 16,384 units on read |
 | Workflow | Operation lists | Oldest 1,000 | A run may have 10,000 agents |

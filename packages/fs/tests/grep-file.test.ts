@@ -106,3 +106,54 @@ describe("grep single-file targets", () => {
     expect(await Bun.file(targetPath).text()).toBe("first\nreplacement\n");
   });
 });
+
+describe("grep of a directory", () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), "lilac-fs-grep-directory-"));
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  for (const fsBackend of backends) {
+    it(`finds text that looks like a query, in a file just written, with ${fsBackend}`, async () => {
+      const fsTool = new FileSystem(root, { fsBackend });
+      const lines = ["<br />", "cd build/ && make", "*.ts files", "export {a,b} from", "!src/ x"];
+      for (const [index, line] of lines.entries()) {
+        await writeFile(path.join(root, `${index}.md`), `before\n${line}\n`);
+
+        const result = await fsTool.grep({ pattern: line });
+
+        expect(result.error).toBeUndefined();
+        expect(result.results).toEqual([
+          expect.objectContaining({ file: `./${index}.md`, line: 2, text: `${line}\n` }),
+        ]);
+      }
+    });
+
+    it(`cuts a long line and reports it with ${fsBackend}`, async () => {
+      await writeFile(path.join(root, "a.txt"), `needle ${"é".repeat(5_000)} needle\n`);
+      await writeFile(path.join(root, "b.txt"), "needle\n");
+
+      const result = await new FileSystem(root, { fsBackend }).grep({
+        pattern: "needle",
+        mode: "detailed",
+      });
+
+      expect(result.truncated).toBe(true);
+      expect(result.results).toEqual([
+        {
+          file: "./a.txt",
+          line: 1,
+          column: 1,
+          text: `needle ${"é".repeat(505)}...[truncated]`,
+          submatches: [{ match: "needle", start: 0, end: 6 }],
+        },
+        expect.objectContaining({ file: "./b.txt", text: "needle\n" }),
+      ]);
+    });
+  }
+});

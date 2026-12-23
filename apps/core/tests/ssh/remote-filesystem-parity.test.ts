@@ -53,6 +53,11 @@ const FILES: Record<string, string | Uint8Array> = {
   "secret/key.txt": "alpha secret\n",
   ".ignore": "ignored.txt\n",
   "ignored.txt": "alpha ignored\n",
+  ".gitignore": ".env\nbuild/\n*.gen.ts\n",
+  ".env": "TOKEN=alpha\n",
+  "build/out.ts": "alpha\n",
+  "src/a.gen.ts": "alpha\n",
+  ".git/alpha.ts": "alpha\n",
   "repeated.txt": `${"z".repeat(100_000)}\nlast z\n`,
 };
 
@@ -239,6 +244,10 @@ describe("remote filesystem parity", () => {
         { patterns: ["**/*.json"], mode: "detailed" },
         { patterns: ["secret/**"] },
         { patterns: [path.join(tree, "docs/*.md")] },
+        { patterns: ["**/.env"] },
+        { patterns: ["build/*.ts"] },
+        { patterns: ["build/**"] },
+        { patterns: [".git/**"] },
       ];
       const compareGlob = async (input: (typeof cases)[number]) => {
         const expected = withoutBackend(
@@ -283,6 +292,9 @@ describe("remote filesystem parity", () => {
         { pattern: "\\s", regex: true, mode: "detailed", cwd: path.join(tree, "unicode.txt") },
         { pattern: "$", regex: true, mode: "detailed", cwd: path.join(tree, "plain.txt") },
         { pattern: "util", fileExtensions: ["ts"] },
+        { pattern: "alpha", fileExtensions: ["ts"] },
+        { pattern: "alpha", fileExtensions: ["env", "gen.ts"] },
+        { pattern: "x", cwd: path.join(tree, "long.txt"), mode: "detailed" },
         { pattern: "beta", mode: "hashline" },
         { pattern: "gamma", cwd: path.join(tree, "plain.txt"), mode: "hashline" },
         { pattern: "emoji", cwd: path.join(tree, "unicode.txt"), mode: "detailed" },

@@ -1,7 +1,7 @@
 import type { Result as ResultType } from "better-result";
 
 import type { FileSystemOperationFailed } from "./filesystem-operation";
-import type { FsBackend, FuzzyFileSearchResult, SearchBackend } from "./search-backend";
+import type { FuzzyFileSearchResult, SearchBackend } from "./search-backend";
 import type { TextScan, TextScanRequest } from "./text-scan";
 
 export type HostFileType =
@@ -66,7 +66,7 @@ export interface FileSystemHost {
   hashTextFiles(paths: readonly string[]): HostResult<ReadonlyMap<string, string>>;
   writeText(path: string, content: string, options: { createParents: boolean }): HostResult<void>;
   unlink(path: string): HostResult<void>;
-  searchBackend(backend: FsBackend): SearchBackend;
+  readonly search: SearchBackend;
   /** Used when the search backend cannot answer. */
   globWalk(params: GlobWalkParams): HostResult<GlobWalkResult>;
   fffSearch(params: FuzzySearchParams): Promise<FuzzyFileSearchResult | null>;

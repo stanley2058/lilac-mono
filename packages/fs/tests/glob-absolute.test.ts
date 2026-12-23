@@ -193,7 +193,7 @@ describe("absolute glob patterns", () => {
     expect(result.effectiveBackend).toBe("node-rg");
   });
 
-  it("filters stale FFF paths before returning default or detailed results", async () => {
+  it("lists a new file at once, and no longer lists it once it is gone", async () => {
     const fileSystem = makeFs(baseDir, "fff");
     const stalePath = path.join(baseDir, "stale.ts");
     await writeFile(stalePath, "export {};\n");

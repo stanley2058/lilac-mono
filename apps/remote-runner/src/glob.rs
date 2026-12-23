@@ -1,7 +1,8 @@
 //! Glob and walk operations.
 //!
-//! `glob` follows `collectLocalGlobMatches` in `packages/fs/src/glob-walk.ts`: it walks from the
-//! literal roots of the include patterns, prunes denied and excluded directories, and follows only
+//! `glob` follows `fdGlob` in `packages/fs/src/search-backend.ts` where ignore rules apply, and
+//! `collectLocalGlobMatches` in `packages/fs/src/glob-walk.ts` elsewhere: it then walks from the
+//! literal roots of the include patterns. It prunes denied and excluded directories, and follows only
 //! the root symlink. Matching uses `globset`, which differs from Node's `path.matchesGlob` in
 //! extended glob syntax, so those patterns return `None` and Core filters a `walk` listing itself.
 //! Core also re-checks every `glob` result with Node's matcher.
@@ -10,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use ignore::WalkBuilder;
 use serde::Serialize;
 
 use crate::errors::{FsError, is_skippable};
@@ -91,6 +93,18 @@ fn build_set(patterns: &[String]) -> Option<GlobSet> {
 
 fn matches_contract(set: &GlobSet, path: &str) -> bool {
     set.is_match(path) || set.is_match(format!("{path}/"))
+}
+
+/// Port of `respectsIgnoreRules`.
+fn respects_ignore_rules(includes: &[String]) -> bool {
+    includes.iter().all(|pattern| {
+        let mut segments = pattern.split(['/', '\\']);
+        let names_file = segments.next_back().is_some_and(|name| name.contains('.'));
+        names_file
+            && !pattern
+                .split(['/', '\\'])
+                .any(|segment| segment == "node_modules")
+    })
 }
 
 fn has_glob_meta(segment: &str) -> bool {
@@ -202,55 +216,55 @@ impl GlobWalk<'_> {
         Ok(())
     }
 
-    fn walk(&mut self, rel_dir: &str) -> Result<(), FsError> {
-        if self.truncated {
+    fn walk(&mut self, root: &str, ignore_rules: bool) -> Result<(), FsError> {
+        let abs_root = self.base.join(root);
+        if self.denied(&abs_root) || (!root.is_empty() && matches_contract(&self.excludes, root)) {
             return Ok(());
         }
-        let abs_dir = if rel_dir.is_empty() {
-            self.base.clone()
+        let base = self.base.clone();
+        let excludes = self.excludes.clone();
+        let deny_paths = if self.dangerously_allow {
+            Vec::new()
         } else {
-            self.base.join(rel_dir)
+            self.deny_paths.to_vec()
         };
-        if self.denied(&abs_dir) {
-            return Ok(());
-        }
-        if !rel_dir.is_empty() && matches_contract(&self.excludes, rel_dir) {
-            return Ok(());
-        }
-        if !rel_dir.is_empty() && matches_contract(&self.includes, rel_dir) {
-            self.add_match(rel_dir, &abs_dir)?;
-            if self.truncated {
-                return Ok(());
-            }
-        }
-        let children = match sorted_children(&abs_dir) {
-            Ok(children) => children,
-            Err(error) if is_skippable(&error) => return Ok(()),
-            Err(error) => return Err(FsError::from_io(&error, "opendir", &abs_dir)),
-        };
-        for child in children {
+        let walker = WalkBuilder::new(&abs_root)
+            .standard_filters(ignore_rules)
+            .hidden(false)
+            .require_git(false)
+            .filter_entry(move |entry| {
+                !is_denied(entry.path(), &deny_paths)
+                    && !matches_contract(&excludes, &relative_text(entry.path(), &base))
+            })
+            .sort_by_file_name(|a, b| a.cmp(b))
+            .build();
+        for entry in walker {
             if self.truncated {
                 break;
             }
-            let name = child.file_name().to_string_lossy().into_owned();
-            let rel = if rel_dir.is_empty() {
-                name
-            } else {
-                format!("{rel_dir}/{name}")
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => match error.io_error() {
+                    Some(io_error) if !is_skippable(io_error) => {
+                        return Err(FsError::from_io(io_error, "opendir", &abs_root));
+                    }
+                    _ => continue,
+                },
             };
-            let abs = self.base.join(&rel);
-            if self.denied(&abs) || matches_contract(&self.excludes, &rel) {
-                continue;
-            }
-            if matches_contract(&self.includes, &rel) {
-                self.add_match(&rel, &abs)?;
-            }
-            if child.file_type().is_ok_and(|kind| kind.is_dir()) {
-                self.walk(&rel)?;
+            let rel = relative_text(entry.path(), &self.base);
+            if !rel.is_empty() && matches_contract(&self.includes, &rel) {
+                self.add_match(&rel, entry.path())?;
             }
         }
         Ok(())
     }
+}
+
+fn relative_text(path: &Path, base: &Path) -> String {
+    path.strip_prefix(base)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn glob(request: &GlobRequest) -> Result<Option<GlobOutput>, FsError> {
@@ -294,8 +308,15 @@ pub fn glob(request: &GlobRequest) -> Result<Option<GlobOutput>, FsError> {
         entries: Vec::new(),
         truncated: false,
     };
-    for root in search_roots(&includes) {
-        walk.walk(&root)?;
+    let ignore_rules = respects_ignore_rules(&includes);
+    let roots = if ignore_rules {
+        // The rules of the directories above a literal root apply too.
+        vec![String::new()]
+    } else {
+        search_roots(&includes)
+    };
+    for root in roots {
+        walk.walk(&root, ignore_rules)?;
     }
     Ok(Some(GlobOutput {
         paths: if request.with_stats {

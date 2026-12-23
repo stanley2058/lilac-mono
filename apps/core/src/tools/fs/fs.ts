@@ -2136,7 +2136,7 @@ export function fsTool(
 
     glob: tool({
       description:
-        "Match filesystem paths using glob patterns. Recommended mode='default' for paths only; use mode='detailed' only when you need type/size. Denylisted paths require dangerouslyAllow=true.",
+        "Match filesystem paths using glob patterns. Hidden files are included, .git is not. A pattern for file names, such as '**/*.ts', leaves out files that ignore rules such as .gitignore exclude; a pattern for directories, such as 'build/**', lists them. Recommended mode='default' for paths only; use mode='detailed' only when you need type/size. Denylisted paths require dangerouslyAllow=true.",
       inputSchema: globInputZod,
       outputSchema: globOutputZod,
       execute: async ({ cwd: opCwd, dangerouslyAllow, ...input }: GlobInput, options) => {
@@ -2283,8 +2283,8 @@ export function fsTool(
 
     grep: tool({
       description: hashlineEnabled
-        ? "Search a local file or directory, SSH path, or resource:// URI. Recommended mode='default'; use mode='hashline' only for editable UTF-8 files on the filesystem, or mode='detailed' for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true."
-        : "Search a local file or directory, SSH path, or resource:// URI. Recommended mode='default'; use mode='detailed' only for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true.",
+        ? "Search a local file or directory, SSH path, or resource:// URI. Hidden files are searched, .git is not, and neither are files that ignore rules such as .gitignore exclude, unless path points at them. Recommended mode='default'; use mode='hashline' only for editable UTF-8 files on the filesystem, or mode='detailed' for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true."
+        : "Search a local file or directory, SSH path, or resource:// URI. Hidden files are searched, .git is not, and neither are files that ignore rules such as .gitignore exclude, unless path points at them. Recommended mode='default'; use mode='detailed' only for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true.",
       inputSchema: grepInputSchema,
       outputSchema: grepOutputSchema,
       execute: async ({ dangerouslyAllow, ...input }: GrepInput, options): Promise<GrepOutput> => {

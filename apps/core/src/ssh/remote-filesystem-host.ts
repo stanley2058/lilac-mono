@@ -9,9 +9,9 @@ import {
   type GlobWalkParams,
   type GlobWalkResult,
   type HostGlobEntry,
+  type RipgrepError,
   type RipgrepResult,
   type SearchBackend,
-  type SearchBackendError,
 } from "@stanley2058/lilac-fs";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
@@ -266,7 +266,7 @@ function remoteSearchBackend(context: CallContext): SearchBackend {
         },
         grepSchema,
       );
-      return grepped.match<ResultType<RipgrepResult, SearchBackendError>>({
+      return grepped.match<ResultType<RipgrepResult, RipgrepError>>({
         ok: (value) => Result.ok({ ...value, effectiveBackend: "native" }),
         err: (error) =>
           Result.err(
@@ -370,7 +370,6 @@ export async function createRemoteFileSystemHost(params: {
 }
 
 function remoteHost(context: CallContext, env: RemoteEnv): FileSystemHost {
-  const searchBackend = remoteSearchBackend(context);
   return {
     homeDir: env.home,
     canonicalizeDenyPath: (resolvedPath) => env.denyPaths.get(resolvedPath) ?? [resolvedPath],
@@ -436,7 +435,7 @@ function remoteHost(context: CallContext, env: RemoteEnv): FileSystemHost {
       call(context, "delete", { op: "unlink", path: target }, z.null()).then((result) =>
         result.map(() => undefined),
       ),
-    searchBackend: () => searchBackend,
+    search: remoteSearchBackend(context),
     globWalk: (params) => remoteGlobWalk(context, params, getGlobSearchRoots(params.includes)),
     fffSearch: async () => null,
     fzfSearch: async (params) => {

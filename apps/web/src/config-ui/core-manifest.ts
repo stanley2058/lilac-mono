@@ -1055,7 +1055,7 @@ export const coreManifest: Manifest<P> = {
             {
               path: "tools.fsBackend",
               label: "Search backend",
-              help: "Search engine powering file search tools: `fff` or `ripgrep`.",
+              help: "`fff` adds the `fuzzy_search` tool and keeps a file index for it. `ripgrep` leaves both out. `grep` and `glob` work the same with either.",
               options: { '"fff"': "fff", '"node-rg"': "ripgrep" },
             },
             {

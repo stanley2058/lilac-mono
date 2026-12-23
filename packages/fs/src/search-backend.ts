@@ -11,18 +11,13 @@ import { AsyncFzf } from "fzf";
 import { captureFilesystemOperation, type FileSystemOperationFailed } from "./filesystem-operation";
 import type { HostGlobEntry } from "./filesystem-host";
 import { matchesGlobWithDotfiles } from "./glob-match";
-import {
-  ripgrep,
-  type GrepMatch,
-  type GrepOptions,
-  type RipgrepError,
-  type RipgrepResult,
-} from "./ripgrep";
+import { ripgrep, type GrepOptions, type RipgrepError, type RipgrepResult } from "./ripgrep";
 
 export const FS_BACKENDS = ["fff", "node-rg"] as const;
+/** Selects whether `fuzzy_search` exists. `grep` and `glob` do not depend on it. */
 export type FsBackend = (typeof FS_BACKENDS)[number];
 /** `native` is the runner Core uploads to SSH hosts. */
-export type EffectiveSearchBackend = FsBackend | "node-fs" | "native";
+export type EffectiveSearchBackend = "node-rg" | "node-fs" | "native";
 export type EffectiveFuzzySearchBackend = "fff" | "fzf";
 
 export type GlobSearchResult = {
@@ -30,7 +25,7 @@ export type GlobSearchResult = {
   /** Entry types and sizes, when the backend already has them. */
   entries?: HostGlobEntry[];
   truncated: boolean;
-  effectiveBackend: "fff" | "node-rg" | "native";
+  effectiveBackend: "node-rg" | "native";
 };
 
 export type FuzzyFileSearchResult = {
@@ -55,19 +50,16 @@ export type FffPrewarmResult = {
 };
 
 export type SearchBackend = {
-  grep(options: GrepOptions): Promise<ResultType<RipgrepResult, SearchBackendError>>;
+  grep(options: GrepOptions): Promise<ResultType<RipgrepResult, RipgrepError>>;
   glob(options: {
     cwd: string;
     patterns: readonly string[];
     maxEntries: number;
     denyPaths: readonly string[];
     dangerouslyAllow: boolean;
-    cacheDir?: string;
     signal?: AbortSignal;
   }): Promise<GlobSearchResult | null>;
 };
-
-export type SearchBackendError = SearchBackendUnavailable | RipgrepError;
 
 export class SearchBackendUnavailable extends TaggedError("SearchBackendUnavailable")<{
   readonly backend: FsBackend;
@@ -135,12 +127,7 @@ function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBacken
   );
 }
 
-const nodeRgBackend: SearchBackend = {
-  grep: ripgrep,
-  async glob(options) {
-    return await fdGlob(options);
-  },
-};
+export const nodeRgBackend: SearchBackend = { grep: ripgrep, glob: fdGlob };
 
 type FffFinderEntry = {
   finder: FileFinderApi;
@@ -153,7 +140,6 @@ type FffStoragePaths = {
 };
 
 const MAX_FFF_FINDER_CACHE_ENTRIES = 8;
-const MAX_FFF_GLOB_STAT_CONCURRENCY = 64;
 const MAX_FZF_FILES = 10_000;
 const FZF_SCAN_BUDGET_MS = 10_000;
 const fffFindersByBasePath = new Map<string, FffFinderEntry>();
@@ -513,17 +499,6 @@ export async function rankFuzzyCandidates(params: {
   };
 }
 
-function buildFffGrepQuery(pattern: string, globs: readonly string[] | undefined): string {
-  const constraints = globs?.filter((glob) => glob.length > 0 && !glob.startsWith("!")) ?? [];
-  if (constraints.length === 0) return pattern;
-  return `${constraints.join(" ")} ${pattern}`;
-}
-
-function hasMultiplePositiveGlobConstraints(globs: readonly string[] | undefined): boolean {
-  const constraints = globs?.filter((glob) => glob.length > 0 && !glob.startsWith("!")) ?? [];
-  return constraints.length > 1;
-}
-
 function isFileLikeGlobPattern(pattern: string): boolean {
   const lastSegment = pattern.split(/[\\/]/u).pop() ?? pattern;
   return lastSegment.includes(".");
@@ -531,6 +506,16 @@ function isFileLikeGlobPattern(pattern: string): boolean {
 
 function targetsNodeModules(pattern: string): boolean {
   return pattern.split(/[\\/]/u).includes("node_modules");
+}
+
+/**
+ * A pattern for file names leaves out what ignore rules exclude, such as `.env` files and build
+ * output. A pattern for directories, or for packages in `node_modules`, lists everything.
+ */
+function respectsIgnoreRules(includes: readonly string[]): boolean {
+  return includes.every(
+    (pattern) => isFileLikeGlobPattern(pattern) && !targetsNodeModules(pattern),
+  );
 }
 
 function normalizeNativeGlob(pattern: string): string {
@@ -596,10 +581,12 @@ function fdGlobArgs(params: {
   cwd: string;
   candidatePattern: string;
   excludes: readonly string[];
+  deniedRelativePaths: readonly string[];
+  ignoreRules: boolean;
 }): string[] {
   const args = [
     "--hidden",
-    "--no-ignore",
+    params.ignoreRules ? "--no-require-git" : "--no-ignore",
     "--case-sensitive",
     "--glob",
     "--full-path",
@@ -613,6 +600,9 @@ function fdGlobArgs(params: {
     const basename = fdPrunedBasename(exclude);
     if (basename) args.push("--exclude", basename);
   }
+  for (const denied of params.deniedRelativePaths) {
+    args.push("--exclude", `/${escapeFdGlobLiteral(denied)}`);
+  }
 
   const cwdPrefix = escapeFdGlobLiteral(normalizeNativeGlob(params.cwd));
   args.push("--", `${cwdPrefix}/${params.candidatePattern}`);
@@ -624,6 +614,8 @@ async function collectFdGlobPattern(params: {
   pattern: string;
   candidatePattern: string;
   excludes: readonly string[];
+  deniedRelativePaths: readonly string[];
+  ignoreRules: boolean;
   denyPaths: readonly string[];
   dangerouslyAllow: boolean;
   limit: number;
@@ -700,8 +692,6 @@ async function fdGlob(options: {
   dangerouslyAllow: boolean;
   signal?: AbortSignal;
 }): Promise<GlobSearchResult | null> {
-  if (shouldFallbackForDenyPaths(options)) return null;
-
   const includes = options.patterns
     .filter((pattern) => pattern.length > 0 && !pattern.startsWith("!"))
     .map(normalizeNativeGlob);
@@ -711,20 +701,28 @@ async function fdGlob(options: {
     .filter((pattern) => pattern.length > 0);
   if (![...includes, ...excludes].every(supportsFdGlob)) return null;
 
+  const deniedRelativePaths = options.dangerouslyAllow
+    ? []
+    : options.denyPaths
+        .map((denyPath) => normalizeNativeGlob(relative(options.cwd, denyPath)))
+        .filter((denied) => denied !== "" && denied !== ".." && !denied.startsWith("../"));
+  const ignoreRules = respectsIgnoreRules(includes);
   const limit = Math.max(0, Math.floor(options.maxEntries));
   const paths: string[] = [];
   const seen = new Set<string>();
   for (const pattern of new Set(includes)) {
     const literalRoot = literalGlobSearchRoot(pattern);
+    const absoluteRoot = join(options.cwd, literalRoot);
     if (
       literalRoot.length > 0 &&
       !seen.has(literalRoot) &&
+      (options.dangerouslyAllow || !isDeniedPath(absoluteRoot, options.denyPaths)) &&
       matchesGlobContract(literalRoot, [pattern]) &&
       !isExcludedByGlobContract(literalRoot, excludes)
     ) {
       const stats = resultOutcome(
         await captureFilesystemOperation("inspect fd glob search root", () =>
-          fs.lstat(join(options.cwd, literalRoot)),
+          fs.lstat(absoluteRoot),
         ),
       );
       if (!stats.ok && !isSkippableTraversalError(stats.error)) return null;
@@ -742,6 +740,8 @@ async function fdGlob(options: {
         pattern,
         candidatePattern,
         excludes,
+        deniedRelativePaths,
+        ignoreRules,
         limit,
         paths,
         seen,
@@ -753,164 +753,8 @@ async function fdGlob(options: {
   }
 
   return {
-    paths: paths.slice(0, limit),
+    paths: paths.slice(0, limit).sort(),
     truncated: paths.length > limit,
     effectiveBackend: "node-rg",
   };
-}
-
-function mapFffGrepMatch(item: {
-  relativePath: string;
-  lineNumber: number;
-  col: number;
-  lineContent: string;
-  matchRanges: readonly (readonly [number, number])[];
-}): GrepMatch {
-  const submatches = item.matchRanges.map(([start, end]) => ({
-    match: item.lineContent.slice(start, end),
-    start,
-    end,
-  }));
-
-  return {
-    file: item.relativePath,
-    line: item.lineNumber,
-    column: item.col + 1,
-    text: item.lineContent,
-    ...(submatches.length > 0 ? { submatches } : {}),
-  };
-}
-
-const fffBackend: SearchBackend = {
-  async grep(options) {
-    // FFF indexes directories; explicit single-file searches must not broaden to siblings.
-    if (options.searchPath !== undefined) {
-      return await nodeRgBackend.grep(options);
-    }
-
-    if (
-      shouldFallbackForDenyPaths({
-        cwd: options.cwd,
-        denyPaths: options.denyPaths ?? [],
-        dangerouslyAllow: options.dangerouslyAllow ?? false,
-      })
-    ) {
-      return await nodeRgBackend.grep(options);
-    }
-
-    if (hasMultiplePositiveGlobConstraints(options.globs)) {
-      return await nodeRgBackend.grep(options);
-    }
-
-    const finder = await getFffFinder(options.cwd, options.fffCacheDir);
-    if (!finder) return await nodeRgBackend.grep(options);
-
-    const limit = Math.max(1, options.maxMatches ?? 200);
-    const captured = captureFffSyncOperation(() =>
-      finder.grep(buildFffGrepQuery(options.pattern, options.globs), {
-        mode: options.regex ? "regex" : "plain",
-        smartCase: false,
-        pageSize: limit + 1,
-        beforeContext: options.contextLines ?? 0,
-        afterContext: options.contextLines ?? 0,
-      }),
-    );
-    const capturedOutcome = resultOutcome(captured);
-    if (!capturedOutcome.ok || !capturedOutcome.value.ok) {
-      return nodeRgBackend.grep(options);
-    }
-    if (options.regex && capturedOutcome.value.value.regexFallbackError) {
-      return nodeRgBackend.grep(options);
-    }
-
-    const matches = capturedOutcome.value.value.items.map(mapFffGrepMatch);
-    const truncated = matches.length > limit;
-    return Result.ok({
-      matches: truncated ? matches.slice(0, limit) : matches,
-      truncated,
-      effectiveBackend: "fff",
-    });
-  },
-
-  async glob(options) {
-    if (
-      shouldFallbackForDenyPaths({
-        cwd: options.cwd,
-        denyPaths: options.denyPaths,
-        dangerouslyAllow: options.dangerouslyAllow,
-      })
-    ) {
-      return null;
-    }
-
-    const includes = options.patterns.filter(
-      (pattern) => pattern.length > 0 && !pattern.startsWith("!"),
-    );
-    const excludes = options.patterns
-      .filter((pattern) => pattern.startsWith("!"))
-      .map((pattern) => pattern.slice(1))
-      .filter((pattern) => pattern.length > 0);
-
-    if (includes.length === 0) return { paths: [], truncated: false, effectiveBackend: "fff" };
-    if (excludes.length > 0) return null;
-    if (!includes.every(isFileLikeGlobPattern)) return null;
-    if (includes.some(targetsNodeModules)) return null;
-
-    const finder = await getFffFinder(options.cwd, options.cacheDir);
-    if (!finder) return null;
-
-    const paths: string[] = [];
-    const seen = new Set<string>();
-    let truncated = false;
-
-    for (const pattern of includes) {
-      const captured = captureFffSyncOperation(() =>
-        finder.glob(pattern, { pageSize: options.maxEntries + 1 }),
-      );
-      const capturedOutcome = resultOutcome(captured);
-      if (!capturedOutcome.ok || !capturedOutcome.value.ok) return null;
-      const result = capturedOutcome.value;
-      const inspected: Array<string | null> = [];
-      for (
-        let offset = 0;
-        offset < result.value.items.length;
-        offset += MAX_FFF_GLOB_STAT_CONCURRENCY
-      ) {
-        const batch = result.value.items.slice(offset, offset + MAX_FFF_GLOB_STAT_CONCURRENCY);
-        inspected.push(
-          ...(await Promise.all(
-            batch.map(async (item) => {
-              const stat = await captureFilesystemOperation("stat FFF glob match", () =>
-                fs.stat(join(options.cwd, item.relativePath)),
-              );
-              return stat.match({
-                ok: (value) => (value.isFile() ? item.relativePath : null),
-                err: () => null,
-              });
-            }),
-          )),
-        );
-      }
-
-      for (const relPath of inspected) {
-        if (relPath === null) continue;
-        if (seen.has(relPath)) continue;
-
-        seen.add(relPath);
-        if (paths.length >= options.maxEntries) {
-          truncated = true;
-          break;
-        }
-        paths.push(relPath);
-      }
-
-      if (truncated) break;
-    }
-
-    return { paths, truncated, effectiveBackend: "fff" };
-  },
-};
-
-export function getSearchBackend(backend: FsBackend): SearchBackend {
-  return backend === "fff" ? fffBackend : nodeRgBackend;
 }

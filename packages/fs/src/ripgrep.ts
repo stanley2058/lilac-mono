@@ -29,14 +29,11 @@ export type GrepOptions = {
   /** Searched through stdin instead of reading searchPath. */
   input?: string;
   pattern: string;
+  /** A positive glob selects file names, and does not bring back files that ignore rules exclude. */
   globs?: string[];
   extraArgs?: string[];
   regex?: boolean;
   maxMatches?: number;
-  denyPaths?: readonly string[];
-  dangerouslyAllow?: boolean;
-  contextLines?: number;
-  fffCacheDir?: string;
   signal?: AbortSignal;
 };
 
@@ -46,7 +43,7 @@ export type RipgrepResult = {
   effectiveBackend: EffectiveSearchBackend;
 };
 
-export type GrepTextOptions = Omit<GrepOptions, "cwd" | "searchPath" | "globs" | "fffCacheDir"> & {
+export type GrepTextOptions = Omit<GrepOptions, "cwd" | "searchPath" | "globs"> & {
   content: string;
   reportedPath: string;
 };
@@ -199,6 +196,7 @@ export async function ripgrep(
     let omittedLine = false;
     let reachedLimit = false;
     let outputFailed = false;
+    let completed = false;
     let stdinFailure: RipgrepExecutionFailed | undefined;
     let settled = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
@@ -255,7 +253,10 @@ export async function ripgrep(
           settle(Result.err(error));
         },
         ok: (match) => () => {
-          if (match === null) return;
+          if (match === null) {
+            completed ||= line.includes('"type":"summary"');
+            return;
+          }
           matches.push(match);
           if (matches.length > limit) stopAtLimit();
         },
@@ -325,15 +326,21 @@ export async function ripgrep(
 
       if (!reachedLimit) finishLine();
 
-      const exitedNormally = code === 0 || code === 1;
+      // Code 2 also stands for a file or directory that could not be read while others could.
+      const searchedPartOfDirectory =
+        code === 2 && completed && searchPath === "." && !/^rg: \.: /mu.test(stderrBuf);
+      const exitedNormally = code === 0 || code === 1 || searchedPartOfDirectory;
       const exitedAtLimit = reachedLimit && (signal === "SIGTERM" || signal === "SIGKILL");
 
       if (exitedNormally || exitedAtLimit) {
-        const truncated = matches.length > limit;
+        // ripgrep searches files in parallel and reports each one when it is done.
+        const kept = matches
+          .slice(0, limit)
+          .sort((a, b) => Number(a.file > b.file) - Number(a.file < b.file));
         settle(
           Result.ok({
-            matches: truncated ? matches.slice(0, limit) : matches,
-            truncated: truncated || omittedLine,
+            matches: kept,
+            truncated: matches.length > limit || omittedLine,
             effectiveBackend: "node-rg",
           }),
         );
@@ -384,10 +391,15 @@ function argsForRipgrep(options: {
   readonly pattern: string;
   readonly regex: boolean;
 }): string[] {
-  const args = ["--json", "--color", "never", ...options.extraArgs];
+  // Hidden files hold most secrets, so `.gitignore` has to apply outside of a repository too.
+  const args = ["--json", "--color", "never", "--hidden", "--no-require-git", ...options.extraArgs];
   args.push("--max-count", String(options.limit + 1));
   if (!options.regex) args.push("--fixed-strings");
-  for (const glob of options.globs) args.push("--glob", glob);
+  // `--glob` with a positive glob would override ignore rules, and a file type does not.
+  const selected = options.globs.filter((glob) => !glob.startsWith("!"));
+  for (const glob of selected) args.push("--type-add", `selected:${glob}`);
+  if (selected.length > 0) args.push("--type", "selected");
+  for (const glob of options.globs) if (glob.startsWith("!")) args.push("--glob", glob);
   args.push("--", options.pattern);
   return args;
 }
