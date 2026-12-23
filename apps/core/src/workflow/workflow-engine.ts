@@ -2742,12 +2742,6 @@ export class WorkflowEngine {
         .getRun(current.runId)
         .mapError((error) => workflowExecutionFailure(error.message));
       if (!updated) return Result.ok(undefined);
-      const skippedOperationId = this.usagePublications.get(updated.runId)?.skippedOperationId;
-      if (skippedOperationId) {
-        yield* Result.await(
-          captureWorkflowExternal(() => this.publishUsage(updated, revision, skippedOperationId)),
-        );
-      }
       yield* Result.await(
         captureWorkflowExternal(() => this.publishRun(updated, finalState, "running")),
       );
@@ -2758,9 +2752,12 @@ export class WorkflowEngine {
         summary: finalDetail.slice(0, 1_000),
         ts: this.now(),
       });
-      return ready
-        .mapError((error) => workflowExecutionFailure(error.message))
-        .map(() => undefined);
+      yield* ready.mapError((error) => workflowExecutionFailure(error.message));
+      const skippedOperationId = this.usagePublications.get(updated.runId)?.skippedOperationId;
+      if (!skippedOperationId) return Result.ok(undefined);
+      return await captureWorkflowExternal(() =>
+        this.publishUsage(updated, revision, skippedOperationId),
+      );
     }, this);
   }
 

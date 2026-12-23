@@ -36,6 +36,7 @@ import {
   type CallWarning,
   type FinishReason,
   type LanguageModelUsage,
+  type AssistantModelMessage,
   type ModelMessage,
   type ToolSet,
 } from "ai";
@@ -285,6 +286,7 @@ import {
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
   resetReasoningChunks,
+  withBlankLineBetweenTextParts,
 } from "./bus-agent-runner/agent-event-projector";
 import {
   BusAgentRunnerAuthenticationProjectionInvalid,
@@ -1371,6 +1373,50 @@ function lastAssistantText(messages: readonly ModelMessage[]): string | undefine
   if (last?.role !== "assistant") return undefined;
   if (typeof last.content === "string") return last.content;
   return last.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+}
+
+/**
+ * The reply of a run that had finished when the server stopped, as that run would have sent it. It
+ * starts after the request, or after the compaction summary that took the request in.
+ */
+function finishedReply(checkpoint: readonly ModelMessage[], request: ModelMessage | undefined) {
+  const requestText = request && userInputText([request]);
+  const opening = checkpoint.findLastIndex((message) => {
+    if (message.role !== "user") return false;
+    const text = userInputText([message]);
+    return text === requestText || text.startsWith("<context-compaction>\n");
+  });
+  const start =
+    opening < 0
+      ? checkpoint.length - 1
+      : checkpoint.findIndex(({ role }, index) => index > opening && role === "assistant");
+  let text = "";
+  let finalAnswer: string | undefined;
+  for (const [index, message] of checkpoint.entries()) {
+    if (index < start || message.role !== "assistant") continue;
+    // A run takes back the text of a turn that skips the reply.
+    if (completedSkipReply(checkpoint, index + 2)) continue;
+    const parts = assistantTextParts(message);
+    const finalParts = parts.filter(({ phase }) => phase === "final_answer");
+    finalAnswer = finalParts.length > 0 ? finalParts.map((part) => part.text).join("") : undefined;
+    for (const part of parts) {
+      text += withBlankLineBetweenTextParts({
+        accumulatedText: text,
+        delta: part.text,
+        partChanged: true,
+      });
+    }
+  }
+  return text ? { start, text, finalAnswer } : undefined;
+}
+
+function assistantTextParts({ content }: AssistantModelMessage) {
+  if (typeof content === "string") return [{ text: content, phase: undefined }];
+  return content.flatMap((part) =>
+    part.type === "text"
+      ? [{ text: part.text, phase: openAIMessagePhase(part.providerOptions) }]
+      : [],
+  );
 }
 
 export async function startBusAgentRunner(params: {
@@ -3530,8 +3576,8 @@ export async function startBusAgentRunner(params: {
       );
     };
     let runSafetyMode: SessionSafetyMode | undefined;
-    const recoveredAnswer = next.recovery?.answerFinished
-      ? lastAssistantText(next.recovery.checkpointMessages)
+    const recoveredReply = next.recovery?.answerFinished
+      ? finishedReply(next.recovery.checkpointMessages, next.messages.at(-1))
       : undefined;
     const nativeOutput = params.createNativeOutput?.({
       getSafetyMode: () => runSafetyMode,
@@ -3541,12 +3587,12 @@ export async function startBusAgentRunner(params: {
       raw: next.raw,
       recovering: next.recovery !== undefined,
       recoveryOutputFrontier: next.recovery?.nativeOutputFrontier,
-      recoveredAnswer,
+      recoveredAnswer: recoveredReply?.text,
       workflowRunId: workflowHint?.runId,
       prompt: userInputText(next.messages),
     });
     let nativeStep = 0;
-    let nativeHasText = Boolean(recoveredAnswer);
+    let nativeHasText = recoveredReply !== undefined;
     const nativeStepId = (): string => `${next.requestId}:step:${nativeStep}`;
     const outputPublisher = createAgentOutputPublisher({
       bus,
@@ -5902,7 +5948,7 @@ export async function startBusAgentRunner(params: {
 
           state.agent = agent;
 
-          let finalText = recoveredAnswer ?? "";
+          let finalText = recoveredReply?.text ?? "";
           let stableFinalText = finalText;
           let stablePartialText = state.activeRun?.partialText ?? "";
           let attemptStartPhase: ReturnType<typeof openAIMessagePhase>;
@@ -5921,12 +5967,12 @@ export async function startBusAgentRunner(params: {
           let bufferNoReplyTurnText = true;
           let turnHasSkipReplyCall = false;
           let skippedReply: ReturnType<typeof completedSkipReply>;
-          /** The checkpoint of a restarted run already holds its reply, or its decision not to reply. */
-          let replySettled = false;
+          /** Set when the checkpoint of a restarted run holds its reply, or its decision not to reply. */
+          let settledReplyStart: number | undefined;
           let lastCompletedTurnWasSilent = false;
           let turnFinalAnswerText = "";
           let turnHasFinalAnswerPhase = false;
-          let lastCompletedTurnFinalAnswerText: string | undefined;
+          let lastCompletedTurnFinalAnswerText = recoveredReply?.finalAnswer;
           let currentTextPhase: ReturnType<typeof openAIMessagePhase>;
           let retainedTextPhase: ReturnType<typeof openAIMessagePhase>;
           const publishSkipPreviewReset = () => {
@@ -6693,13 +6739,15 @@ export async function startBusAgentRunner(params: {
             );
             const checkpoint = next.recovery.checkpointMessages;
             skippedReply = await restoreCheckpointSkip(checkpoint);
-            replySettled = Boolean(skippedReply || recoveredAnswer);
-            initialMessages = replySettled
-              ? recoveredQueuedControls
-              : [buildResumePrompt(next.recovery.partialText), ...recoveredQueuedControls];
-            responseStartIndex = replySettled
-              ? settledCheckpointResponseStart(checkpoint, next.requestClient)
-              : agent.state.messages.length + initialMessages.length;
+            settledReplyStart = skippedReply
+              ? skippedCheckpointResponseStart(checkpoint, next.requestClient)
+              : recoveredReply?.start;
+            initialMessages =
+              settledReplyStart === undefined
+                ? [buildResumePrompt(next.recovery.partialText), ...recoveredQueuedControls]
+                : recoveredQueuedControls;
+            responseStartIndex =
+              settledReplyStart ?? agent.state.messages.length + initialMessages.length;
           } else if (parsedCustomCommand) {
             initialMessages = [...next.messages];
             agent.appendMessages(initialMessages);
@@ -6921,7 +6969,7 @@ export async function startBusAgentRunner(params: {
             } else {
               initialMessages = [...initialMessages, ...startingJobEvents];
               initialMessagesEndWithGeneratedContext = true;
-              responseStartIndex += startingJobEvents.length;
+              if (settledReplyStart === undefined) responseStartIndex += startingJobEvents.length;
             }
           }
 
@@ -6937,7 +6985,7 @@ export async function startBusAgentRunner(params: {
           } else if (initialMessagesEndWithGeneratedContext) {
             agent.appendMessages(initialMessages);
             await waitForRunAtHost(agent.continue());
-          } else if (initialMessages.length > 0 || !replySettled) {
+          } else if (initialMessages.length > 0 || settledReplyStart === undefined) {
             await waitForRunAtHost(agent.prompt(initialMessages));
           }
 
@@ -8277,7 +8325,7 @@ export async function startBusAgentRunner(params: {
     };
     if (native && kind === "request") await publishNativeIntakeFailure(nativeRequest);
     const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
-      announceFailedIntake(msg.id, headers, kind),
+      announceFailedIntake(msg, headers, kind),
     );
     const announceError = announced.match({ ok: () => null, err: (failure) => failure });
     if (announceError) {
@@ -8331,7 +8379,7 @@ export async function startBusAgentRunner(params: {
   }
 
   async function announceFailedIntake(
-    eventId: string,
+    msg: CmdRequestMessage,
     headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
     kind: FailedIntakeKind,
   ): Promise<void> {
@@ -8342,7 +8390,7 @@ export async function startBusAgentRunner(params: {
       case "joining-input":
         // A failed state or a final text would end the request that this input joins.
         return output.publishToolCall({
-          toolCallId: `intake:${eventId}`,
+          toolCallId: `intake:${msg.id}`,
           status: "end",
           display: INTAKE_FAILED_TEXT,
           ok: false,
@@ -8354,10 +8402,32 @@ export async function startBusAgentRunner(params: {
           ok: () => () => undefined,
           err: (error) => () => signalBusAgentRunnerHostFailure(error),
         })();
+        recordFailedWorkflowIntake(msg, headers.request_id);
         await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
         return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
       }
     }
+  }
+
+  /** The engine pauses a run for manual reconciliation when an end has no receipt. */
+  function recordFailedWorkflowIntake(msg: CmdRequestMessage, requestId: string): void {
+    const store = params.durableWorkflowStore;
+    const hint = parseWorkflowRequestHintFromRaw(preserveAgentRunnerRaw(msg));
+    if (!store || !hint) return;
+    const owner = {
+      requestId,
+      dispatchEpoch: hint.dispatchEpoch,
+      ownerId: workflowRunnerOwnerId,
+      now: Date.now(),
+    };
+    if (!store.claimWorkflowRequest(owner)) return;
+    store.recordWorkflowRequestTerminal({
+      ...owner,
+      runId: hint.runId,
+      operationId: hint.operationId,
+      state: "failed",
+      detail: INTAKE_FAILED_TEXT,
+    });
   }
 
   async function publishNativeIntakeFailure(request: NativeRunnerRequest): Promise<void> {
@@ -8898,13 +8968,13 @@ async function publishLifecycle(params: {
   })();
 }
 
-/** A recovered Discord reply or skip keeps the work after its triggering input, not only its own messages. */
-function settledCheckpointResponseStart(
+/** A recovered Discord skip keeps the work after its triggering input, not only the skip pair. */
+function skippedCheckpointResponseStart(
   checkpoint: readonly ModelMessage[],
   requestClient: string,
 ): number {
   const start = requestClient === "discord" ? discordResponseStart(checkpoint) : 0;
-  return start > 0 ? start : checkpoint.findLastIndex((message) => message.role === "assistant");
+  return start > 0 ? start : Math.max(0, checkpoint.length - 2);
 }
 
 export function selectPersistedTranscriptMessages(input: {

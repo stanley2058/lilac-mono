@@ -20,7 +20,11 @@ import { jsonSchema, tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
-import { AiSdkPiAgent, INTERRUPTED_TOOL_CALL_ERROR } from "@stanley2058/lilac-agent";
+import {
+  AiSdkPiAgent,
+  buildGeneratedMessage,
+  INTERRUPTED_TOOL_CALL_ERROR,
+} from "@stanley2058/lilac-agent";
 import {
   type ClaudeNativeAttemptObservation,
   type ClaudeNativeSessionStart,
@@ -47,6 +51,8 @@ import {
   createCoreRequestDeliveryAdmission,
 } from "../../../src/surface/bridge/request-delivery";
 import type { AuthenticatedSurfaceOrigin } from "../../../src/surface/types";
+import { HEARTBEAT_SESSION_ID } from "../../../src/heartbeat/common";
+import { SKIP_REPLY_SUCCESS } from "../../../src/tools/skip-reply";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
 import {
   type RunnerParams,
@@ -62,6 +68,7 @@ import {
   buildCoreLineageManifestV2,
   getRequestTranscript,
   level1TestToolset,
+  level1TextAndToolCallStep,
   level1TextStep,
   level1ToolCallStep,
   level1OfferedToolNames,
@@ -2470,6 +2477,7 @@ describe("restart after a finished answer", () => {
     const checkpoints: AgentRunCheckpointV1[] = [];
     await using harness = await startScriptedRunner({
       startPaused: true,
+      pluginManager: corePrimaryTestPluginManager(undefined, level1TestToolset()),
       agentRunJournal: testJournal({
         writeCheckpoint: (handle, checkpoint) => {
           checkpoints.push(checkpoint);
@@ -2497,16 +2505,27 @@ describe("restart after a finished answer", () => {
   async function resume(input: {
     requestId: string;
     checkpoint: AgentRunCheckpointV1;
+    sessionId?: string;
     steer?: string;
+    jobs?: RunnerParams["jobs"];
   }) {
     const prompts: string[] = [];
     const finalTexts: string[] = [];
     const nativeEvents: NativeOutputEvent[] = [];
+    const checkpoints: AgentRunCheckpointV1[] = [];
     let recoveredAnswer: string | undefined;
     const transcripts = new TemporaryTranscriptStore();
     await using harness = await startScriptedRunner({
       startPaused: true,
       transcriptStore: transcripts,
+      jobs: input.jobs,
+      issueHeartbeatCapability: () => "heartbeat-capability",
+      agentRunJournal: testJournal({
+        writeCheckpoint: (handle, checkpoint) => {
+          checkpoints.push(checkpoint);
+          return advanceJournal(handle);
+        },
+      }),
       createNativeOutput: (output) => {
         recoveredAnswer = output.recoveredAnswer;
         return createNativeOutputPublisher({
@@ -2540,7 +2559,10 @@ describe("restart after a finished answer", () => {
         () => "dead-letter",
       ),
     );
-    const request = { requestId: input.requestId, sessionId: "restarted" };
+    const request = {
+      requestId: input.requestId,
+      sessionId: input.sessionId ?? "restarted",
+    };
     const accepted = acceptedRunnerDelivery({
       ...request,
       requestDeliveryId: crypto.randomUUID(),
@@ -2574,6 +2596,7 @@ describe("restart after a finished answer", () => {
       ),
       nativeEnd: nativeEvents.at(-1)?.payload,
       saved,
+      checkpoint: checkpoints.at(-1),
     };
   }
 
@@ -2617,6 +2640,208 @@ describe("restart after a finished answer", () => {
     expect(resumed.prompts[0]).not.toContain("the server restarted");
     expect(resumed.finalTexts).toEqual(["first answer\n\nsecond answer"]);
     expect(resumed.nativeTexts).toEqual(["second answer"]);
+  });
+
+  it("ends the run with all that it said around a tool call", async () => {
+    const requestId = "github:restarted:tool-call";
+    const finishing = deferred<void>();
+    let step = 0;
+    const checkpoint = await lastCheckpointOf({
+      requestId,
+      doStream: async () => {
+        step += 1;
+        if (step === 1)
+          return level1TextAndToolCallStep("Checking first.", {
+            toolCallId: "check",
+            toolName: "builtin",
+          });
+        finishing.resolve(undefined);
+        return level1TextStep("Done.");
+      },
+      modelStarted: finishing.promise,
+    });
+    const resumed = await resume({ requestId, checkpoint });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.recoveredAnswer).toBe("Checking first.\n\nDone.");
+    expect(resumed.finalTexts).toEqual(["Checking first.\n\nDone."]);
+    expect(resumed.nativeTexts).toEqual([]);
+    expect(resumed.saved?.finalText).toBe("Checking first.\n\nDone.");
+    expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
+      "assistant",
+      "tool",
+      "assistant",
+    ]);
+  });
+
+  it("keeps the first answer when a second restart follows a steered one", async () => {
+    const requestId = "github:restarted:steered-twice";
+    const steered = await resume({
+      requestId,
+      checkpoint: await finishedAnswer(requestId),
+      steer: "and why?",
+    });
+    if (!steered.checkpoint) throw new Error("The resumed run stored no checkpoint");
+    const resumed = await resume({ requestId, checkpoint: steered.checkpoint });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.finalTexts).toEqual(["first answer\n\nsecond answer"]);
+    expect(resumed.nativeTexts).toEqual([]);
+    expect(resumed.saved?.messages).toEqual(steered.saved?.messages);
+    expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+  });
+
+  const finishedCheckpoint = (messages: StoredMessageV1[]): AgentRunCheckpointV1 => ({
+    version: 1,
+    messages,
+    retainedRequestDeliveries: [],
+    answerFinished: true,
+  });
+  const said = (text: string, phase?: "commentary" | "final_answer") => ({
+    type: "text" as const,
+    text,
+    ...(phase ? { providerOptions: { openai: { phase } } } : {}),
+  });
+  const calledTool = (
+    text: ReturnType<typeof said>,
+    call: { toolCallId: string; toolName: string; input: Record<string, string> },
+    result: string,
+  ): StoredMessageV1[] => [
+    { role: "assistant", content: [text, { type: "tool-call", ...call }] },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          output: { type: "text", value: result },
+        },
+      ],
+    },
+  ];
+  const check = { toolCallId: "check", toolName: "builtin", input: {} };
+
+  it.each<{ name: string; messages: StoredMessageV1[]; finalText: string; saved: number }>([
+    {
+      name: "without the answers of earlier requests",
+      messages: [
+        { role: "user", content: "an earlier question" },
+        { role: "assistant", content: "an earlier answer" },
+        question,
+        { role: "assistant", content: "an answer" },
+      ],
+      finalText: "an answer",
+      saved: 1,
+    },
+    {
+      name: "with its commentary",
+      messages: [
+        question,
+        ...calledTool(said("Looking.", "commentary"), check, "found"),
+        {
+          role: "assistant",
+          content: [said("Writing.", "commentary"), said("An answer.", "final_answer")],
+        },
+      ],
+      finalText: "Looking.\n\nWriting.\n\nAn answer.",
+      saved: 3,
+    },
+    {
+      name: "without the text of a turn that skipped the reply",
+      messages: [
+        question,
+        ...calledTool(
+          said("Nothing to add."),
+          { toolCallId: "skip", toolName: "skip_reply", input: { reason: "no question" } },
+          SKIP_REPLY_SUCCESS,
+        ),
+        { role: "user", content: "and why?" },
+        { role: "assistant", content: "an answer" },
+      ],
+      finalText: "an answer",
+      saved: 4,
+    },
+    {
+      name: "with all that a compaction of its request left",
+      messages: [
+        { role: "user", content: "<context-compaction>\nsummary\n</context-compaction>" },
+        { role: "user", content: "and why?" },
+        ...calledTool(said("Looking."), check, "found"),
+        { role: "assistant", content: "an answer" },
+      ],
+      finalText: "Looking.\n\nan answer",
+      saved: 3,
+    },
+  ])("ends the run $name", async ({ messages, finalText, saved }) => {
+    const resumed = await resume({
+      requestId: "github:restarted:stored",
+      checkpoint: finishedCheckpoint(messages),
+    });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.finalTexts).toEqual([finalText]);
+    expect(resumed.saved?.messages).toHaveLength(saved);
+  });
+
+  it("recognizes a heartbeat acknowledgement that followed commentary", async () => {
+    const requestId = "heartbeat:1";
+    const context = buildGeneratedMessage({
+      kind: "heartbeat_context",
+      id: `${requestId}:heartbeat-context`,
+      content: "context",
+    });
+    const resumed = await resume({
+      requestId,
+      sessionId: HEARTBEAT_SESSION_ID,
+      checkpoint: finishedCheckpoint([
+        question,
+        ...transcriptResultValue(projectStoredMessagesV1([context])),
+        ...calledTool(said("Looking.", "commentary"), check, "found"),
+        { role: "assistant", content: [said("HEARTBEAT_OK", "final_answer")] },
+      ]),
+    });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.finalTexts).toEqual([""]);
+  });
+
+  it("saves the whole reply when a job ended during the restart", async () => {
+    let pending = true;
+    const jobs = {
+      subscribe: () => () => undefined,
+      noteUserInput: () => undefined,
+      hasPendingEvents: () => pending,
+      pendingEvents: async () => [{ job: { jobId: "job-1", status: "exited", exitCode: 0 } }],
+      acknowledgeEvents: (jobIds: readonly string[]) => {
+        if (jobIds.length > 0) pending = false;
+      },
+      hasActiveAwait: () => false,
+      stopAwaitJobs: async () => undefined,
+      onRunSettled: async () => undefined,
+    } as unknown as NonNullable<RunnerParams["jobs"]>;
+    const resumed = await resume({
+      requestId: "github:restarted:job",
+      checkpoint: finishedCheckpoint([
+        question,
+        ...calledTool(said("Looking."), check, "found"),
+        { role: "assistant", content: "an answer" },
+      ]),
+      jobs,
+    });
+
+    expect(resumed.finalTexts).toEqual(["Looking.\n\nan answer\n\nsecond answer"]);
+    expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
+      "assistant",
+      "tool",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
   });
 
   it("continues an answer that a stop interrupted", async () => {

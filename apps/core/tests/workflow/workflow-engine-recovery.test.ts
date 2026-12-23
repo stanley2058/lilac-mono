@@ -829,6 +829,70 @@ describe("WorkflowEngine", () => {
     }
   });
 
+  it("announces the end of a run when the last publication of its usage fails", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-usage-failure-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    let usagePublications = 0;
+    class FailingLastUsageRawBus extends CapturingRawBus {
+      override async publish<TData>(
+        message: Omit<Message<TData>, "id" | "ts">,
+        options: PublishOptions,
+      ) {
+        if (message.type !== lilacEventTypes.EvtWorkflowUsageChanged) {
+          return await super.publish(message, options);
+        }
+        usagePublications += 1;
+        if (usagePublications === 2) throw new Error("usage publication failed");
+        return await super.publish(message, options);
+      }
+    }
+    const raw = new FailingLastUsageRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "usage-failure-workflow-engine",
+      pollMs: 5,
+      now: () => 100_000,
+      loadSnapshot: async () =>
+        workflowSource(
+          "pipeline, agent",
+          `return (await pipeline([1, 2], async () =>
+            agent("inspect", { profile: "explore" }))).length;`,
+        ),
+      compileSource: compileTestWorkflow,
+      dispatchAgentRequest: async () => ({
+        state: "resolved",
+        output: "done",
+        detail: null,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      }),
+    });
+    try {
+      await engine.start();
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      await engine.stop();
+      expect(usagePublications).toBe(2);
+      expect(raw.messages).toContainEqual(
+        expect.objectContaining({
+          type: lilacEventTypes.EvtWorkflowRunChanged,
+          data: expect.objectContaining({ state: "succeeded", previousState: "running" }),
+        }),
+      );
+      expect(raw.messages).toContainEqual(
+        expect.objectContaining({ type: lilacEventTypes.EvtWorkflowResultReady }),
+      );
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+
   it("recovers an older expired claim behind a full page of newer live owners", async () => {
     const dbPath = join(tmpdir(), `workflow-recovery-page-${crypto.randomUUID()}.sqlite`);
     // This exercises lease pagination, not reopening a database. Avoid 1,000 disk commits.

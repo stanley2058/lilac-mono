@@ -50,8 +50,10 @@ import {
   deferred,
   observeRequestLifecycle,
   corePrimaryTestPluginManager,
+  transcriptResultValue,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
+import { waitFor } from "../../workflow/workflow-engine-fixtures";
 
 useTestBlobStore();
 
@@ -1129,20 +1131,17 @@ describe("startBusAgentRunner production path", () => {
               : [],
           ),
       );
-      const kept = [...outputs].map(([id, output]) => [id, /resource:\/\/\w+/u.exec(output)?.[0]]);
-      expect(kept.map(([id, uri]) => [id, uri !== undefined])).toEqual([
-        ["one", true],
-        ["two", true],
-        ["three", false],
-        ["four", true],
-      ]);
-      expect(outputs.get("three")).toContain("The complete output could not be retained.");
-      const readable = await Promise.all(
-        kept.map(async ([, uri]) =>
-          uri ? (await toolResultArtifacts.read(uri, sessionId)).isOk() : undefined,
-        ),
-      );
-      expect(readable).toEqual([false, true, undefined, true]);
+      const uriOf = (id: string) => /resource:\/\/\w+/u.exec(outputs.get(id) ?? "")?.[0];
+      const isReadable = async (id: string) =>
+        (await toolResultArtifacts.read(uriOf(id) ?? "", sessionId)).isOk();
+      const [firstStep, secondStep] = steps as [string[], string[]];
+      const kept = firstStep.filter((id) => uriOf(id) !== undefined);
+      const refused = firstStep.filter((id) => uriOf(id) === undefined);
+      expect([kept.length, refused.length]).toEqual([2, 1]);
+      expect(outputs.get(refused[0]!)).toContain("The complete output could not be retained.");
+      // The tools of a step run together, so either result can be the older one, which goes first.
+      expect((await Promise.all(kept.map(isReadable))).toSorted()).toEqual([false, true]);
+      expect(await Promise.all(secondStep.map(isReadable))).toEqual([true]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -1411,6 +1410,87 @@ describe("storage errors at intake", () => {
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
     expect(requestMessageCache.snapshot(requestId)).toBeUndefined();
     expect(harness.runner.isSessionBusy("storage-failed")).toBe(false);
+  });
+
+  it("fails the agent operation of a workflow whose request cannot be stored", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const engine = new WorkflowEngine({
+      bus: harness.bus,
+      blobStore: TEST_BLOB_STORE,
+      store,
+      dataDir: root,
+      subscriptionId: "intake-failed-engine",
+      pollMs: 5,
+      validateAgentSelection: () => ({
+        model: "openai/scripted-model",
+        reasoning: null,
+        request: {
+          spec: "openai/scripted-model",
+          provider: "openai",
+          modelId: "scripted-model",
+          reasoningDisplay: "simple",
+        },
+      }),
+    });
+    try {
+      await engine.start();
+      const dispatcher = WorkflowSubagentDispatcher.create({
+        store,
+        blobStore: TEST_BLOB_STORE,
+        dataDir: root,
+      });
+      const childHeaders = {
+        request_id: "sub:intake-failed",
+        session_id: "sub:channel:named:audit",
+        request_client: "unknown" as const,
+        parent_request_id: "discord:channel:intake-failed",
+        parent_tool_call_id: "tool:delegate",
+        subagent_profile: "full",
+        subagent_depth: "1",
+      };
+      const { runId } = await dispatcher.delegate({
+        mode: "deferred",
+        profile: "full",
+        sessionName: "audit",
+        stableNamedContinuation: true,
+        task: "Audit the login flow",
+        idleTimeoutMs: 60_000,
+        depth: 1,
+        parentRequestId: "discord:channel:intake-failed",
+        parentSessionId: "channel",
+        parentRequestClient: "discord",
+        parentToolCallId: "tool:delegate",
+        childRequestId: childHeaders.request_id,
+        childSessionId: childHeaders.session_id,
+        parentHeaders: {
+          request_id: "discord:channel:intake-failed",
+          session_id: "channel",
+          request_client: "discord",
+        },
+        childHeaders,
+        initialMessages: [{ role: "user", content: "Audit the login flow" }],
+        projectRoot: root,
+        fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
+      });
+      const runState = () => transcriptResultValue(store.getRun(runId))?.state;
+      await waitFor(() => runState() === "failed" || runState() === "paused");
+
+      expect(runState()).toBe("failed");
+      expect(transcriptResultValue(store.listOperations(runId))).toEqual([
+        expect.objectContaining({ kind: "agent", state: "failed", error: failureText }),
+      ]);
+    } finally {
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps the running request when input that joins it cannot be stored", async () => {
