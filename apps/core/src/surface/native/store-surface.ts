@@ -23,7 +23,17 @@ export type NativeActionDispatch = (
 
 export type NativeSurfaceMessage = { message: DisplayMessage; position: number; index: number };
 type MessageRow = NativePersistedRow & { position: number; message_index: number };
-const MESSAGE_SELECT = `SELECT r.position,CAST(m.key AS INTEGER) AS message_index,1 AS format_version,json_object('kind','message','value',json(m.value)) AS data_json FROM native_records r,json_each(r.data_json,'$.value.messages') m WHERE r.kind='turn' AND r.thread_id=?`;
+function selectMessages(turns: string) {
+  return `SELECT r.position,CAST(m.key AS INTEGER) AS message_index,1 AS format_version,json_object('kind','message','value',json(m.value)) AS data_json FROM ${turns},json_each(r.data_json,'$.value.messages') m WHERE r.kind='turn' AND r.thread_id=?1`;
+}
+const MESSAGE_SELECT = selectMessages("native_records r");
+const MESSAGE_LOOKUPS = [
+  selectMessages("json_each(?2) ids CROSS JOIN native_records r ON r.id=ids.key"),
+  selectMessages(`(SELECT DISTINCT value FROM json_each(?2)) requests
+    CROSS JOIN native_records i ON i.kind='input' AND json_extract(i.data_json,'$.value.requestId')=requests.value
+    CROSS JOIN native_records r ON r.id=json_extract(i.data_json,'$.value.turnId') AND r.thread_id=i.thread_id`),
+  MESSAGE_SELECT,
+];
 
 // SQLite's trim() takes the characters to drop; these are the ones JavaScript's trim() drops.
 const WHITESPACE =
@@ -69,6 +79,32 @@ export class NativeSurfaceStore {
       const reads = this.db.run(`DELETE FROM native_surface_read WHERE ${inactive}`).changes;
       return Result.ok(reactions + reads);
     });
+  }
+
+  missingMessageIds(
+    actorId: string,
+    threadId: string,
+    owners: ReadonlyMap<string, string>,
+  ): NativeStoreResult<Set<string>> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        yield* this.store.authorizeThread(actorId, threadId);
+        const missing = new Map(owners);
+        for (const lookup of MESSAGE_LOOKUPS) {
+          if (!missing.size) break;
+          const rows = this.db
+            .query<MessageRow, [string, string]>(
+              `${lookup} AND json_extract(m.value,'$.id') IN (SELECT key FROM json_each(?2))`,
+            )
+            .all(threadId, JSON.stringify(Object.fromEntries(missing)));
+          for (const row of rows) {
+            const found = yield* decodeMessageRow(row);
+            missing.delete(found.message.id);
+          }
+        }
+        return Result.ok(new Set(missing.keys()));
+      }, this),
+    );
   }
 
   /** With `view`, a message that view would not show reads as missing. */
