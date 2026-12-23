@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, mkdtempDisposable, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -140,6 +140,79 @@ describe("files that a search leaves out", () => {
           });
         }
       }
+    });
+  }
+});
+
+describe("deny paths whose names look like patterns", () => {
+  const denied = ["plain", "[x]", "a[b]c", "[!a]", "{a,b}", "a*b", "**", "q?r", "!not", "#hash"];
+  denied.push(
+    "back\\slash",
+    "end\\",
+    "[",
+    "{",
+    "..dots",
+    "two words",
+    "end ",
+    "end\t",
+    "end\u00a0",
+    "-v",
+  );
+  const visible = [
+    "x",
+    "abc",
+    "b",
+    "a",
+    "aXb",
+    "qXr",
+    "not",
+    "hash",
+    "backslash",
+    "dots",
+    "end",
+    "v",
+  ];
+  visible.push("nested/plain", "nested/[x]");
+  let baseDir: string;
+
+  beforeEach(async () => {
+    baseDir = await mkdtemp(path.join(tmpdir(), "lilac-fs-deny-[names] {a} "));
+  });
+
+  afterEach(async () => {
+    await rm(baseDir, { recursive: true, force: true });
+  });
+
+  for (const kind of ["directories", "files"]) {
+    it(`leaves out exactly the denied ${kind}`, async () => {
+      const fileIn = (name: string) => (kind === "files" ? name : `${name}/in/file`);
+      for (const name of [...denied, ...visible]) {
+        const file = path.join(baseDir, fileIn(name));
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, "needle\n");
+      }
+      const denyPaths = denied.map((name) => path.join(baseDir, name));
+      const expected = visible.map(fileIn).sort();
+
+      for (const fsBackend of backends) {
+        const search = new FileSystem(baseDir, { fsBackend, denyPaths });
+        const grepped = await search.grep({ pattern: "needle" });
+        expect(grepped.error).toBeUndefined();
+        expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
+
+        const globbed = await search.glob({ patterns: ["**/*"] });
+        expect(globbed.error).toBeUndefined();
+        const paths = globbed.mode === "default" ? globbed.paths : [];
+        expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
+        const deniedTops = paths.filter((found) => denied.includes(found.split("/")[0]!));
+        expect(deniedTops).toEqual([]);
+      }
+
+      const unrestricted = await new FileSystem(baseDir, { denyPaths }).grep({
+        pattern: "needle",
+        dangerouslyAllow: true,
+      });
+      expect(unrestricted.results).toHaveLength(denied.length + visible.length);
     });
   }
 });

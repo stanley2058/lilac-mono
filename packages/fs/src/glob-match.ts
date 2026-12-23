@@ -17,3 +17,11 @@ function maskLeadingDots(value: string): string {
 export function matchesGlobWithDotfiles(path: string, pattern: string): boolean {
   return matchesGlob(path, pattern) || matchesGlob(maskLeadingDots(path), maskLeadingDots(pattern));
 }
+
+/**
+ * A pattern that matches only this text, for ripgrep, fd, and the remote runner. White space is in
+ * braces because the reader of ignore patterns cuts it off at the end.
+ */
+export function escapeGlobLiteral(value: string): string {
+  return value.replace(/[\\*?[\]{}]/gu, "\\$&").replace(/[\s\u0085]/gu, "{$&}");
+}

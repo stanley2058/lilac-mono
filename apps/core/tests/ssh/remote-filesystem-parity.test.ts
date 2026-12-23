@@ -446,6 +446,34 @@ describe("remote filesystem parity", () => {
   );
 
   it(
+    "leaves out exactly the denied paths when their names look like patterns",
+    async () => {
+      const root = path.join(tempDir, "deny-[names] ");
+      const denied = ["plain", "a[b]c", "[!a]", "{a,b}", "a*b", "**", "!not", "back\\slash", "["];
+      denied.push("..dots", "end ", "end\t", "end\u00a0", "file[x]", "file ");
+      const visible = ["abc", "b", "aXb", "not", "dots", "end", "filex", "file", "nested/plain"];
+      const fileIn = (name: string) => (name.startsWith("file") ? name : `${name}/in/key`);
+      for (const name of [...denied, ...visible]) {
+        await mkdir(path.dirname(path.join(root, fileIn(name))), { recursive: true });
+        await writeFile(path.join(root, fileIn(name)), "needle\n");
+      }
+      const deny = denied.map((name) => path.join(root, name));
+      const expected = visible.map(fileIn).sort();
+      const remote = { host: HOST, cwd: root, denyPaths: deny };
+
+      const grepped = unwrap(await remoteGrep({ ...remote, input: { pattern: "needle" } }));
+      expect(grepped.error).toBeUndefined();
+      expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
+
+      const globbed = unwrap(await remoteGlob({ ...remote, patterns: ["**/*"] }));
+      const paths = globbed.mode === "default" ? globbed.paths : [];
+      expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
+      expect(paths.filter((found) => denied.includes(found.split("/")[0]!))).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
     "denies a retargeted denied symlink on the next call",
     async () => {
       const root = path.join(tempDir, "deny-retarget");

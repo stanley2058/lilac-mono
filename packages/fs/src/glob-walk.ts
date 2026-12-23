@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { Result, type Result as ResultType } from "better-result";
 
@@ -11,7 +11,7 @@ import type {
   HostFileType,
   HostGlobEntry,
 } from "./filesystem-host";
-import { matchesGlobWithDotfiles } from "./glob-match";
+import { escapeGlobLiteral, matchesGlobWithDotfiles } from "./glob-match";
 
 function resultOutcome<T, E>(
   result: ResultType<T, E>,
@@ -34,6 +34,14 @@ export function isDeniedPathIn(path: string, denyPaths: readonly string[]): bool
     if (normalized.startsWith(`${deny}${sep}`)) return true;
   }
   return false;
+}
+
+/** Ignore patterns, anchored at `baseDir`, for the deny paths below it. */
+export function denyPathPatterns(baseDir: string, denyPaths: readonly string[]): string[] {
+  return denyPaths
+    .map((denyPath) => relative(baseDir, denyPath).split(sep).join("/"))
+    .filter((denied) => denied !== "" && denied !== ".." && !denied.startsWith("../"))
+    .map((denied) => `/${escapeGlobLiteral(denied)}`);
 }
 
 export function matchesAnyGlob(entryPath: string, patterns: readonly string[]): boolean {

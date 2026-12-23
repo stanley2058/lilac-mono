@@ -6,7 +6,7 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 
 import { FileSystemOperationFailed } from "./filesystem-operation";
 import type { FileSystemHost, HostStats } from "./filesystem-host";
-import { isSkippableTraversalError } from "./glob-walk";
+import { denyPathPatterns, isSkippableTraversalError } from "./glob-walk";
 import {
   applyHashlineEdits,
   buildHashlineWarning,
@@ -2006,12 +2006,9 @@ export class FileSystem {
 
     if (!dangerouslyAllow && !isFileTarget) {
       // Ensure ripgrep doesn't traverse blocked paths when searching from broad base dirs (e.g. "/").
-      for (const denyAbs of this.denyPaths) {
-        const rel = relative(canonicalBaseDir, denyAbs);
-        if (rel.length === 0) continue;
-        if (rel.startsWith("..") || rel.startsWith(sep)) continue;
-        globs.push(`!${rel}`);
-        globs.push(`!${rel}/**`);
+      for (const denied of denyPathPatterns(canonicalBaseDir, this.denyPaths)) {
+        globs.push(`!${denied}`);
+        globs.push(`!${denied}/**`);
       }
     }
 

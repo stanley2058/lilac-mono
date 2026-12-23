@@ -10,7 +10,8 @@ import { AsyncFzf } from "fzf";
 
 import { captureFilesystemOperation, type FileSystemOperationFailed } from "./filesystem-operation";
 import type { HostGlobEntry } from "./filesystem-host";
-import { matchesGlobWithDotfiles } from "./glob-match";
+import { escapeGlobLiteral, matchesGlobWithDotfiles } from "./glob-match";
+import { denyPathPatterns } from "./glob-walk";
 import { ripgrep, type GrepOptions, type RipgrepError, type RipgrepResult } from "./ripgrep";
 
 export const FS_BACKENDS = ["fff", "node-rg"] as const;
@@ -540,10 +541,6 @@ function literalGlobSearchRoot(pattern: string): string {
   return prefix.slice(0, -1).join("/");
 }
 
-function escapeFdGlobLiteral(value: string): string {
-  return value.replace(/[\\*?[\]{}]/gu, "\\$&");
-}
-
 function matchesGlobContract(path: string, patterns: readonly string[]): boolean {
   return patterns.some(
     (pattern) =>
@@ -581,7 +578,7 @@ function fdGlobArgs(params: {
   cwd: string;
   candidatePattern: string;
   excludes: readonly string[];
-  deniedRelativePaths: readonly string[];
+  denyPatterns: readonly string[];
   ignoreRules: boolean;
 }): string[] {
   const args = [
@@ -600,11 +597,9 @@ function fdGlobArgs(params: {
     const basename = fdPrunedBasename(exclude);
     if (basename) args.push("--exclude", basename);
   }
-  for (const denied of params.deniedRelativePaths) {
-    args.push("--exclude", `/${escapeFdGlobLiteral(denied)}`);
-  }
+  for (const denied of params.denyPatterns) args.push("--exclude", denied);
 
-  const cwdPrefix = escapeFdGlobLiteral(normalizeNativeGlob(params.cwd));
+  const cwdPrefix = escapeGlobLiteral(normalizeNativeGlob(params.cwd));
   args.push("--", `${cwdPrefix}/${params.candidatePattern}`);
   return args;
 }
@@ -614,7 +609,7 @@ async function collectFdGlobPattern(params: {
   pattern: string;
   candidatePattern: string;
   excludes: readonly string[];
-  deniedRelativePaths: readonly string[];
+  denyPatterns: readonly string[];
   ignoreRules: boolean;
   denyPaths: readonly string[];
   dangerouslyAllow: boolean;
@@ -701,11 +696,9 @@ async function fdGlob(options: {
     .filter((pattern) => pattern.length > 0);
   if (![...includes, ...excludes].every(supportsFdGlob)) return null;
 
-  const deniedRelativePaths = options.dangerouslyAllow
+  const denyPatterns = options.dangerouslyAllow
     ? []
-    : options.denyPaths
-        .map((denyPath) => normalizeNativeGlob(relative(options.cwd, denyPath)))
-        .filter((denied) => denied !== "" && denied !== ".." && !denied.startsWith("../"));
+    : denyPathPatterns(options.cwd, options.denyPaths);
   const ignoreRules = respectsIgnoreRules(includes);
   const limit = Math.max(0, Math.floor(options.maxEntries));
   const paths: string[] = [];
@@ -740,7 +733,7 @@ async function fdGlob(options: {
         pattern,
         candidatePattern,
         excludes,
-        deniedRelativePaths,
+        denyPatterns,
         ignoreRules,
         limit,
         paths,
