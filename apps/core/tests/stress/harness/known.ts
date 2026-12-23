@@ -31,8 +31,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "full-disk": ["EXIT"],
   // One failed edit of the preview ends the relay, and each part of an answer gets one attempt.
   "discord-outage": ["LOSS"],
-  // The retry rules search the message of a permanent error for numbers and words.
-  "large-provider-error": ["REPEAT"],
   // In a text without a space, the redaction of one credential takes everything that follows it.
   "bash-long-line": ["LOSS"],
   // Output and errors share one filter, so an escape that output leaves open hides the errors.
@@ -59,8 +57,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "image-steps": ["STALL"],
   // OpenAI-compatible providers get the image as base64 text, which no context window holds.
   "tool-image": ["FAILED", "POISON"],
-  // A number in the message of a permanent error looks like a status code of a temporary one.
-  "refused-image-in-bytes": ["FAILED", "REPEAT"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.
   "slow-compaction": ["FAILED", "LOSS", "POISON"],
   // Core counts its instructions and tools as about four times what they are. In a small context, it

@@ -1322,7 +1322,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "projection" as const,
       })),
       ...[
-        "readNumber",
+        "transientByStatus",
         "hasRetryErrorExhausted",
         "hasTransientRetryErrorExhausted",
         "hasTransientModelErrorHint",
@@ -1331,6 +1331,10 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "createTransientModelRetryController",
       ].map((exportName) => ({
         identity: { module: "transient-model-retry.ts", exportName },
+        category: "projection" as const,
+      })),
+      ...["errorChain", "readErrorStatus", "readNumber"].map((exportName) => ({
+        identity: { module: "provider-error-status.ts", exportName },
         category: "projection" as const,
       })),
     ],

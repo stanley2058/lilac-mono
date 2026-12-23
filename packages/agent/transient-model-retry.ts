@@ -7,13 +7,17 @@ import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 
 import { captureAgentOperation, captureAgentPromise, rethrowAgentPanic } from "./failure-adapters";
 import { isLikelyContextOverflowError } from "./context-overflow";
+import { errorChain, readErrorStatus, readNumber } from "./provider-error-status";
 import type { TurnErrorHandler, TurnErrorHandlerDecision } from "./ai-sdk-pi-agent";
 import { computeRetryBackoffDelayMs, type RetryBackoffConfig } from "./retry-backoff";
 
 const TRANSIENT_MODEL_ERROR_PATTERN =
-  /overloaded|server_is_overloaded|service[_\s-]*unavailable|provider.?returned.?error|rate.?limit|too many requests|429|500|502|503|504|524|server.?error|internal.?error|network.?error|connection.?error|connection.?refused|connection.?lost|socket connection was closed unexpectedly|websocket.?closed|websocket.?error|other side closed|fetch failed|failed to fetch|upstream.?connect|reset before headers|socket hang up|ended without|stream ended before|http2 request did not get a response|timed? out|timeout|terminated|retry delay|resource[_\s-]*exhausted|try your request again|retry your request|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT/i;
+  /overloaded|server_is_overloaded|service[_\s-]*unavailable|provider.?returned.?error|rate.?limit|too many requests|server.?error|internal.?error|network.?error|connection.?error|connection.?refused|connection.?lost|socket connection was closed unexpectedly|websocket.?closed|websocket.?error|other side closed|fetch failed|failed to fetch|upstream.?connect|reset before headers|socket hang up|ended without|stream ended before|http2 request did not get a response|timed? out|timeout|terminated|retry delay|resource[_\s-]*exhausted|try your request again|retry your request|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT/i;
 
-const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504, 524]);
+// A socket handshake or a subprocess reports the status only in its message.
+const TRANSIENT_STATUS_TEXT_PATTERN =
+  /\b(?:status(?:[\s_-]?code)?|server response|api error|http(?:\/[\d.]+)?)["'\s:=(]*(?:429|5\d\d)\b/i;
+
 const RETRYABLE_NETWORK_ERROR_CODES = new Set([
   "ConnectionClosed",
   "EAI_AGAIN",
@@ -34,12 +38,6 @@ export type AdvanceModelResult = { ok: true; modelSpec: string } | { ok: false; 
 
 export type AdvanceModel = () => Promise<AdvanceModelResult>;
 
-function readNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && /^\d+$/u.test(value.trim())) return Number(value.trim());
-  return undefined;
-}
-
 function hasRetryErrorExhausted(error: unknown): boolean {
   if (!isRecord(error)) return false;
   return error.name === "AI_RetryError" && error.reason === "maxRetriesExceeded";
@@ -50,15 +48,38 @@ function hasTransientRetryErrorExhausted(error: unknown): boolean {
   return isRetryableTransientModelError(error.lastError);
 }
 
+function hasTransientText(text: string): boolean {
+  return TRANSIENT_MODEL_ERROR_PATTERN.test(text) || TRANSIENT_STATUS_TEXT_PATTERN.test(text);
+}
+
+/** The AI SDK retries the same ones. */
+function isTransientStatus(status: number): boolean {
+  return status === 408 || status === 409 || status === 429 || (status >= 500 && status < 600);
+}
+
+/** Undefined when no status is known, so that only the text can tell. */
+function transientByStatus(error: unknown): boolean | undefined {
+  for (const link of errorChain(error)) {
+    if (link._tag === "CodexOAuthRequestFailed" && link.operation === "refresh") {
+      const status = readNumber(link.status);
+      if (status !== undefined) return status >= 500 && status < 600;
+      return link.cause instanceof Error && isNetworkFailure(link.cause);
+    }
+    const status = readErrorStatus(link);
+    if (status !== undefined) return link.isRetryable === true || isTransientStatus(status);
+  }
+  return undefined;
+}
+
 function hasTransientModelErrorHint(value: unknown, seen: Set<unknown>, depth: number): boolean {
   if (depth > 8 || value === null || value === undefined) return false;
 
   if (typeof value === "string") {
-    return RETRYABLE_NETWORK_ERROR_CODES.has(value) || TRANSIENT_MODEL_ERROR_PATTERN.test(value);
+    return RETRYABLE_NETWORK_ERROR_CODES.has(value) || hasTransientText(value);
   }
 
   if (typeof value === "number") {
-    return RETRYABLE_STATUS_CODES.has(value);
+    return isTransientStatus(value);
   }
 
   if (typeof value === "boolean" || typeof value === "bigint") return false;
@@ -67,17 +88,8 @@ function hasTransientModelErrorHint(value: unknown, seen: Set<unknown>, depth: n
     return value.some((item) => hasTransientModelErrorHint(item, seen, depth + 1));
   }
 
-  if (
-    isRecord(value) &&
-    value._tag === "CodexOAuthRequestFailed" &&
-    value.operation === "refresh"
-  ) {
-    const status = readNumber(value.status);
-    if (status !== undefined) return status >= 500 && status < 600;
-    return value.cause instanceof Error && isNetworkFailure(value.cause);
-  }
   if (value instanceof Error) {
-    if (TRANSIENT_MODEL_ERROR_PATTERN.test(value.message)) return true;
+    if (hasTransientText(value.message)) return true;
     if (value.cause !== undefined && hasTransientModelErrorHint(value.cause, seen, depth + 1)) {
       return true;
     }
@@ -90,7 +102,7 @@ function hasTransientModelErrorHint(value: unknown, seen: Set<unknown>, depth: n
   if (value.isRetryable === true) return true;
 
   const statusCode = readNumber(value.statusCode ?? value.status);
-  if (statusCode !== undefined && RETRYABLE_STATUS_CODES.has(statusCode)) return true;
+  if (statusCode !== undefined && isTransientStatus(statusCode)) return true;
 
   const keysToInspect = [
     "message",
@@ -120,7 +132,7 @@ function hasTransientModelErrorHint(value: unknown, seen: Set<unknown>, depth: n
 export function isRetryableTransientModelError(error: unknown): boolean {
   if (isLikelyContextOverflowError(error)) return false;
   if (hasRetryErrorExhausted(error)) return false;
-  return hasTransientModelErrorHint(error, new Set<unknown>(), 0);
+  return transientByStatus(error) ?? hasTransientModelErrorHint(error, new Set<unknown>(), 0);
 }
 
 export function computeTransientRetryDelayMs(params: {

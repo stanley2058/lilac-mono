@@ -53,4 +53,14 @@ describe("isLikelyContextOverflowError", () => {
       }),
     ).toBe(false);
   });
+
+  it("never matches a rate limit, whatever its text says", () => {
+    const message = "Too many tokens, please wait before trying again.";
+    expect(isLikelyContextOverflowError({ statusCode: 400, message })).toBe(true);
+    expect(isLikelyContextOverflowError({ statusCode: 429, message })).toBe(false);
+    expect(isLikelyContextOverflowError({ error: { code: 429, message } })).toBe(false);
+    expect(isLikelyContextOverflowError(new Error(message, { cause: { status: 429 } }))).toBe(
+      false,
+    );
+  });
 });

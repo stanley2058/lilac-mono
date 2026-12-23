@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
+import { APICallError, RetryError } from "ai";
 
 import {
   createTransientModelRetryController,
@@ -14,6 +15,16 @@ const SAFE_MODEL_CALL_CONTEXT = {
 
 function createTestLogger() {
   return createLogger({ module: "transient-model-retry-test", logLevel: "fatal" });
+}
+
+function apiCallError(statusCode: number, message: string) {
+  return new APICallError({
+    message,
+    url: "https://provider.test",
+    requestBodyValues: {},
+    statusCode,
+    responseBody: JSON.stringify({ error: { message } }),
+  });
 }
 
 describe("transient model fallback", () => {
@@ -31,6 +42,56 @@ describe("transient model fallback", () => {
       new Error("Response stream ended before a terminal response event"),
     ]) {
       expect(isRetryableTransientModelError(error)).toBe(true);
+    }
+  });
+
+  it.each([
+    [400, "image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes"],
+    [400, "Provider returned error"],
+    [400, "max_tokens: 65000 > 64000, which is the maximum allowed"],
+    [400, "tools.3.input_schema: property 'timeout' is not valid"],
+    [402, "You requested up to 15000 tokens"],
+    [404, "No such model (request 6f502c1e)"],
+  ])("does not retry a %d because of its text: %s", (statusCode, message) => {
+    const error = apiCallError(statusCode, message);
+    expect(isRetryableTransientModelError(error)).toBe(false);
+    expect(isRetryableTransientModelError({ error: { code: statusCode, message } })).toBe(false);
+    expect(isRetryableTransientModelError(new Error(message, { cause: error }))).toBe(false);
+    expect(
+      isRetryableTransientModelError(
+        new RetryError({ message, reason: "errorNotRetryable", errors: [error] }),
+      ),
+    ).toBe(false);
+  });
+
+  it.each([408, 409, 429, 500, 503, 524, 529])("retries a %d without a telling text", (status) => {
+    expect(isRetryableTransientModelError({ statusCode: status, message: "Sorry" })).toBe(true);
+    expect(isRetryableTransientModelError({ error: { code: String(status) } })).toBe(true);
+  });
+
+  it("retries a rate limit that counts tokens", () => {
+    expect(isRetryableTransientModelError(apiCallError(429, "Too many tokens, please wait."))).toBe(
+      true,
+    );
+  });
+
+  it("reads the text of an error that names no error status", () => {
+    for (const error of [
+      new Error("WebSocket connection to 'wss://x/' failed: Expected 101 status code: 503"),
+      new Error("Unexpected server response: 502"),
+      new Error("API Error: 529 Service busy"),
+      // The SDK sets this for each stream error whose status it does not know.
+      Object.assign(new Error("Our servers are overloaded."), { isRetryable: false }),
+      apiCallError(200, "terminated"),
+    ]) {
+      expect(isRetryableTransientModelError(error)).toBe(true);
+    }
+    for (const text of [
+      "6291456 bytes > 5242880 bytes",
+      "Expected 101 status code: 401",
+      "at most 500 tools",
+    ]) {
+      expect(isRetryableTransientModelError(text)).toBe(false);
     }
   });
 

@@ -1,3 +1,5 @@
+import { errorChain, readErrorStatus } from "./provider-error-status";
+
 const CONTEXT_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /request_too_large/i,
   /context\s*(length|window).*(exceed|exceeded|overflow|too\s*long)/i,
@@ -120,6 +122,11 @@ function visit(
 }
 
 export function isLikelyContextOverflowError(error: unknown): boolean {
+  const status = errorChain(error)
+    .map(readErrorStatus)
+    .find((value) => value !== undefined);
+  // Rate limits count tokens too, in words that also fit a request that is too large.
+  if (status === 429) return false;
   if (visit(error, new Set<unknown>(), 0, hasOverflowExclusion)) return false;
   return visit(error, new Set<unknown>(), 0, hasOverflowHint);
 }
