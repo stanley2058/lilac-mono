@@ -55,8 +55,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "large-command": ["OPAQUE"],
   // A read has no way to be cancelled.
   "read-pipe": ["POISON", "SHUTDOWN", "STUCK"],
-  // The error of a summary request that is too large is lost, so Core does not try again with less text.
-  "wide-step-cjk": ["FAILED", "LOSS", "POISON"],
   // The statistics of a finished run write each byte of an image as JSON, once for each step.
   "image-steps": ["STALL"],
   // OpenAI-compatible providers get the image as base64 text, which no context window holds.

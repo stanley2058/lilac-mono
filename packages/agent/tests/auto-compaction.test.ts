@@ -2,9 +2,10 @@ import { lengthRecoveryContinueMessage } from "../agent-runtime-support";
 import { Result } from "better-result";
 import { AgentStateTransitionFailed } from "../agent-runtime-support";
 import { describe, expect, it, spyOn } from "bun:test";
-import { jsonSchema, tool, type LanguageModel, type ModelMessage } from "ai";
+import { APICallError, jsonSchema, tool, type LanguageModel, type ModelMessage } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 
+import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { ModelCapability } from "@stanley2058/lilac-utils/model-capability";
 
 import {
@@ -20,6 +21,7 @@ import {
   readOpenAIServerCompactionArtifact,
   type OpenAIServerCompactionArtifact,
 } from "../openai-server-compaction";
+import { createTransientModelRetryController } from "../transient-model-retry";
 
 function legacyAutoContinueMessage(): ModelMessage {
   return {
@@ -2275,6 +2277,98 @@ describe("auto-compaction internals", () => {
       errorSpy.mockRestore();
       detach();
     }
+  });
+});
+
+describe("summary request errors", () => {
+  const history = Array.from({ length: 6 }, (_, index): ModelMessage[] => [
+    { role: "user", content: `request ${index}` },
+    { role: "assistant", content: `answer ${index} ${"x".repeat(4_000)}` },
+  ]).flat();
+
+  async function compactWith(
+    doStream: NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"],
+    hooks: Pick<Parameters<typeof attachAutoCompaction>[1], "onSummaryDelta"> = {},
+  ) {
+    const summaryModel = new MockLanguageModelV4({ doStream });
+    const retry = createTransientModelRetryController({
+      retry: { enabled: true, maxRetries: 1, baseDelayMs: 0, maxDelayMs: 0 },
+      logger: createLogger({ module: "auto-compaction-test", logLevel: "fatal" }),
+      requestId: "request",
+      sessionId: "session",
+      modelSpec: "test/main",
+    });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") }),
+      modelSpecifier: "test/main",
+      messages: history,
+    });
+    const statuses: string[] = [];
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      enabled: false,
+      compactOnStart: true,
+      resolveContextLimit: async () => ({ context: 100_000, output: 1_000 }),
+      summaryModel,
+      baseTurnErrorHandler: retry.handler,
+      onCompactionEnd: (event) => statuses.push(event.status),
+      ...hooks,
+    });
+    try {
+      await agent.prompt("compact");
+    } finally {
+      detach();
+    }
+    return { agent, statuses, summaryCalls: summaryModel.doStreamCalls };
+  }
+
+  it("splits the history into smaller requests after the provider refuses its size", async () => {
+    const { agent, statuses, summaryCalls } = await compactWith(async ({ prompt }) => {
+      const size = JSON.stringify(prompt).length;
+      if (size <= 20_000) return summaryResponse("Condensed in parts.");
+      throw new APICallError({
+        message: `prompt is too long: ${size} tokens > 20000 maximum`,
+        url: "https://provider.test",
+        requestBodyValues: {},
+        statusCode: 400,
+        isRetryable: false,
+      });
+    });
+
+    expect(statuses).toEqual(["completed"]);
+    expect(summaryCalls.length).toBeGreaterThan(2);
+    expect(JSON.stringify(agent.state.messages)).toContain("Condensed in parts.");
+  });
+
+  it.each([
+    ["without a delta consumer", {}],
+    ["with a delta consumer", { onSummaryDelta: () => {} }],
+  ])("retries a summary that ends in a temporary stream error %s", async (_name, hooks) => {
+    let calls = 0;
+    const { agent, statuses } = await compactWith(async () => {
+      calls += 1;
+      if (calls > 1) return summaryResponse("Complete summary.");
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "text-start" as const, id: "summary" },
+            { type: "text-delta" as const, id: "summary", delta: "Partial sum" },
+            {
+              type: "error" as const,
+              error: { code: "server_is_overloaded", message: "Our servers are overloaded." },
+            },
+          ],
+        }),
+      };
+    }, hooks);
+
+    expect(calls).toBe(2);
+    expect(statuses).toEqual(["failed", "completed"]);
+    const serialized = JSON.stringify(agent.state.messages);
+    expect(serialized).toContain("Complete summary.");
+    expect(serialized).not.toContain("Partial sum");
   });
 });
 

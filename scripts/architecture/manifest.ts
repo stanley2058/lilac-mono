@@ -1270,6 +1270,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "renderToolPartForSummary",
         "computeOverflowRecoveryDecision",
         "attachAutoCompaction.notifyUnknownCapability",
+        "summarizePrompt.onError",
       ].map((exportName) => ({
         identity: { module: "auto-compaction.ts", exportName },
         category: "projection" as const,

@@ -709,21 +709,34 @@ async function summarizePrompt(options: {
   providerOptions?: { [x: string]: JSONObject };
   abortSignal?: AbortSignal;
   onDelta?: (delta: string) => void;
-}): Promise<string> {
+}): Promise<ResultType<string, AutoCompactionFailed>> {
+  const streamFailures: AutoCompactionFailed[] = [];
   const res = streamText({
     model: options.model,
     instructions: options.system,
     messages: [{ role: "user", content: options.prompt }],
     providerOptions: options.providerOptions,
     abortSignal: options.abortSignal,
+    onError: (event) => {
+      streamFailures.push(autoCompactionFailure(event.error, "Compaction summary stream failed"));
+    },
   });
 
-  // Without a delta consumer, awaiting `res.text` is the cheaper path: it never
-  // materializes the stream in this scope.
-  if (!options.onDelta) return await res.text;
+  const text = await captureAgentPromise(async () => {
+    // Without a delta consumer, awaiting `res.text` is the cheaper path: it never
+    // materializes the stream in this scope.
+    if (!options.onDelta) return await res.text;
 
-  for await (const delta of res.textStream) options.onDelta(delta);
-  return await res.text;
+    for await (const delta of res.textStream) options.onDelta(delta);
+    return await res.text;
+  });
+  // The SDK replaces the provider's error with a generic one, or resolves with the text that came
+  // before the error.
+  const streamFailure = streamFailures[0];
+  if (streamFailure) return Result.err(streamFailure);
+  return text.mapError((cause) =>
+    autoCompactionFailure(cause, "Compaction summary request failed"),
+  );
 }
 
 function chunkMessagesByEstimatedTokens(
@@ -1389,16 +1402,20 @@ async function compactRepairedMessages(
       const prompt = previousSummary
         ? options.buildSummaryUpdatePrompt(previousSummary, transcriptText)
         : options.buildSummaryPrompt(transcriptText);
-      return await summarizePrompt({
-        model: options.resolveModel(),
-        system: options.summarySystem,
-        prompt,
-        providerOptions: options.providerOptions,
-        abortSignal,
-        onDelta: options.onSummaryDelta
-          ? (delta) => options.onSummaryDelta?.(delta, progress)
-          : undefined,
-      });
+      const summarized = resultOutcome(
+        await summarizePrompt({
+          model: options.resolveModel(),
+          system: options.summarySystem,
+          prompt,
+          providerOptions: options.providerOptions,
+          abortSignal,
+          onDelta: options.onSummaryDelta
+            ? (delta) => options.onSummaryDelta?.(delta, progress)
+            : undefined,
+        }),
+      );
+      if (!summarized.ok) return signalAutoCompactionHost(summarized.error);
+      return summarized.value;
     },
     onProgress: options.onProgress,
     abortSignal: options.abortSignal,
