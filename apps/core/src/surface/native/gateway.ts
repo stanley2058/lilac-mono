@@ -30,6 +30,8 @@ import {
 
 const logger = createLogger({ module: "surface:native:gateway" });
 const MAX_LOGGED_PATHS = 10;
+/** JSON takes up to six bytes for a character, and a file that a client saves has up to 2,097,152. */
+const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 
 export class NativeGatewayError extends TaggedError("NativeGatewayError")<{ message: string }> {}
 export type NativeGatewayOptions = {
@@ -300,7 +302,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
   const router = createNativeRouter(options.services, options.getViewer);
   const httpConnections = new Map<AbortController, HttpContext>();
   const httpHandler = new HttpRPCHandler<HttpContext>(router, {
-    plugins: [new BodyLimitPlugin({ maxBodySize: 2 * 1024 * 1024 })],
+    plugins: [new BodyLimitPlugin({ maxBodySize: MAX_REQUEST_BYTES })],
     eventIteratorKeepAliveInterval: 15_000,
     clientInterceptors: [
       ...failureInterceptors,
@@ -718,7 +720,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
           idleTimeout: 60,
           fetch,
           websocket: {
-            maxPayloadLength: 2 * 1024 * 1024,
+            maxPayloadLength: MAX_REQUEST_BYTES,
             backpressureLimit: 2 * 1024 * 1024,
             closeOnBackpressureLimit: true,
             idleTimeout: 120,

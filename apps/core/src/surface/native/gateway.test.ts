@@ -1047,6 +1047,36 @@ for (const [transport, open] of [
     expect(f.fatalErrors).toEqual([]);
   });
 
+  test(`${transport} carries the largest texts that the contract accepts`, async () => {
+    const f = await fixture();
+    Object.assign(f.services, {
+      config: {
+        save: (_principal: object, { text }: { text: string }) =>
+          Result.ok({ kind: "core", revision: "next", text }),
+      },
+      files: {
+        save: (_principal: object, { path, text }: { path: string; text: string }) =>
+          Result.ok({ path, text, revision: "next" }),
+      },
+    });
+    const client = open(f.url, f.token);
+    const config = "\u{6587}".repeat(1_048_576);
+    const { text } = await client.config.save({
+      kind: "core",
+      expectedRevision: "revision",
+      text: config,
+    });
+    expect(text === config).toBe(true);
+    const file = "\u{6587}".repeat(2_097_152);
+    const written = await client.files.save({
+      threadId: "thread",
+      path: "notes.md",
+      expectedRevision: "a".repeat(64),
+      text: file,
+    });
+    expect(written.text === file).toBe(true);
+  });
+
   test(`${transport} reports a defect in a handler as fatal`, async () => {
     const f = await fixture();
     const defect = new Error("broken invariant");
