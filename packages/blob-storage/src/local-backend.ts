@@ -439,6 +439,10 @@ export class LocalBlobBackend implements BlobBackend {
           const entries = await fs.readdir(this.#safePath(`expiry/${partition}`), {
             withFileTypes: true,
           });
+          if (entries.length === 0) {
+            await this.#removeEmptyDirectory(`expiry/${partition}`);
+            continue;
+          }
           entries.sort((first, second) => first.name.localeCompare(second.name));
           for (const entry of entries) {
             if (!entry.isFile() || !/^b1_[0-9a-f]{32}$/u.test(entry.name)) continue;
@@ -670,6 +674,14 @@ export class LocalBlobBackend implements BlobBackend {
     await using handle = await fs.open(this.#safePath(key), "wx", 0o600);
     await handle.writeFile(value, "utf8");
     await handle.sync();
+  }
+
+  /** Another process that shares the root can remove or refill the directory first. */
+  async #removeEmptyDirectory(directory: string): Promise<void> {
+    await Result.tryPromise<void, ClassifiedLocalFileCause>({
+      try: async () => fs.rmdir(this.#safePath(directory)),
+      catch: classifyLocalFileCause,
+    });
   }
 
   async #syncDirectory(directory: string): Promise<void> {

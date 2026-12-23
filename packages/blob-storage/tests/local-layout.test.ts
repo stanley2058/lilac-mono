@@ -175,6 +175,27 @@ test("maintenance removes a failed upload whose day has no completed upload yet"
   expect(await readdir(path.join(root, "reservations"))).toEqual([]);
 });
 
+test("maintenance removes the past partitions of the expiry index once they are empty", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-expiry-")), "store");
+  const store = success(await createLocalBlobStore({ root }));
+  const soon = Date.now() + 60_000;
+  const later = soon + 60_000;
+  for (const expiresAt of [soon, later]) {
+    const started = success(
+      await store.startUpload({
+        source: new Uint8Array([1]),
+        retention: { kind: "expires", expiresAt },
+      }),
+    );
+    success(await started.completion);
+  }
+
+  expect(success(await store.maintain({ now: soon })).deleted).toBe(1);
+  expect(success(await store.maintain({ now: soon })).inspected).toBe(0);
+  expect((await readdir(path.join(root, "expiry"))).map(Number)).toEqual([later]);
+  expect(success(await store.maintain({ now: later })).deleted).toBe(1);
+});
+
 test("local layout rejects unsupported markers and symlink traversal", async () => {
   const first = await mkdtemp(path.join(tmpdir(), "lilac-blob-layout-"));
   await createLocalBlobStore({ root: first });
