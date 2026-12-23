@@ -863,7 +863,12 @@ export class ConversationThreadStore {
       .get()?.data_version;
     if (version !== undefined && version === this.nativeDataVersion) return;
     const startedAt = performance.now();
-    const refreshed = this.db.transaction(() => this.materializeNativeThreads()).immediate();
+    const refreshed = this.db.transaction(() => {
+      // Locks the index alone. BEGIN IMMEDIATE would also lock the attached native store, and Core's
+      // main thread would wait for this refresh with each write to it.
+      this.db.run("UPDATE conversation_threads SET thread_id=thread_id WHERE 0");
+      return this.materializeNativeThreads();
+    })();
     for (const [threadId, state] of refreshed.dmStates) this.nativeDmStates.set(threadId, state);
     for (const [threadId, state] of refreshed.threadStates)
       this.nativeThreadStates.set(threadId, state);

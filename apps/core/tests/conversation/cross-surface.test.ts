@@ -332,6 +332,16 @@ test("failed native refreshes retry without a new source commit", () => {
   index.refreshNativeThreads();
   expect(index.getThread(item.ref)).not.toBeNull();
 });
+
+test("a native refresh does not lock the native store that it reads", () => {
+  const item = createNative();
+  using writer = new Database(path.join(dir, "native.db"));
+  writer.run("BEGIN IMMEDIATE");
+  index.refreshNativeThreads();
+  writer.run("COMMIT");
+  expect(index.getThread(item.ref)).not.toBeNull();
+});
+
 test("both origins search one hybrid index and read globally without changing native grants", async () => {
   const alice = createNative();
   const bob = createNative("bob");

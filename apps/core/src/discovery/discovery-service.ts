@@ -1,4 +1,5 @@
 import { captureError } from "../shared/error-capture.js";
+import { configureSqliteConnection } from "../shared/sqlite";
 import { Database } from "bun:sqlite";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -779,6 +780,7 @@ class SqliteDiscoveryStore {
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath);
+    configureSqliteConnection(this.db);
     this.migrate();
   }
 

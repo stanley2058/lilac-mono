@@ -1,6 +1,7 @@
 import { CoreClaudeAttemptLifecycle } from "./claude-attempt-lifecycle";
 import { migrateTranscriptSchema } from "./transcript-migrations";
 import { captureError } from "../shared/error-capture.js";
+import { configureSqliteConnection } from "../shared/sqlite";
 import { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import JSON from "superjson";
@@ -1302,6 +1303,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     } = {},
   ) {
     this.db = new Database(dbPath);
+    configureSqliteConnection(this.db);
     this.namedClaudeAttempts = new CoreClaudeAttemptLifecycle(this.db, "named", (reason, message) =>
       transactionConflict("publish-core-named-claude-success", reason, message),
     );

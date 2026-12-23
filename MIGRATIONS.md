@@ -50,6 +50,14 @@ output.
 
 ## Changes
 
+### SQLite write-ahead log
+
+At its first start, Core switches the native, transcript, workflow, Discord, conversation, and discovery
+databases to write-ahead logging, as `request-delivery.db` and `background-jobs.db` already use. Schema
+versions do not change, and older builds can open the files. Next to each open database there is now a
+`-wal` and a `-shm` file. A backup script that copies only the `.db` file of a running Core misses recent
+commits, so stop Core first or use SQLite's own backup.
+
 ### Tool server, login and review hardening
 
 - The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.

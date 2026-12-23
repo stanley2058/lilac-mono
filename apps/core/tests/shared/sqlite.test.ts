@@ -1,0 +1,57 @@
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { ConversationThreadStore } from "../../src/conversation/thread-store";
+import { DiscoveryService } from "../../src/discovery/discovery-service";
+import { NativeStore } from "../../src/surface/native/store";
+import { DiscordSearchStore } from "../../src/surface/store/discord-search-store";
+import { DiscordSurfaceStore } from "../../src/surface/store/discord-surface-store";
+import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+
+let directory: string;
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), "lilac-sqlite-"));
+});
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+const stores: Record<string, (dbPath: string) => { close(): unknown }> = {
+  native: (dbPath) => {
+    const store = new NativeStore(new Database(dbPath));
+    store.initialize().unwrap();
+    return store;
+  },
+  transcripts: (dbPath) => new SqliteTranscriptStore(dbPath),
+  workflows: (dbPath) => new DurableWorkflowStore(dbPath),
+  "discord search": (dbPath) => new DiscordSearchStore(dbPath),
+  "discord surface": (dbPath) => new DiscordSurfaceStore(dbPath),
+  "conversation threads": (dbPath) => new ConversationThreadStore(dbPath),
+  discovery: (dbPath) => {
+    const service = new DiscoveryService({ dbPath, dataDir: directory });
+    return { close: () => service.closeResult().unwrap() };
+  },
+};
+
+for (const [name, open] of Object.entries(stores)) {
+  test(`an open read does not block a write to the ${name} store`, () => {
+    const dbPath = path.join(directory, "store.db");
+    // An existing file keeps its journal mode until a store changes it.
+    new Database(dbPath).close();
+    const store = open(dbPath);
+    try {
+      using reader = new Database(dbPath);
+      reader.run("BEGIN");
+      reader.query("SELECT name FROM sqlite_master").all();
+      using writer = new Database(dbPath);
+      writer.run("CREATE TABLE written_during_read (value)");
+      reader.run("COMMIT");
+    } finally {
+      store.close();
+    }
+  });
+}
