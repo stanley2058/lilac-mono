@@ -78,6 +78,7 @@ import {
   withModelPlanReasoning,
 } from "@stanley2058/lilac-utils";
 import {
+  EVENT_DEAD_LETTER_MAX_ATTEMPTS,
   EventDeliveryStopped,
   lilacEventTypes,
   type AdapterPlatform,
@@ -261,6 +262,7 @@ import { buildAgentRunSystemPrompt } from "./bus-agent-runner/system-prompt";
 import { resolveSessionSafetyMode, type SessionSafetyMode } from "../session-policy";
 import type { AuthenticatedSurfaceOrigin, MsgRef, SurfacePrincipal } from "../types";
 import type { SurfaceProtocolResolver } from "../runtime-descriptor";
+import { NativeStoreFailure } from "../native/errors";
 import type { NativeOutputPublisher } from "../native/output";
 import { selectNativeRunMessages } from "../native/turn-transcript";
 import type {
@@ -914,6 +916,11 @@ export type NativeRunnerRequest = {
   readonly sessionId: string;
   readonly raw: unknown;
 };
+
+/** `joining-input` shares the ID of a request that runs or waits; `unmatched-control` has no target. */
+type FailedIntakeKind = "request" | "joining-input" | "unmatched-control";
+
+const INTAKE_FAILED_TEXT = "Your message could not be stored. Please send it again.";
 
 export type NativeRunnerLifecycle = {
   compacted?(requestId: string, messages: readonly ModelMessage[]): void;
@@ -1794,6 +1801,14 @@ export async function startBusAgentRunner(params: {
         raw: preserveAgentRunnerRaw(msg),
       });
       const rejection = validated.match({ ok: () => null, err: (error) => error });
+      if (NativeStoreFailure.is(rejection) && rejection.code === "sqlite") {
+        return Result.err(
+          new BusAgentRunnerIntakeFailed({
+            cause: rejection,
+            message: "Native request validation could not read its store",
+          }),
+        );
+      }
       if (rejection) return rejectNativeDelivery(msg.data.requestDeliveryId, rejection);
     }
 
@@ -1840,10 +1855,12 @@ export async function startBusAgentRunner(params: {
     ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
       if (!acceptedRecord) return Result.err(error);
       const resumed = await resumeAcceptedDelivery(acceptedRecord);
-      return resumed.match<() => ResultType<void, BusAgentRunnerDeliveryError>>({
-        ok: () => () => Result.ok(undefined),
+      return resumed.match<() => Promise<ResultType<void, BusAgentRunnerDeliveryError>>>({
+        ok: () => async () => Result.ok(undefined),
+        // The next attempt would commit the accepted record without queueing it.
         err: (cause) => () =>
-          Result.err(
+          endFailedIntake(
+            msg,
             new BusAgentRunnerIntakeFailed({
               cause,
               message: "Accepted durable work could not enter the recovery queue",
@@ -2958,12 +2975,19 @@ export async function startBusAgentRunner(params: {
           consumerId: consumerId(subscriptionId),
           batch: { maxWaitMs: 1000 },
         },
-        async (msg) => {
+        async (msg, ctx) => {
           switch (msg.type) {
             case lilacEventTypes.CmdRequestMessage: {
               const handled = await handleCmdRequestMessage(msg);
+              const failure = handled.match({ ok: () => null, err: (error) => error });
+              const lastAttempt =
+                ctx.mode !== "tail" && ctx.attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS;
+              const settled =
+                lastAttempt && BusAgentRunnerIntakeFailed.is(failure)
+                  ? await endFailedIntake(msg, failure)
+                  : handled;
               evictIdleSession(msg.headers?.session_id);
-              return handled;
+              return settled;
             }
           }
         },
@@ -8145,6 +8169,177 @@ export async function startBusAgentRunner(params: {
     );
   }
 
+  function holdsRequestDelivery(requestDeliveryId: string): boolean {
+    for (const state of bySession.values()) {
+      if (
+        state.activeRun?.requestDeliveryId === requestDeliveryId ||
+        state.activeRun?.retainedRequestDeliveries.has(requestDeliveryId) ||
+        state.queue.some(
+          (entry) =>
+            entry.requestDeliveryId === requestDeliveryId ||
+            entry.retainedRequestDeliveries?.some(
+              (retained) => retained.requestDeliveryId === requestDeliveryId,
+            ),
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ends a request that intake could not take in and that the bus will not deliver again. */
+  async function endFailedIntake(
+    msg: CmdRequestMessage,
+    error: BusAgentRunnerIntakeFailed,
+  ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> {
+    const requestId = msg.headers?.request_id;
+    const sessionId = msg.headers?.session_id;
+    if (!requestId || !sessionId) return Result.err(error);
+    const requestDeliveryId = msg.data.requestDeliveryId;
+    abandonQueueLifecycleAttempt(msg.id);
+    requestMessageCache.finishDelivery({ requestId, eventId: msg.id, disposition: "release" });
+    if (holdsRequestDelivery(requestDeliveryId)) return Result.ok(undefined);
+
+    const context = { requestId, sessionId, requestDeliveryId };
+    logger.error("request intake failed", formatBridgeTaggedErrorForLog(error, context));
+    const headers = {
+      ...msg.headers,
+      request_id: requestId,
+      session_id: sessionId,
+      request_client: msg.headers?.request_client ?? "unknown",
+    };
+    const kind = failedIntakeKind(msg, requestId, sessionId);
+    const native = headers.request_client === "native";
+    const nativeRequest = {
+      requestId,
+      requestDeliveryId,
+      sessionId,
+      raw: preserveAgentRunnerRaw(msg),
+    };
+    if (native && kind === "request") await publishNativeIntakeFailure(nativeRequest);
+    const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
+      announceFailedIntake(msg.id, headers, kind),
+    );
+    const announceError = announced.match({ ok: () => null, err: (failure) => failure });
+    if (announceError) {
+      logger.error(
+        "request intake failure notice failed",
+        formatBridgeTaggedErrorForLog(announceError, context),
+      );
+      return Result.err(error);
+    }
+
+    const terminalized = await params.requestDelivery?.terminalize({
+      requestDeliveryId,
+      outcome: { kind: kind === "request" ? "failed" : "abandoned", code: "intake-failed" },
+      transportCommitRequired: true,
+    });
+    const terminalError = terminalized?.match({ ok: () => null, err: (failure) => failure });
+    if (terminalError) {
+      logger.error(
+        "request delivery terminalization failed",
+        formatBridgeTaggedErrorForLog(terminalError, context),
+      );
+    }
+    // An abandoned native steer continues as a follow-up when its run ends.
+    if (native && (kind === "request" || terminalError)) {
+      const settled = await params.nativeExecution?.settled(nativeRequest, "failed");
+      const settlementError = settled?.match({ ok: () => null, err: (failure) => failure });
+      if (settlementError) {
+        logger.error(
+          "native request settlement failed",
+          formatBridgeTaggedErrorForLog(settlementError, context),
+        );
+      }
+    }
+    if (terminalError) return Result.err(error);
+    params.onRequestSettled?.(requestDeliveryId);
+    return Result.ok(undefined);
+  }
+
+  function failedIntakeKind(
+    msg: CmdRequestMessage,
+    requestId: string,
+    sessionId: string,
+  ): FailedIntakeKind {
+    const state = bySession.get(sessionId);
+    const joinsRequest =
+      state?.activeRequestId === requestId ||
+      state?.queue.some((entry) => entry.requestId === requestId) === true;
+    if (joinsRequest) return "joining-input";
+    const control = parseRequestControlFromRaw(preserveAgentRunnerRaw(msg));
+    return control.requiresActive || control.cancel ? "unmatched-control" : "request";
+  }
+
+  async function announceFailedIntake(
+    eventId: string,
+    headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
+    kind: FailedIntakeKind,
+  ): Promise<void> {
+    const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
+    switch (kind) {
+      case "unmatched-control":
+        return;
+      case "joining-input":
+        // A failed state or a final text would end the request that this input joins.
+        return output.publishToolCall({
+          toolCallId: `intake:${eventId}`,
+          status: "end",
+          display: INTAKE_FAILED_TEXT,
+          ok: false,
+          error: INTAKE_FAILED_TEXT,
+        });
+      case "request": {
+        const replied = await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers });
+        replied.match({
+          ok: () => () => undefined,
+          err: (error) => () => signalBusAgentRunnerHostFailure(error),
+        })();
+        await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
+        return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
+      }
+    }
+  }
+
+  async function publishNativeIntakeFailure(request: NativeRunnerRequest): Promise<void> {
+    const published = await captureBusAgentRunnerOperation(
+      "native request intake failure notice",
+      async () => {
+        const output = params.createNativeOutput?.({
+          getSafetyMode: () => undefined,
+          requestId: request.requestId,
+          sessionId: request.sessionId,
+          requestClient: "native",
+          raw: preserveAgentRunnerRaw({ data: request }),
+          recovering: false,
+          prompt: "",
+        });
+        if (!output) return;
+        output.textStart({
+          partId: "terminal",
+          stepId: `${request.requestId}:step:0`,
+          phase: "final_answer",
+        });
+        output.textDelta("terminal", `Error: ${INTAKE_FAILED_TEXT}`);
+        const terminal = await output.terminal("failed");
+        terminal.match({
+          ok: () => () => undefined,
+          err: (error) => () => signalBusAgentRunnerHostFailure(error),
+        })();
+      },
+    );
+    const failure = published.match({ ok: () => null, err: (error) => error });
+    if (!failure) return;
+    logger.error(
+      "native request intake failure notice failed",
+      formatBridgeTaggedErrorForLog(failure, {
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+      }),
+    );
+  }
+
   /** Lets the session queue continue. */
   async function failUnmaterializableEntry(entry: Enqueued, cause: Error): Promise<void> {
     const context = {
@@ -8440,21 +8635,7 @@ export async function startBusAgentRunner(params: {
       if (rejection) return rejectNativeDelivery(work.requestDeliveryId, rejection);
     }
     if (recoveryHead?.state === "terminal") return Result.ok(undefined);
-    for (const state of bySession.values()) {
-      if (
-        state.activeRun?.requestDeliveryId === record.requestDeliveryId ||
-        state.activeRun?.retainedRequestDeliveries.has(record.requestDeliveryId) ||
-        state.queue.some(
-          (entry) =>
-            entry.requestDeliveryId === record.requestDeliveryId ||
-            entry.retainedRequestDeliveries?.some(
-              (retained) => retained.requestDeliveryId === record.requestDeliveryId,
-            ),
-        )
-      ) {
-        return Result.ok(undefined);
-      }
-    }
+    if (holdsRequestDelivery(record.requestDeliveryId)) return Result.ok(undefined);
     const restoredIdentity = restoreAcceptedRequestIdentity(record);
     const restoredCurrentTurnUserId =
       recoveryHead?.checkpoint?.currentTurnUserId ??

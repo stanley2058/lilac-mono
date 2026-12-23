@@ -46,7 +46,10 @@ import type {
   SurfaceMessage,
 } from "../../src/surface/types";
 import { SurfaceAdapterTestBase } from "../helpers/surface-adapter-test-base";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import {
+  DurableWorkflowSqliteDriverFailure,
+  DurableWorkflowStore,
+} from "../../src/workflow/durable-workflow-store";
 import { startWorkflowActionResolver as startWorkflowActionResolverProduction } from "../../src/workflow/workflow-action-resolver";
 import { sha256 } from "../../src/workflow/workflow-definition";
 import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
@@ -1671,6 +1674,54 @@ describe("WorkflowProgressProjector", () => {
     } finally {
       warning.mockRestore();
       await resolver?.stop();
+      await projector.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("applies a button press again after its store failed", async () => {
+    const dbPath = tempDbPath("workflow-action-store-retry");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const adapter = new ProjectionAdapter();
+    const bus = createLilacBus(new CapturingRawBus());
+    const projector = createWorkflowProgressProjectorForTest({
+      bus,
+      store,
+      ports: projectionPorts(adapter),
+      subscriptionId: "action-store-retry-projector",
+      now: () => 20,
+    });
+    const resolver = await startWorkflowActionResolver({
+      bus,
+      store,
+      subscriptionId: "action-store-retry",
+      now: () => 21,
+    });
+    const applied = spyOn(store, "applySurfaceAction").mockImplementationOnce(() =>
+      Result.err(
+        new DurableWorkflowSqliteDriverFailure({
+          operation: "apply-surface-action",
+          code: "SQLITE_BUSY",
+          message: "database is locked",
+        }),
+      ),
+    );
+    try {
+      createInvocation(store);
+      const messageRef = await projector.ensureInitialCard("run-1");
+      await bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
+        actionId: actionToken(adapter, "Pause"),
+        platform: "discord",
+        userId: "user-1",
+        messageRef,
+        ts: 21,
+      });
+      expect(applied).toHaveBeenCalledTimes(2);
+      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("paused");
+    } finally {
+      applied.mockRestore();
+      await resolver.stop();
       await projector.stop();
       await bus.close();
       store.close();

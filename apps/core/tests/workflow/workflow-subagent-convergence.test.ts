@@ -361,7 +361,7 @@ describe("workflow subagent convergence", () => {
       store.close();
     }
   });
-  it("parks every owned live-parent delivery failure", () => {
+  it("retries every owned live-parent delivery failure", () => {
     expect(
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentRunEventFailed({
@@ -370,7 +370,7 @@ describe("workflow subagent convergence", () => {
           message: "run event failed",
         }),
       ),
-    ).toBe("park-pending");
+    ).toBe("retry");
     expect(
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentChildActivityFailed({
@@ -380,7 +380,7 @@ describe("workflow subagent convergence", () => {
           message: "child activity failed",
         }),
       ),
-    ).toBe("park-pending");
+    ).toBe("retry");
   });
   it("rejects delegation at global capacity without creating partial durable state", async () => {
     const { projectRoot, store, dispatcher } = await setup(1);

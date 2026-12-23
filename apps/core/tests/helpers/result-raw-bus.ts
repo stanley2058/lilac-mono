@@ -95,6 +95,7 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
               case "dead-letter":
                 return;
               case "retry":
+                if (testDeliveriesRemainOpenOnPolicyStop.has(this)) return;
                 if (options.mode !== "tail" && attempt < 5) continue;
                 active = false;
                 if (options.mode === "tail") {

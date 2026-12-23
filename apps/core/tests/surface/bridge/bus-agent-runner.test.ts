@@ -1603,13 +1603,13 @@ describe("bus agent runner delivery policy", () => {
     expect(busAgentRunnerDeliveryDisposition(error)).toBe("dead-letter");
   });
 
-  it("parks expected intake failures", () => {
+  it("retries expected intake failures", () => {
     const error = new BusAgentRunnerIntakeFailed({
       cause: new Error("lifecycle publish unavailable"),
       message: "request intake failed",
     });
 
-    expect(busAgentRunnerDeliveryDisposition(error)).toBe("park-pending");
+    expect(busAgentRunnerDeliveryDisposition(error)).toBe("retry");
   });
 
   it("uploads and reserves provider file bytes before transcript persistence", async () => {

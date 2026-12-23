@@ -117,7 +117,6 @@ export function applyWorkflowLiveParentDeliveryPolicy(
   switch (error._tag) {
     case "WorkflowLiveParentRunEventFailed":
     case "WorkflowLiveParentChildActivityFailed":
-      return "park-pending";
     case "WorkflowLiveParentSubscriptionStartFailed":
       return "retry";
   }

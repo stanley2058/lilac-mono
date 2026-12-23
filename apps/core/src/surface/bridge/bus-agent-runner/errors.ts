@@ -194,7 +194,7 @@ export function busAgentRunnerDeliveryDisposition(
     case "BusAgentRunnerRecoveryStopped":
       return "stop";
     case "BusAgentRunnerIntakeFailed":
-      return "park-pending";
+      return "retry";
   }
 }
 

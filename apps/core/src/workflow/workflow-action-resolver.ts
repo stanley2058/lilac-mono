@@ -112,7 +112,7 @@ function workflowActionResolverDeliveryPolicy(
     case "WorkflowActionMalformed":
       return "commit";
     case "WorkflowActionPersistenceFailed":
-      return "park-pending";
+      return "retry";
     case "WorkflowActionResolverStopping":
       return "stop";
   }

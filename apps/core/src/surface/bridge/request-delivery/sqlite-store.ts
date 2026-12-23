@@ -9,6 +9,7 @@ import {
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
 
+import { configureSqliteConnection } from "../../../shared/sqlite";
 import {
   RequestDeliveryCodecFailure,
   RequestDeliveryConflict,
@@ -325,7 +326,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     this.#database = new Database(input.dbPath, { create: true, strict: true });
     this.#codecs = input.codecs;
     this.#database.run("PRAGMA foreign_keys = ON");
-    this.#database.run("PRAGMA journal_mode = WAL");
+    configureSqliteConnection(this.#database);
     this.#database.run(`
       CREATE TABLE IF NOT EXISTS request_delivery_records (
         request_delivery_id TEXT PRIMARY KEY NOT NULL,

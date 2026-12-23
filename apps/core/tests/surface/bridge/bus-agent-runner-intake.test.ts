@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import {
   createLilacBus,
   lilacEventTypes,
+  outReqTopic,
   type NativeOutputEvent,
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
@@ -21,9 +22,16 @@ import { Result } from "better-result";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import type { CoreToolPluginManager } from "../../../src/plugins";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
-import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
 import {
+  startResultForTest,
+  testDeliveriesRemainOpenOnPolicyStop,
+} from "../../helpers/result-raw-bus";
+import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
+import { nativeFailure } from "../../../src/surface/native/errors";
+import {
+  acceptedRunnerDelivery,
   fictionalModelConfig,
+  nativeRaw,
   originCapability,
   startScriptedRunner,
   throwPanic,
@@ -649,7 +657,7 @@ describe("startBusAgentRunner production path", () => {
     expect(requestMessageCache.get(requestId)).toBeUndefined();
   });
 
-  it("retains identity and cache state across park-pending intake redelivery", async () => {
+  it("retains identity and cache state across intake redelivery", async () => {
     const rawBus = createInMemoryRawBus();
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
@@ -657,7 +665,7 @@ describe("startBusAgentRunner production path", () => {
     let intakeAttempts = 0;
     await using harness = await startScriptedRunner({
       bus,
-      config: fictionalModelConfig("openai/park-redelivery"),
+      config: fictionalModelConfig("openai/intake-redelivery"),
       requestMessageCache,
       beforeRequestIntake: () => {
         intakeAttempts += 1;
@@ -1044,5 +1052,207 @@ describe("startBusAgentRunner production path", () => {
       releaseFirst.resolve(undefined);
       releaseCoalesced.resolve(undefined);
     }
+  });
+});
+
+describe("storage errors at intake", () => {
+  const failureText = "Your message could not be stored. Please send it again.";
+
+  function failingDelivery(failures: (requestDeliveryId: string, attempt: number) => boolean) {
+    const attempts = new Map<string, number>();
+    const outcomes: unknown[] = [];
+    const accepted = new Map<string, Parameters<typeof acceptedRunnerDelivery>[0]>();
+    const requestDelivery = {
+      handleDelivery: async (requestDeliveryId: string) => {
+        const attempt = (attempts.get(requestDeliveryId) ?? 0) + 1;
+        attempts.set(requestDeliveryId, attempt);
+        const record = accepted.get(requestDeliveryId);
+        if (!record || failures(requestDeliveryId, attempt)) {
+          return Result.ok({ disposition: "park", error: new Error("database is locked") });
+        }
+        return Result.ok({ disposition: "accepted", record: acceptedRunnerDelivery(record) });
+      },
+      terminalize: async ({ outcome }: { outcome: unknown }) => {
+        outcomes.push(outcome);
+        return Result.ok(undefined);
+      },
+    } as unknown as BusAgentRunnerRequestDelivery;
+    return { accepted, attempts, outcomes, requestDelivery };
+  }
+
+  async function observeOutput(bus: ReturnType<typeof createLilacBus>, requestId: string) {
+    const events: unknown[] = [];
+    await startResultForTest(
+      bus.subscribeTopic(
+        outReqTopic(requestId),
+        { mode: "tail", offset: { type: "begin" } },
+        async (message) => {
+          events.push({ type: message.type, data: message.data });
+          return Result.ok(undefined);
+        },
+        () => "dead-letter",
+      ),
+    );
+    return events;
+  }
+
+  it("answers a request whose first storage attempt fails", async () => {
+    const storage = failingDelivery((_, attempt) => attempt === 1);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => level1TextStep("answer"),
+    });
+    const requestId = "github:storage-retry:input";
+    const requestDeliveryId = crypto.randomUUID();
+    storage.accepted.set(requestDeliveryId, {
+      requestDeliveryId,
+      requestId,
+      sessionId: "storage-retry",
+      queue: "prompt",
+      messages: [{ role: "user", content: "question" }],
+    });
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({
+      requestId,
+      requestDeliveryId,
+      sessionId: "storage-retry",
+      text: "question",
+    });
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    expect(storage.attempts.get(requestDeliveryId)).toBe(2);
+  });
+
+  it("ends a request as failed with a visible text after the last attempt", async () => {
+    const requestMessageCache = createRequestMessageCache();
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      requestMessageCache,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestId = "discord:storage-failed:input";
+    const lifecycle = await harness.observe(requestId);
+    const output = await observeOutput(harness.bus, requestId);
+    const requestDeliveryId = await harness.publish({
+      requestId,
+      sessionId: "storage-failed",
+      requestClient: "discord",
+      text: "question",
+    });
+
+    expect(storage.attempts.get(requestDeliveryId)).toBe(5);
+    expect(lifecycle.states).toEqual(["failed"]);
+    expect(lifecycle.details).toEqual([failureText]);
+    expect(output).toEqual([
+      {
+        type: lilacEventTypes.EvtAgentOutputResponseText,
+        data: { finalText: `Error: ${failureText}` },
+      },
+    ]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+    expect(requestMessageCache.snapshot(requestId)).toBeUndefined();
+    expect(harness.runner.isSessionBusy("storage-failed")).toBe(false);
+  });
+
+  it("keeps the running request when input that joins it cannot be stored", async () => {
+    const modelStarted = deferred<void>();
+    const releaseModel = deferred<void>();
+    const activeDeliveryId = crypto.randomUUID();
+    const storage = failingDelivery((requestDeliveryId) => requestDeliveryId !== activeDeliveryId);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => {
+        modelStarted.resolve(undefined);
+        await releaseModel.promise;
+        return level1TextStep("answer");
+      },
+    });
+    const sessionId = "storage-steer";
+    const requestId = `github:${sessionId}:input`;
+    storage.accepted.set(activeDeliveryId, {
+      requestDeliveryId: activeDeliveryId,
+      requestId,
+      sessionId,
+      queue: "prompt",
+      messages: [{ role: "user", content: "question" }],
+    });
+    const lifecycle = await harness.observe(requestId);
+    const output = await observeOutput(harness.bus, requestId);
+    try {
+      await harness.publish({
+        requestId,
+        requestDeliveryId: activeDeliveryId,
+        sessionId,
+        text: "question",
+      });
+      await modelStarted.promise;
+      await harness.publish({ requestId, sessionId, queue: "steer", text: "one more thing" });
+
+      expect(lifecycle.states).toEqual(["running"]);
+      expect(output).toContainEqual({
+        type: lilacEventTypes.EvtAgentOutputToolCall,
+        data: expect.objectContaining({ status: "end", ok: false, display: failureText }),
+      });
+      expect(output).not.toContainEqual(
+        expect.objectContaining({ type: lilacEventTypes.EvtAgentOutputResponseText }),
+      );
+      expect(storage.outcomes).toEqual([{ kind: "abandoned", code: "intake-failed" }]);
+      releaseModel.resolve(undefined);
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+    } finally {
+      releaseModel.resolve(undefined);
+    }
+  });
+
+  it("writes the failure to a native turn when its store cannot be read", async () => {
+    const events: NativeOutputEvent["payload"][] = [];
+    const settled: string[] = [];
+    let validations = 0;
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      nativeExecution: {
+        validate: () => {
+          validations += 1;
+          return Result.err(nativeFailure("sqlite", "database is locked"));
+        },
+        settled: async (_, outcome) => {
+          settled.push(outcome);
+          return Result.ok(undefined);
+        },
+      },
+      createNativeOutput: ({ requestId }) =>
+        createNativeOutputPublisher({
+          requestId,
+          threadId: "thread",
+          turnId: "turn",
+          generation: 0,
+          attemptId: "attempt",
+          mode: "complete",
+          publish: async (event) => {
+            events.push(event.payload);
+            return Result.ok(undefined);
+          },
+        }),
+    });
+    const threadId = "storage-native";
+    const requestId = `native:${threadId}:input`;
+    const requestDeliveryId = crypto.randomUUID();
+    await harness.publish({
+      requestId,
+      requestDeliveryId,
+      sessionId: `native:${threadId}`,
+      requestClient: "native",
+      raw: nativeRaw(requestId, requestDeliveryId, threadId),
+      text: "question",
+    });
+
+    expect(validations).toBe(5);
+    expect(events).toEqual([
+      expect.objectContaining({ type: "text", text: `Error: ${failureText}` }),
+      expect.objectContaining({ type: "terminal", state: "failed" }),
+    ]);
+    expect(settled).toEqual(["failed"]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
   });
 });
