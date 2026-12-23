@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 
 import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
@@ -315,6 +315,26 @@ describe("request-composition attachments", () => {
     const composed = await composeSingleMessageResult(adapter, { ...discordBot, msgRef: msg.ref });
 
     expect(composed).toEqual(Result.err(failure));
+  });
+
+  it("gives up on a message that Discord does not return, so other channels go on", async () => {
+    const adapter = new HistoryAdapter([]);
+    const readStarted = Promise.withResolvers<void>();
+    spyOn(adapter, "readMsg").mockImplementation(() => {
+      readStarted.resolve();
+      return new Promise(() => {});
+    });
+    jest.useFakeTimers();
+    const composing = composeSingleMessageResult(adapter, {
+      ...discordBot,
+      msgRef: discordRef("silent"),
+    });
+    await readStarted.promise;
+    jest.advanceTimersByTime(30_000);
+
+    const composed = await composing.finally(() => jest.useRealTimers());
+
+    expect(composed.isErr() && composed.error).toBeInstanceOf(SurfaceUnavailable);
   });
 
   it("includes reaction hint in attribution header", async () => {

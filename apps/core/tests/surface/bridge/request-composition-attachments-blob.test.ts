@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import { Result } from "better-result";
 import {
@@ -17,6 +17,7 @@ import { DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS } from "@stanley2058/lilac-util
 import {
   appendDiscordAttachmentsToBusContent,
   appendDiscordAttachmentsToStoredContent,
+  appendDiscordAttachmentsToUserContent,
   createDiscordAttachmentState,
   getDiscordRequestBlobHandles,
   takeDiscordCurrentBlobReferences,
@@ -190,6 +191,39 @@ function appendImage(
 }
 
 describe("Discord request attachment blob composition", () => {
+  it("stops a download from a host that never answers", async () => {
+    const limit = new AbortController();
+    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const requested = Promise.withResolvers<void>();
+    globalThis.fetch = Object.assign(
+      (_url: unknown, init?: RequestInit) => {
+        requested.resolve();
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+        });
+      },
+      { preconnect: originalFetch.preconnect },
+    );
+    const parts: Parameters<typeof appendDiscordAttachmentsToUserContent>[0] = [];
+    const appended = appendDiscordAttachmentsToUserContent(
+      parts,
+      [
+        {
+          url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+          filename: "notes.txt",
+          mimeType: "text/plain",
+        },
+      ],
+      createDiscordAttachmentState(),
+    );
+    await requested.promise;
+    limit.abort();
+
+    await appended.finally(() => timeout.mockRestore());
+
+    expect(JSON.stringify(parts)).toContain("notes.txt");
+  });
+
   it("passes structured resources from stored projections to the request bus unchanged", async () => {
     const resource = {
       type: "resource" as const,

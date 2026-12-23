@@ -19,6 +19,7 @@ import {
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 import {
+  SurfaceUnavailable,
   withSurfaceRequestReadScope,
   type SurfaceAdapter,
   type SurfaceOperationError,
@@ -127,6 +128,7 @@ export type RequestCompositionError =
 
 const DISCORD_SURFACE_ID_PREFIX = "discord:";
 const ACTIVE_REQUEST_READ_SCOPE = Symbol("active-request-read-scope");
+const COMPOSITION_LIMIT_MS = 30_000;
 
 type StoredLineageSegmentInputV2 = Omit<CoreLineageSegmentInputV2, "canonicalMessages"> & {
   readonly canonicalMessages: readonly StoredMessageV1[];
@@ -1683,6 +1685,32 @@ async function getReactionsByMessageId(input: {
   return Result.ok(out);
 }
 
+/** The router serves the messages of all channels in order, so one slow channel must not hold it. */
+async function composeWithinLimit<T extends RequestCompositionResult | null>(
+  adapter: SurfaceAdapter,
+  blobStore: BlobStore | undefined,
+  compose: () => Promise<ResultType<T, RequestCompositionError>>,
+): Promise<ResultType<T, RequestCompositionError>> {
+  const expired = Promise.withResolvers<null>();
+  const timer = setTimeout(() => expired.resolve(null), COMPOSITION_LIMIT_MS);
+  const composition = withSurfaceRequestReadScope(adapter, compose);
+  const composed = await Promise.race([composition, expired.promise]).finally(() =>
+    clearTimeout(timer),
+  );
+  if (composed) return composed;
+  void composition.then(async (late) => {
+    const handles = late.match({ ok: (value) => value?.inputHandles ?? [], err: () => [] });
+    if (blobStore) await deleteDiscordRequestBlobHandles(blobStore, handles);
+  });
+  return Result.err(
+    new SurfaceUnavailable({
+      platform: "discord",
+      operation: "read-message",
+      message: `Discord request was not composed within ${COMPOSITION_LIMIT_MS / 1_000} seconds`,
+    }),
+  );
+}
+
 /** Uses the adapter interface so the router does not need direct Discord API access. */
 export async function composeRequestMessages(
   adapter: SurfaceAdapter,
@@ -1690,7 +1718,7 @@ export async function composeRequestMessages(
   requestReadScope?: typeof ACTIVE_REQUEST_READ_SCOPE,
 ): Promise<ResultType<RequestCompositionResult, RequestCompositionError>> {
   if (requestReadScope !== ACTIVE_REQUEST_READ_SCOPE) {
-    return withSurfaceRequestReadScope(adapter, () =>
+    return composeWithinLimit(adapter, opts.blobStore, () =>
       composeRequestMessages(adapter, opts, ACTIVE_REQUEST_READ_SCOPE),
     );
   }
@@ -1806,7 +1834,7 @@ export async function composeRecentChannelMessages(
   requestReadScope?: typeof ACTIVE_REQUEST_READ_SCOPE,
 ): Promise<ResultType<RequestCompositionResult, RequestCompositionError>> {
   if (requestReadScope !== ACTIVE_REQUEST_READ_SCOPE) {
-    return withSurfaceRequestReadScope(adapter, () =>
+    return composeWithinLimit(adapter, opts.blobStore, () =>
       composeRecentChannelMessages(adapter, opts, ACTIVE_REQUEST_READ_SCOPE),
     );
   }
@@ -2138,7 +2166,7 @@ export async function composeSingleMessageWithLineage(
   requestReadScope?: typeof ACTIVE_REQUEST_READ_SCOPE,
 ): Promise<ResultType<RequestCompositionResult | null, RequestCompositionError>> {
   if (requestReadScope !== ACTIVE_REQUEST_READ_SCOPE) {
-    return withSurfaceRequestReadScope(adapter, () =>
+    return composeWithinLimit(adapter, opts.blobStore, () =>
       composeSingleMessageWithLineage(adapter, opts, ACTIVE_REQUEST_READ_SCOPE),
     );
   }

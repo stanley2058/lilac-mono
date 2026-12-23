@@ -39,6 +39,7 @@ import type {
 const DEFAULT_INBOUND_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_INBOUND_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
+const DOWNLOAD_LIMIT_MS = 60_000;
 const DISCORD_CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
 type DiscordAttachmentState = {
@@ -321,7 +322,10 @@ async function downloadDiscordAttachment(url: URL): Promise<{
     );
   }
 
-  const res = await fetch(url.toString(), { redirect: "follow" });
+  const res = await fetch(url.toString(), {
+    redirect: "follow",
+    signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS),
+  });
   if (!res.ok) {
     throw new Error(`Failed to download attachment (${res.status}): ${url.toString()}`);
   }
@@ -1235,6 +1239,7 @@ async function loadAttachmentBytes(input: {
       }
       const response = await fetch(input.url.toString(), {
         redirect: "follow",
+        signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS),
       });
       if (!response.ok) throw new Error(`Failed to download attachment (${response.status})`);
       if (!response.body) throw new Error("Discord attachment response has no body");
@@ -1331,6 +1336,7 @@ async function appendKnownBlobAttachment(input: {
       }
       const response = await fetch(input.url.toString(), {
         redirect: "follow",
+        signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS),
       });
       if (!response.ok) throw new Error(`Failed to download attachment (${response.status})`);
       if (!response.body) throw new Error("Discord attachment response has no body");
