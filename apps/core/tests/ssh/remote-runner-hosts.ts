@@ -151,7 +151,7 @@ export function isAlive(pid: number): boolean {
 }
 
 // macOS has no `setsid` command.
-const SETSID =
+export const SETSID =
   process.platform === "linux" ? "setsid" : `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV'`;
 
 /**

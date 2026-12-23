@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import fs, { mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -137,26 +137,15 @@ describe("readFile UTF-8 byte limit", () => {
     });
   });
 
-  it("bounds buffered line reads from a zero-size FIFO", async () => {
-    const fifoPath = path.join(root, "stream.fifo");
-    const mkfifo = Bun.spawn(["mkfifo", fifoPath], { stderr: "pipe" });
-    if ((await mkfifo.exited) !== 0) {
-      throw new Error(await new Response(mkfifo.stderr).text());
-    }
+  it("bounds buffered line reads of a file that grew after its size was read", async () => {
+    await writeFile(path.join(root, "empty.txt"), "");
+    const emptyStats = await stat(path.join(root, "empty.txt"));
+    await writeFile(path.join(root, "grown.txt"), Buffer.alloc(17 * 1024 * 1024, 0x61));
 
-    const read = new FileSystem(root).readFile({
-      path: "stream.fifo",
-      maxLines: 1,
-      maxCharacters: 10,
-    });
-    const write = (async () => {
-      const handle = await open(fifoPath, "w");
-      const chunk = Buffer.alloc(1024 * 1024, 0x61);
-      for (let index = 0; index < 17; index++) await handle.write(chunk);
-      await handle.close();
-    })();
-
-    const [result] = await Promise.all([read, write]);
+    const statFile = spyOn(fs, "stat").mockResolvedValueOnce(emptyStats);
+    const result = await new FileSystem(root)
+      .readFile({ path: "grown.txt", maxLines: 1, maxCharacters: 10 })
+      .finally(() => statFile.mockRestore());
     expect(result).toMatchObject({
       success: true,
       content: "aaaaaaaaaa",

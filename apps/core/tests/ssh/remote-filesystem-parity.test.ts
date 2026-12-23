@@ -501,4 +501,47 @@ describe("remote filesystem parity", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "refuses a pipe and a directory the same way",
+    async () => {
+      const root = path.join(tempDir, "special-files");
+      await mkdir(path.join(root, "folder"), { recursive: true });
+      expect(Bun.spawnSync(["mkfifo", path.join(root, "pipe")]).exitCode).toBe(0);
+      const edits = [{ type: "replace_snippet" as const, target: "a", newText: "b" }];
+      for (const file of ["pipe", "folder"]) {
+        const input = { path: file };
+        const read = await local(root).readFile(input);
+        const bytes = await local(root).readFileBytes({ ...input, maxBytes: 100_000 });
+        const edit = await local(root).editFile({ ...input, edits, expectedHash: "0".repeat(64) });
+        if (read.success || bytes.success || edit.success) throw new Error("expected refusals");
+        if (file === "pipe") expect(read.error.message).toContain("not a regular file");
+
+        const remote = { host: HOST, cwd: root, denyPaths };
+        expect(unwrap(await remoteReadTextFile({ ...remote, input }))).toEqual(read);
+        expect(
+          unwrap(await remoteReadFileBytes({ ...remote, filePath: file, maxBytes: 100_000 })),
+        ).toMatchObject({ ok: false, error: bytes.error.message, errorCode: bytes.error.code });
+        expect(
+          unwrap(await remoteEditFile({ ...remote, input: { ...input, edits } })),
+        ).toMatchObject({ success: false, error: edit.error });
+        for (const hunk of [
+          `*** Add File: ${file}\n+text`,
+          `*** Update File: ${file}\n@@\n-a\n+b`,
+          `*** Delete File: ${file}`,
+        ]) {
+          const patchText = `*** Begin Patch\n${hunk}\n*** End Patch`;
+          const applied = (
+            await applyHunksResult(root, unwrap(parsePatchResult(patchText)), { denyPaths })
+          ).match<{ ok: true; output: string } | { ok: false; error: string }>({
+            ok: (output) => ({ ok: true, output }),
+            err: (error) => ({ ok: false, error: error.message }),
+          });
+          expect(applied.ok).toBeFalse();
+          expect(await remoteApplyPatch({ host: HOST, cwd: root, patchText })).toEqual(applied);
+        }
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

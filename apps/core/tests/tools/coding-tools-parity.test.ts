@@ -1,9 +1,8 @@
-import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
   createEditFileInputSchema,
   createGrepInputSchema,
@@ -18,6 +17,7 @@ import {
   readFileInputSchema as sharedReadFileInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { parsePatchResult as parseSharedPatch } from "@stanley2058/lilac-coding-tools/apply-patch";
+import { nodeFileSystemHost, type FileSystemHost } from "@stanley2058/lilac-fs";
 
 import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
@@ -161,11 +161,14 @@ describe("Core coding-tools parity", () => {
   it("stops before the next hunk when cancelled after a completed write", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lilac-core-patch-cancellation-"));
     const controller = new AbortController();
-    const originalWriteFile = fs.writeFile;
-    const write = spyOn(fs, "writeFile").mockImplementationOnce(async (file, data, options) => {
-      await originalWriteFile(file, data, options);
-      controller.abort();
-    });
+    const host: FileSystemHost = {
+      ...nodeFileSystemHost,
+      async writeText(file, content, options) {
+        const written = await nodeFileSystemHost.writeText(file, content, options);
+        controller.abort();
+        return written;
+      },
+    };
     try {
       const result = await applyHunksResult(
         root,
@@ -173,7 +176,7 @@ describe("Core coding-tools parity", () => {
           { type: "add", path: "first.txt", contents: "first" },
           { type: "add", path: "later.txt", contents: "later" },
         ],
-        { signal: controller.signal },
+        { signal: controller.signal, host },
       );
       expect(result).toMatchObject({ status: "error", error: { _tag: "ApplyPatchCancelled" } });
       expect(await readFile(path.join(root, "first.txt"), "utf8")).toBe("first");
@@ -181,7 +184,6 @@ describe("Core coding-tools parity", () => {
         code: "ENOENT",
       });
     } finally {
-      write.mockRestore();
       await rm(root, { recursive: true, force: true });
     }
   });

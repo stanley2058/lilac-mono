@@ -9,6 +9,7 @@ import {
   expandTilde,
   nodeFileSystemHost,
   type FileSystemHost,
+  type HostFileType,
   type FileSystemOperationFailed,
 } from "@stanley2058/lilac-fs";
 import { opaqueErrorMessage } from "@stanley2058/lilac-utils";
@@ -86,12 +87,20 @@ export class ApplyPatchDirectoryDeleteDenied extends TaggedError(
   readonly message: string;
 }> {}
 
+export class ApplyPatchSpecialFileDeleteDenied extends TaggedError(
+  "ApplyPatchSpecialFileDeleteDenied",
+)<{
+  readonly filePath: string;
+  readonly message: string;
+}> {}
+
 export type ApplyPatchError =
   | ApplyPatchOperationError
   | ApplyPatchCancelled
   | ApplyPatchContentMismatch
   | ApplyPatchAccessDenied
-  | ApplyPatchDirectoryDeleteDenied;
+  | ApplyPatchDirectoryDeleteDenied
+  | ApplyPatchSpecialFileDeleteDenied;
 
 async function captureApplyPatchOperation<T>(params: {
   readonly operation: string;
@@ -399,6 +408,27 @@ async function removeIfPresent(
   });
 }
 
+function assertDeletable(
+  filePath: string,
+  type: HostFileType,
+): ResultType<void, ApplyPatchDirectoryDeleteDenied | ApplyPatchSpecialFileDeleteDenied> {
+  if (type === "file") return Result.ok(undefined);
+  if (type === "directory") {
+    return Result.err(
+      new ApplyPatchDirectoryDeleteDenied({
+        filePath,
+        message: `Refusing to delete directory: ${filePath}`,
+      }),
+    );
+  }
+  return Result.err(
+    new ApplyPatchSpecialFileDeleteDenied({
+      filePath,
+      message: `Refusing to delete a path that is not a regular file: ${filePath}`,
+    }),
+  );
+}
+
 async function canonicalizeApplyPatchPath(
   host: FileSystemHost,
   resolvedPath: string,
@@ -499,15 +529,7 @@ export async function applyHunksResult(
           run: () => host.stat(target),
         });
         const inspectResult = inspected.match<ResultType<void, ApplyPatchError>>({
-          ok: (value) =>
-            value.type === "directory"
-              ? Result.err(
-                  new ApplyPatchDirectoryDeleteDenied({
-                    filePath: hunk.path,
-                    message: `Refusing to delete directory: ${hunk.path}`,
-                  }),
-                )
-              : Result.ok(undefined),
+          ok: (value) => assertDeletable(hunk.path, value.type),
           err: (error) =>
             ApplyPatchCancelled.is(error) ? Result.err(error) : Result.ok(undefined),
         });

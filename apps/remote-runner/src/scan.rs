@@ -4,7 +4,6 @@
 //! counts Unicode code points the way JavaScript's string iterator does. Core's parity tests run
 //! the same files through both implementations.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -12,6 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::errors::FsError;
+use crate::fsops::open_for_reading;
 use crate::protocol::{ScanStart, ScanTextRequest};
 
 #[derive(Debug, Serialize)]
@@ -276,7 +276,7 @@ impl LossyDecoder {
 
 pub fn scan_text(request: &ScanTextRequest) -> Result<TextScan, FsError> {
     let path = Path::new(&request.path);
-    let mut file = File::open(path).map_err(|error| FsError::from_io(&error, "open", path))?;
+    let mut file = open_for_reading(path)?;
     let mut scanner = Scanner::new(request);
     let mut hasher = Sha256::new();
     let mut decoder = LossyDecoder {

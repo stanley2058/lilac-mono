@@ -14,6 +14,7 @@ import path from "node:path";
 import { Panic } from "better-result";
 
 import { getTestBlobStore } from "../helpers/blob-store";
+import { isAlive, SETSID, useShortGracePeriods } from "../ssh/remote-runner-hosts";
 import {
   BASH_NO_OUTPUT_TIMEOUT_MS,
   executeBash,
@@ -266,6 +267,37 @@ rmdir "$media_dir"`,
     expect(res.stdout).toContain("tick");
     expect(BASH_NO_OUTPUT_TIMEOUT_MS).toBe(3 * 60 * 1000);
     expect(res.exitCode).not.toBe(0);
+  });
+
+  describe("when a process in another session keeps the output open", () => {
+    useShortGracePeriods();
+
+    async function runWithDaemon(options: { timeoutMs?: number; cancel?: boolean }) {
+      const controller = new AbortController();
+      const result = await executeBash(
+        { command: `${SETSID} sh -c 'echo $$; exec sleep 600' &`, timeoutMs: options.timeoutMs },
+        {
+          abortSignal: controller.signal,
+          onActivity: () => {
+            if (options.cancel) controller.abort();
+          },
+        },
+      );
+      const pid = Number(result.stdout.trim());
+      expect(isAlive(pid)).toBeTrue();
+      process.kill(pid, "SIGKILL");
+      return result;
+    }
+
+    it("returns the captured output after a cancel", async () => {
+      const result = await runWithDaemon({ cancel: true });
+      expect(result.executionError).toMatchObject({ type: "aborted" });
+    });
+
+    it("returns the captured output after the wall deadline", async () => {
+      const result = await runWithDaemon({ timeoutMs: 200 });
+      expect(result.executionError).toMatchObject({ type: "timeout", timeoutKind: "wall_clock" });
+    });
   });
 
   it("returns an exception executionError when cwd is invalid", async () => {

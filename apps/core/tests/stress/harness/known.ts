@@ -38,8 +38,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "edit-invalid-text": ["FAILED"],
   // Linux takes at most 128 KiB for one argument.
   "large-command": ["OPAQUE"],
-  // A read has no way to be cancelled.
-  "read-pipe": ["POISON", "SHUTDOWN", "STUCK"],
   // OpenAI-compatible providers get the image as base64 text, which no context window holds.
   "tool-image": ["FAILED", "POISON"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.

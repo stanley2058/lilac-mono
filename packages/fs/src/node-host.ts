@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
@@ -13,6 +13,7 @@ import {
 } from "./filesystem-operation";
 import type { FileSystemHost, HostStats } from "./filesystem-host";
 import { collectLocalGlobMatches, fileTypeFromStats } from "./glob-walk";
+import { withRegularFile } from "./regular-file";
 import { fuzzyFileSearch, fzfFileSearch, getSearchBackend } from "./search-backend";
 import { scanLocalTextFile } from "./text-scan";
 
@@ -64,6 +65,8 @@ export async function canonicalizeLocalPathAsFarAsExists(
   }
 }
 
+const OVERWRITE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC;
+
 function sha256(input: string | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
 }
@@ -102,26 +105,34 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   readBytePrefix(canonicalPath, limit) {
-    return captureFilesystemOperation("read byte prefix", async () => {
-      await using handle = await fs.open(canonicalPath, "r");
-      const stats = await handle.stat();
-      const buffer = Buffer.alloc(Math.min(limit, stats.size));
-      let size = 0;
-      while (size < buffer.length) {
-        const read = await handle.read(buffer, size, buffer.length - size, size);
-        if (read.bytesRead === 0) break;
-        size += read.bytesRead;
-      }
-      return { bytes: buffer.subarray(0, size), totalBytes: stats.size };
-    });
+    return withRegularFile(
+      "read byte prefix",
+      canonicalPath,
+      constants.O_RDONLY,
+      async (handle) => {
+        const stats = await handle.stat();
+        const buffer = Buffer.alloc(Math.min(limit, stats.size));
+        let size = 0;
+        while (size < buffer.length) {
+          const read = await handle.read(buffer, size, buffer.length - size, size);
+          if (read.bytesRead === 0) break;
+          size += read.bytesRead;
+        }
+        return { bytes: buffer.subarray(0, size), totalBytes: stats.size };
+      },
+    );
   },
 
   readBytes(canonicalPath) {
-    return captureFilesystemOperation("read byte file", () => fs.readFile(canonicalPath));
+    return withRegularFile("read byte file", canonicalPath, constants.O_RDONLY, (handle) =>
+      handle.readFile(),
+    );
   },
 
   readText(path) {
-    return captureFilesystemOperation("read text file", () => fs.readFile(path, "utf-8"));
+    return withRegularFile("read text file", path, constants.O_RDONLY, (handle) =>
+      handle.readFile("utf-8"),
+    );
   },
 
   async hashTextFiles(paths) {
@@ -129,8 +140,8 @@ export const nodeFileSystemHost: FileSystemHost = {
     for (const path of paths) {
       if (hashes.has(path)) continue;
       const read = resultOutcome(
-        await captureFilesystemOperation("read hashline grep result", () =>
-          fs.readFile(path, "utf-8"),
+        await withRegularFile("read hashline grep result", path, constants.O_RDONLY, (handle) =>
+          handle.readFile("utf-8"),
         ),
       );
       if (!read.ok) return Result.err(read.error);
@@ -148,7 +159,9 @@ export const nodeFileSystemHost: FileSystemHost = {
       );
       if (!created.ok) return Result.err(created.error);
     }
-    return captureFilesystemOperation("write file", () => fs.writeFile(path, content));
+    return withRegularFile("write file", path, OVERWRITE_FLAGS, (handle) =>
+      handle.writeFile(content),
+    );
   },
 
   unlink(path) {

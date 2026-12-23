@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
-use std::os::unix::fs::FileTypeExt;
+use std::io::{Read, Write};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
@@ -136,6 +136,28 @@ pub fn stat(path: &str) -> Result<Stats, FsError> {
     })
 }
 
+/// Port of `withRegularFile` in `packages/fs/src/regular-file.ts`.
+fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> Result<fs::File, FsError> {
+    if let Ok(metadata) = fs::metadata(path)
+        && !metadata.is_file()
+        && !metadata.is_dir()
+    {
+        return Err(FsError::other(
+            "EFTYPE",
+            format!("EFTYPE: not a regular file, open '{}'", path.display()),
+        ));
+    }
+    // A pipe that took the file's place after the check must not block the open.
+    options
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| FsError::from_io(&error, "open", path))
+}
+
+pub fn open_for_reading(path: &Path) -> Result<fs::File, FsError> {
+    open_regular(path, fs::OpenOptions::new().read(true))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BytesRead {
@@ -145,7 +167,7 @@ pub struct BytesRead {
 
 pub fn read_prefix(path: &str, limit: u64) -> Result<BytesRead, FsError> {
     let path = Path::new(path);
-    let file = fs::File::open(path).map_err(|error| FsError::from_io(&error, "open", path))?;
+    let file = open_for_reading(path)?;
     let total_bytes = file
         .metadata()
         .map_err(|error| FsError::from_io(&error, "fstat", path))?
@@ -162,7 +184,7 @@ pub fn read_prefix(path: &str, limit: u64) -> Result<BytesRead, FsError> {
 
 /// Opens then reads, reporting each step's failure the way Node does.
 fn read_all(path: &Path) -> Result<Vec<u8>, FsError> {
-    let mut file = fs::File::open(path).map_err(|error| FsError::from_io(&error, "open", path))?;
+    let mut file = open_for_reading(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|error| FsError::from_read(&error))?;
@@ -206,7 +228,15 @@ pub fn write_text(path: &str, content: &str, create_parents: bool) -> Result<(),
                 .map_err(|error| FsError::from_io(&error, "mkdir", parent))?;
         }
     }
-    fs::write(path, content).map_err(|error| FsError::from_io(&error, "open", path))
+    let mut file = open_regular(
+        path,
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true),
+    )?;
+    file.write_all(content.as_bytes())
+        .map_err(|error| FsError::from_io(&error, "open", path))
 }
 
 pub fn unlink(path: &str) -> Result<(), FsError> {

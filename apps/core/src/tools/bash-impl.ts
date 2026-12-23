@@ -1116,6 +1116,17 @@ export async function executeBash(
     hardKillTimer.unref?.();
   };
 
+  // A daemon that the command started leaves the process group and keeps the output open.
+  const OUTPUT_DRAIN_AFTER_TERMINATION_MS = 2000;
+  const outputStop = new AbortController();
+  let childExited = false;
+  let outputStopTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleOutputStop = () => {
+    if (!termination || !childExited || outputStopTimer) return;
+    outputStopTimer = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_TERMINATION_MS);
+    outputStopTimer.unref?.();
+  };
+
   const terminate = (
     reason:
       | { type: "aborted" }
@@ -1129,6 +1140,7 @@ export async function executeBash(
       killProcessGroupBestEffort(pid, "SIGTERM");
       scheduleHardKill();
     }
+    scheduleOutputStop();
   };
 
   let abortListener: (() => void) | null = null;
@@ -1179,6 +1191,10 @@ export async function executeBash(
     if (hardKillTimer && !termination) {
       clearTimeout(hardKillTimer);
       hardKillTimer = null;
+    }
+    if (outputStopTimer) {
+      clearTimeout(outputStopTimer);
+      outputStopTimer = null;
     }
     abortListener?.();
     abortListener = null;
@@ -1436,13 +1452,18 @@ export async function executeBash(
         overflowFilePath: truncatedOutputPaths.stdoutOverflowPath,
         literalSecrets: outputSecrets,
         onActivity: onRawOutput,
+        stopSignal: outputStop.signal,
       }),
       readSanitizedStreamTextCapped(child.stderr, outputConfig.maxPreviewBytes, {
         overflowFilePath: truncatedOutputPaths.stderrOverflowPath,
         literalSecrets: outputSecrets,
         onActivity: onRawOutput,
+        stopSignal: outputStop.signal,
       }),
-      child.exited,
+      child.exited.finally(() => {
+        childExited = true;
+        scheduleOutputStop();
+      }),
     ]);
     stopWatchingExecution();
     if (stdoutResult.status === "rejected" && isPanic(stdoutResult.reason)) {

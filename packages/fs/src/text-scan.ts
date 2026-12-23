@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 
@@ -7,6 +7,7 @@ import { Result, type Result as ResultType } from "better-result";
 
 import { captureFilesystemOperation, type FileSystemOperationFailed } from "./filesystem-operation";
 import { HASHLINE_MAX_LINE_CHARS } from "./hashline";
+import { withRegularFile } from "./regular-file";
 
 const BUFFERED_LINE_READ_MAX_BYTES = 16 * 1024 * 1024;
 const BUFFERED_LINE_ARRAY_MAX_UTF16 = 64 * 1024;
@@ -227,30 +228,36 @@ export async function scanLocalTextFile(
     }
   }
   const streamed = resultOutcome(
-    await captureFilesystemOperation("stream file for reading", async () => {
-      for await (const chunk of createReadStream(canonicalPath, {
-        highWaterMark: streamHighWaterMark,
-      })) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        if (!streamingText && bufferedBytes + bytes.length <= BUFFERED_LINE_READ_MAX_BYTES) {
-          bufferedChunks.push(bytes);
-          bufferedBytes += bytes.length;
-          continue;
-        }
-
-        if (!streamingText) {
-          streamingText = true;
-          for (const buffered of bufferedChunks) {
-            hasher.update(buffered);
-            consumeStreamBytes(buffered);
+    await withRegularFile(
+      "stream file for reading",
+      canonicalPath,
+      constants.O_RDONLY,
+      async (handle) => {
+        for await (const chunk of handle.createReadStream({
+          autoClose: false,
+          highWaterMark: streamHighWaterMark,
+        })) {
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (!streamingText && bufferedBytes + bytes.length <= BUFFERED_LINE_READ_MAX_BYTES) {
+            bufferedChunks.push(bytes);
+            bufferedBytes += bytes.length;
+            continue;
           }
-          bufferedChunks.length = 0;
-        }
 
-        hasher.update(bytes);
-        consumeStreamBytes(bytes);
-      }
-    }),
+          if (!streamingText) {
+            streamingText = true;
+            for (const buffered of bufferedChunks) {
+              hasher.update(buffered);
+              consumeStreamBytes(buffered);
+            }
+            bufferedChunks.length = 0;
+          }
+
+          hasher.update(bytes);
+          consumeStreamBytes(bytes);
+        }
+      },
+    ),
   );
   if (!streamed.ok) return Result.err(streamed.error);
 

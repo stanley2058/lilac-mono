@@ -565,6 +565,8 @@ export async function readSanitizedStreamTextCappedResult(
     onActivity?: () => void;
     outputBudget?: StreamOutputBudget;
     overflowOperations?: BashOutputOverflowOperations;
+    /** Ends the read early and returns the output captured so far. */
+    stopSignal?: AbortSignal;
   },
 ): Promise<ResultType<SanitizedStreamTextResult, BashOutputReadError>> {
   if (!stream || typeof stream === "number") {
@@ -715,6 +717,14 @@ export async function readSanitizedStreamTextCappedResult(
       return Result.err(acquired.error);
     }
     const reader = acquired.value;
+    const stopReading = () => {
+      void captureBashOutputPromise({
+        operation: "cancelling the stream reader",
+        run: () => reader.cancel(),
+      });
+    };
+    if (options?.stopSignal?.aborted) stopReading();
+    options?.stopSignal?.addEventListener("abort", stopReading, { once: true });
     let primaryError: BashOutputStreamError | undefined;
     const consumeOutputBudget = (byteLength: number): BashOutputStreamError | Panic | undefined => {
       const budget = options?.outputBudget;
@@ -779,6 +789,7 @@ export async function readSanitizedStreamTextCappedResult(
       else primaryError = failure;
       break;
     }
+    options?.stopSignal?.removeEventListener("abort", stopReading);
     if (!primaryError && !deferredPanic) {
       const ended = captureBashOutputOperation({
         operation: "finishing output sanitization",
@@ -855,6 +866,8 @@ export async function readSanitizedStreamTextCapped(
     onActivity?: () => void;
     outputBudget?: StreamOutputBudget;
     overflowOperations?: BashOutputOverflowOperations;
+    /** Ends the read early and returns the output captured so far. */
+    stopSignal?: AbortSignal;
   },
 ): Promise<SanitizedStreamTextResult> {
   return adaptToolResultToHost(

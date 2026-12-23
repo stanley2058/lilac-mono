@@ -400,26 +400,77 @@ test("a command larger than one argument may be", async () => {
   check(id, findings);
 });
 
-test("a read that never ends, then a cancel", async () => {
+test("a read of a pipe that nobody writes to", async () => {
   const id = "read-pipe";
-  const pipe = path.join(lane.core.layout.workspace, `${id}`);
+  const pipe = path.join(lane.core.layout.workspace, id);
   await Bun.$`mkfifo ${pipe}`;
+  let answer = "";
+  const { findings } = await lane.run({
+    id,
+    expected: DONE,
+    modelCalls: 2,
+    budgetMs: 10_000,
+    script: (_request, model) => {
+      if (model.step === 0) return { toolCalls: [{ name: "read", args: { path: pipe } }] };
+      answer = model.result("read");
+      return DONE;
+    },
+  });
+  if (!answer.includes("not a regular file")) findings.push({ verdict: "OPAQUE", detail: answer });
+  check(id, findings);
+});
+
+/** The daemon leaves the process group of the command and holds its output open. */
+function daemon(id: string): { readonly command: string; readonly stop: () => Promise<void> } {
+  const pidFile = path.join(lane.core.layout.workspace, `${id}.pid`);
+  return {
+    command: `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 600' & echo started`,
+    stop: async () => void process.kill(Number(await Bun.file(pidFile).text()), "SIGKILL"),
+  };
+}
+
+test("a command whose daemon keeps the output open, then a cancel", async () => {
+  const id = "daemon-output-cancel";
+  const { command, stop } = daemon(id);
   const thread = await lane.session.createThread(id);
   const { findings } = await lane.run({
     id,
     thread,
     modelCalls: 1,
     mayFail: true,
-    budgetMs: 10_000,
-    script: () => ({ toolCalls: [{ name: "read", args: { path: pipe } }] }),
+    budgetMs: 15_000,
+    script: () => ({ toolCalls: [{ name: "bash", args: { command } }] }),
     fault: async (core) => {
       await poll(() => core.model.forScenario(id).length > 0, 10_000);
-      // test-wait-justification: a user cancels after the read has shown no result for a while
+      // test-wait-justification: a user cancels after the command has shown no result for a while
       await Bun.sleep(2_000);
       const input = { threadId: thread, commandId: crypto.randomUUID(), historyGeneration: 0 };
       // Core answers when the run has ended, so the case does not wait for it.
       void lane.session.rpc.runs.cancel(input).catch(() => {});
     },
   });
+  await stop();
+  check(id, findings);
+});
+
+test("a command whose daemon keeps the output open, with a time limit", async () => {
+  const id = "daemon-output-timeout";
+  const { command, stop } = daemon(id);
+  let answer = "";
+  const { findings } = await lane.run({
+    id,
+    expected: DONE,
+    modelCalls: 2,
+    budgetMs: 15_000,
+    script: (_request, model) => {
+      const args = { command, timeoutMs: 1_000 };
+      if (model.step === 0) return { toolCalls: [{ name: "bash", args }] };
+      answer = model.result("bash");
+      return DONE;
+    },
+  });
+  await stop();
+  if (!answer.includes("started")) findings.push({ verdict: "LOSS", detail: answer });
+  if (!answer.includes("wall_clock")) findings.push({ verdict: "OPAQUE", detail: answer });
   check(id, findings);
 });
