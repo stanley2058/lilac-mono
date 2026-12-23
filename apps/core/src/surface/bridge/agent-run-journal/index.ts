@@ -56,6 +56,7 @@ export const agentRunCheckpointV1Schema = z
     questionResultIds: z.array(z.string().min(1)).optional(),
     currentTurnUserId: z.string().optional(),
     anthropicThinkingRepaired: z.boolean().optional(),
+    answerFinished: z.boolean().optional(),
     retainedRequestDeliveries: z.array(retainedDeliverySchema),
   })
   .refine(validMcpImageCheckpointReferences, {
@@ -76,6 +77,7 @@ const agentRunCheckpointDeltaSchema = z.strictObject({
   questionResultIds: z.array(z.string().min(1)).optional(),
   currentTurnUserId: z.string().optional(),
   anthropicThinkingRepaired: z.boolean().optional(),
+  answerFinished: z.boolean().optional(),
   retainedRequestDeliveries: z.array(retainedDeliverySchema),
 });
 
@@ -1192,6 +1194,7 @@ export function createAgentRunCheckpoint(input: {
   readonly questionResultIds?: readonly string[];
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
+  readonly answerFinished?: boolean;
   readonly retainedRequestDeliveries?: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -1206,6 +1209,7 @@ export function createAgentRunCheckpoint(input: {
     ...(input.loadedCatalogIds ? { loadedCatalogIds: [...input.loadedCatalogIds] } : {}),
     ...(input.questionResultIds ? { questionResultIds: [...input.questionResultIds] } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
+    ...(input.answerFinished ? { answerFinished: true } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: [...(input.retainedRequestDeliveries ?? [])],
   };

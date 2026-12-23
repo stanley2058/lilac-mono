@@ -69,6 +69,7 @@ export type Enqueued = {
     partialText: string;
     nativeOutputFrontier?: NativeOutputFrontier;
     anthropicThinkingRepaired?: boolean;
+    answerFinished?: boolean;
   };
   storedRecoveryCheckpoint?: StoredMessageV1[];
   recoveryMcpImages?: McpImageCheckpointReference[];
@@ -248,6 +249,8 @@ export type SessionQueue = {
     messages: ModelMessage[];
     storedMessages: StoredMessageV1[];
     anthropicThinkingRepaired?: boolean;
+    /** The last model turn ended with a full answer, and no other turn has started. */
+    answerFinished: boolean;
     corePrimaryLineage?: RunCorePrimaryLineage;
     toolAuthority: LineageToolAuthority;
     questionContinuation: QuestionContinuation;
@@ -295,6 +298,7 @@ export type SessionQueue = {
         readonly nativeOutputBarrier?: Promise<NativeOutputPublication>;
         readonly nativeOutputFrontier?: NativeOutputFrontier;
         readonly anthropicThinkingRepaired?: boolean;
+        readonly answerFinished?: boolean;
       } | null;
       operation: Promise<void> | null;
       closed: boolean;

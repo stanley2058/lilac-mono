@@ -143,6 +143,39 @@ crashTest("a stop while a piece of the reply is applied", "stop-output", async (
   return findings;
 });
 
+/** The answer is stored, and its run waits for an agent. Core must not ask for that answer again. */
+crashTest("a crash while an answered turn waits for its agent", "crash-answered", async (lane) => {
+  const id = lane.name;
+  const { model } = lane.core;
+  let restarted = false;
+  const child = model.script(`${id}-child`, async () => {
+    // test-wait-justification: the agent has to work for as long as Core takes to end
+    if (!restarted) await Bun.sleep(20_000);
+    return { text: "agent result" };
+  });
+  const task = { task: `${child} go`, title: "Child", mode: "deferred" };
+  const { findings } = await lane.run({
+    id,
+    expected: { text: "The agent works.The agent is done.", records: 0 },
+    modelCalls: 3,
+    script: (request) => {
+      if (JSON.stringify(request.messages).includes("agent result"))
+        return { text: "The agent is done." };
+      if (request.messages.some((message) => message.role === "tool"))
+        return { text: "The agent works." };
+      return { toolCalls: [{ name: "subagent_delegate", args: task }] };
+    },
+    fault: async (core, report) => {
+      await poll(() => model.forScenario(id).length === 2, 20_000);
+      // test-wait-justification: Core stores the answer after the model has sent it, without a signal
+      await Bun.sleep(1_000);
+      restarted = true;
+      await crash(core, report);
+    },
+  });
+  return findings;
+});
+
 for (let part = 0; part < (FULL ? 5 : 3); part++)
   crashTest(`crashes at random moments, part ${part}`, "random-crash", async (lane) => {
     const findings: Finding[] = [];

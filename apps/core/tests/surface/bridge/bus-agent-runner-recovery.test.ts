@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import {
   createLilacBus,
   lilacEventTypes,
+  outReqTopic,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
@@ -2454,5 +2455,194 @@ describe("native output WAL recovery frontier", () => {
       await pluginManager.destroy();
       await bus.close();
     }
+  });
+});
+
+describe("restart after a finished answer", () => {
+  const question: StoredMessageV1 = { role: "user", content: "what is the answer?" };
+
+  /** Runs one request, stops the runner and returns the last checkpoint that it stored. */
+  async function lastCheckpointOf(input: {
+    requestId: string;
+    doStream: Parameters<typeof startScriptedRunner>[0]["doStream"];
+    modelStarted: Promise<void>;
+  }) {
+    const checkpoints: AgentRunCheckpointV1[] = [];
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      agentRunJournal: testJournal({
+        writeCheckpoint: (handle, checkpoint) => {
+          checkpoints.push(checkpoint);
+          return advanceJournal(handle);
+        },
+      }),
+      doStream: input.doStream,
+    });
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: input.requestId,
+      sessionId: "restarted",
+      queue: "prompt",
+      messages: [question],
+    });
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted));
+    harness.runner.activate();
+    await input.modelStarted;
+    await harness.runner.beginDrain({ deadlineMs: 500 });
+    const last = checkpoints.at(-1);
+    if (!last) throw new Error("The run stored no checkpoint");
+    return last;
+  }
+
+  async function resume(input: {
+    requestId: string;
+    checkpoint: AgentRunCheckpointV1;
+    steer?: string;
+  }) {
+    const prompts: string[] = [];
+    const finalTexts: string[] = [];
+    const nativeEvents: NativeOutputEvent[] = [];
+    let recoveredAnswer: string | undefined;
+    const transcripts = new TemporaryTranscriptStore();
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      transcriptStore: transcripts,
+      createNativeOutput: (output) => {
+        recoveredAnswer = output.recoveredAnswer;
+        return createNativeOutputPublisher({
+          requestId: output.requestId,
+          threadId: "thread",
+          turnId: "turn",
+          generation: 0,
+          attemptId: "second-attempt",
+          recoveryFrontier: output.recoveryOutputFrontier,
+          mode: "complete",
+          publish: async (event) => {
+            nativeEvents.push(event);
+            return Result.ok(undefined);
+          },
+        });
+      },
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt.filter(({ role }) => role !== "system")));
+        return level1TextStep("second answer");
+      },
+    });
+    const replies = transcriptResultValue(
+      await harness.bus.subscribeTopic(
+        outReqTopic(input.requestId),
+        { mode: "tail", offset: { type: "now" } },
+        async (message) => {
+          if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
+            finalTexts.push(message.data.finalText);
+          return Result.ok(undefined);
+        },
+        () => "dead-letter",
+      ),
+    );
+    const request = { requestId: input.requestId, sessionId: "restarted" };
+    const accepted = acceptedRunnerDelivery({
+      ...request,
+      requestDeliveryId: crypto.randomUUID(),
+      queue: "prompt",
+      messages: [question],
+    });
+    const head = activeRecoveryHead(accepted, 2, { checkpoint: input.checkpoint });
+    const lifecycle = await harness.observe(input.requestId);
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted, head));
+    if (input.steer) {
+      const steer = acceptedRunnerDelivery({
+        ...request,
+        requestDeliveryId: crypto.randomUUID(),
+        queue: "steer",
+        messages: [{ role: "user", content: input.steer }],
+      });
+      transcriptResultValue(await harness.runner.resumeAcceptedDelivery(steer));
+    }
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+    await replies.stop();
+    const saved = getRequestTranscript(transcripts, { requestId: input.requestId });
+    transcripts.close();
+    return {
+      prompts,
+      finalTexts,
+      recoveredAnswer,
+      nativeTexts: nativeEvents.flatMap(({ payload }) =>
+        payload.type === "text" ? [payload.text] : [],
+      ),
+      nativeEnd: nativeEvents.at(-1)?.payload,
+      saved,
+    };
+  }
+
+  const finishedAnswer = (requestId: string) => {
+    const started = deferred<void>();
+    return lastCheckpointOf({
+      requestId,
+      doStream: async () => {
+        started.resolve(undefined);
+        return level1TextStep("first answer");
+      },
+      modelStarted: started.promise,
+    });
+  };
+
+  it("ends the run with the stored answer and does not ask the model again", async () => {
+    const requestId = "github:restarted:finished";
+    const resumed = await resume({ requestId, checkpoint: await finishedAnswer(requestId) });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.recoveredAnswer).toBe("first answer");
+    expect(resumed.finalTexts).toEqual(["first answer"]);
+    expect(resumed.nativeTexts).toEqual([]);
+    expect(resumed.nativeEnd).toEqual({ type: "terminal", state: "complete" });
+    expect(resumed.saved?.finalText).toBe("first answer");
+    expect(resumed.saved?.messages).toMatchObject([
+      { role: "assistant", content: [{ type: "text", text: "first answer" }] },
+    ]);
+  });
+
+  it("answers a message that arrived after the stored answer", async () => {
+    const requestId = "github:restarted:steered";
+    const resumed = await resume({
+      requestId,
+      checkpoint: await finishedAnswer(requestId),
+      steer: "and why?",
+    });
+
+    expect(resumed.prompts).toHaveLength(1);
+    expect(resumed.prompts[0]).toContain("and why?");
+    expect(resumed.prompts[0]).not.toContain("the server restarted");
+    expect(resumed.finalTexts).toEqual(["first answer\n\nsecond answer"]);
+    expect(resumed.nativeTexts).toEqual(["second answer"]);
+  });
+
+  it("continues an answer that a stop interrupted", async () => {
+    const requestId = "github:restarted:interrupted";
+    const streaming = deferred<void>();
+    const checkpoint = await lastCheckpointOf({
+      requestId,
+      doStream: async ({ abortSignal }) => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "text-start", id: "text" });
+            controller.enqueue({ type: "text-delta", id: "text", delta: "first half" });
+            controller.enqueue({ type: "text-end", id: "text" });
+            abortSignal?.addEventListener("abort", () => controller.error(abortSignal.reason));
+            streaming.resolve(undefined);
+          },
+        }),
+      }),
+      modelStarted: streaming.promise,
+    });
+    expect(JSON.stringify(checkpoint.messages.at(-1))).toContain("first half");
+    const resumed = await resume({ requestId, checkpoint });
+
+    expect(resumed.prompts).toHaveLength(1);
+    expect(resumed.recoveredAnswer).toBeUndefined();
+    expect(resumed.prompts[0]).toContain("the server restarted");
+    expect(resumed.finalTexts).toEqual(["second answer"]);
   });
 });

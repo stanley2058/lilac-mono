@@ -64,6 +64,13 @@ A stored run checkpoint can now end in a tool call without a result, so that a r
 model that the call had started. An older build sends such a call to the provider as it is, and the provider
 refuses it. Before a rollback, let active runs finish.
 
+### Finished answers
+
+A stored run checkpoint can now have `answerFinished`, so that a restarted Core ends a run whose answer is
+complete and does not ask the model again. Checkpoints without the field resume as before. An older build
+rejects a checkpoint that has it and restarts the run from its accepted message. Before a rollback, let
+active runs finish.
+
 ### Tool server, login and review hardening
 
 - The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.

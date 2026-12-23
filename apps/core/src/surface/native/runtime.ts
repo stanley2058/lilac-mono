@@ -821,6 +821,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     requestId: string;
     requestClient: string;
     recoveryOutputFrontier?: NativeOutputFrontier;
+    recoveredAnswer?: string;
     sessionId: string;
     workflowRunId?: string;
     prompt: string;
@@ -851,6 +852,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     };
     activeOutputs.set(input.requestId, active);
     const reply = new HtmlPreviewReply(attempt.attemptId);
+    // The stored answer is not published again, but its preview pages are still to save.
+    if (input.recoveredAnswer) {
+      reply.start("recovered", "recovered");
+      reply.append("recovered", input.recoveredAnswer);
+    }
     let snapshotted = false;
     async function snapshotPreviews(state: Parameters<NativeOutputPublisher["terminal"]>[0]) {
       if (snapshotted || state === "canceled") return;

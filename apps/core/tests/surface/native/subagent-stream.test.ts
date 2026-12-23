@@ -499,3 +499,45 @@ test("child activity text left out of replay loads through the child stream", as
     await f.close();
   }
 }, 15000);
+
+test("a restarted run saves the preview page of the answer that it had finished", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.workspaceRoot, "report.html"), "<h1>Report</h1>");
+    const answer = "Report ready.\n\n```html-preview-file\nreport.html\n```\n";
+    f.publisher.textStart({ partId: "answer", stepId: "step", phase: "final_answer" });
+    f.publisher.textDelta("answer", answer);
+    f.publisher.stepEnd("stop");
+    const { barrier, frontier } = f.publisher.captureCheckpoint();
+    integrationValue(await barrier);
+
+    const restarted = f.runtime.createOutput({
+      getSafetyMode: () => "trusted",
+      requestId: f.child.requestId,
+      sessionId: f.child.sessionId,
+      requestClient: "unknown",
+      workflowRunId: f.child.run.runId,
+      prompt: "Research the question",
+      recoveryOutputFrontier: frontier,
+      recoveredAnswer: answer,
+    });
+    integrationValue(await restarted!.terminal("complete"));
+
+    const reply = await f.client.streams.sync({ target: f.target });
+    if (reply.kind !== "window") throw new Error("Missing child window");
+    const message = reply.slots
+      .flatMap((slot) => (slot.kind === "ready" ? slot.messages : []))
+      .find((message) => message.role === "assistant");
+    if (!message) throw new Error("Missing answer");
+    const preview = f.store
+      .readHtmlPreview("owner", {
+        threadId: f.thread.id,
+        messageId: message.id,
+        path: "report.html",
+      })
+      .unwrap();
+    expect(preview.uploadId).toBeDefined();
+  } finally {
+    await f.close();
+  }
+});
