@@ -7,73 +7,122 @@ import { DYNAMIC_EXPANSION_MARKER } from "../shell";
 
 import { hasRecursiveFlag, hasRecursiveForceFlags } from "./rm-flags";
 
+interface Step {
+  readonly word: RegExp;
+  /** What must not occur between the word before and this one. */
+  readonly barrier: RegExp;
+}
+
+function inOneCommand(...words: readonly RegExp[]): readonly Step[] {
+  return words.map((word) => ({ word, barrier: /[\n;|&)]/gu }));
+}
+
+const GIT = /\bgit\b/giu;
+
 const DANGEROUS_TEXT_PATTERNS: ReadonlyArray<{
-  pattern: RegExp;
+  steps: readonly Step[];
   code: BashSafetyCode;
   reason: string;
 }> = [
   {
-    pattern: /\bgit\b[^\n;|&)]*\breset\s+--hard\b/iu,
+    steps: inOneCommand(GIT, /\breset\s+--hard\b/giu),
     code: "dangerous_git_operation",
     reason: "git reset --hard",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\breset\s+--merge\b/iu,
+    steps: inOneCommand(GIT, /\breset\s+--merge\b/giu),
     code: "dangerous_git_operation",
     reason: "git reset --merge",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bclean\b[^\n;|&)]*(?:-[^\s]*f|--force)\b/iu,
+    steps: inOneCommand(GIT, /\bclean\b/giu, /--force\b/giu),
     code: "dangerous_git_operation",
     reason: "git clean -f",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bbranch\b[^\n;|&)]*\s-[A-Za-z]*D[A-Za-z]*\b/u,
+    steps: [...inOneCommand(GIT, /\bclean\b/giu, /-/gu), { word: /f\b/giu, barrier: /\s/gu }],
+    code: "dangerous_git_operation",
+    reason: "git clean -f",
+  },
+  {
+    steps: inOneCommand(/\bgit\b/gu, /\bbranch\b/gu, /\s-(?=[A-Za-z]*D)[A-Za-z]+\b/gu),
     code: "dangerous_git_operation",
     reason: "git branch -D",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bstash\s+(?:drop|clear)\b/iu,
+    steps: inOneCommand(GIT, /\bstash\s+(?:drop|clear)\b/giu),
     code: "dangerous_git_operation",
     reason: "git stash drop/clear",
   },
   {
-    pattern:
-      /\bgit\b[^\n;|&)]*\bpush\b[^\n;|&)]*(?:\s-[A-Za-z]*f[A-Za-z]*\b|--force(?![-A-Za-z]))/iu,
+    steps: inOneCommand(GIT, /\bpush\b/giu, /\s-(?=[A-Za-z]*f)[A-Za-z]+\b|--force(?![-A-Za-z])/giu),
     code: "dangerous_git_operation",
     reason: "git push --force",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\brestore\b[^\n;|&)]*(?:--worktree|\s-W\b)/iu,
+    steps: inOneCommand(GIT, /\brestore\b/giu, /--worktree|\s-W\b/giu),
     code: "dangerous_git_operation",
     reason: "git restore --worktree",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\brestore\b(?![^\n;|&)]*--staged)/iu,
+    // The last `restore` of a command decides, so the search from each one ends at the next.
+    steps: inOneCommand(GIT, /\brestore\b(?![^\n;|&)]*?(?:--staged|\brestore\b))/giu),
     code: "dangerous_git_operation",
     reason: "git restore",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bcheckout\b[^\n;|&)]*\s--(?:\s|$)/iu,
+    steps: inOneCommand(GIT, /\bcheckout\b/giu, /\s--(?=\s|$)/giu),
     code: "dangerous_git_operation",
     reason: "git checkout --",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bcheckout\b[^\n;|&)]*--pathspec-from-file(?:=|\b)/iu,
+    steps: inOneCommand(GIT, /\bcheckout\b/giu, /--pathspec-from-file(?:=|\b)/giu),
     code: "dangerous_git_operation",
     reason: "git checkout --pathspec-from-file",
   },
   {
-    pattern: /\bgit\b[^\n;|&)]*\bworktree\s+remove\b[^\n;|&)]*(?:\s-f\b|--force\b)/iu,
+    steps: inOneCommand(GIT, /\bworktree\s+remove\b/giu, /\s-f\b|--force\b/giu),
     code: "dangerous_git_operation",
     reason: "git worktree remove --force",
   },
   {
-    pattern: /\bfind\b[^\n;|&]*\s-delete\b/iu,
+    steps: [
+      { word: /\bfind\b/giu, barrier: /[\n;|&]/gu },
+      { word: /\s-delete\b/giu, barrier: /[\n;|&]/gu },
+    ],
     code: "find_delete",
     reason: "find -delete",
   },
 ];
+
+/**
+ * Whether the words occur in this order with no barrier between two of them. One expression for all of
+ * them would try each pair of words, which takes seconds for a long text that repeats one.
+ */
+function hasSteps(text: string, [first, ...rest]: readonly Step[]): boolean {
+  if (!first) return false;
+  let ends = Array.from(text.matchAll(first.word), (match) => match.index + match[0].length);
+  for (const { word, barrier } of rest) {
+    if (ends.length === 0) return false;
+    ends = nextEnds(text, word, ends, barrier);
+  }
+  return ends.length > 0;
+}
+
+function nextEnds(text: string, word: RegExp, previous: readonly number[], barrier: RegExp) {
+  const barriers = Array.from(text.matchAll(barrier), (match) => match.index);
+  const ends: number[] = [];
+  let passedEnds = 0;
+  let passedBarriers = 0;
+  for (const match of text.matchAll(word)) {
+    while ((previous[passedEnds] ?? Infinity) <= match.index) passedEnds += 1;
+    while ((barriers[passedBarriers] ?? Infinity) < match.index) passedBarriers += 1;
+    const nearestEnd = previous[passedEnds - 1] ?? -1;
+    const nearestBarrier = barriers[passedBarriers - 1] ?? -1;
+    if (nearestEnd > nearestBarrier) ends.push(match.index + match[0].length);
+  }
+  return ends;
+}
 
 export function dangerousReasonInText(
   text: string,
@@ -120,14 +169,20 @@ export function dangerousReasonInText(
     if (reason) return reason;
   }
 
-  for (const { pattern, code, reason } of DANGEROUS_TEXT_PATTERNS) {
-    if (pattern.test(text)) return bashSafetyViolation(code, reason);
+  for (const { steps, code, reason } of DANGEROUS_TEXT_PATTERNS) {
+    if (hasSteps(text, steps)) return bashSafetyViolation(code, reason);
   }
   return null;
 }
 
+/**
+ * A quote ends at the first `"` without a backslash, or else at the last one. No character of the first
+ * form can be read in two ways, because the time would double with each backslash.
+ */
+const STATIC_TOKEN = /"(?:\\.|[^"\\]|\\(?!.))*"|"[^]*"|'[^']*'|[^\s]+/gu;
+
 function tokenizeStaticText(text: string): string[] {
-  return Array.from(text.matchAll(/"(?:\\.|[^"])*"|'[^']*'|[^\s]+/gu), (match) =>
+  return Array.from(text.matchAll(STATIC_TOKEN), (match) =>
     markDynamicText(stripMatchingQuotes(match[0] ?? "")),
   );
 }

@@ -354,6 +354,51 @@ describe("analyzeBashCommand", () => {
     }
   });
 
+  it("reads a long malformed command in linear time", () => {
+    const fill = (text: string) => text.repeat(Math.ceil((64 * 1024) / text.length));
+    const texts = [
+      fill("git "),
+      fill("git;"),
+      fill("git clean "),
+      `git clean ${fill("-")}`,
+      `git clean ${fill("-a")}`,
+      `git x ${fill("restore ")}--staged`,
+      `git x --push -${fill("f")}1`,
+      fill("find "),
+      `rm "${fill("\\")}`,
+      `rm "${fill("\\a")}`,
+      `rm ${fill("' ")}`,
+    ];
+    const started = performance.now();
+    for (const text of texts) expect(dangerousReasonInText(text), text.slice(0, 20)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("keeps each verdict on malformed commands that span lines and commands", () => {
+    const cases: readonly (readonly [text: string, reason: string | null])[] = [
+      ["(git -C x reset\n--hard", "git reset --hard"],
+      ["(git; reset --hard", null],
+      ["(git -C x worktree\nremove w --force", "git worktree remove --force"],
+      ["(git x foo-clean-f", "git clean -f"],
+      ["(git x clean -n;x-f", "git clean -f"],
+      ["(git x clean -n; x-f", null],
+      ["(git x restore a restore --staged b", null],
+      ["(git x restore --staged b restore a", "git restore"],
+      ["(git x branch -aD", "git branch -D"],
+      ["(git x branch -aD1", null],
+      ["(find . ) -delete", "find -delete"],
+      ["(find . | x -delete", null],
+    ];
+    for (const [text, reason] of cases)
+      expect(dangerousReasonInText(text)?.reason ?? null, text).toBe(reason);
+  });
+
+  it("ends an open quote at the last quotation mark", () => {
+    const cwd = "/tmp/lilac-project";
+    expect(dangerousReasonInText('rm -r "build\\" /etc', { cwd })?.code).toBe("delete_outside_cwd");
+    expect(dangerousReasonInText('rm -r "build\\" /etc\\" dist', { cwd })).toBeNull();
+  });
+
   it("blocks static protected-path access but does not claim process isolation", () => {
     const options = {
       cwd: "/data/workspace",
