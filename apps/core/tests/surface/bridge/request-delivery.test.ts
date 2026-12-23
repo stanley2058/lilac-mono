@@ -1557,6 +1557,101 @@ describe("durable request delivery", () => {
     }
   });
 
+  test("skips and logs undecodable prepared and cleanup records", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-bad-start-"));
+    const dbPath = path.join(directory, "deliveries.db");
+    const store = new SqliteRequestDeliveryStore<
+      CorePreparedRequestEnvelope,
+      CoreAcceptedRequestWork,
+      CoreRequestOutputMetadata
+    >({ dbPath, codecs: coreRequestDeliveryCodecs });
+    const blobs = await memoryBlobStore();
+    const errors: unknown[] = [];
+    const delivery = coordinator({
+      store,
+      blobStore: blobs,
+      now: () => 2,
+      logger: {
+        debug: () => {},
+        error: (_message, { requestDeliveryId }) => errors.push(requestDeliveryId),
+      },
+    });
+    const prepare = async (requestId: string, withInput: boolean) => {
+      const requestDeliveryId = crypto.randomUUID();
+      const upload = withInput
+        ? await resultValue(
+            blobs.startUpload({
+              source: new TextEncoder().encode(requestId),
+              retention: { kind: "durable" },
+            }),
+          )
+        : undefined;
+      value(
+        store.prepare({
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId, handle: upload?.handle }),
+          inputHandles: upload ? [upload.handle] : [],
+          createdAt: 1,
+        }),
+      );
+      return requestDeliveryId;
+    };
+    const prepared: string[] = [];
+    for (let index = 0; index < 5; index += 1)
+      prepared.push(await prepare(`prepared-${index}`, false));
+    prepared.sort();
+    const ended = [await prepare("ended-0", true), await prepare("ended-1", true)];
+    for (const requestDeliveryId of ended) {
+      value(await delivery.handleDelivery(requestDeliveryId));
+      value(
+        store.terminalize({
+          requestDeliveryId,
+          outcome: { kind: "completed" },
+          terminalAt: 1,
+          transportCommitRequired: false,
+        }),
+      );
+    }
+    const corrupt = new Database(dbPath);
+    corrupt.run(
+      "UPDATE request_delivery_records SET envelope_json = '{' WHERE request_delivery_id = ?",
+      [prepared[1]!],
+    );
+    corrupt.run(
+      "UPDATE request_delivery_records SET input_cleanup_json = '{' WHERE request_delivery_id = ?",
+      [ended[0]!],
+    );
+    corrupt.close();
+    try {
+      const published: string[] = [];
+      const summary = value(
+        await delivery.recoverPreparedPublications(
+          {
+            ...publicationClaimMethods(),
+            publish: async ({ requestDeliveryId }) => {
+              published.push(requestDeliveryId);
+              return Result.ok({ streamId: requestDeliveryId });
+            },
+            classifyFailure: () => ({ certainty: "ambiguous", code: "unexpected" }),
+          },
+          { limit: 2 },
+        ),
+      );
+      expect(published).toEqual(prepared.filter((id) => id !== prepared[1]));
+      expect(summary.failures).toEqual([]);
+      expect(errors).toEqual([prepared[1]]);
+
+      const maintained = value(await delivery.maintain({ now: 10 }));
+      expect(maintained).toMatchObject({ inputObjectsDeleted: 1, failures: [] });
+      expect(errors).toEqual([prepared[1], ended[0]]);
+    } finally {
+      store.close();
+      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test("atomically replaces an accepted alias identity for work, outputs, and recovery", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

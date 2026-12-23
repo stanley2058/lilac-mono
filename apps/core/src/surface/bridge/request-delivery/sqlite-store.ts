@@ -75,6 +75,17 @@ export type AcceptedRecoveryRow<TWork> = {
   readonly record: ResultType<AcceptedRequestDelivery<TWork>, RequestDeliveryCodecFailure>;
 };
 
+export type PreparedRecoveryRow<TEnvelope> = {
+  readonly requestDeliveryId: string;
+  readonly createdAt: number;
+  readonly record: ResultType<PreparedRequestDelivery<TEnvelope>, RequestDeliveryCodecFailure>;
+};
+
+export type InputCleanupRow = {
+  readonly requestDeliveryId: string;
+  readonly record: ResultType<TerminalRequestDelivery, RequestDeliveryCodecFailure>;
+};
+
 function sqliteFailure(operation: string, cause: Error): RequestDeliverySqliteFailure | undefined {
   const classified = classifyBunSqliteError(cause);
   if (!classified) return undefined;
@@ -886,14 +897,15 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  /** Each row decodes on its own so one bad row stays isolated. */
   listPreparedForPublication(input?: {
     readonly limit?: number;
     readonly after?: { readonly createdAt: number; readonly requestDeliveryId: string };
-  }): ResultType<readonly PreparedRequestDelivery<TEnvelope>[], RequestDeliveryStoreError> {
+  }): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> {
     return transaction(
       this.#database,
       "list-prepared",
-      (): ResultType<readonly PreparedRequestDelivery<TEnvelope>[], RequestDeliveryStoreError> => {
+      (): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> => {
         const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
         const rows = input?.after
           ? this.#database
@@ -916,7 +928,13 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
                  ORDER BY created_at, request_delivery_id LIMIT ?`,
               )
               .all(limit);
-        return Result.all(rows.map((row) => this.#decodePrepared(row)));
+        return Result.ok(
+          rows.map((row) => ({
+            requestDeliveryId: row.request_delivery_id,
+            createdAt: row.created_at,
+            record: this.#decodePrepared(row),
+          })),
+        );
       },
     );
   }
@@ -963,13 +981,14 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  /** Each row decodes on its own so one bad row stays isolated. */
   listPendingInputCleanup(input?: {
     readonly limit?: number;
-  }): ResultType<readonly TerminalRequestDelivery[], RequestDeliveryStoreError> {
+  }): ResultType<readonly InputCleanupRow[], RequestDeliveryStoreError> {
     return transaction(
       this.#database,
       "list-input-cleanup",
-      (): ResultType<readonly TerminalRequestDelivery[], RequestDeliveryStoreError> => {
+      (): ResultType<readonly InputCleanupRow[], RequestDeliveryStoreError> => {
         const rows = this.#database
           .query<RequestDeliveryRow, [number]>(
             `SELECT * FROM request_delivery_records
@@ -977,7 +996,12 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
            ORDER BY terminal_at, request_delivery_id LIMIT ?`,
           )
           .all(Math.max(1, Math.min(1_000, input?.limit ?? 100)));
-        return Result.all(rows.map((row) => this.#decodeTerminal(row)));
+        return Result.ok(
+          rows.map((row) => ({
+            requestDeliveryId: row.request_delivery_id,
+            record: this.#decodeTerminal(row),
+          })),
+        );
       },
     );
   }

@@ -23,6 +23,7 @@ type PositionedPayload = Extract<NativeOutputPayload, { position: number }>;
 const TEXT_PART_LIMIT = 8_192;
 const DETAIL_LIMIT = 8_192;
 const OUTPUT_LIMIT = 4_096;
+const RESOURCE_NAME_LIMIT = 512;
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 24);
@@ -333,7 +334,7 @@ function projectEvent(slot: ReadyTurnSlot, event: NativeOutputEvent): ProjectedT
         id: payload.resourceId,
         data: {
           resourceId: payload.resourceId,
-          name: payload.filename,
+          name: payload.filename.slice(0, textSliceEnd(payload.filename, RESOURCE_NAME_LIMIT)),
           mediaType: payload.mediaType,
           size: payload.size,
           state: "ready",

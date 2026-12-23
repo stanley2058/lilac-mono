@@ -4374,18 +4374,27 @@ export class NativeStore {
     );
   }
 
-  /** The links of all delivered deferred sends. */
-  listDeferredSendLinks(): NativeStoreResult<NativeMessageLink[]> {
-    return nativeStoreTransaction(this.db, () =>
-      this.readRows(
-        "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 ORDER BY thread_id,position",
-        [],
-      ).map((groups) =>
-        groups.flatMap((group) =>
-          group.kind === "send-group" ? [this.sendGroupLink(group.value)] : [],
-        ),
-      ),
-    );
+  /** The links of all delivered deferred sends. Each row decodes on its own, so a bad one stays isolated. */
+  listDeferredSendLinks(): NativeStoreResult<
+    { id: string; link: NativeStoreResult<NativeMessageLink> }[]
+  > {
+    return nativeStoreTransaction(this.db, () => {
+      const rows = this.db
+        .query<{ id: string }, []>(
+          "SELECT id FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 ORDER BY thread_id,position",
+        )
+        .all();
+      return Result.ok(
+        rows.map(({ id }) => ({
+          id,
+          link: this.readRecord("send-group", id).andThen((group) =>
+            group?.kind === "send-group"
+              ? Result.ok(this.sendGroupLink(group.value))
+              : Result.err(nativeFailure("invalid", "Deferred send has another record kind")),
+          ),
+        })),
+      );
+    });
   }
 
   /** A group keeps the IDs of messages that were deleted or rewound after their delivery. */

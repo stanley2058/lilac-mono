@@ -646,6 +646,29 @@ test("incoming agent prompts with phase final do not suppress pre-steer unlabell
   ]);
 });
 
+test.each([
+  ["n".repeat(512), 512],
+  ["n".repeat(513), 512],
+  [`${"n".repeat(511)}\u{1f600}`, 511],
+])("a resource name is cut to what clients accept", (filename, length) => {
+  const projected = projectNativeOutput(
+    slot(),
+    event({
+      type: "resource",
+      stepId: "step",
+      position: 1,
+      resourceId: "upload",
+      filename,
+      mediaType: "text/plain",
+      size: 3,
+    }),
+  );
+  const message = displayMessageSchema.parse(projected.slot.messages[1]);
+  expect(message.parts).toMatchObject([
+    { type: "data-resource", data: { name: filename.slice(0, length) } },
+  ]);
+});
+
 test("resource output follows cancellation and recovery frontiers", () => {
   const resource: NativeOutputPayload = {
     type: "resource",

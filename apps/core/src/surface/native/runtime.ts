@@ -566,7 +566,18 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   /** Nothing repeats the link of a deferred send when Core stops right after its delivery. */
   function linkDeferredSends() {
     return Result.gen(function* () {
-      for (const link of yield* store.listDeferredSendLinks()) yield* linkMessages(link);
+      for (const { id, link } of yield* store.listDeferredSendLinks()) {
+        const failure = link
+          .andThen(linkMessages)
+          .match<NativeStoreError | null>({ ok: () => null, err: (error) => error });
+        if (!failure) continue;
+        if (failure._tag === "NativeStoreFailure" && failure.code === "sqlite")
+          return Result.err(failure);
+        options.warn?.(
+          "Native deferred send was not linked to its request",
+          nativeFailure("invalid", `Deferred send ${id}: ${failure.message}`),
+        );
+      }
       return Result.ok(undefined);
     });
   }

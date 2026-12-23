@@ -369,6 +369,41 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("startup skips and logs a deferred send that does not decode", async () => {
+    const fixture = await createNativeIntegrationFixture({
+      seed: (store, _transcript, database) => {
+        const thread = store.createThread("owner", { commandId: "target" }).unwrap();
+        for (const id of ["broken", "kept"]) {
+          store
+            .queueSurfaceSend(
+              "owner",
+              thread.id,
+              id,
+              { id, role: "assistant", parts: [{ type: "text", text: id }] },
+              true,
+            )
+            .unwrap();
+          store.settleSurfaceSends(id).unwrap();
+        }
+        store.deliverSurfaceSends().unwrap();
+        database.run(
+          "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0].silent','maybe') WHERE kind='send-group' AND json_extract(data_json,'$.value.requestId')='broken'",
+        );
+      },
+    });
+    try {
+      await fixture.runtime.stopOutput();
+      (await fixture.runtime.startOutput()).unwrap();
+      const [link] = fixture.transcript.listSurfaceMessagesForRequest({ requestId: "kept" });
+      expect(link?.messageId).toBe("kept");
+      expect(fixture.warnings.map(({ message }) => message)).toEqual([
+        "Native deferred send was not linked to its request",
+      ]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("sidebar pagination crosses the RPC boundary with more than 100 conversations", async () => {
     const fixture = await createNativeIntegrationFixture({ realBus: true });
     try {

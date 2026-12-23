@@ -6,11 +6,16 @@ import type {
 } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
 
-import { SqliteRequestDeliveryStore, type AcceptedRecoveryRow } from "./sqlite-store";
+import {
+  SqliteRequestDeliveryStore,
+  type AcceptedRecoveryRow,
+  type PreparedRecoveryRow,
+} from "./sqlite-store";
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,
   RequestDeliveryAdmissionRejected,
+  type RequestDeliveryCodecFailure,
   RequestDeliveryDeleteFailed,
   RequestDeliveryPublicationFenceRejected,
   RequestDeliveryResolutionFailed,
@@ -539,18 +544,21 @@ export class RequestDeliveryCoordinator<
       });
       const page = selected.match<
         | {
-            readonly kind: "records";
-            readonly records: readonly PreparedRequestDelivery<TEnvelope>[];
+            readonly kind: "rows";
+            readonly rows: readonly PreparedRecoveryRow<TEnvelope>[];
           }
         | { readonly kind: "error"; readonly error: RequestDeliveryStoreError }
       >({
-        ok: (records) => ({ kind: "records", records }),
+        ok: (rows) => ({ kind: "rows", rows }),
         err: (error) => ({ kind: "error", error }),
       });
       if (page.kind === "error") return Result.err(page.error);
-      for (const record of page.records) await recover(record, claimWait !== undefined);
-      const last = page.records.at(-1);
-      if (!last || page.records.length < limit) break;
+      for (const row of page.rows) {
+        const record = this.#decodedRow(row);
+        if (record) await recover(record, claimWait !== undefined);
+      }
+      const last = page.rows.at(-1);
+      if (!last || page.rows.length < limit) break;
       after = {
         createdAt: last.createdAt,
         requestDeliveryId: last.requestDeliveryId,
@@ -665,12 +673,14 @@ export class RequestDeliveryCoordinator<
   }): Promise<ResultType<RequestDeliveryMaintenanceSummary, RequestDeliveryStoreError>> {
     const now = input?.now ?? this.#now();
     const limit = input?.limit;
-    const inputRecords = this.#store.listPendingInputCleanup({ limit });
-    if (inputRecords.isErr()) return Result.err(inputRecords.error);
+    const inputRows = this.#store.listPendingInputCleanup({ limit });
+    if (inputRows.isErr()) return Result.err(inputRows.error);
     let inputObjectsDeleted = 0;
     let outputObjectsDeleted = 0;
     const failures: RequestDeliveryDeleteFailed[] = [];
-    for (const record of inputRecords.value) {
+    for (const row of inputRows.value) {
+      const record = this.#decodedRow(row);
+      if (!record) continue;
       const summary = await this.#deleteInputTargets(record);
       inputObjectsDeleted += summary.deleted;
       failures.push(...summary.failures);
@@ -711,6 +721,23 @@ export class RequestDeliveryCoordinator<
           failures,
         })),
     );
+  }
+
+  #decodedRow<TRecord>(row: {
+    readonly requestDeliveryId: string;
+    readonly record: ResultType<TRecord, RequestDeliveryCodecFailure>;
+  }): TRecord | undefined {
+    return row.record.match<TRecord | undefined>({
+      ok: (record) => record,
+      err: (error) => {
+        this.#logger?.error("request delivery row skipped because it does not decode", {
+          requestDeliveryId: row.requestDeliveryId,
+          errorClass: taggedErrorName(error),
+          errorMessage: error.message,
+        });
+        return undefined;
+      },
+    });
   }
 
   async #handlePrepared(
