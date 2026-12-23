@@ -173,6 +173,7 @@ describe("bash output sanitizer stages match the per-character reference", () =>
         "'",
         "\\",
         "&",
+        "?",
         "#",
         "$",
         "b",

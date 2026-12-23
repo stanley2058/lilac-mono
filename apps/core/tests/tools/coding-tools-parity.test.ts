@@ -170,6 +170,7 @@ describe("Core coding-tools parity", () => {
         await writeFile(path.join(root, name), text);
       }
       await symlink("a.txt", path.join(root, "link.txt"));
+      await symlink("link.txt", path.join(root, "outer.txt"));
       const patch = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
       const result = await applyHunksResult(root, parseSharedPatch(patch).unwrap(), { host });
       const after: Record<string, string> = {};
@@ -263,6 +264,55 @@ describe("Core coding-tools parity", () => {
       "Failed to update a.txt: an earlier hunk of this patch deletes or moves it",
     );
     expect(after).toEqual(files);
+  });
+
+  it.each([
+    ["an update", ["*** Delete File: link.txt", "*** Update File: outer.txt", "@@", "-a", "+b"]],
+    [
+      "an update after a move",
+      [
+        "*** Update File: link.txt",
+        "*** Move to: moved.txt",
+        "@@",
+        "-a",
+        "+b",
+        "*** Update File: outer.txt",
+        "@@",
+        "-a",
+        "+b",
+      ],
+    ],
+    [
+      "a move",
+      [
+        "*** Delete File: link.txt",
+        "*** Update File: outer.txt",
+        "*** Move to: moved.txt",
+        "@@",
+        "-a",
+        "+b",
+      ],
+    ],
+    ["an added file", ["*** Delete File: link.txt", "*** Add File: outer.txt", "+b"]],
+  ])("refuses %s through a link that an earlier hunk removes", async (_name, hunks) => {
+    const files = { "a.txt": "a\n" };
+    const { message, after } = await patchFiles(files, hunks);
+    expect(message).toBe(
+      "Failed to update outer.txt: it is a link, and an earlier hunk of this patch deletes or moves another link to the same file",
+    );
+    expect(after).toEqual(files);
+  });
+
+  it("deletes both links to a file and edits the file itself", async () => {
+    const { message, after } = await patchFiles({ "a.txt": "a\n" }, [
+      "*** Delete File: link.txt",
+      "*** Delete File: outer.txt",
+      "*** Update File: a.txt",
+      "@@",
+      "-a",
+      "+b",
+    ]);
+    expect({ message, after }).toEqual({ message: "", after: { "a.txt": "b\n" } });
   });
 
   it("names the files that have changed when a write fails", async () => {

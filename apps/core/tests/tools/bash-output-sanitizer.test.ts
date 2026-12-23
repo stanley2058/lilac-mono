@@ -152,6 +152,53 @@ describe("bash output sanitizer stream", () => {
   });
 
   it.each([
+    ["cmd&&PASSWORD=ab#cd run", "cmd&&PASSWORD=<redacted> run"],
+    ["cmd &PASSWORD=ab#cd", "cmd &PASSWORD=<redacted>"],
+    ["ls a? b&PASSWORD=ab#cd", "ls a? b&PASSWORD=<redacted>"],
+    [`'a?b'&PASSWORD=ab#cd`, `'a?b'&PASSWORD=<redacted>`],
+    ["PASSWORD=a?b&TOKEN=ab#cd", "PASSWORD=<redacted>&TOKEN=<redacted>"],
+    [`?key="a&PASSWORD=ab#cd`, `?key=<redacted>&PASSWORD=<redacted>`],
+    ["curl -d 'user=a&password=ab#cd'", "curl -d 'user=a&password=<redacted>'"],
+    ["https://x.test/?a=1&token=ab#frag", "https://x.test/?a=1&token=<redacted>#frag"],
+    [
+      "https://x.test/?token=ab&key=cd#frag",
+      "https://x.test/?token=<redacted>&key=<redacted>#frag",
+    ],
+  ])("ends a value at `#` in %j only inside a URL query", async (input, expected) => {
+    for (let cut = 1; cut < input.length; cut += 1) {
+      const chunks = [input.slice(0, cut), input.slice(cut)];
+      expect(await sanitizeChunks(chunks, [])).toBe(expected);
+    }
+  });
+
+  it.each([64 * 1024, 4 * 1024])(
+    "tells a port from a password in long text without spaces in chunks of %d",
+    async (size) => {
+      const sanitize = (text: string) =>
+        sanitizeChunks(
+          Array.from({ length: Math.ceil(text.length / size) }, (_, index) =>
+            text.slice(index * size, (index + 1) * size),
+          ),
+          [],
+        );
+      const segments = "a/".repeat(80_000);
+
+      for (const url of [
+        `https://x.test:8443/${segments}end`,
+        `http://localhost:80?${segments}end`,
+        `"http://localhost:3000/a","https://x.test:65535#a","http://localhost:80",`.repeat(4_000),
+      ]) {
+        expect(await sanitize(url)).toBe(url);
+      }
+      for (const start of ["", "8443", "123456/", "8443-/"]) {
+        expect(await sanitize(`https://user:${start}${"p".repeat(160_000)}@x.test/ end`)).toBe(
+          "https://<redacted>:<redacted> end",
+        );
+      }
+    },
+  );
+
+  it.each([
     ["authorization header", `"h":"Authorization: Bearer hidden-value",`],
     ["JSON header", `"authorization":"Digest a=\\"b\\",c=\\"hidden\\"",`],
     ["query parameter", `"u":"https://x.test/?code=hidden-value&a=1",`],

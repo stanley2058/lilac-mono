@@ -216,6 +216,8 @@ type AssignmentState = "plain" | "key" | "opening" | "redacting";
 type AssignmentScan = { readonly input: string; output: string; copiedFrom: number };
 
 const EQUALS = 0x3d;
+const QUESTION_MARK = 0x3f;
+const WORD_END = /[\s"']/;
 // A key part that straddles two chunks has at most this many characters in the first one.
 const KEY_TAIL_CHARS = Math.max(...SENSITIVE_ASSIGNMENT_KEY_PARTS.map((part) => part.length)) - 1;
 
@@ -244,6 +246,8 @@ export class StreamingSensitiveAssignmentRedactor {
   private valueBody = VALUE_BODY;
   /** The last character of the text before. */
   private previous = "";
+  /** True after a `?` in the same word. Without one, `&` belongs to a command or a form body. */
+  private isInQuery = false;
 
   // No text is held back between chunks.
   write(input: string): string {
@@ -270,11 +274,17 @@ export class StreamingSensitiveAssignmentRedactor {
 
   private findKeyStart(input: string, from: number): number {
     let index = from;
-    while (index < input.length && !isKeyCode(input.charCodeAt(index))) index += 1;
+    while (index < input.length && !isKeyCode(input.charCodeAt(index))) {
+      this.isInQuery = this.isInQuery
+        ? !WORD_END.test(input.charAt(index))
+        : input.charCodeAt(index) === QUESTION_MARK;
+      index += 1;
+    }
     if (index === input.length) return index;
 
     const before = input[index - 1] ?? this.previous;
-    this.valueBody = before === "?" || before === "&" ? QUERY_VALUE_BODY : VALUE_BODY;
+    const isParameter = this.isInQuery && (before === "?" || before === "&");
+    this.valueBody = isParameter ? QUERY_VALUE_BODY : VALUE_BODY;
     this.state = "key";
     this.keyTail = "";
     this.sensitiveKey = false;
@@ -293,7 +303,7 @@ export class StreamingSensitiveAssignmentRedactor {
     // Most identifiers are not assignments, so only a key that reaches "=" is classified.
     if (input.charCodeAt(end) !== EQUALS) {
       this.state = "plain";
-      return end + 1;
+      return end;
     }
 
     this.noteKeyRun(input.slice(from, end));
@@ -310,6 +320,7 @@ export class StreamingSensitiveAssignmentRedactor {
 
   private dropOpening(scan: AssignmentScan, from: number): number {
     const end = matchEnd(VALUE_OPENING, scan.input, from);
+    if (WORD_END.test(scan.input.slice(from, end))) this.isInQuery = false;
     scan.copiedFrom = end;
     if (end < scan.input.length) this.state = "redacting";
     return end;
@@ -318,10 +329,8 @@ export class StreamingSensitiveAssignmentRedactor {
   private dropValue(scan: AssignmentScan, from: number): number {
     const end = matchEnd(this.valueBody, scan.input, from);
     scan.copiedFrom = end;
-    if (end === scan.input.length) return end;
-
-    this.state = "plain";
-    return end + 1;
+    if (end < scan.input.length) this.state = "plain";
+    return end;
   }
 
   private noteKeyRun(run: string): void {
@@ -341,9 +350,16 @@ type OpenSecret = {
 const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
-const OPEN_USERINFO = /https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)[^\s/:@]*(?::|$))/gi;
+const NOT_A_PORT = String.raw`(?!\d{1,5}[/?#"'])`;
+const OPEN_USERINFO = new RegExp(
+  String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)[^\s/:@]*(?::${NOT_A_PORT}|$))`,
+  "gi",
+);
 const USERINFO_END = /[\s@]/g;
-const UNENDED_USERINFO = /(https?:\/\/)[^\s/:@"'&#]*(?::[^\s@"'&#]*|$)/gi;
+const UNENDED_USERINFO = new RegExp(
+  String.raw`(https?:\/\/)[^\s/:@"'&#]*(?::${NOT_A_PORT}[^\s@"'&#]*|$)`,
+  "gi",
+);
 const REDACTED_USERINFO_END = /https?:\/\/<redacted>:<redacted>$/i;
 const TOKEN_PREFIX = /github_pat_|gh[pousr]_|\b(?:xox[baprs]-|sk-|AIza)/g;
 const TOKEN_END = /[^\w-]/g;

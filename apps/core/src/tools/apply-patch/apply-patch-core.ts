@@ -432,15 +432,16 @@ type PatchPlan = {
   readonly signal?: AbortSignal;
   /** What the hunks so far leave in each file, or null where they leave none. */
   readonly contents: Map<string, string | null>;
+  /** The files that the deleted or moved symlinks led to. */
+  readonly removedLinkTargets: Set<string>;
   readonly steps: PatchStep[];
   readonly summary: string[];
 };
 
+type PlannedFileKeys = { readonly entry: string; readonly content: string };
+
 /** Hunks can name one file through different symlinks, and can delete a symlink without its target. */
-async function plannedFileKeys(
-  plan: PatchPlan,
-  resolvedPath: string,
-): Promise<{ entry: string; content: string }> {
+async function plannedFileKeys(plan: PatchPlan, resolvedPath: string): Promise<PlannedFileKeys> {
   const canonicalize = async (target: string) =>
     // Reading or writing the file reports why its path does not resolve.
     (await plan.host.canonicalizeAsFarAsExists(target)).match({
@@ -455,15 +456,43 @@ async function plannedFileKeys(
   return { entry, content: plan.contents.has(entry) ? entry : target };
 }
 
-async function planWrite(plan: PatchPlan, target: string, content: string, change: string) {
-  const keys = await plannedFileKeys(plan, target);
-  plan.contents.set(keys.content, content);
+/** The host does not tell which links a link leads through, so any removed link to its file counts. */
+async function editableFileKeys(
+  plan: PatchPlan,
+  filePath: string,
+): Promise<ResultType<PlannedFileKeys, ApplyPatchContentMismatch>> {
+  const keys = await plannedFileKeys(plan, filePath);
+  const isLink = keys.content !== keys.entry;
+  if (!isLink || !plan.removedLinkTargets.has(keys.content)) return Result.ok(keys);
+  return Result.err(
+    new ApplyPatchContentMismatch({
+      filePath,
+      message: `Failed to update ${filePath}: it is a link, and an earlier hunk of this patch deletes or moves another link to the same file`,
+    }),
+  );
+}
+
+function markRemoved(plan: PatchPlan, { entry, content }: PlannedFileKeys): void {
+  plan.contents.set(entry, null);
+  if (content !== entry) plan.removedLinkTargets.add(content);
+}
+
+async function planWrite(
+  plan: PatchPlan,
+  target: string,
+  content: string,
+  change: string,
+): Promise<ResultType<void, ApplyPatchContentMismatch>> {
+  const keys = await editableFileKeys(plan, target);
+  if (keys.isErr()) return Result.err(keys.error);
+  plan.contents.set(keys.value.content, content);
   plan.steps.push({
     operation: `writing ${target}`,
     run: () => plan.host.writeText(target, content, { createParents: true }),
     change,
   });
   plan.summary.push(change);
+  return Result.ok();
 }
 
 async function planAdd(
@@ -473,8 +502,23 @@ async function planAdd(
   const target = resolvePath(plan.baseDir, hunk.path);
   const allowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
   if (allowed.isErr()) return Result.err(allowed.error);
-  await planWrite(plan, target, hunk.contents, `A ${toDisplayPath(target, plan.baseDir)}`);
-  return Result.ok();
+  return await planWrite(plan, target, hunk.contents, `A ${toDisplayPath(target, plan.baseDir)}`);
+}
+
+async function inspectDeletable(
+  plan: PatchPlan,
+  filePath: string,
+  target: string,
+): Promise<ResultType<void, ApplyPatchError>> {
+  const inspected = await runHostOperation({
+    operation: `inspecting ${target}`,
+    signal: plan.signal,
+    run: () => plan.host.stat(target),
+  });
+  return inspected.match<ResultType<void, ApplyPatchError>>({
+    ok: (value) => assertDeletable(filePath, value.type),
+    err: (error) => (ApplyPatchCancelled.is(error) ? Result.err(error) : Result.ok(undefined)),
+  });
 }
 
 async function planDelete(
@@ -485,20 +529,12 @@ async function planDelete(
   const allowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
   if (allowed.isErr()) return Result.err(allowed.error);
   const keys = await plannedFileKeys(plan, target);
-  if (!plan.contents.has(keys.content)) {
-    const inspected = await runHostOperation({
-      operation: `inspecting ${target}`,
-      signal: plan.signal,
-      run: () => plan.host.stat(target),
-    });
-    const deletable = inspected.match<ResultType<void, ApplyPatchError>>({
-      ok: (value) => assertDeletable(hunk.path, value.type),
-      err: (error) => (ApplyPatchCancelled.is(error) ? Result.err(error) : Result.ok(undefined)),
-    });
-    if (deletable.isErr()) return Result.err(deletable.error);
-  }
+  const deletable = plan.contents.has(keys.content)
+    ? Result.ok()
+    : await inspectDeletable(plan, hunk.path, target);
+  if (deletable.isErr()) return Result.err(deletable.error);
   const change = `D ${toDisplayPath(target, plan.baseDir)}`;
-  plan.contents.set(keys.entry, null);
+  markRemoved(plan, keys);
   plan.steps.push({
     operation: `removing ${target}`,
     run: () => removeIfPresent(plan.host, target),
@@ -519,15 +555,18 @@ async function planUpdate(
   const targetAllowed = await assertAllowed(plan.host, target, plan.denyAbs, "patch");
   if (targetAllowed.isErr()) return Result.err(targetAllowed.error);
 
-  const keys = await plannedFileKeys(plan, source);
-  const original = await readPlannedText(plan, source, plan.contents.get(keys.content));
+  const keys = await editableFileKeys(plan, source);
+  if (keys.isErr()) return Result.err(keys.error);
+  const original = await readPlannedText(plan, source, plan.contents.get(keys.value.content));
   if (original.isErr()) return Result.err(original.error);
   const updated = updateContent(original.value, source, hunk.chunks);
   if (updated.isErr()) return Result.err(updated.error);
 
-  await planWrite(plan, target, updated.value, `M ${toDisplayPath(target, plan.baseDir)}`);
+  const change = `M ${toDisplayPath(target, plan.baseDir)}`;
+  const written = await planWrite(plan, target, updated.value, change);
+  if (written.isErr()) return Result.err(written.error);
   if (target === source) return Result.ok();
-  plan.contents.set(keys.entry, null);
+  markRemoved(plan, keys.value);
   plan.steps.push({
     operation: `removing moved source ${source}`,
     run: () => removeIfPresent(plan.host, source),
@@ -636,6 +675,7 @@ export async function applyHunksResult(
     denyAbs,
     signal: options?.signal,
     contents: new Map(),
+    removedLinkTargets: new Set(),
     steps: [],
     summary: [],
   };
