@@ -78,10 +78,11 @@ const cmdRequestMessageDataShapeSchema = z.strictObject({
   raw: z.unknown().optional(),
 });
 
-function findManagedInlineData(value: unknown): PropertyKey[] | null {
+/** Text in the other fields may look like a data URL. Their schemas already refuse binary content. */
+function findManagedInlineData(data: { readonly raw?: unknown }): PropertyKey[] | null {
   const seen = new WeakSet<object>();
   const pending: Array<{ readonly value: unknown; readonly path: PropertyKey[] }> = [
-    { value, path: [] },
+    { value: data.raw, path: ["raw"] },
   ];
   while (pending.length > 0) {
     const entry = pending.pop();
@@ -93,7 +94,7 @@ function findManagedInlineData(value: unknown): PropertyKey[] | null {
     ) {
       return entry.path;
     }
-    if (typeof entry.value === "string" && /^data:[^,]*,/iu.test(entry.value)) {
+    if (typeof entry.value === "string" && /^data:[^,\s]*;base64,/iu.test(entry.value)) {
       return entry.path;
     }
     if (entry.value instanceof URL && entry.value.protocol === "data:") return entry.path;

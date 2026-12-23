@@ -317,6 +317,42 @@ describe("canonical Lilac event codecs", () => {
     expect(raw.messages).toEqual([]);
   });
 
+  it("accepts request text that only looks like a data URL", () => {
+    const request = compatibilityFixtureFor(lilacEventTypes.CmdRequestMessage).message;
+    const text = 'data: {"id":1,"done":false}\n\ndata: [DONE]';
+    const messages = [
+      { role: "user", content: text },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Data: sales are up, costs are down." },
+          { type: "tool-call", toolCallId: "call-1", toolName: "bash", input: { command: text } },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call-1",
+            toolName: "bash",
+            output: { type: "json", value: { stdout: text, dataBase64: "aGVsbG8=" } },
+          },
+        ],
+      },
+    ];
+    const decoded = decodeLilacMessage({
+      ...request,
+      data: {
+        requestDeliveryId: crypto.randomUUID(),
+        queue: "prompt",
+        messages,
+        raw: { customCommand: { text } },
+      },
+    });
+    expect(decoded.status).toBe("ok");
+  });
+
   it("enforces static and request-output topic coherence", () => {
     const workflowFixture = compatibilityFixtureFor(lilacEventTypes.EvtWorkflowRunChanged);
     const outputFixture = compatibilityFixtureFor(lilacEventTypes.EvtAgentOutputDeltaText);
