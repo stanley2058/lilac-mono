@@ -152,7 +152,7 @@ export class Tab {
   }
 }
 
-/** Playwright keeps the profile in `directory`. Chrome does not, because its socket needs a short path. */
+/** Playwright puts the profile in `directory`. Chrome keeps the usual TMPDIR: its socket needs a short path. */
 async function launchIn(directory: string, options: LaunchOptions): Promise<Chromium> {
   const env = { ...process.env };
   process.env.TMPDIR = directory;

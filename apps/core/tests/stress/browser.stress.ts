@@ -102,10 +102,10 @@ function lastTurn(store: NativeThreadStore) {
 
 const isActive = (state: string | undefined) => state === "running" || state === "pending";
 
-/** Whether Core has sent `part` of an answer that goes on. */
-function isStreaming(store: NativeThreadStore, part: string): boolean {
+/** How much Core has sent of an answer that goes on. */
+function streamedLength(store: NativeThreadStore): number {
   const turn = lastTurn(store);
-  return isActive(turn?.state) && JSON.stringify(turn?.messages).includes(part);
+  return isActive(turn?.state) ? JSON.stringify(turn?.messages).length : 0;
 }
 
 /** Waits until Core has the whole answer, which the lane checks by itself. */
@@ -213,7 +213,7 @@ test("a page that opens while other threads stream", async () => {
   const id = "browser-open-busy";
   const opened = await lane.session.createThread("Opened thread");
   const expected = payload("paragraphs", 128 * KIB);
-  const script = () => ({ text: expected.text, pace: { delta: 64, durationMs: 10_000 } });
+  const script = () => ({ text: expected.text, pace: { delta: 64, durationMs: 16_000 } });
   const others = lane.core.model.script("others", script);
   const small = payload("paragraphs", 16 * KIB);
   const later = lane.core.model.script("later", () => ({
@@ -233,14 +233,17 @@ test("a page that opens while other threads stream", async () => {
       );
       const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
       const stores = threads.map((thread) => lane.session.watch(thread));
-      const streaming = () => stores.every((store) => isStreaming(store, record(20)));
-      if (!(await poll(streaming, 10_000))) throw new Error("The other threads do not stream");
+      const lengths = () => stores.map(streamedLength);
+      if (!(await poll(() => Math.min(...lengths()) > 5 * KIB, 10_000)))
+        throw new Error("The other threads do not stream");
       const tab = await browser.open(lane, opened);
-      if (!streaming()) throw new Error("The other threads ended before the page had loaded");
+      const before = lengths();
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
       const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
       if (loads === 0) throw new Error("The page did not load");
+      if (lengths().some((length, index) => length <= before[index]!))
+        throw new Error("The other threads did not stream while the page was watched");
       if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
       const answer = lane.ask(opened, `${later} go`, 60_000);
       await checkGrowth("later", opened, tab, record(20), report);
@@ -296,7 +299,7 @@ test("a page that opens in the middle of a long turn", async () => {
       if (!(await poll(() => loadMore(tab), 20_000)))
         report("STUCK", "the page does not load the whole turn");
       // The page folds the steps of a turn that has ended.
-      await tab.page.locator('[data-ui="work-summary"]').click();
+      await tab.page.locator('button[data-ui="work-summary"]').click();
       for (const text of [start, half])
         if (!(await tab.shows(text, 5_000)))
           report("LOSS", `the page does not show ${JSON.stringify(text)}`);

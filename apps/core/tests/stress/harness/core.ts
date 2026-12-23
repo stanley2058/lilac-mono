@@ -24,9 +24,13 @@ const RUNS = path.join(REPO_ROOT, "node_modules/.cache/lilac-stress");
 const MEMORY_LIMIT = "4G";
 const WEB_BUILD = "apps/web/dist";
 
-/** A tool that left its process group outlives Core, but not the scope that Core ran in. */
+/**
+ * A tool that left its process group outlives Core, but not the scope that Core ran in. A web build or a
+ * browser that still runs would write the directory again.
+ */
 const REMOVAL = `cat
 systemctl --user kill --signal=KILL "$2-*.scope"
+while pkill -KILL -f "(--outDir |--user-data-dir=)$1/"; do sleep 0.05; done
 exec rm -rf "$1"`;
 
 /** Names what Core runs in, so that whoever has the case directory finds it. */
