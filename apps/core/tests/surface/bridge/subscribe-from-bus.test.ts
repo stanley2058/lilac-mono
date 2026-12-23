@@ -78,6 +78,7 @@ class FakeOutputStream {
   public aborted: string | undefined;
   public nextPushFailure: Error | null = null;
   public nextAbortFailure: Error | null = null;
+  public finishFailure: string | null = null;
   public finishResult: SurfaceOutputResult | null = null;
   private created = false;
 
@@ -132,6 +133,15 @@ class FakeOutputStream {
   }
 
   async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
+    if (this.finishFailure !== null) {
+      return Result.err(
+        new SurfaceUnavailable({
+          platform: this.platform,
+          operation: "finish-output",
+          message: this.finishFailure,
+        }),
+      );
+    }
     this.finished = true;
     if (this.finishResult) return Result.ok(this.finishResult);
     const last: MsgRef = { platform: "discord", channelId: "chan", messageId: "m_out" };
@@ -168,6 +178,7 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   public typingStarts: SessionRef[] = [];
   public typingStops = 0;
   public deletedMsgs: MsgRef[] = [];
+  public sentTexts: Array<string | undefined> = [];
   public outputFinalTextMode: SurfaceFinalTextMode = "continuation";
   public outputFinalTextModesByStart: SurfaceFinalTextMode[] = [];
   public terminalPartTypes = new Set<SurfaceOutputPart["type"]>();
@@ -234,11 +245,16 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   }
 
   async sendMsg(
-    _sessionRef: SessionRef,
-    _content: ContentOpts,
+    sessionRef: SessionRef,
+    content: ContentOpts,
     _opts?: SendOpts,
   ): Promise<SurfaceOperationResult<MsgRef>> {
-    throw new Error("not implemented");
+    this.sentTexts.push(content.text);
+    return Result.ok({
+      platform: sessionRef.platform,
+      channelId: sessionRef.channelId,
+      messageId: `m_sent_${this.sentTexts.length}`,
+    } as MsgRef);
   }
   async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     throw new Error("not implemented");
@@ -1931,6 +1947,28 @@ describe("bridgeBusToAdapter", () => {
       contextHasCommit: false,
     });
     expect(accepted.cursor).not.toBe(failed.cursor);
+
+    await bridge.stop();
+  });
+
+  it("tells the user once when an answer cannot be finished, and ends the relay", async () => {
+    const { adapter, bridge, publishReply, publishDelta, publishOutput } = await startRelay(
+      "discord:chan:finish_failure",
+    );
+
+    await publishReply();
+    await publishDelta("partial");
+    if (!adapter.stream) throw new Error("relay output stream was not started");
+    adapter.stream.finishFailure = "forced finish failure";
+    await publishOutput(lilacEventTypes.EvtAgentOutputResponseText, {
+      finalText: "partial answer",
+    });
+
+    expect(adapter.sentTexts).toEqual([
+      "This answer could not be posted in full. Ask me to send it again.",
+    ]);
+    expect(adapter.stream.aborted).toBe("failed");
+    expect(adapter.typingStops).toBe(1);
 
     await bridge.stop();
   });

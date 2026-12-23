@@ -196,6 +196,7 @@ type BusToAdapterEffect =
   | "publish-output-created"
   | "push-output"
   | "reanchor-output"
+  | "send-failure-notice"
   | "start-output"
   | "start-typing"
   | "stop-output-subscription"
@@ -224,6 +225,7 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
 }
 
 const RELAY_START_RETRY_MS = 500;
+const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
 
 type ResultSubscription = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
@@ -1490,6 +1492,37 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
     };
 
+    const giveUpOutput = async () => {
+      await superviseBusToAdapterCleanup([
+        () =>
+          runBusToAdapterBestEffort({
+            operation: "abort-output",
+            effect: async () => {
+              adaptSurfaceOperationToRelay("abort-output", await out.abort("failed"));
+            },
+          }),
+        () =>
+          runBusToAdapterBestEffort({
+            operation: "send-failure-notice",
+            effect: async () => {
+              const notice = await adapter.sendMsg(sessionRef, {
+                text: FAILED_OUTPUT_NOTICE,
+                style: "plain",
+              });
+              publishCreatedForToken(streamToken)(
+                adaptSurfaceOperationToRelay("send-failure-notice", notice),
+              );
+            },
+            logger,
+            logLevel: "warn",
+            logMessage: "failed to tell the user about incomplete output",
+            context: { requestId, sessionId },
+          }),
+        relayStop,
+        clearIngressAcknowledgement,
+      ]);
+    };
+
     const pushOutputPart = async (
       part: SurfaceOutputPart,
     ): Promise<ResultType<SurfaceOutputPartDisposition, OutReqPushFailed>> => {
@@ -1883,9 +1916,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             }
 
             return { status: "continue" } as const;
-          })().finally(() => {
-            handlingOutputEvent = false;
-          });
+          })()
+            .then(async (settled) => {
+              // Before the flag changes, because relayStop would then wait for this handler.
+              if (processingError) await giveUpOutput();
+              return settled;
+            })
+            .finally(() => {
+              handlingOutputEvent = false;
+            });
           if (outcome.status === "return") return outcome.value;
         });
 

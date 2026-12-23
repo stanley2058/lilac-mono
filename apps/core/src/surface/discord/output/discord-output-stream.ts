@@ -37,6 +37,7 @@ import {
   SurfaceOperationPartiallyCompleted,
   SurfaceUnavailable,
   settleSurfaceFallback,
+  surfaceRetryAfterMs,
   type SurfaceOperation,
   type SurfaceOperationError,
   type SurfaceOperationResult,
@@ -50,12 +51,14 @@ import type {
 } from "../../types";
 import { isSubagentToolDisplay, mergeSubagentToolStatus } from "../../subagent-tool-status";
 import type { MarkdownTableRenderOptions } from "../../../shared/markdown-table-renderer";
+import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
 
 import {
   DiscordEmbedSyncFailed,
   getEmbedPusherConstants,
-  startEmbedPusher,
+  createEmbedPusher,
   type EmbedEditOutcome,
+  type EmbedPusher,
 } from "./embed-pusher";
 import { chunkMarkdownForEmbeds } from "./markdown-chunker";
 import { normalizeDiscordBlockquotes } from "./discord-markdown-normalize";
@@ -149,6 +152,11 @@ function discordOutputFailure(operation: SurfaceOperation, error: Error): Surfac
     stack: redactErrorTextForLog(error.stack ?? error.name),
   });
   return new SurfaceUnavailable({ platform: "discord", operation, message: error.message });
+}
+
+function discordRetryAfterMs(error: Error): number | null {
+  const classified = classifyDiscordSurfaceError("finish-output", error);
+  return classified && surfaceRetryAfterMs(classified);
 }
 
 async function captureDiscordOutputOperation<T>(
@@ -714,14 +722,14 @@ async function editMessage(
   });
 }
 
-async function createMessage(create: () => Promise<Message>): Promise<ResultType<Message, Error>> {
-  const created = await Result.tryPromise({ try: create, catch: captureDiscordSurfaceError });
-  if (created.isErr()) {
-    const cause = created.error;
+async function captureDiscordCall<T>(call: () => Promise<T>): Promise<ResultType<T, Error>> {
+  const captured = await Result.tryPromise({ try: call, catch: captureDiscordSurfaceError });
+  if (captured.isErr()) {
+    const cause = captured.error;
     if (Panic.is(cause)) return adaptDiscordOutputResultToHost(Result.err(cause));
     return Result.err(cause);
   }
-  return Result.ok(created.value);
+  return Result.ok(captured.value);
 }
 
 async function safeEdit(msg: Message, options: Parameters<Message["edit"]>[0]): Promise<boolean> {
@@ -769,8 +777,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private cancelCustomId: string | null = null;
 
   private running: Promise<void> | null = null;
-  private usedEmbedPusher = false;
-  private previewFailureLogged = false;
+  private embedPusher: EmbedPusher | null = null;
+  private displayFailed = false;
+  // Only an answer waits for Discord. A cancel, a tool call, or a notice gets one attempt.
+  private finalRetries = RetryBudget.none();
   private previewNonce: string | null = null;
   private finalTextSegments: readonly string[] | null = null;
   private renderedTextCacheInput: string | null = null;
@@ -793,6 +803,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       outputNotification?: boolean;
       reasoningDisplayMode: "none" | "simple" | "detailed";
       workingIndicators: readonly string[];
+      retryClock?: RetryClock;
     },
   ) {
     const startTs = this.deps.opts?.requestStartedAtMs;
@@ -1069,17 +1080,16 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return this.shouldShowProgressTitle();
   }
 
-  /** The final reply carries the answer in preview mode, so a failed preview must not stop it. */
-  private async withoutPreviewFailure(effect: () => Promise<void>): Promise<void> {
-    if (!this.isPreviewMode()) return await effect();
+  /** For output that a later message or edit shows again, so that its failure stops nothing. */
+  private async displayBestEffort(effect: () => Promise<void>): Promise<void> {
     const shown = await captureDiscordOutputOperation("push-output", effect);
-    shown.match({ ok: () => undefined, err: (error) => this.logPreviewFailure(error) });
+    shown.match({ ok: () => undefined, err: (error) => this.noteDisplayFailure(error) });
   }
 
-  private logPreviewFailure(error: Error): void {
-    if (this.previewFailureLogged) return;
-    this.previewFailureLogged = true;
-    outputLogger.warn("discord preview is behind", {
+  private noteDisplayFailure(error: Error): void {
+    if (this.displayFailed) return;
+    this.displayFailed = true;
+    outputLogger.warn("discord output is behind", {
       requestId: this.deps.opts?.requestId,
       channelId: this.deps.sessionRef.channelId,
       errorMessage: redactErrorTextForLog(error.message),
@@ -1096,8 +1106,28 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return message;
   }
 
-  private async ensureVisible(): Promise<void> {
-    await this.withoutPreviewFailure(() => this.ensureStarted());
+  private async retryFinal<T>(call: () => Promise<T>): Promise<T> {
+    const settled = await retryTemporary(
+      this.finalRetries,
+      () => captureDiscordCall(call),
+      discordRetryAfterMs,
+    );
+    return adaptDiscordOutputResultToHost(settled);
+  }
+
+  /** Discord returns the first message for a repeated nonce, so a retry cannot post a part twice. */
+  private async createFinalMessage(
+    create: (once: DiscordNonceOptions) => Promise<Message>,
+  ): Promise<Message> {
+    const once: DiscordNonceOptions = { nonce: newDiscordNonce(), enforceNonce: true };
+    return await this.retryFinal(() => create(once));
+  }
+
+  private async fetchFinalChannel(channelId: string): Promise<Channel & SendableDiscordChannel> {
+    const fetched = await this.retryFinal(() =>
+      fetchTextChannelResult(this.deps.client, channelId),
+    );
+    return adaptDiscordOutputResultToHost(fetched);
   }
 
   private async ensureStarted(): Promise<void> {
@@ -1218,81 +1248,84 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       );
     };
 
-    this.usedEmbedPusher = true;
     const firstMessageReady = Promise.withResolvers<void>();
-    this.running = this.withoutPreviewFailure(async () => {
-      const pushed = await startEmbedPusher({
-        createFirst: async (emb) => {
-          const recovered = await claimRecoveredMessage({
-            content: null,
-            embeds: [emb],
-            components: buildCancelComponents(true),
-          });
-          if (recovered) {
-            firstMessageReady.resolve();
-            return Result.ok(recovered);
-          }
-          const sent = await createMessage(() =>
-            this.createPreviewMessage((once) =>
-              channel.send({
-                ...once,
-                embeds: [emb],
-                reply:
-                  this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
-                    ? { messageReference: this.deps.opts.replyTo.messageId }
-                    : undefined,
-                components: buildCancelComponents(true),
-                allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
-              }),
-            ),
-          );
-          return sent.map((first) => {
-            registerFirstMessage(first);
-            firstMessageReady.resolve();
-            return first;
-          });
-        },
-        createReply: async (parent, emb) => {
-          const sent = await createMessage(() =>
-            this.createPreviewMessage((once) =>
-              parent.reply({
-                ...once,
-                embeds: [emb],
-                allowedMentions: this.getAllowedMentions({ isReply: false, isFinalLane: false }),
-              }),
-            ),
-          );
-          return sent.map((msg) => {
-            // Notify immediately so the router can treat replies-to-this message as "active".
-            const ref = asDiscordMsgRef(discordSessionRef.channelId, msg.id);
-            this.created.push(ref);
-            this.trackTransientPreviewRef(ref);
-            this.notifyCreated(ref);
-            return msg;
-          });
-        },
-        getContent: (isStreaming) => this.getStreamingDisplayText(isStreaming),
-        getProgressTitle: () => this.getProgressTitle(),
-        getReasoningValue: () => this.getReasoningValue(),
-        shouldHeartbeatProgress: () => this.isProgressTimerLive(),
-        getActionsLines: () =>
-          buildDiscordProgressLines({ tools: this.toolLines, subagents: this.subagentLines }),
-        getStatsLine: () => this.statsForNerdsLine,
-        getMaxLength,
-        streamDone: this.done.promise,
-        useSmartSplitting: this.deps.useSmartSplitting,
-        editMessage,
-        onFailedTick: this.isPreviewMode()
-          ? (error) => {
-              this.logPreviewFailure(error.cause);
-              firstMessageReady.resolve();
-            }
-          : undefined,
-        getFirstMessageEditExtras: (isStreaming) => ({
-          components: isStreaming ? buildCancelComponents(true) : [],
-        }),
-      });
-      const res = adaptDiscordOutputResultToHost(pushed);
+    this.embedPusher = createEmbedPusher({
+      createFirst: async (emb) => {
+        const recovered = await claimRecoveredMessage({
+          content: null,
+          embeds: [emb],
+          components: buildCancelComponents(true),
+        });
+        if (recovered) {
+          firstMessageReady.resolve();
+          return Result.ok(recovered);
+        }
+        const sent = await captureDiscordCall(() =>
+          this.createPreviewMessage((once) =>
+            channel.send({
+              ...once,
+              embeds: [emb],
+              reply:
+                this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
+                  ? { messageReference: this.deps.opts.replyTo.messageId }
+                  : undefined,
+              components: buildCancelComponents(true),
+              allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
+            }),
+          ),
+        );
+        return sent.map((first) => {
+          registerFirstMessage(first);
+          firstMessageReady.resolve();
+          return first;
+        });
+      },
+      createReply: async (parent, emb) => {
+        const sent = await captureDiscordCall(() =>
+          this.createPreviewMessage((once) =>
+            parent.reply({
+              ...once,
+              embeds: [emb],
+              allowedMentions: this.getAllowedMentions({ isReply: false, isFinalLane: false }),
+            }),
+          ),
+        );
+        return sent.map((msg) => {
+          // Notify immediately so the router can treat replies-to-this message as "active".
+          const ref = asDiscordMsgRef(discordSessionRef.channelId, msg.id);
+          this.created.push(ref);
+          this.trackTransientPreviewRef(ref);
+          this.notifyCreated(ref);
+          return msg;
+        });
+      },
+      getContent: (isStreaming) => this.getStreamingDisplayText(isStreaming),
+      getProgressTitle: () => this.getProgressTitle(),
+      getReasoningValue: () => this.getReasoningValue(),
+      shouldHeartbeatProgress: () => this.isProgressTimerLive(),
+      getActionsLines: () =>
+        buildDiscordProgressLines({ tools: this.toolLines, subagents: this.subagentLines }),
+      getStatsLine: () => this.statsForNerdsLine,
+      getMaxLength,
+      streamDone: this.done.promise,
+      useSmartSplitting: this.deps.useSmartSplitting,
+      editMessage,
+      onFailedTick: (error) => {
+        this.noteDisplayFailure(error.cause);
+        firstMessageReady.resolve();
+      },
+      waitToRepeatLastTick: async (cause) => {
+        if (this.isPreviewMode()) return false;
+        const retryAfterMs = discordRetryAfterMs(cause);
+        return retryAfterMs !== null && (await this.finalRetries.wait(retryAfterMs));
+      },
+      getFirstMessageEditExtras: (isStreaming) => ({
+        components: isStreaming ? buildCancelComponents(true) : [],
+      }),
+    });
+    const pusher = this.embedPusher;
+    this.running = (async () => {
+      const res = adaptDiscordOutputResultToHost(await pusher.run());
 
       const seen = new Set(this.created.map((m) => m.messageId));
       for (const messageId of res.discordMessageCreated) {
@@ -1304,7 +1337,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       }
 
       this.lastMsg = res.lastMsg;
-    });
+    })();
     const runningSettlement = Promise.allSettled([this.running]);
     void runningSettlement.then(([settled]) => {
       if (settled?.status === "rejected") firstMessageReady.reject(settled.reason);
@@ -1325,7 +1358,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       part.type !== "attachment.add" &&
       !(part.type === "reasoning.status" && this.deps.reasoningDisplayMode === "none")
     ) {
-      await this.ensureVisible();
+      await this.displayBestEffort(() => this.ensureStarted());
     }
     return disposition;
   }
@@ -1421,10 +1454,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const { batch: chunk, rest } = this.takeUploadBatch(remaining, DISCORD_MAX_FILES_PER_MESSAGE);
       remaining = rest;
       if (chunk.length === 0) break;
-      const msg = await replyTo.reply({
-        files: toDiscordFiles(chunk),
-        allowedMentions: { parse: [], repliedUser: false },
-      });
+      const msg = await this.createFinalMessage((once) =>
+        replyTo.reply({
+          ...once,
+          files: toDiscordFiles(chunk),
+          allowedMentions: { parse: [], repliedUser: false },
+        }),
+      );
 
       const ref = asDiscordMsgRef(sessionRef.channelId, msg.id);
       created.push(ref);
@@ -1458,10 +1494,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     const content = skippedAttachmentNotice([...this.skippedAttachments], this.fileLimitBytes);
     this.skippedAttachments.clear();
-    const msg = await replyTo.reply({
-      content,
-      allowedMentions: { parse: [], repliedUser: false },
-    });
+    const msg = await this.createFinalMessage((once) =>
+      replyTo.reply({
+        ...once,
+        content,
+        allowedMentions: { parse: [], repliedUser: false },
+      }),
+    );
     const ref = asDiscordMsgRef(sessionRef.channelId, msg.id);
     this.created.push(ref);
     this.notifyCreated(ref);
@@ -1512,12 +1551,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async postFinalReplyEmbeds(): Promise<{ created: MsgRef[]; lastMsg: Message }> {
-    const { client, sessionRef } = this.deps;
+    const { sessionRef } = this.deps;
     const sessionResult = discordOutputSessionResult(sessionRef);
     const discordSessionRef = adaptDiscordOutputResultToHost(sessionResult);
 
-    const channelResult = await fetchTextChannelResult(client, discordSessionRef.channelId);
-    const channel = adaptDiscordOutputResultToHost(channelResult);
+    const channel = await this.fetchFinalChannel(discordSessionRef.channelId);
     this.fileLimitBytes = discordFileLimitBytes(channel);
     const { CLOSING_TAG_BUFFER } = getEmbedPusherConstants();
     const fullText = this.getRenderedText("terminal");
@@ -1557,9 +1595,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         });
       }
 
-      const msg: Message =
-        parent === null
-          ? await channel.send({
+      const previous: Message | null = parent;
+      const msg: Message = await this.createFinalMessage((once) =>
+        previous === null
+          ? channel.send({
+              ...once,
               embeds: [emb],
               files: isLast ? toDiscordFiles(filesForLastMessage) : undefined,
               reply:
@@ -1568,11 +1608,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
                   : undefined,
               allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: true }),
             })
-          : await parent.reply({
+          : previous.reply({
+              ...once,
               embeds: [emb],
               files: isLast ? toDiscordFiles(filesForLastMessage) : undefined,
               allowedMentions: this.getAllowedMentions({ isReply: false, isFinalLane: true }),
-            });
+            }),
+      );
 
       createdMsgs.push(msg);
       const ref = asDiscordMsgRef(discordSessionRef.channelId, msg.id);
@@ -1637,7 +1679,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async postFinalReplyPlain(): Promise<{ created: MsgRef[]; lastMsg: Message }> {
-    const { client, sessionRef } = this.deps;
+    const { sessionRef } = this.deps;
     const sessionResult = discordOutputSessionResult(sessionRef);
     const discordSessionRef = adaptDiscordOutputResultToHost(sessionResult);
     const imageOutput = this.deps.markdownTableRender?.style === "image";
@@ -1646,8 +1688,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       channelId: discordSessionRef.channelId,
     };
     const preparationStartedAt = performance.now();
-    const channelResult = await fetchTextChannelResult(client, discordSessionRef.channelId);
-    const channel = adaptDiscordOutputResultToHost(channelResult);
+    const channel = await this.fetchFinalChannel(discordSessionRef.channelId);
     this.fileLimitBytes = discordFileLimitBytes(channel);
     const channelFetchedAt = performance.now();
     const displayChunks = await this.buildFinalPlainChunks();
@@ -1723,11 +1764,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
           tableImageBytes: chunk.tableImage?.bytes.byteLength ?? 0,
         });
       }
-      const msg = await sendChunk({
-        content: chunk.text.trim() ? chunk.text : undefined,
-        embeds,
-        files,
-      });
+      const msg = await this.createFinalMessage((once) =>
+        sendChunk({
+          ...once,
+          content: chunk.text.trim() ? chunk.text : undefined,
+          embeds,
+          files,
+        }),
+      );
 
       if (imageOutput) {
         outputLogger.debug("table_image.output.send.complete", {
@@ -1812,12 +1856,21 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     };
   }
 
-  private async finishOutput(): Promise<SurfaceOutputResult> {
-    await this.ensureVisible();
-
-    const previewStartedAt = performance.now();
+  private async showFinalText(): Promise<void> {
+    await this.ensureStarted();
     this.done.resolve();
     await this.running;
+  }
+
+  private async finishOutput(): Promise<SurfaceOutputResult> {
+    this.finalRetries = new RetryBudget(this.deps.retryClock);
+
+    const previewStartedAt = performance.now();
+    if (this.isPreviewMode()) await this.displayBestEffort(() => this.showFinalText());
+    if (!this.isPreviewMode()) {
+      await this.retryFinal(() => this.ensureStarted());
+      await this.showFinalText();
+    }
     if (this.deps.markdownTableRender?.style === "image") {
       outputLogger.debug("table_image.output.preview.settled", {
         requestId: this.deps.opts?.requestId,
@@ -1888,7 +1941,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     if (isCancel && this.pendingAttachments.length > 0 && !this.firstMsg) {
       // Ensure we have a message anchor so buffered attachments can be finalized on cancel.
-      await this.ensureVisible();
+      await this.displayBestEffort(() => this.ensureStarted());
     }
 
     if (isReanchor) {
@@ -1900,13 +1953,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       }
 
       // Ensure the placeholder message exists so we can "freeze" it.
-      await this.ensureVisible();
+      await this.displayBestEffort(() => this.ensureStarted());
     }
 
     this.done.resolve();
-    await this.running;
+    await this.displayBestEffort(async () => await (this.running ?? undefined));
+    if (this.displayFailed) await this.displayBestEffort(async () => this.embedPusher?.settle());
 
-    if ((isReanchor || isCancel) && this.firstMsg && !this.usedEmbedPusher) {
+    if ((isReanchor || isCancel) && this.firstMsg && !this.embedPusher) {
       await safeEdit(this.firstMsg, {
         content: isReanchor
           ? this.getStreamingDisplayText(false) || reanchorPlaceholder

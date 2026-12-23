@@ -2,10 +2,14 @@ import { FakeDiscord } from "../../e2e/harness/fake-discord";
 import { withLane, type Finding, type Lane } from "./audit";
 import type { StressOptions } from "./core";
 
+type RestCall = { readonly method: string; readonly content: string };
+
 /** Between Core and the REST API of Discord. The gateway has its own connection. */
 class DiscordRest {
   private server = this.serve(0);
   private readonly port = this.server.port;
+  /** Answers a call instead of Discord. `forward` lets the call have its effect. */
+  fault: ((call: RestCall, forward: () => Promise<Response>) => Promise<Response>) | null = null;
 
   constructor(private readonly discord: FakeDiscord) {}
 
@@ -18,9 +22,11 @@ class DiscordRest {
       hostname: "127.0.0.1",
       port,
       idleTimeout: 0,
-      fetch: (request) => {
+      fetch: async (request) => {
         const { pathname, search } = new URL(request.url);
-        return fetch(new Request(this.discord.url + pathname + search, request));
+        const call = this.fault ? await restCall(request.clone()) : null;
+        const forward = () => fetch(new Request(this.discord.url + pathname + search, request));
+        return call && this.fault ? await this.fault(call, forward) : await forward();
       },
     });
   }
@@ -37,6 +43,12 @@ class DiscordRest {
   }
 }
 
+async function restCall(request: Request): Promise<RestCall> {
+  const isJson = request.headers.get("content-type")?.includes("json");
+  const body = isJson ? ((await request.json()) as { content?: string }) : {};
+  return { method: request.method, content: body.content ?? "" };
+}
+
 /** Gives a case a Core of its own that is connected to a Discord with these channels. */
 export async function withDiscord(
   name: string,
@@ -50,7 +62,7 @@ export async function withDiscord(
     lane: Lane,
     discord: FakeDiscord,
     findings: Finding[],
-    rest: Pick<DiscordRest, "refuse">,
+    rest: Pick<DiscordRest, "refuse" | "fault">,
   ) => Promise<void>,
 ): Promise<Finding[]> {
   const discord = new FakeDiscord(channels).start();

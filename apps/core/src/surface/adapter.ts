@@ -147,6 +147,12 @@ export type SurfaceOperationError =
 
 export type SurfaceOperationResult<T> = ResultType<T, SurfaceOperationError>;
 
+/** How long to wait before another attempt, or null when it would fail in the same way. */
+export function surfaceRetryAfterMs(error: SurfaceOperationError): number | null {
+  if (error._tag === "SurfaceRateLimited") return error.retryAfterMs ?? 0;
+  return error._tag === "SurfaceUnavailable" ? 0 : null;
+}
+
 export type SurfaceSendPreparationInput = {
   readonly text?: string;
   readonly attachmentCount: number;

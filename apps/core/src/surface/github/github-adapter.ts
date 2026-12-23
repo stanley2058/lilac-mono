@@ -527,6 +527,16 @@ export class GithubAdapter implements SurfaceAdapter {
                         );
                         return created.map((value) => ({ id: value.id }));
                       },
+                      listCommentsSince: (sinceMs) =>
+                        captureGithubOperation("finish-output", () =>
+                          this.api.listIssueComments({
+                            owner: thread.owner,
+                            repo: thread.repo,
+                            number: thread.number,
+                            limit: 100,
+                            sinceMs,
+                          }),
+                        ),
                       resolveWebBaseUrl: () => this.resolveWebBaseUrl(),
                     },
                     opts?.replyTo ? { replyTo: opts.replyTo } : undefined,

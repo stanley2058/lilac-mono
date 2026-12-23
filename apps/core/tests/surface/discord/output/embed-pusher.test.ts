@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 import type { Message } from "discord.js";
 
-import { startEmbedPusher } from "../../../../src/surface/discord/output/embed-pusher";
+import { createEmbedPusher } from "../../../../src/surface/discord/output/embed-pusher";
 
-describe.concurrent("startEmbedPusher content phase", () => {
+describe.concurrent("embed pusher content phase", () => {
   it("requests streaming content before streamDone and terminal content after it", async () => {
     let resolveDone: () => void = () => {};
     const streamDone = new Promise<void>((resolve) => {
@@ -13,7 +13,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const phases: boolean[] = [];
     const message = { id: "message-1" } as Message;
 
-    const result = await startEmbedPusher({
+    const result = await createEmbedPusher({
       createFirst: async () => {
         resolveDone();
         return Result.ok(message);
@@ -28,7 +28,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
       streamDone,
       useSmartSplitting: false,
       editMessage: async () => ({ kind: "edited" }),
-    });
+    }).run();
 
     expect(result.status).toBe("ok");
     expect(phases).toEqual([true, false, false]);
@@ -44,7 +44,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const phases: boolean[] = [];
     const message = { id: "message-1" } as Message;
 
-    const result = await startEmbedPusher({
+    const result = await createEmbedPusher({
       createFirst: async () => Result.ok(message),
       createReply: async () => Result.ok(message),
       getContent: (isStreaming) => {
@@ -59,7 +59,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
         resolveDone();
         return { kind: "edited" };
       },
-    });
+    }).run();
 
     expect(result.status).toBe("ok");
     expect(phases).toEqual([true, true, false, false]);
@@ -72,7 +72,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
     let titleTick = 0;
     const edits: boolean[] = [];
 
-    const result = await startEmbedPusher({
+    const result = await createEmbedPusher({
       createFirst: async () => Result.ok(message),
       createReply: async () => Result.ok(message),
       getContent: (isStreaming) => {
@@ -90,7 +90,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
         edits.push(true);
         return { kind: "edited" };
       },
-    });
+    }).run();
 
     if (result.status === "error") throw result.error;
     expect(edits).toHaveLength(1);
@@ -105,7 +105,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
     const message = { id: "message-1" } as Message;
     const edits: unknown[] = [];
 
-    const result = await startEmbedPusher({
+    const result = await createEmbedPusher({
       createFirst: async () => {
         resolveDone();
         return Result.ok(message);
@@ -120,7 +120,7 @@ describe.concurrent("startEmbedPusher content phase", () => {
         edits.push(options);
         return { kind: "failed", cause: Object.assign(new Error("unavailable"), { status: 503 }) };
       },
-    });
+    }).run();
 
     expect(result.status).toBe("error");
     if (result.status === "ok") throw new Error("expected terminal edit failure");

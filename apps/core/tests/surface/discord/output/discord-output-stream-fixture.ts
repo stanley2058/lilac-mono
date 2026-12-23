@@ -14,6 +14,7 @@ export function createFakeDiscordClient(opts?: {
   sendFailure?: unknown;
   failSendAt?: number;
   failReplyAt?: number;
+  onReply?: (attempt: number) => void;
   replyFailure?: unknown;
   failResumeFetch?: boolean;
   resumeFetchFailure?: unknown;
@@ -24,6 +25,7 @@ export function createFakeDiscordClient(opts?: {
   createdMessageIds: string[];
   deletedMessageIds: string[];
   sendAttempts: unknown[];
+  replyAttemptOptions: unknown[];
   operations: Array<{
     kind: "send" | "reply" | "edit";
     messageId: string;
@@ -55,6 +57,7 @@ export function createFakeDiscordClient(opts?: {
   let nextAttachmentId = 1;
   let replyAttempts = 0;
   const sendAttempts: unknown[] = [];
+  const replyAttemptOptions: unknown[] = [];
   const channelId = "chan";
 
   const fileCountFromOptions = (options: unknown): number => {
@@ -130,6 +133,8 @@ export function createFakeDiscordClient(opts?: {
       },
       reply: async (options) => {
         replyAttempts += 1;
+        replyAttemptOptions.push(options);
+        opts?.onReply?.(replyAttempts);
         if (replyAttempts === opts?.failReplyAt) {
           throw opts.replyFailure ?? new Error("reply failed");
         }
@@ -187,6 +192,7 @@ export function createFakeDiscordClient(opts?: {
     createdMessageIds,
     deletedMessageIds,
     sendAttempts,
+    replyAttemptOptions,
     operations,
   };
 }

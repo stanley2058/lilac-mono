@@ -1,8 +1,16 @@
 import { describe, expect, it } from "bun:test";
 
-import { decodeGithubApiErrorResponse, GithubApiError } from "../../src/github/github-api";
+import { Result } from "better-result";
+
+import {
+  decodeGithubApiErrorResponse,
+  GithubApiError,
+  retryGithubRequest,
+} from "../../src/github/github-api";
+import { RetryBudget } from "../../src/shared/retry-temporary";
 import { SurfacePermissionDenied, SurfaceRateLimited } from "../../src/surface/adapter";
 import { classifyGithubSurfaceError } from "../../src/surface/github/github-adapter";
+import { instantClock } from "../shared/instant-clock";
 
 function decodedError(
   result: Awaited<ReturnType<typeof decodeGithubApiErrorResponse>>,
@@ -51,5 +59,53 @@ describe("GitHub HTTP error classification", () => {
 
     expect(decodedError(withRetryAfter).rateLimit).toEqual({ retryAfterMs: 2500 });
     expect(decodedError(withoutRetryAfter).rateLimit).toEqual({});
+  });
+});
+
+describe("GitHub request retries", () => {
+  async function attemptTwice(refusal: Response) {
+    const clock = instantClock();
+    let attempts = 0;
+    const result = await retryGithubRequest(async () => {
+      attempts += 1;
+      return attempts === 1
+        ? await decodeGithubApiErrorResponse(refusal, "/repos/octo/repo/issues/1/comments")
+        : Result.ok("done");
+    }, new RetryBudget(clock));
+    return { result, waits: clock.waits };
+  }
+
+  it.each([
+    ["the time that GitHub names", { "retry-after": "20" }, 20_000],
+    ["a minute when GitHub names no time", {}, 60_000],
+  ])("waits %s after a rate limit", async (_name, headers, waitMs) => {
+    const { result, waits } = await attemptTwice(
+      new Response("You have exceeded a secondary rate limit", { status: 403, headers }),
+    );
+
+    expect(result.isOk()).toBe(true);
+    expect(waits).toEqual([waitMs]);
+  });
+
+  it("does not wait for a limit that ends in an hour", async () => {
+    const { result, waits } = await attemptTwice(
+      new Response("API rate limit exceeded", {
+        status: 403,
+        headers: {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 3_600),
+        },
+      }),
+    );
+
+    expect(result.isErr()).toBe(true);
+    expect(waits).toEqual([]);
+  });
+
+  it("does not repeat a request that GitHub refuses", async () => {
+    const { result, waits } = await attemptTwice(new Response("Locked", { status: 403 }));
+
+    expect(result.isErr()).toBe(true);
+    expect(waits).toEqual([]);
   });
 });

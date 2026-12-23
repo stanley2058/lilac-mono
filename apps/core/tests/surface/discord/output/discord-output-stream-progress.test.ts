@@ -13,6 +13,7 @@ import {
   embedDescriptionsFromOptions,
   embedFieldValuesFromOptions,
 } from "./discord-output-stream-fixture";
+import { instantClock } from "../../../shared/instant-clock";
 
 describe.concurrent("compact subagent progress", () => {
   function entry(
@@ -716,50 +717,81 @@ describe.concurrent("preview reanchor behavior", () => {
 });
 
 describe.concurrent("output operation failures", () => {
-  it("returns a classified failure when the first substantive send fails", async () => {
-    const { client, createdMessageIds } = createFakeDiscordClient({ sendFailure: { status: 503 } });
+  const inlineOutput = (failures: Parameters<typeof createFakeDiscordClient>[0]) => {
+    const discord = createFakeDiscordClient(failures);
+    const retryClock = instantClock();
     const out = new DiscordOutputStream({
-      client,
+      client: discord.client,
       sessionRef: { platform: "discord", channelId: "chan" },
       useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
+      retryClock,
     });
-
-    const result = await out.push({ type: "text.delta", delta: "hello" });
-
-    expect(result.status).toBe("error");
-    if (result.status === "ok") throw new Error("expected first-send failure");
-    expect(result.error).toMatchObject({
-      _tag: "SurfaceUnavailable",
-      operation: "push-output",
-    });
-    expect(createdMessageIds).toEqual([]);
-  });
+    return { ...discord, out, retryClock };
+  };
 
   const unanswered = Object.assign(new TypeError("refused"), { code: "ECONNREFUSED" });
   const defect = new RangeError("Maximum call stack size exceeded.");
 
-  it.each([unanswered, defect])("returns a failure when a send throws %p", async (sendFailure) => {
-    const { client } = createFakeDiscordClient({ sendFailure });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+  it.each([{ status: 503 }, unanswered, defect])(
+    "returns a failure at the end when each send throws %p",
+    async (sendFailure) => {
+      const { out, createdMessageIds } = inlineOutput({ sendFailure });
 
-    const result = await out.push({ type: "text.delta", delta: "hello" });
+      expect((await out.push({ type: "text.delta", delta: "hello" })).status).toBe("ok");
+      const result = await out.finish();
 
-    if (result.status === "ok") throw new Error("expected push failure");
-    expect(result.error).toMatchObject({
-      _tag: "SurfaceUnavailable",
-      operation: "push-output",
-      message: sendFailure.message,
-    });
+      if (result.status === "ok") throw new Error("expected finish failure");
+      expect(result.error).toMatchObject({
+        _tag: "SurfaceUnavailable",
+        operation: "finish-output",
+      });
+      expect(createdMessageIds).toEqual([]);
+    },
+  );
+
+  it("shows the whole inline answer although the first message fails", async () => {
+    const { out, operations } = inlineOutput({ failSendAt: 1 });
+
+    resultValue(await out.push({ type: "text.delta", delta: "hello" }));
+    const result = resultValue(await out.finish());
+
+    const last = operations.filter((op) => op.messageId === result.last.messageId).at(-1);
+    expect(embedDescriptionsFromOptions(last?.options)).toEqual(["hello"]);
+  });
+
+  it("repeats the last edit of an inline answer", async () => {
+    const failures: Parameters<typeof createFakeDiscordClient>[0] = {};
+    let edits = 0;
+    failures.onEdit = () => {
+      edits += 1;
+      failures.editFailure = edits === 1 ? { status: 503 } : undefined;
+    };
+    const { out, operations, retryClock } = inlineOutput(failures);
+
+    await out.push({ type: "text.delta", delta: "hello" });
+    resultValue(await out.finish());
+
+    const shown = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
+    expect(shown.at(-1)).toBe("hello");
+    expect(retryClock.waits).toEqual([1_000]);
+  });
+
+  it("removes the streaming indicator after the answer has failed", async () => {
+    const failures: Parameters<typeof createFakeDiscordClient>[0] = {
+      editFailure: { status: 503 },
+    };
+    const { out, operations } = inlineOutput(failures);
+    await out.push({ type: "text.delta", delta: "hello" });
+    expect((await out.finish()).status).toBe("error");
+
+    failures.editFailure = undefined;
+    expect((await out.abort("failed")).status).toBe("ok");
+
+    const shown = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
+    expect(shown.at(-1)).toBe("hello");
   });
 
   it("still throws a Panic", async () => {
@@ -780,15 +812,7 @@ describe.concurrent("output operation failures", () => {
   it.each([{ status: 503 }, unanswered, defect])(
     "does not finish successfully when an embed edit throws %p",
     async (editFailure) => {
-      const { client } = createFakeDiscordClient({ editFailure });
-      const out = new DiscordOutputStream({
-        client,
-        sessionRef: { platform: "discord", channelId: "chan" },
-        useSmartSplitting: false,
-        outputMode: "inline",
-        reasoningDisplayMode: "none",
-        workingIndicators: ["Working"],
-      });
+      const { out } = inlineOutput({ editFailure });
 
       await out.push({ type: "text.delta", delta: "hello" });
       const result = await out.finish();
@@ -825,10 +849,12 @@ describe.concurrent("output operation failures", () => {
 
   const previewOutput = (failures: Parameters<typeof createFakeDiscordClient>[0]) => {
     const discord = createFakeDiscordClient(failures);
+    const retryClock = instantClock();
     const out = new DiscordOutputStream({
       client: discord.client,
       sessionRef: { platform: "discord", channelId: "chan" },
       opts: { requestId: "request" },
+      retryClock,
       useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
@@ -836,7 +862,7 @@ describe.concurrent("output operation failures", () => {
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
     });
-    return { ...discord, out };
+    return { ...discord, out, retryClock };
   };
 
   it.each([
@@ -876,21 +902,11 @@ describe.concurrent("output operation failures", () => {
   );
 
   it("keeps the preview when the final reply fails", async () => {
-    const { client, createdMessageIds, deletedMessageIds } = createFakeDiscordClient({
-      failSendAt: 2,
-    });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "preview",
-      outputPreviewModeFinalStyle: "plain",
-      outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const failures: Parameters<typeof createFakeDiscordClient>[0] = {};
+    const { out, createdMessageIds, deletedMessageIds } = previewOutput(failures);
 
     await out.push({ type: "text.delta", delta: "hello" });
+    failures.sendFailure = { status: 503 };
     const result = await out.finish();
 
     expect(result.status).toBe("error");
@@ -898,21 +914,51 @@ describe.concurrent("output operation failures", () => {
     expect(deletedMessageIds).toEqual([]);
   });
 
-  it("returns partial completion when a later final chunk fails", async () => {
-    const replyFailure = Object.assign(new Error("reply unavailable"), { status: 503 });
-    const { client } = createFakeDiscordClient({
-      failReplyAt: 1,
-      replyFailure,
+  const nonceOf = (options: unknown) => (options as { nonce?: string }).nonce;
+
+  it.each([
+    ["unavailable", { status: 503 }, [1_000]],
+    ["rate limited", { status: 429, retry_after: 7 }, [7_000]],
+  ])("posts each part once when Discord is %s for a moment", async (_name, failure, waits) => {
+    const { out, operations, replyAttemptOptions, retryClock } = previewOutput({
+      onReply: (attempt) => {
+        if (attempt === 1) throw failure;
+      },
     });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "preview",
-      outputPreviewModeFinalStyle: "plain",
-      outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
+    const text = "x".repeat(4_500);
+
+    await out.push({ type: "text.delta", delta: text });
+    const result = resultValue(await out.finish());
+
+    const posted = result.created.map((ref) =>
+      operations.find((op) => op.messageId === ref.messageId)!,
+    );
+    expect(posted.map((op) => contentFromOptions(op.options)).join("")).toBe(text);
+    const nonces = replyAttemptOptions.map(nonceOf);
+    expect(nonces[1]).toBe(nonces[0]!);
+    expect(new Set(posted.map((op) => nonceOf(op.options))).size).toBe(posted.length);
+    expect(retryClock.waits).toEqual(waits);
+  });
+
+  it("does not repeat a part that Discord refuses", async () => {
+    const { out, replyAttemptOptions, retryClock } = previewOutput({
+      onReply: () => {
+        throw { status: 403 };
+      },
+    });
+
+    await out.push({ type: "text.delta", delta: "x".repeat(4_500) });
+
+    expect((await out.finish()).status).toBe("error");
+    expect(replyAttemptOptions).toHaveLength(1);
+    expect(retryClock.waits).toEqual([]);
+  });
+
+  it("returns partial completion when a later final chunk fails", async () => {
+    const { out } = previewOutput({
+      onReply: () => {
+        throw Object.assign(new Error("reply unavailable"), { status: 503 });
+      },
     });
 
     await out.push({ type: "text.delta", delta: "x".repeat(4500) });

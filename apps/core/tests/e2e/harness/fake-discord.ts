@@ -155,6 +155,7 @@ export class FakeDiscord {
   /** A scenario should end with this empty. */
   readonly unhandled: string[] = [];
   readonly messages = new Map<string, APIMessage>();
+  private readonly nonces = new Map<string, string>();
   readonly deleted = new Set<string>();
 
   private server: ReturnType<typeof Bun.serve<{ id: number }>> | undefined;
@@ -668,6 +669,9 @@ export class FakeDiscord {
         { message: "Invalid Form Body", code: 50035, errors: { violation: call.violation } },
         { status: 400 },
       );
+    const once = body.enforce_nonce ? `${channelId}:${body.nonce}` : undefined;
+    const earlier = once ? this.messages.get(this.nonces.get(once) ?? "") : undefined;
+    if (earlier) return Response.json(earlier);
     const referencedId = body.message_reference?.message_id;
     const referenced = referencedId ? this.messages.get(referencedId) : undefined;
     if (referencedId && !referenced && body.message_reference?.fail_if_not_exists !== false)
@@ -703,6 +707,7 @@ export class FakeDiscord {
           }
         : {}),
     });
+    if (once) this.nonces.set(once, message.id);
     this.dispatch(GatewayDispatchEvents.MessageCreate, this.gatewayMessage(message));
     return Response.json(message);
   }

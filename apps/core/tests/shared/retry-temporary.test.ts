@@ -1,0 +1,63 @@
+import { expect, it } from "bun:test";
+import { Result } from "better-result";
+
+import { RetryBudget, retryTemporary } from "../../src/shared/retry-temporary";
+import { instantClock } from "./instant-clock";
+
+const failure = new Error("busy");
+
+it("waits longer after each failure and stops at the limit", async () => {
+  const clock = instantClock();
+  let attempts = 0;
+
+  const result = await retryTemporary(
+    new RetryBudget(clock, 30_000),
+    async () => {
+      attempts += 1;
+      return Result.err(failure);
+    },
+    () => 0,
+  );
+
+  expect(result.isErr()).toBe(true);
+  expect(clock.waits).toEqual([1_000, 2_000, 4_000, 8_000, 15_000]);
+  expect(attempts).toBe(6);
+});
+
+it("waits as long as the service asks for", async () => {
+  const clock = instantClock();
+  const results = [Result.err(failure), Result.ok("done")];
+
+  const result = await retryTemporary(
+    new RetryBudget(clock),
+    async () => results.shift()!,
+    () => 60_000,
+  );
+
+  expect(result.isOk()).toBe(true);
+  expect(clock.waits).toEqual([60_000]);
+});
+
+it("gives up at once when the service asks for more time than the limit", async () => {
+  const clock = instantClock();
+
+  await retryTemporary(
+    new RetryBudget(clock),
+    async () => Result.err(failure),
+    () => 60 * 60 * 1_000,
+  );
+
+  expect(clock.waits).toEqual([]);
+});
+
+it("does not repeat a permanent failure", async () => {
+  const clock = instantClock();
+
+  await retryTemporary(
+    new RetryBudget(clock),
+    async () => Result.err(failure),
+    () => null,
+  );
+
+  expect(clock.waits).toEqual([]);
+});

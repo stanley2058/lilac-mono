@@ -100,6 +100,9 @@ export class FakeGithub {
   readonly unhandled: string[] = [];
   /** Unknown logins read as `read`. */
   readonly permissions = new Map<string, string>();
+  /** Answers a request instead of the fake. `handle` lets the request have its effect. */
+  fault: ((request: { method: string; path: string }, handle: () => Response) => Response) | null =
+    null;
 
   private readonly keys = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
   private readonly users = new Map<string, GithubUser>();
@@ -531,7 +534,9 @@ export class FakeGithub {
     const url = new URL(request.url);
     const text = await request.text();
     const body = text ? (JSON.parse(text) as unknown) : undefined;
-    const response = this.routeOrFail(request.method, url, request.headers, body);
+    const handle = () => this.routeOrFail(request.method, url, request.headers, body);
+    const response =
+      this.fault?.({ method: request.method, path: url.pathname }, handle) ?? handle();
     this.calls.push({
       method: request.method,
       path: url.pathname,
@@ -678,8 +683,10 @@ export class FakeGithub {
     if (!issue) return notFound();
     const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
     const page = Math.max(Number(query.get("page") ?? 1), 1);
+    const since = Date.parse(query.get("since") ?? "") || 0;
     return json(
       this.commentsOn(`${issue.owner}/${issue.repo}`, issue.number)
+        .filter((comment) => Date.parse(comment.updatedAt) >= since)
         .slice((page - 1) * perPage, page * perPage)
         .map((comment) => this.commentJson(comment)),
     );

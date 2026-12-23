@@ -1,4 +1,5 @@
 import { captureError } from "../shared/error-capture.js";
+import { RetryBudget, retryTemporary } from "../shared/retry-temporary";
 import { createAppAuth } from "@octokit/auth-app";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
@@ -72,7 +73,7 @@ export class GithubApiError extends Error {
     readonly status: number,
     readonly path: string,
     message: string,
-    readonly rateLimit?: { readonly retryAfterMs?: number },
+    readonly rateLimit?: { readonly retryAfterMs?: number; readonly resetAtMs?: number },
   ) {
     super(message);
     this.name = "GithubApiError";
@@ -98,10 +99,16 @@ function githubApiError(input: {
       (input.headers.get("x-ratelimit-remaining") === "0" ||
         retryAfterMs !== undefined ||
         input.body.toLowerCase().includes("secondary rate limit")));
-  let rateLimit: { readonly retryAfterMs?: number } | undefined;
-  if (rateLimited) {
-    rateLimit = retryAfterMs === undefined ? {} : { retryAfterMs };
-  }
+  const resetAtSeconds =
+    input.headers.get("x-ratelimit-remaining") === "0"
+      ? Number(input.headers.get("x-ratelimit-reset") ?? Number.NaN)
+      : Number.NaN;
+  const rateLimit = rateLimited
+    ? {
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        ...(Number.isFinite(resetAtSeconds) ? { resetAtMs: resetAtSeconds * 1000 } : {}),
+      }
+    : undefined;
   return new GithubApiError(
     input.status,
     input.path,
@@ -124,6 +131,23 @@ export async function decodeGithubApiErrorResponse(
       headers: response.headers,
     }),
   );
+}
+
+function githubRetryAfterMs(error: GithubApiError): number | null {
+  const rateLimit = error.rateLimit;
+  if (!rateLimit) return null;
+  if (rateLimit.retryAfterMs !== undefined) return rateLimit.retryAfterMs;
+  if (rateLimit.resetAtMs !== undefined) return Math.max(0, rateLimit.resetAtMs - Date.now());
+  // GitHub asks for at least one minute when it names no time.
+  return 60_000;
+}
+
+/** A rate limit refuses the request before it has an effect, so any method can be repeated. */
+export async function retryGithubRequest<T>(
+  attempt: () => Promise<ResultType<T, GithubApiError>>,
+  budget = new RetryBudget(),
+): Promise<ResultType<T, GithubApiError>> {
+  return await retryTemporary(budget, attempt, githubRetryAfterMs);
 }
 
 function headers(token: string, extra?: Record<string, string>): HeadersInit {
@@ -184,14 +208,18 @@ async function ctx(): Promise<GithubApiCtx> {
   return adaptGithubApiResultToHost(await ctxResult());
 }
 
-async function githubFetchJsonResult<T>(input: {
+type GithubJsonRequest<T> = {
   apiBaseUrl: string;
   token: string;
   path: string;
   method?: string;
   body?: GithubRequestBody;
   schema: z.ZodType<T>;
-}): Promise<ResultType<T, GithubApiError>> {
+};
+
+async function githubFetchJsonResult<T>(
+  input: GithubJsonRequest<T>,
+): Promise<ResultType<T, GithubApiError>> {
   const url = `${input.apiBaseUrl.replace(/\/$/u, "")}${input.path}`;
   const response = await captureGithubApiExternal(
     () =>
@@ -239,18 +267,20 @@ function adaptGithubApiResultToHost<T>(
   })();
 }
 
-async function githubFetchJson<T>(
-  input: Parameters<typeof githubFetchJsonResult<T>>[0],
-): Promise<T> {
-  return adaptGithubApiResultToHost(await githubFetchJsonResult(input));
+async function githubFetchJson<T>(input: GithubJsonRequest<T>): Promise<T> {
+  return adaptGithubApiResultToHost(await retryGithubRequest(() => githubFetchJsonResult(input)));
 }
 
-async function githubFetchNoBodyResult(input: {
+type GithubNoBodyRequest = {
   apiBaseUrl: string;
   token: string;
   path: string;
   method: string;
-}): Promise<ResultType<void, GithubApiError>> {
+};
+
+async function githubFetchNoBodyResult(
+  input: GithubNoBodyRequest,
+): Promise<ResultType<void, GithubApiError>> {
   const url = `${input.apiBaseUrl.replace(/\/$/u, "")}${input.path}`;
   const response = await captureGithubApiExternal(
     () =>
@@ -266,10 +296,8 @@ async function githubFetchNoBodyResult(input: {
   return Result.ok(undefined);
 }
 
-async function githubFetchNoBody(
-  input: Parameters<typeof githubFetchNoBodyResult>[0],
-): Promise<void> {
-  adaptGithubApiResultToHost(await githubFetchNoBodyResult(input));
+async function githubFetchNoBody(input: GithubNoBodyRequest): Promise<void> {
+  adaptGithubApiResultToHost(await retryGithubRequest(() => githubFetchNoBodyResult(input)));
 }
 
 export async function addEyesReactionToIssue(input: {
@@ -422,6 +450,8 @@ export async function listIssueComments(input: {
   number: number;
   limit: number;
   page?: number;
+  /** Only comments that changed at or after this time. */
+  sinceMs?: number;
 }): Promise<
   Array<{
     id: number;
@@ -435,9 +465,11 @@ export async function listIssueComments(input: {
 > {
   const c = await ctx();
   const perPage = Math.min(Math.max(input.limit, 1), 100);
+  const since =
+    input.sinceMs === undefined ? "" : `&since=${new Date(input.sinceMs).toISOString()}`;
   return await githubFetchJson({
     ...c,
-    path: `/repos/${input.owner}/${input.repo}/issues/${input.number}/comments?per_page=${perPage}&page=${Math.max(1, input.page ?? 1)}`,
+    path: `/repos/${input.owner}/${input.repo}/issues/${input.number}/comments?per_page=${perPage}&page=${Math.max(1, input.page ?? 1)}${since}`,
     schema: z.array(githubIssueCommentSchema),
   });
 }
@@ -629,12 +661,14 @@ export async function hasGithubCollaboratorPermission(input: {
     (await getGithubAppAuthOrNull({ dataDir: env.dataDir })) ??
     (await getGithubUserAuthOrNull({ dataDir: env.dataDir }));
   if (!auth) return false;
-  const permission = await githubFetchJsonResult({
-    apiBaseUrl: auth.apiBaseUrl,
-    token: auth.token,
-    path: `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/collaborators/${encodeURIComponent(input.login)}/permission`,
-    schema: z.object({ permission: z.string() }),
-  });
+  const permission = await retryGithubRequest(() =>
+    githubFetchJsonResult({
+      apiBaseUrl: auth.apiBaseUrl,
+      token: auth.token,
+      path: `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/collaborators/${encodeURIComponent(input.login)}/permission`,
+      schema: z.object({ permission: z.string() }),
+    }),
+  );
   return permission.match({
     ok: (value) => ["admin", "maintain", "write"].includes(value.permission),
     err: () => false,

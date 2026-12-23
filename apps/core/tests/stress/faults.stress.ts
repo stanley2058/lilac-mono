@@ -4,6 +4,7 @@ import path from "node:path";
 import { BOUNDS, Lane, withLane } from "./harness/audit";
 import { poll } from "./harness/core";
 import { askOnDiscord, withDiscord } from "./harness/discord";
+import { answersOn, withGithub } from "./harness/github";
 import { handsOutPiece, replyRequested, start, work } from "./harness/faults";
 import { check } from "./harness/known";
 import { payload } from "./harness/payload";
@@ -170,6 +171,114 @@ test("Discord refuses connections while two sessions work", async () => {
         await askOnDiscord(discord, { content: `${tag} again` }, "Still here.").catch(
           (error: Error) => report("POISON", error.message),
         );
+      },
+    });
+    findings.push(...observed.findings);
+  });
+  check(id, findings);
+});
+
+const WORDS = (count: number) => Array.from({ length: count }, (_, i) => `word${i}`).join(" ");
+
+/** An answer may be split anywhere, so only its other characters count. */
+const withoutSpace = (text: string) => text.replaceAll(/\s/gu, "");
+
+test("Discord answers some calls with an error while it gets an answer", async () => {
+  const id = "discord-errors";
+  const answer = WORDS(600);
+  const findings = await withDiscord(id, {}, async (lane, discord, findings, rest) => {
+    const { core } = lane;
+    const tag = core.model.script(id, (_request, model) =>
+      model.lastUserText.includes("again")
+        ? { text: "Still here." }
+        : { text: answer, pace: { delta: 64, durationMs: 5_000 } },
+    );
+    const began = new Map<string, number>();
+    const fails = (what: string) => {
+      const at = began.get(what) ?? performance.now();
+      began.set(what, at);
+      return performance.now() - at < 2_500;
+    };
+    const unavailable = () => new Response("no healthy upstream", { status: 503 });
+    rest.fault = async ({ method, content }, forward) => {
+      if (method === "PATCH") return fails("edit") ? unavailable() : await forward();
+      if (method !== "POST" || !/word\d/u.test(content)) return await forward();
+      if (content.includes("word0 ")) return await forward();
+      // Discord stores the second part, but Core does not hear of it.
+      if (!content.endsWith("word599")) {
+        const stored = await forward();
+        return fails("second part") ? unavailable() : stored;
+      }
+      return fails("last part") ? unavailable() : await forward();
+    };
+    const observed = await lane.observe({
+      id,
+      payloadBytes: answer.length,
+      action: async (report) => {
+        const channelId = discord.channel("main");
+        discord.userMessage({ channelId, content: `${tag} talk`, mentionBot: true });
+        const posted = () =>
+          withoutSpace(
+            discord
+              .botMessages(channelId)
+              .filter(({ embeds }) => !embeds.length)
+              .map(({ content }) => content)
+              .join(""),
+          );
+        await poll(() => posted().endsWith("word599"), 45_000);
+        if (posted() !== withoutSpace(answer))
+          report("LOSS", `Discord got ${posted().length} characters`);
+        if (began.size !== 3) report("FAILED", `only failed: ${[...began.keys()].join(", ")}`);
+        const left = await core.unhandled(BOUNDS.idleMs);
+        if (left) report("STUCK", left);
+        return core.exitCode === null;
+      },
+      aftermath: async (report) => {
+        await askOnDiscord(discord, { content: `${tag} again` }, "Still here.").catch(
+          (error: Error) => report("POISON", error.message),
+        );
+      },
+    });
+    findings.push(...observed.findings);
+  });
+  check(id, findings);
+});
+
+test("GitHub answers some calls with an error while it gets an answer", async () => {
+  const id = "github-errors";
+  const answer = WORDS(20_000);
+  const findings = await withGithub(id, async (lane, github, findings, ask) => {
+    const { core } = lane;
+    const tag = core.model.script(id, () => ({ text: answer }));
+    let comments = 0;
+    github.fault = ({ method, path }, handle) => {
+      if (method !== "POST" || !path.endsWith("/issues/1/comments")) return handle();
+      comments += 1;
+      if (comments === 2)
+        return Response.json(
+          { message: "You have exceeded a secondary rate limit." },
+          { status: 403, headers: { "retry-after": "2" } },
+        );
+      // Three parts, and the second one twice.
+      if (comments !== 4) return handle();
+      // GitHub stores the last part, but Core does not hear of it.
+      handle();
+      return Response.json({ message: "Bad gateway" }, { status: 502 });
+    };
+    const observed = await lane.observe({
+      id,
+      payloadBytes: answer.length,
+      action: async (report) => {
+        await ask(`${tag} please look`);
+        const posted = () => withoutSpace(answersOn(github).join(""));
+        const removed = () => github.calls.some(({ method }) => method === "DELETE");
+        await poll(() => posted().endsWith("word19999") && removed(), 45_000);
+        if (posted() !== withoutSpace(answer))
+          report("LOSS", `GitHub got ${posted().length} characters`);
+        if (comments !== 4) report("FAILED", `Core posted ${comments} comments`);
+        const left = await core.unhandled(BOUNDS.idleMs);
+        if (left) report("STUCK", left);
+        return core.exitCode === null;
       },
     });
     findings.push(...observed.findings);

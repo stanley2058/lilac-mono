@@ -16,6 +16,8 @@ export type EditEmbedMessage = (
 
 const STREAMING_INDICATOR = " ⚪";
 const EDIT_DELAY_MS = 250;
+// Discord blocks an address that sends too many refused requests.
+const FAILED_TICK_DELAY_MS = 2_000;
 const CLOSING_TAG_BUFFER = 10;
 const PROGRESS_HEARTBEAT_MS = 5_000;
 
@@ -43,7 +45,7 @@ type EmbedPushStep =
   | { readonly kind: "delay" }
   | { readonly kind: "settled" }
   | { readonly kind: "failed-tick"; readonly error: DiscordEmbedSyncFailed }
-  | { readonly kind: "failed"; readonly error: EmbedPusherError };
+  | { readonly kind: "failed"; readonly error: DiscordEmbedSyncFailed };
 
 function clampWithEllipsis(text: string, maxChars: number): string {
   if (maxChars <= 0) return "";
@@ -133,7 +135,7 @@ function addStreamingIndicator(chunk: string): string {
   return chunk + STREAMING_INDICATOR;
 }
 
-export async function startEmbedPusher(params: {
+type EmbedPusherParams = {
   createFirst: (emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
   createReply: (parent: Message, emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
   getContent: (isStreaming: boolean) => string;
@@ -148,18 +150,28 @@ export async function startEmbedPusher(params: {
   editMessage: EditEmbedMessage;
   /** With this, a failure before the stream is done only costs its tick. */
   onFailedTick?: (error: DiscordEmbedSyncFailed) => void;
+  /** Waits before the last tick is repeated, or resolves to false to give up. */
+  waitToRepeatLastTick?: (cause: Error) => Promise<boolean>;
   /** Used for surface controls (e.g. Cancel buttons) that must persist across edits. */
   getFirstMessageEditExtras?: (isStreaming: boolean) => Partial<MessageEditOptions>;
-}): Promise<
-  ResultType<
-    {
-      lastMsg: Message;
-      responseQueue: string[];
-      discordMessageCreated: string[];
-    },
-    EmbedPusherError
-  >
-> {
+};
+
+type EmbedPusherResult = ResultType<
+  {
+    lastMsg: Message;
+    responseQueue: string[];
+    discordMessageCreated: string[];
+  },
+  EmbedPusherError
+>;
+
+export type EmbedPusher = {
+  run(): Promise<EmbedPusherResult>;
+  /** Tries once more to show the finished content after `run` has failed. */
+  settle(): Promise<void>;
+};
+
+export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
   let streaming = true;
   void params.streamDone.then(() => {
     streaming = false;
@@ -328,7 +340,7 @@ export async function startEmbedPusher(params: {
     return Result.ok(didUpdate);
   };
 
-  const pushUntilSettled = async (): Promise<ResultType<void, EmbedPusherError>> => {
+  const pushUntilSettled = async (): Promise<ResultType<void, DiscordEmbedSyncFailed>> => {
     while (true) {
       const contentWasStreaming = streaming;
       const content = params.getContent(contentWasStreaming);
@@ -348,10 +360,14 @@ export async function startEmbedPusher(params: {
 
       switch (step.kind) {
         case "failed":
+          if (await params.waitToRepeatLastTick?.(step.error.cause)) break;
           return Result.err(step.error);
         case "failed-tick":
           params.onFailedTick?.(step.error);
-          if (streaming) await setTimeout(EDIT_DELAY_MS);
+          await Promise.race([
+            params.streamDone,
+            setTimeout(FAILED_TICK_DELAY_MS, undefined, { ref: false }),
+          ]);
           break;
         case "settled":
           return Result.ok(undefined);
@@ -364,16 +380,23 @@ export async function startEmbedPusher(params: {
     }
   };
 
-  const pushed = await pushUntilSettled();
-  return pushed.andThen(() => {
-    const lastMsg = chunkMessages.at(-1);
-    if (!lastMsg) {
-      return Result.err(
-        new DiscordEmbedPusherInvariant({ message: "startEmbedPusher produced no messages" }),
-      );
-    }
-    return Result.ok({ lastMsg, responseQueue, discordMessageCreated });
-  });
+  return {
+    run: async () => {
+      const pushed = await pushUntilSettled();
+      return pushed.andThen(() => {
+        const lastMsg = chunkMessages.at(-1);
+        if (!lastMsg) {
+          return Result.err(
+            new DiscordEmbedPusherInvariant({ message: "startEmbedPusher produced no messages" }),
+          );
+        }
+        return Result.ok({ lastMsg, responseQueue, discordMessageCreated });
+      });
+    },
+    settle: async () => {
+      if (chunkMessages.length > 0) await syncToDiscord(params.getContent(false));
+    },
+  };
 }
 
 export function getEmbedPusherConstants() {

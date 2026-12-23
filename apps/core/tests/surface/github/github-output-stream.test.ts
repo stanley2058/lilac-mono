@@ -1,8 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import type { SurfaceOutputPart, SurfaceOutputPartDisposition } from "../../../src/surface/adapter";
+import {
+  SurfacePermissionDenied,
+  SurfaceUnavailable,
+  type SurfaceOutputPart,
+  type SurfaceOutputPartDisposition,
+} from "../../../src/surface/adapter";
 import { GithubOutputStream } from "../../../src/surface/github/output/github-output-stream";
+import { instantClock } from "../../shared/instant-clock";
 
 type StreamApi = ConstructorParameters<typeof GithubOutputStream>[1];
 
@@ -12,6 +18,7 @@ function createApi(comments: string[], overrides: Partial<StreamApi> = {}): Stre
       comments.push(body);
       return Result.ok({ id: 1 });
     },
+    listCommentsSince: async () => Result.ok([]),
     resolveWebBaseUrl: async () => "https://github.com",
     ...overrides,
   };
@@ -85,4 +92,65 @@ it("splits large final output within GitHub's comment limit", async () => {
   expect(result.isOk()).toBe(true);
   expect(comments).toHaveLength(3);
   expect(comments.every((comment) => comment.length <= 65_536)).toBe(true);
+});
+
+describe("a comment that GitHub does not confirm", () => {
+  const failures = {
+    unavailable: new SurfaceUnavailable({
+      platform: "github",
+      operation: "finish-output",
+      message: "no response",
+    }),
+    denied: new SurfacePermissionDenied({
+      platform: "github",
+      operation: "finish-output",
+      message: "locked",
+    }),
+  };
+
+  /** Fails the second create call, after GitHub has stored the comment or before. */
+  async function postThreeParts(input: {
+    readonly failure: keyof typeof failures;
+    readonly stored: boolean;
+  }) {
+    const comments: Array<{ id: number; body: string }> = [];
+    const clock = instantClock();
+    let calls = 0;
+    const stream = new GithubOutputStream(
+      { platform: "github", channelId: "owner/repo#1" },
+      createApi([], {
+        createComment: async (body) => {
+          calls += 1;
+          const failed = calls === 2;
+          const comment = { id: 100 + calls, body };
+          if (!failed || input.stored) comments.push(comment);
+          return failed ? Result.err(failures[input.failure]) : Result.ok({ id: comment.id });
+        },
+        listCommentsSince: async () =>
+          Result.ok(comments.map(({ id, body }) => ({ id, body: `${body}\r\n` }))),
+      }),
+      { retryClock: clock },
+    );
+    await stream.push({ type: "text.set", text: "x".repeat(140_000) });
+    return { result: await stream.finish(), comments, clock };
+  }
+
+  it.each([true, false])("is posted exactly once when stored is %p", async (stored) => {
+    const { result, comments, clock } = await postThreeParts({ failure: "unavailable", stored });
+
+    if (result.isErr()) throw result.error;
+    expect(result.value.created.map((ref) => ref.messageId)).toEqual(
+      comments.map((comment) => String(comment.id)),
+    );
+    expect(comments).toHaveLength(3);
+    expect(clock.waits).toEqual([1_000]);
+  });
+
+  it("is not repeated when GitHub refuses it", async () => {
+    const { result, comments, clock } = await postThreeParts({ failure: "denied", stored: false });
+
+    expect(result.isErr()).toBe(true);
+    expect(comments).toHaveLength(1);
+    expect(clock.waits).toEqual([]);
+  });
 });
