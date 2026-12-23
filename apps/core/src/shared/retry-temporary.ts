@@ -15,38 +15,43 @@ const systemClock: RetryClock = { now: Date.now, sleep: (durationMs) => Bun.slee
 export class RetryBudget {
   private delayMs = FIRST_DELAY_MS;
   private deadline: number | undefined;
-  private isCancelled = false;
-  private readonly cancellation = Promise.withResolvers<void>();
 
   constructor(
     private readonly clock: RetryClock = systemClock,
     private readonly limitMs = TOTAL_LIMIT_MS,
+    private readonly cancellation = new AbortController(),
   ) {}
 
   static none(): RetryBudget {
     return new RetryBudget(systemClock, 0);
   }
 
+  /** A budget that waits as long as a new one, and that ends when this one is cancelled. */
+  fork(): RetryBudget {
+    return new RetryBudget(this.clock, this.limitMs, this.cancellation);
+  }
+
   get cancelled(): boolean {
-    return this.isCancelled;
+    return this.cancellation.signal.aborted;
   }
 
   /** Ends a wait. An attempt that has started goes on, but no other one follows. */
   cancel(): void {
-    this.isCancelled = true;
-    this.cancellation.resolve();
+    this.cancellation.abort();
   }
 
   /** Waits before another attempt. Resolves to false at once when the limit leaves no time for it. */
   async wait(retryAfterMs: number): Promise<boolean> {
-    if (this.isCancelled) return false;
+    if (this.cancelled) return false;
     const now = this.clock.now();
     this.deadline ??= now + this.limitMs;
     const delayMs = Math.max(this.delayMs, retryAfterMs);
     if (now + delayMs > this.deadline) return false;
     this.delayMs = Math.min(this.delayMs * 2, MAX_DELAY_MS);
-    await Promise.race([this.clock.sleep(delayMs), this.cancellation.promise]);
-    return !this.isCancelled;
+    const cancelled = Promise.withResolvers<void>();
+    this.cancellation.signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
+    await Promise.race([this.clock.sleep(delayMs), cancelled.promise]);
+    return !this.cancelled;
   }
 }
 

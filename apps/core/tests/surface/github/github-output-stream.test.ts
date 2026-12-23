@@ -248,6 +248,33 @@ describe("a cancel while the answer is posted", () => {
   });
 });
 
+it("waits for the rate limit of each part, and still finds a part whose reply was lost", async () => {
+  const comments: { id: number; body: string }[] = [];
+  const stream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi([], {
+      createComment: async (body, retries) => {
+        expect(await retries.wait(110_000)).toBe(true);
+        comments.push({ id: comments.length, body });
+        if (comments.length < 3) return Result.ok({ id: comments.length - 1 });
+        return Result.err(
+          new SurfaceUnavailable({
+            platform: "github",
+            operation: "finish-output",
+            message: "502",
+          }),
+        );
+      },
+      listCommentsSince: async () => Result.ok(comments),
+    }),
+    { retryClock: instantClock() },
+  );
+  await stream.push({ type: "text.set", text: "x".repeat(140_000) });
+
+  expect((await stream.finish()).unwrap("finish").created).toHaveLength(3);
+  expect(comments).toHaveLength(3);
+});
+
 it("looks through no other page after a cancel", async () => {
   const pages: number[] = [];
   const stream: GithubOutputStream = new GithubOutputStream(

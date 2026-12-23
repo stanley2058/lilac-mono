@@ -149,7 +149,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
     sinceMs: number,
   ): Promise<SurfaceOperationResult<{ readonly id: number } | undefined>> {
     for (let page = 1; ; page += 1) {
-      const listed = await this.api.listCommentsSince(sinceMs, page, this.retries);
+      const listed = await this.api.listCommentsSince(sinceMs, page, this.retries.fork());
       if (listed.isErr()) return Result.err(listed.error);
       const posted = listed.value.find((comment) => comment.body?.includes(partId));
       const isLastPage = listed.value.length < COMMENT_LOOKUP_PAGE_SIZE;
@@ -181,7 +181,10 @@ export class GithubOutputStream implements SurfaceOutputStream {
             }),
           );
         mayExist = true;
-        return await this.api.createComment(`${COMMENT_MARKER}\n${partId}\n${text}`, this.retries);
+        return await this.api.createComment(
+          `${COMMENT_MARKER}\n${partId}\n${text}`,
+          this.retries.fork(),
+        );
       },
       (error) => (error._tag === "SurfaceUnavailable" ? 0 : null),
     );

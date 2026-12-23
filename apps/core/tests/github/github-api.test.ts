@@ -1,12 +1,15 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 
 import { Result } from "better-result";
 
 import {
+  createIssueComment,
   decodeGithubApiErrorResponse,
   GithubApiError,
+  listIssueComments,
   retryGithubRequest,
 } from "../../src/github/github-api";
+import * as githubAuth from "../../src/github/github-auth";
 import { RetryBudget } from "../../src/shared/retry-temporary";
 import { SurfacePermissionDenied, SurfaceRateLimited } from "../../src/surface/adapter";
 import { classifyGithubSurfaceError } from "../../src/surface/github/github-adapter";
@@ -111,6 +114,36 @@ describe("GitHub request retries", () => {
 
     expect(result.isErr()).toBe(true);
     expect(waits).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a comment",
+      (retries: RetryBudget) =>
+        createIssueComment({ owner: "octo", repo: "repo", issueNumber: 1, body: "Done", retries }),
+    ],
+    [
+      "a list of comments",
+      (retries: RetryBudget) =>
+        listIssueComments({ owner: "octo", repo: "repo", number: 1, limit: 100, retries }),
+    ],
+  ])("ends the wait for %s when the caller cancels it", async (_name, request) => {
+    using auth = spyOn(githubAuth, "getPreferredGithubAuthResult").mockResolvedValue(
+      Result.ok({ source: "user", apiBaseUrl: "https://github.invalid", token: "test" }),
+    );
+    using http = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => new Response("limited", { status: 429 }), {
+        preconnect: () => undefined,
+      }),
+    );
+    const budget: RetryBudget = new RetryBudget({
+      now: () => 0,
+      sleep: async () => budget.cancel(),
+    });
+
+    await expect(request(budget)).rejects.toThrow("429");
+    expect(auth).toHaveBeenCalledTimes(1);
+    expect(http).toHaveBeenCalledTimes(1);
   });
 
   it("repeats a read after an outage, but not a write", async () => {

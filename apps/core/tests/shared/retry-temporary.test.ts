@@ -77,6 +77,18 @@ it("ends a wait when the budget is cancelled, and starts no further attempt", as
   expect(await budget.wait(0)).toBe(false);
 });
 
+it("gives a fork a limit of its own, and cancels it too", async () => {
+  const clock = instantClock();
+  const budget = new RetryBudget(clock);
+
+  expect(await budget.wait(100_000)).toBe(true);
+  expect(await budget.wait(100_000)).toBe(false);
+  const fork = budget.fork();
+  expect(await fork.wait(100_000)).toBe(true);
+  budget.cancel();
+  expect(await fork.wait(0)).toBe(false);
+});
+
 it("does not repeat a permanent failure", async () => {
   const clock = instantClock();
 
