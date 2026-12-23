@@ -27,6 +27,17 @@ describe("markdown", () => {
     expect(html).not.toContain("data-markdown-source");
   });
 
+  test("shows a table with too many cells as its source", () => {
+    const table = (rows: number) => `| a | b |\n| --- | --- |\n${"| **x** | y |\n".repeat(rows)}`;
+    const render = (text: string) =>
+      renderToStaticMarkup(<Markdown text={`# Head\n\n${text}\nThe *end*.`} sourcePositions />);
+    const large = render(table(2_600));
+    expect(large).toContain(table(2_600).trim());
+    expect(large).not.toContain("<table");
+    expect(large).toMatch(/<h1.*Head.*<em.*end/su);
+    expect(render(table(100)).match(/<strong/gu)).toHaveLength(100);
+  });
+
   test.each([
     ["table", `| a | b |\n| --- | --- |\n${"| **x** | [y](z) |\n".repeat(600)}`],
     ["tight list", "- **Name**: some _text_\n".repeat(600)],

@@ -36,8 +36,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "full-pool-mentions": ["MEMORY"],
   // The output that a command had written so far stays in /tmp.
   "crash-artifact-close": ["LEAK"],
-  // The page puts each row of a table in the document.
-  "browser-table": ["STALL"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
