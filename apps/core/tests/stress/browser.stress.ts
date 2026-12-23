@@ -223,7 +223,7 @@ test("a page that opens while other threads stream", async () => {
     text: small.text,
     pace: { delta: 64, durationMs: 4_000 },
   }));
-  const { findings } = await lane.run({
+  const run = lane.run({
     id,
     expected,
     modelCalls: 1,
@@ -237,17 +237,20 @@ test("a page that opens while other threads stream", async () => {
       const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
       const stores = threads.map((thread) => lane.session.watch(thread));
       const lengths = () => stores.map(streamedLength);
-      const whileTheyStream = async <T>(work: Promise<T>): Promise<T> => {
-        const before = lengths();
-        const result = await work;
-        if (lengths().every((length, index) => length > before[index]!)) return result;
-        throw new Error("The other threads did not stream all the time");
-      };
+      const allGrewSince = (before: number[]) =>
+        lengths().every((length, index) => length > before[index]!);
       if (!(await poll(() => Math.min(...lengths()) > 5 * KIB, 10_000)))
         throw new Error("The other threads do not stream");
-      const tab = await whileTheyStream(browser.open(lane, opened));
+      const opening = lengths();
+      const tab = await browser.open(lane, opened);
+      // Core sends a growing answer about every 500 ms, and a page can open between two of these.
+      if (!(await poll(() => allGrewSince(opening), 2_000)))
+        throw new Error("The other threads did not stream while the page opened");
+      const open = lengths();
       // test-wait-justification: this is how long the page is watched
-      await whileTheyStream(Bun.sleep(5_000));
+      await Bun.sleep(5_000);
+      if (!allGrewSince(open))
+        throw new Error("The other threads did not stream while the page was watched");
       const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
       if (loads === 0) throw new Error("The page did not load");
       if (loads > 5) report("AMPLIFY", `the page loaded everything ${loads} times in 5 s`);
@@ -260,6 +263,8 @@ test("a page that opens while other threads stream", async () => {
       await Promise.all(answers);
     },
   });
+  // Otherwise a case that fails leaves its load to the next one.
+  const { findings } = await run.finally(() => checked.resolve());
   check(id, findings);
 });
 
