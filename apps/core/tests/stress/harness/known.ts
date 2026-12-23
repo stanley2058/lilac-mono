@@ -12,8 +12,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "stop-while-busy": ["MEMORY"],
   // A write that fails for lack of space ends the process.
   "full-disk": ["EXIT"],
-  // In a text without a space, the redaction of one credential takes everything that follows it.
-  "bash-long-line": ["LOSS"],
   // Output and errors share one filter, so an escape that output leaves open hides the errors.
   "bash-open-escape": ["LOSS"],
   // A new artifact removes older ones of the session, also those that the same step returned.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { sanitizeBashOutputText } from "../../src/tools/bash-output-sanitizer";
 import { formatBlockedMessage, redactSecrets } from "../../src/tools/bash-safety/format";
 
 describe("bash output redaction", () => {
@@ -306,6 +307,25 @@ describe("bash output redaction", () => {
     expect(redactSecrets(`${breaks}Authorization: Bearer header-value${breaks}end`)).toBe(
       `${breaks}Authorization: <redacted>${breaks}end`,
     );
+  });
+
+  it.each([
+    ["API_KEY=a.b/c+d== next", "API_KEY=<redacted> next"],
+    [`{"c":"API_KEY=value","next":1}`, `{"c":"API_KEY=<redacted>","next":1}`],
+    ["prompt_tokens=12&user=a", "prompt_tokens=<redacted>&user=a"],
+    ["https://x.test/#token=value#part", "https://x.test/#token=<redacted>#part"],
+    [`API_KEY="value" next`, `API_KEY=<redacted>" next`],
+    [`API_KEY='value';next`, `API_KEY=<redacted>';next`],
+    [`API_KEY="""value"""`, `API_KEY=<redacted>"""`],
+    [`"API_KEY=\\"value\\" next"`, `"API_KEY=<redacted>" next"`],
+    [`API_KEY=$'value' next`, `API_KEY=<redacted>' next`],
+    [`connect(password=b"value", port=1)`, `connect(password=<redacted>", port=1)`],
+    [`if (token=="value")`, `if (token=<redacted>")`],
+    [`token=["value"]`, `token=<redacted>"]`],
+    [`https://x.test/?client-token="value"&a=1`, `https://x.test/?client-token=<redacted>"&a=1`],
+  ])("ends the value in %j at a quote, `&`, or `#`", (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+    expect(sanitizeBashOutputText(input)).toBe(expected);
   });
 
   it.each([" ", "\n", '"', "'", "<", "@", "KEY", "?key", "&", "http://a:"])(

@@ -169,6 +169,13 @@ describe("bash output sanitizer stages match the per-character reference", () =>
         "﻿",
         "\u000b",
         "\r",
+        '"',
+        "'",
+        "\\",
+        "&",
+        "#",
+        "$",
+        "b",
       ],
       create: () => ({
         actual: new StreamingSensitiveAssignmentRedactor(),

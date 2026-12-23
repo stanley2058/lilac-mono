@@ -8,7 +8,12 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
 import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
-import { redactSecrets } from "./bash-safety/format";
+import {
+  redactSecrets,
+  SECRET_QUERY_NAME,
+  SECRET_VALUE_BODY,
+  SECRET_VALUE_OPENING,
+} from "./bash-safety/format";
 import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
 
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
@@ -26,17 +31,6 @@ export function getPreOverflowRawByteLimit(maxChars: number): number {
   const scaledLimit = normalizedMaxChars * 4 + MAX_PATTERN_REDACTION_BUFFER_CHARS;
   return Math.min(MAX_PRE_OVERFLOW_RAW_BYTES, Math.max(MIN_PRE_OVERFLOW_RAW_BYTES, scaledLimit));
 }
-const PATTERN_CANDIDATE_MARKERS = [
-  "authorization",
-  "github_pat_",
-  "ghp_",
-  "gho_",
-  "ghu_",
-  "ghs_",
-  "ghr_",
-  "http://",
-  "https://",
-] as const;
 const SENSITIVE_ASSIGNMENT_KEY_PARTS = [
   "TOKEN",
   "SECRET",
@@ -209,7 +203,7 @@ export class StreamingLiteralRedactor {
   }
 }
 
-type AssignmentState = "plain" | "key" | "redacting";
+type AssignmentState = "plain" | "key" | "opening" | "redacting";
 type AssignmentScan = { readonly input: string; output: string; copiedFrom: number };
 
 const EQUALS = 0x3d;
@@ -225,13 +219,12 @@ function isKeyCode(code: number): boolean {
   return code === 0x5f || code === 0x17f || code === 0x212a;
 }
 
-// Matches /\s/u.
-function isWhitespaceCode(code: number): boolean {
-  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true;
-  if (code < 0xa0) return false;
-  if (code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a)) return true;
-  if (code === 0x2028 || code === 0x2029 || code === 0x202f) return true;
-  return code === 0x205f || code === 0x3000 || code === 0xfeff;
+const VALUE_OPENING = new RegExp(SECRET_VALUE_OPENING, "iy");
+const VALUE_BODY = new RegExp(SECRET_VALUE_BODY, "y");
+
+function matchEnd(sticky: RegExp, input: string, from: number): number {
+  sticky.lastIndex = from;
+  return from + (sticky.exec(input)?.[0].length ?? 0);
 }
 
 export class StreamingSensitiveAssignmentRedactor {
@@ -254,6 +247,8 @@ export class StreamingSensitiveAssignmentRedactor {
         return this.findKeyStart(scan.input, index);
       case "key":
         return this.readKey(scan, index);
+      case "opening":
+        return this.dropOpening(scan, index);
       case "redacting":
         return this.dropValue(scan, index);
     }
@@ -293,19 +288,24 @@ export class StreamingSensitiveAssignmentRedactor {
 
     scan.output += `${input.slice(scan.copiedFrom, end)}=${REDACTION_PLACEHOLDER}`;
     scan.copiedFrom = end + 1;
-    this.state = "redacting";
+    this.state = "opening";
     return end + 1;
   }
 
+  private dropOpening(scan: AssignmentScan, from: number): number {
+    const end = matchEnd(VALUE_OPENING, scan.input, from);
+    scan.copiedFrom = end;
+    if (end < scan.input.length) this.state = "redacting";
+    return end;
+  }
+
   private dropValue(scan: AssignmentScan, from: number): number {
-    const { input } = scan;
-    let index = from;
-    while (index < input.length && !isWhitespaceCode(input.charCodeAt(index))) index += 1;
-    scan.copiedFrom = index;
-    if (index === input.length) return index;
+    const end = matchEnd(VALUE_BODY, scan.input, from);
+    scan.copiedFrom = end;
+    if (end === scan.input.length) return end;
 
     this.state = "plain";
-    return index + 1;
+    return end + 1;
   }
 
   private noteKeyRun(run: string): void {
@@ -316,13 +316,84 @@ export class StreamingSensitiveAssignmentRedactor {
   }
 }
 
+type OpenSecret = {
+  readonly at: number;
+  /** What ends the value. */
+  readonly end: RegExp;
+  /** False when only the text that follows decides whether this is a secret. */
+  readonly isCertain: boolean;
+};
+
+const VALUE_END = /[\s"'&#]/g;
+const HEADER_END = /[\n"']/g;
+const OPEN_HEADER = /authorization(?:\s*:(?:\s*(\S))?|\s*$)/gi;
+const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
+const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
+const OPEN_USERINFO = /https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)[^\s/:@]*(?::|$))/gi;
+const USERINFO_END = /[\s@]/g;
+const UNENDED_USERINFO = /(https?:\/\/)[^\s/:@"'&#]*(?::[^\s@"'&#]*|$)/gi;
+const REDACTED_USERINFO_END = /https?:\/\/<redacted>:<redacted>$/i;
+const TOKEN_PREFIX = /github_pat_|gh[pousr]_|\b(?:xox[baprs]-|sk-|AIza)/g;
+const TOKEN_END = /[^\w-]/g;
+const LAST_WORD = /(?<![\w-])[\w-]{0,256}$/;
+const LONGEST_MARKER = "authorization".length;
+
+/** Finds the first match of `start` that no match of `end` follows. Both patterns are global. */
+function findUnended(text: string, start: RegExp, end: RegExp): RegExpExecArray | null {
+  start.lastIndex = 0;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    end.lastIndex = start.lastIndex;
+    if (!end.test(text)) return match;
+    start.lastIndex = end.lastIndex;
+  }
+  return null;
+}
+
+/** Finds a user name whose `@` is still to come, or the value that such a name begins in. */
+function findOpenUserinfo(text: string): number {
+  const at = findUnended(text, OPEN_USERINFO, USERINFO_END)?.index;
+  if (at === undefined) return -1;
+
+  const before = text.slice(0, at);
+  const header = findUnended(before, OPEN_HEADER, HEADER_END)?.index ?? at;
+  const query = findUnended(before, OPEN_QUERY_VALUE, VALUE_END)?.index ?? at;
+  return Math.min(at, header, query);
+}
+
+/** Finds the first secret that the end of `text` can cut off, or else the last word. */
+function findOpenSecret(text: string, userinfo: number): OpenSecret {
+  const header = findUnended(text, OPEN_HEADER, HEADER_END);
+  const query = findUnended(text, OPEN_QUERY_VALUE, VALUE_END);
+  const token = findUnended(text, TOKEN_PREFIX, TOKEN_END);
+  // A longer word can still end with the first part of a marker.
+  const lastWord = LAST_WORD.exec(text)?.index ?? text.length - LONGEST_MARKER;
+  const isRedactedUserinfo = REDACTED_USERINFO_END.test(text.slice(-64));
+
+  const open: readonly OpenSecret[] = [
+    { at: header?.index ?? -1, end: HEADER_END, isCertain: header?.[1] !== undefined },
+    { at: query?.index ?? -1, end: VALUE_END, isCertain: true },
+    { at: isRedactedUserinfo ? text.length : -1, end: VALUE_END, isCertain: true },
+    { at: userinfo, end: VALUE_END, isCertain: false },
+    { at: text.search(OPEN_QUERY_NAME), end: VALUE_END, isCertain: false },
+    { at: token?.index ?? -1, end: VALUE_END, isCertain: false },
+    { at: lastWord, end: VALUE_END, isCertain: false },
+  ];
+  return open
+    .filter(({ at }) => at >= 0)
+    .reduce((first, next) => (first.at <= next.at ? first : next));
+}
+
+function isTooLong(text: string, at: number): boolean {
+  return text.length - at >= MAX_PATTERN_REDACTION_BUFFER_CHARS;
+}
+
 class StreamingPatternRedactor {
   private carry = "";
-  private suppression: "line" | "whitespace" | null = null;
+  private openValueEnd: RegExp | null = null;
   private readonly assignmentRedactor = new StreamingSensitiveAssignmentRedactor();
 
   write(input: string): string {
-    this.carry += this.consumeSuppressed(this.assignmentRedactor.write(input));
+    this.carry += this.dropOpenValue(this.assignmentRedactor.write(input));
     const lastNewline = this.carry.lastIndexOf("\n");
     if (lastNewline >= 0) {
       const completeLines = this.carry.slice(0, lastNewline + 1);
@@ -330,51 +401,7 @@ class StreamingPatternRedactor {
       return redactSecrets(completeLines);
     }
 
-    if (this.carry.length >= MAX_PATTERN_REDACTION_BUFFER_CHARS) {
-      const redacted = redactSecrets(this.carry);
-      if (redacted !== this.carry) {
-        const lowerCarry = this.carry.toLowerCase();
-        if (lowerCarry.includes("authorization")) {
-          this.suppression = "line";
-        } else if (!/\s$/u.test(this.carry)) {
-          this.suppression = "whitespace";
-        } else {
-          this.suppression = null;
-        }
-        this.carry = "";
-        return redacted;
-      }
-
-      const lowerCarry = this.carry.toLowerCase();
-      let cut = this.carry.length;
-      for (const marker of PATTERN_CANDIDATE_MARKERS) {
-        const candidate = lowerCarry.lastIndexOf(marker);
-        if (
-          candidate >= 0 &&
-          (marker === "authorization" || !/\s/u.test(this.carry.slice(candidate)))
-        ) {
-          cut = Math.min(cut, candidate);
-        }
-        for (let prefixLength = 1; prefixLength < marker.length; prefixLength += 1) {
-          if (lowerCarry.endsWith(marker.slice(0, prefixLength))) {
-            cut = Math.min(cut, this.carry.length - prefixLength);
-          }
-        }
-      }
-
-      if (cut === 0) {
-        if (this.carry.length < MAX_PATTERN_REDACTION_BUFFER_CHARS * 2) return "";
-        this.carry = "";
-        this.suppression = "whitespace";
-        return "<redacted>";
-      }
-
-      const output = redactSecrets(this.carry.slice(0, cut));
-      this.carry = this.carry.slice(cut);
-      return output;
-    }
-
-    return "";
+    return this.carry.length < MAX_PATTERN_REDACTION_BUFFER_CHARS ? "" : this.cutLongLine();
   }
 
   end(): string {
@@ -383,14 +410,32 @@ class StreamingPatternRedactor {
     return output;
   }
 
-  private consumeSuppressed(input: string): string {
-    if (!this.suppression) return input;
+  private cutLongLine(): string {
+    const userinfo = findOpenUserinfo(this.carry);
+    // No password is this long. Text without a space after a port number looks like one.
+    const isPort = userinfo >= 0 && isTooLong(this.carry, userinfo);
+    const text = isPort
+      ? this.carry.slice(0, userinfo) +
+        this.carry.slice(userinfo).replace(UNENDED_USERINFO, "$1<redacted>:<redacted>")
+      : this.carry;
+    const open = findOpenSecret(text, isPort ? -1 : userinfo);
+    if (!open.isCertain && !isTooLong(text, open.at)) {
+      this.carry = text.slice(open.at);
+      return redactSecrets(text.slice(0, open.at));
+    }
+    this.carry = "";
+    this.openValueEnd = open.end;
+    return redactSecrets(text.slice(0, open.at)) + redactSecrets(text.slice(open.at));
+  }
 
-    const boundary = this.suppression === "line" ? input.indexOf("\n") : input.search(/\s/u);
-    if (boundary < 0) return "";
+  private dropOpenValue(input: string): string {
+    if (!this.openValueEnd) return input;
 
-    this.suppression = null;
-    return input.slice(boundary);
+    const end = input.search(this.openValueEnd);
+    if (end < 0) return "";
+
+    this.openValueEnd = null;
+    return input.slice(end);
   }
 }
 

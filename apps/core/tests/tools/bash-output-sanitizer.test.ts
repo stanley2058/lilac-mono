@@ -158,6 +158,44 @@ describe("bash output sanitizer stream", () => {
     ).toBe("Authorization: <redacted>\nsafe");
   });
 
+  it.each([
+    ["authorization header", `"h":"Authorization: Bearer hidden-value",`],
+    ["query parameter", `"u":"https://x.test/?code=hidden-value&a=1",`],
+    ["assignment", `"c":"API_KEY=hidden-value",`],
+    ["access token", `"t":"ghp_${"hidden".repeat(6)}",`],
+    ["URL password", `"r":"https://user:hidden-value@x.test/a",`],
+    ["port number", `"p":"http://localhost:3000/a",`],
+  ])("keeps the text after a long line's %s", async (_name, credential) => {
+    const filler = `"abcdefg",`;
+    const tail = `${filler.repeat(7_000)}end`;
+    for (let shift = 0; shift < credential.length; shift += 3) {
+      const head = filler.repeat(6_550) + ",".repeat(shift);
+      const output = await sanitizeChunks([`${head}${credential}${tail}`], []);
+
+      expect(output.startsWith(head)).toBeTrue();
+      expect(output.endsWith(tail)).toBeTrue();
+      expect(output).not.toContain("hidden");
+    }
+  });
+
+  it("shows the text after a value that began before a long line was cut", async () => {
+    const start = "x".repeat(64 * 1024 - 40);
+    const cut = "a".repeat(100);
+    for (const [secret, end] of [
+      ["?code=", "&state="],
+      ["authorization: Bearer ", '"'],
+      ["https://user:", "@x.test/"],
+    ] as const) {
+      const output = await sanitizeChunks([`${start} ${secret}${cut}`, `hidden${end}visible"`], []);
+
+      expect(output).not.toContain("hidden");
+      expect(output.startsWith(`${start} `)).toBeTrue();
+    }
+    expect(
+      await sanitizeChunks([`${start} ?code=${cut}`, 'hidden","next":"visible"'], []),
+    ).toEndWith(' ?code=<redacted>","next":"visible"');
+  });
+
   it("redacts a boundary-spanning secret after an earlier complete occurrence", async () => {
     expect(await sanitizeChunks(["token xx to", "ken"], ["token"])).toBe(
       "<redacted> xx <redacted>",

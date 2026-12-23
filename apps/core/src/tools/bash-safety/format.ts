@@ -42,14 +42,27 @@ function excerpt(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen)}...` : text;
 }
 
+/** What stands between `=` and a value, as in `KEY="a"`, `KEY=\"a\"`, or `key=b'a'`. */
+export const SECRET_VALUE_OPENING = String.raw`[\\$=(\[{bfru"']*`;
+export const SECRET_VALUE_BODY = String.raw`[^\s"'&#]*`;
+export const SECRET_QUERY_NAME = String.raw`[?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=`;
+
+const SECRET_ASSIGNMENT = new RegExp(
+  String.raw`(?<![?&])\b([A-Z0-9_]+=)(?<=(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS)[A-Z0-9_]*=)(?=\S)` +
+    SECRET_VALUE_OPENING +
+    SECRET_VALUE_BODY,
+  "giu",
+);
+const SECRET_QUERY_PARAMETER = new RegExp(
+  `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_VALUE_BODY}`,
+  "gi",
+);
+
 export function redactSecrets(text: string, literalSecrets: readonly string[] = []): string {
   let result = redactLiteralSecrets(text, literalSecrets);
 
   // Each expression reads a run of characters once, however often a part of it repeats in the run.
-  result = result.replace(
-    /(?<![?&])\b(?=[A-Z0-9_]*(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS))([A-Z0-9_]+)=\S+/giu,
-    "$1=<redacted>",
-  );
+  result = result.replace(SECRET_ASSIGNMENT, "$1<redacted>");
 
   result = redactAuthorizationHeaders(result);
 
@@ -58,10 +71,7 @@ export function redactSecrets(text: string, literalSecrets: readonly string[] = 
     (match: string, scheme: string, at: string) => (at ? `${scheme}<redacted>:<redacted>@` : match),
   );
 
-  result = result.replace(
-    /([?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=)[^&#\s"']*/gi,
-    "$1<redacted>",
-  );
+  result = result.replace(SECRET_QUERY_PARAMETER, "$1<redacted>");
 
   return result.replace(
     /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g,

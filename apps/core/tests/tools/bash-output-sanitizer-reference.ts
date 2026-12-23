@@ -102,7 +102,7 @@ export class ReferenceLiteralRedactor {
   }
 }
 
-type AssignmentState = "plain" | "key" | "redacting";
+type AssignmentState = "plain" | "key" | "opening" | "redacting";
 
 export class ReferenceSensitiveAssignmentRedactor {
   private state: AssignmentState = "plain";
@@ -115,10 +115,14 @@ export class ReferenceSensitiveAssignmentRedactor {
 
     for (const character of input) {
       const isKeyCharacter = /[A-Z0-9_]/iu.test(character);
-      const isWhitespace = /\s/u.test(character);
+
+      if (this.state === "opening") {
+        if (/[\\$=([{bfru"']/iu.test(character)) continue;
+        this.state = "redacting";
+      }
 
       if (this.state === "redacting") {
-        if (isWhitespace) {
+        if (/[\s"'&#]/u.test(character)) {
           output += character;
           this.state = "plain";
           this.canStartKey = true;
@@ -135,7 +139,7 @@ export class ReferenceSensitiveAssignmentRedactor {
 
         if (character === "=") {
           output += this.sensitiveKey ? "=<redacted>" : "=";
-          this.state = this.sensitiveKey ? "redacting" : "plain";
+          this.state = this.sensitiveKey ? "opening" : "plain";
           this.canStartKey = !this.sensitiveKey;
           continue;
         }
