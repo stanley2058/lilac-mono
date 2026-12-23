@@ -295,6 +295,37 @@ describe("JobService", () => {
     }
   });
 
+  it("cuts no character where one page of the output ends and the next begins", async () => {
+    const text = "aé漢😀\n".repeat(700);
+    const file = path.join(dir, "text");
+    await Bun.write(file, text);
+    const job = ok<JobRecord>(await start(service, `cat ${file}`));
+    await untilEnded(service, job.jobId);
+    const read = async (options: { tailBytes?: number; fromByte?: number }) => {
+      const page = await service.read(owner.sessionId, job.jobId, options);
+      if (page.isErr()) throw page.error;
+      return page.value.output;
+    };
+    const totalBytes = Buffer.byteLength(text);
+    for (const tailBytes of [101, 1021, 4096]) {
+      let joined = "";
+      for (let fromByte = 0; fromByte < totalBytes; fromByte += tailBytes) {
+        const page = await read({ fromByte, tailBytes });
+        expect(page.returnedFromByte).toBe(fromByte);
+        expect(page.totalBytes).toBe(totalBytes);
+        joined += page.output;
+      }
+      expect(joined === text).toBe(true);
+    }
+    for (let tailBytes = 1; tailBytes <= 24; tailBytes++) {
+      const { output } = await read({ tailBytes });
+      expect(output).not.toContain("\ufffd");
+      expect(text).toEndWith(output);
+    }
+    const [event] = await service.pendingEvents(owner.sessionId);
+    expect(event?.outputTail).not.toContain("\ufffd");
+  });
+
   it("stops a job on request without leaving an event for the agent", async () => {
     const job = ok<JobRecord>(await start(service, "sleep 60", { mode: "service" }));
     const stopped = ok<JobRecord>(await service.stop(owner.sessionId, job.jobId));

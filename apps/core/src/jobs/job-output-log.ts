@@ -11,6 +11,22 @@ function isInsideCharacter(bytes: Uint8Array, index: number): boolean {
   return ((bytes[index] ?? 0) & 0xc0) === 0x80;
 }
 
+/** How far a UTF-8 character can reach past the page in which it starts. */
+export const MAX_CHARACTER_REST_BYTES = 3;
+
+/**
+ * The characters that start in the first `pageBytes` bytes. `bytes` goes on for the rest of the last
+ * one. A page leaves out the rest of the character before it, so pages join without a gap.
+ */
+export function decodeOutputPage(bytes: Buffer, pageBytes: number): string {
+  const nextCharacter = (from: number) => {
+    let index = from;
+    while (index < from + MAX_CHARACTER_REST_BYTES && isInsideCharacter(bytes, index)) index++;
+    return index;
+  };
+  return bytes.toString("utf8", nextCharacter(0), nextCharacter(pageBytes));
+}
+
 type JobOutputSource = "stdout" | "stderr";
 
 type HeldChunk = { readonly order: number; readonly bytes: Uint8Array };

@@ -23,7 +23,7 @@ import {
   type JobStatus,
   type JobStopReason,
 } from "./job-domain";
-import { JobOutputLog } from "./job-output-log";
+import { JobOutputLog, MAX_CHARACTER_REST_BYTES, decodeOutputPage } from "./job-output-log";
 import type { JobStoreError, SqliteJobStore } from "./job-store";
 
 const logger = createLogger({ module: "background-jobs" });
@@ -858,10 +858,14 @@ export class JobService {
           options.fromByte === undefined
             ? Math.max(0, size - limit)
             : Math.min(options.fromByte, size);
-        const length = Math.min(limit, size - start);
-        const buffer = Buffer.alloc(length);
-        await handle.read(buffer, 0, length, start);
-        return { output: buffer.toString("utf8"), totalBytes: size, returnedFromByte: start };
+        const end = Math.min(start + limit, size);
+        const buffer = Buffer.alloc(Math.min(end + MAX_CHARACTER_REST_BYTES, size) - start);
+        await handle.read(buffer, 0, buffer.byteLength, start);
+        return {
+          output: decodeOutputPage(buffer, end - start),
+          totalBytes: size,
+          returnedFromByte: start,
+        };
       },
       catch: captureRuntimeError,
     });
