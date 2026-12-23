@@ -368,8 +368,11 @@ test("an edit next to bytes that are not text", async () => {
     }),
   });
   const after = Buffer.from(await Bun.file(target).arrayBuffer()).toString("latin1");
-  if (after === before) findings.push({ verdict: "FAILED", detail: answer });
-  else if (after !== before.replace("line three", "line 3"))
+  if (after === before) {
+    findings.push({ verdict: "FAILED", detail: answer });
+    if (!answer.includes("not valid UTF-8"))
+      findings.push({ verdict: "OPAQUE", detail: "the answer does not name the reason" });
+  } else if (after !== before.replace("line three", "line 3"))
     findings.push({ verdict: "CORRUPT", detail: "the edit changed bytes that it did not name" });
   check(id, findings);
 });

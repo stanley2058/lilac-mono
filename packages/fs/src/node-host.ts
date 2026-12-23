@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -9,7 +10,7 @@ import { Result, type Result as ResultType } from "better-result";
 import {
   captureFilesystemOperation,
   captureFilesystemOperationSync,
-  type FileSystemOperationFailed,
+  FileSystemOperationFailed,
 } from "./filesystem-operation";
 import type { FileSystemHost, HostStats } from "./filesystem-host";
 import { collectLocalGlobMatches, fileTypeFromStats } from "./glob-walk";
@@ -71,6 +72,26 @@ function sha256(input: string | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
 }
 
+async function readUtf8File(
+  operation: string,
+  path: string,
+): Promise<ResultType<string, FileSystemOperationFailed>> {
+  const bytes = await withRegularFile(operation, path, constants.O_RDONLY, (handle) =>
+    handle.readFile(),
+  );
+  return bytes.andThen((value) =>
+    isUtf8(value)
+      ? Result.ok(value.toString("utf8"))
+      : Result.err(
+          new FileSystemOperationFailed({
+            operation,
+            code: "EILSEQ",
+            message: `EILSEQ: not valid UTF-8 text, read '${path}'. Use bash to edit this file.`,
+          }),
+        ),
+  );
+}
+
 export const nodeFileSystemHost: FileSystemHost = {
   get homeDir() {
     return homedir();
@@ -130,20 +151,14 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   readText(path) {
-    return withRegularFile("read text file", path, constants.O_RDONLY, (handle) =>
-      handle.readFile("utf-8"),
-    );
+    return readUtf8File("read text file", path);
   },
 
   async hashTextFiles(paths) {
     const hashes = new Map<string, string>();
     for (const path of paths) {
       if (hashes.has(path)) continue;
-      const read = resultOutcome(
-        await withRegularFile("read hashline grep result", path, constants.O_RDONLY, (handle) =>
-          handle.readFile("utf-8"),
-        ),
-      );
+      const read = resultOutcome(await readUtf8File("read hashline grep result", path));
       if (!read.ok) return Result.err(read.error);
       hashes.set(path, sha256(read.value));
     }

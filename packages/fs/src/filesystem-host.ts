@@ -60,8 +60,9 @@ export interface FileSystemHost {
     limit: number,
   ): HostResult<{ readonly bytes: Uint8Array; readonly totalBytes: number }>;
   readBytes(canonicalPath: string): HostResult<Uint8Array>;
+  /** Refuses bytes that are not UTF-8, because writing the text back would change them. */
   readText(path: string): HostResult<string>;
-  /** SHA-256 of each file read as UTF-8 text, keyed by the requested path. */
+  /** SHA-256 of each file read by `readText`, keyed by the requested path. */
   hashTextFiles(paths: readonly string[]): HostResult<ReadonlyMap<string, string>>;
   writeText(path: string, content: string, options: { createParents: boolean }): HostResult<void>;
   unlink(path: string): HostResult<void>;

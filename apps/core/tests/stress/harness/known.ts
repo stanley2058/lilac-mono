@@ -34,7 +34,7 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "large-job": ["LOSS"],
   // Pages are cut at a byte, which can be in the middle of a character.
   "job-pages": ["CORRUPT", "LOSS"],
-  // The hash of the decoded text never equals the hash of these bytes.
+  // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
   "edit-invalid-text": ["FAILED"],
   // Linux takes at most 128 KiB for one argument.
   "large-command": ["OPAQUE"],

@@ -150,7 +150,7 @@ export function localApplyPatchTool(
   return {
     apply_patch: tool({
       description:
-        "Apply a patch in '*** Begin Patch' format (*** Add/Update/Delete File, optional *** Move to:, @@ context blocks). Remote denylisted paths require dangerouslyAllow=true.",
+        "Apply a patch in '*** Begin Patch' format (*** Add/Update/Delete File, optional *** Move to:, @@ context blocks). Files that are not valid UTF-8 require bash instead. Remote denylisted paths require dangerouslyAllow=true.",
       inputSchema: applyPatchInputSchema,
       outputSchema,
       execute: async (

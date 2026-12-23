@@ -200,11 +200,19 @@ pub fn read_bytes(path: &str) -> Result<BytesRead, FsError> {
     })
 }
 
-/// Like `fs.readFile(path, "utf-8")`, with replacement characters.
+/// Port of `readUtf8File` in `packages/fs/src/node-host.ts`.
 pub fn read_text(path: &str) -> Result<String, FsError> {
     let path = Path::new(path);
     let bytes = read_all(path)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    String::from_utf8(bytes).map_err(|_| {
+        FsError::other(
+            "EILSEQ",
+            format!(
+                "EILSEQ: not valid UTF-8 text, read '{}'. Use bash to edit this file.",
+                path.display()
+            ),
+        )
+    })
 }
 
 /// Hashes decoded text, which is what Core hashes for hashline anchors.

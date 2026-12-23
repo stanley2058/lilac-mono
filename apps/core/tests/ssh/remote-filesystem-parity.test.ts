@@ -287,6 +287,7 @@ describe("remote filesystem parity", () => {
         { pattern: "emoji", cwd: path.join(tree, "unicode.txt"), mode: "detailed" },
         { pattern: "x", cwd: path.join(tree, "long.txt"), mode: "hashline" },
         { pattern: "nothing-matches-this" },
+        { pattern: "c", cwd: path.join(tree, "invalid.txt"), mode: "hashline" },
       ];
       const compareGrep = async (input: (typeof cases)[number]) => {
         const cwd = input.cwd ?? tree;
@@ -541,6 +542,41 @@ describe("remote filesystem parity", () => {
           expect(await remoteApplyPatch({ host: HOST, cwd: root, patchText })).toEqual(applied);
         }
       }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses to change text that is not UTF-8 the same way",
+    async () => {
+      const root = path.join(tempDir, "invalid-text");
+      await mkdir(root);
+      const file = path.join(root, "invalid.txt");
+      const bytes = Buffer.from("line one\ncaf\xe9\n", "latin1");
+      await writeFile(file, bytes);
+
+      const input = {
+        path: "invalid.txt",
+        edits: [{ type: "replace_snippet" as const, target: "one", newText: "1" }],
+      };
+      const edit = await local(root).editFile(input);
+      if (edit.success) throw new Error("expected a refusal");
+      expect(edit.error.message).toContain("not valid UTF-8 text");
+      const remote = { host: HOST, cwd: root, denyPaths };
+      expect(unwrap(await remoteEditFile({ ...remote, input }))).toMatchObject({
+        success: false,
+        error: edit.error,
+      });
+
+      const patchText =
+        "*** Begin Patch\n*** Update File: invalid.txt\n@@\n-line one\n+line 1\n*** End Patch";
+      const patched = await applyHunksResult(root, unwrap(parsePatchResult(patchText)));
+      expect(patched).toMatchObject({ status: "error", error: { message: edit.error.message } });
+      expect(await remoteApplyPatch({ host: HOST, cwd: root, patchText })).toEqual({
+        ok: false,
+        error: edit.error.message,
+      });
+      expect(await readFile(file)).toEqual(bytes);
     },
     TEST_TIMEOUT_MS,
   );

@@ -964,9 +964,9 @@ export class FileSystem {
       const allowedCanonical = resultOutcome(this.assertAllowed(canonicalPath, "writeFile"));
       if (!allowedCanonical.ok) return Result.err(allowedCanonical.error);
 
-      const inspected = resultOutcome(await this.host.readText(canonicalPath));
+      const inspected = resultOutcome(await this.host.readBytes(canonicalPath));
       if (!inspected.ok && inspected.error.code !== "ENOENT") return Result.err(inspected.error);
-      const existing = inspected.ok ? inspected.value : null;
+      const existing = inspected.ok ? Buffer.from(inspected.value).toString("utf8") : null;
       const existed = existing !== null;
       const currentHash = existing === null ? undefined : this.hash(existing);
 
@@ -2051,7 +2051,10 @@ export class FileSystem {
           isFileTarget ? canonicalBaseDir : this.resolvePath(match.file, resolvedBaseDir),
         );
       const hashed = resultOutcome(await this.host.hashTextFiles([...new Set(hashTargets)]));
-      if (!hashed.ok) return this.grepFailure(mode, hashed.error.message);
+      if (!hashed.ok) {
+        const hint = hashed.error.code === "EILSEQ" ? " Use mode='default' to search it." : "";
+        return this.grepFailure(mode, `${hashed.error.message}${hint}`);
+      }
       const fileHashes = hashed.value;
       const recordedHashes = new Set<string>();
 

@@ -2281,7 +2281,7 @@ export function fsTool(
 
     grep: tool({
       description: hashlineEnabled
-        ? "Search a local file or directory, SSH path, or resource:// URI. Recommended mode='default'; use mode='hashline' only for editable filesystem paths, or mode='detailed' for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true."
+        ? "Search a local file or directory, SSH path, or resource:// URI. Recommended mode='default'; use mode='hashline' only for editable UTF-8 files on the filesystem, or mode='detailed' for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true."
         : "Search a local file or directory, SSH path, or resource:// URI. Recommended mode='default'; use mode='detailed' only for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true.",
       inputSchema: grepInputSchema,
       outputSchema: grepOutputSchema,
@@ -2464,8 +2464,8 @@ export function fsTool(
     ...baseTools,
     edit: tool({
       description: hashlineEnabled
-        ? "Edit an existing file using hashline anchors from read(format='hashline') or grep(mode='hashline'). Batch all edits for the file into one call, then re-read before any further edits. edit also checks the file hash from your prior read so unrelated external modifications are rejected. Very long lines may prevent hashline anchoring and require bash instead. Denylisted paths require dangerouslyAllow=true."
-        : "Edit a file by find-and-replace. By default, oldText must be unique in the file. Set replaceAll=true to update all matches. Denylisted paths require dangerouslyAllow=true.",
+        ? "Edit an existing file using hashline anchors from read(format='hashline') or grep(mode='hashline'). Batch all edits for the file into one call, then re-read before any further edits. edit also checks the file hash from your prior read so unrelated external modifications are rejected. Very long lines may prevent hashline anchoring and require bash instead. Files that are not valid UTF-8 also require bash. Denylisted paths require dangerouslyAllow=true."
+        : "Edit a file by find-and-replace. By default, oldText must be unique in the file. Set replaceAll=true to update all matches. Files that are not valid UTF-8 require bash instead. Denylisted paths require dangerouslyAllow=true.",
       inputSchema: editFileSchema,
       outputSchema: editFileOutputZod,
       execute: async (
