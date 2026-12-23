@@ -2762,6 +2762,7 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
   ...[
     "NativeStore.readRecord",
     "NativeStore.readRows",
+    "NativeStore.readableRows",
     "NativeStore.replay",
     "NativeStore.displayStatus",
   ].map((exportName) => ({

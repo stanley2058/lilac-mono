@@ -62,6 +62,10 @@ type HttpResourceRead = {
 
 export interface NativeUploadStore {
   hasDeferredUpload(uploadId: string): NativeStateResult<boolean>;
+  skipUnreadable<T, E extends Error>(
+    id: string,
+    result: ResultType<T, E>,
+  ): ResultType<T | undefined, E>;
   setUserProfile?(
     actorId: string,
     input: { avatar?: NativeUser["avatar"] | null; providerAvatarUrl?: string | null },
@@ -1043,7 +1047,7 @@ export class NativeResourceService {
       let released = 0;
       for (const reference of references) {
         if (yield* this.dependencies.native.hasDeferredUpload(reference.uploadId)) continue;
-        const upload = yield* this.dependencies.native
+        const stored = this.dependencies.native
           .getUpload(reference.uploadId)
           .map<NativeUploadRecord | null>((value) => value)
           .tryRecover((error) =>
@@ -1051,9 +1055,15 @@ export class NativeResourceService {
               ? Result.ok(null)
               : Result.err(error),
           );
+        const upload = yield* this.dependencies.native.skipUnreadable(reference.uploadId, stored);
+        if (upload === undefined) continue;
         const thread = upload
-          ? yield* this.dependencies.native.getThreadRecord(upload.threadId)
+          ? yield* this.dependencies.native.skipUnreadable(
+              upload.threadId,
+              this.dependencies.native.getThreadRecord(upload.threadId),
+            )
           : null;
+        if (thread === undefined) continue;
         const active = thread && !thread.deleted && upload;
         const sameGeneration =
           upload && thread && upload.historyGeneration === thread.historyGeneration;

@@ -240,6 +240,40 @@ describe("native question wire", () => {
     );
   });
 
+  test("startup interrupts the sync calls it can read when another turn does not decode", async () => {
+    const f = await fixture();
+    const other = f.store.createThread("alice", { commandId: "create-other" }).unwrap();
+    const broken = f.store
+      .acceptInput("alice", {
+        threadId: other.id,
+        commandId: "send-other",
+        historyGeneration: 0,
+        mode: "prompt",
+        text: "Ask me too",
+        attachmentIds: [],
+        skillIds: [],
+      })
+      .unwrap();
+    const ask = async (threadId: string, requestId: string, toolCallId: string) => {
+      const args = { ...f.args, sessionId: threadId, requestId, toolCallId };
+      const { questionCallId: messageId } = (await f.service.begin(args)).unwrap();
+      const question = f.native.read("alice", { threadId, messageId }).unwrap();
+      f.store.updateQuestion("alice", threadId, { ...question, mode: "sync" }).unwrap();
+      return messageId;
+    };
+    await ask(other.id, f.store.getInput(broken.inputId).unwrap().requestId, "broken");
+    const messageId = await ask(f.thread.id, f.request.requestId, "kept");
+    f.db()
+      .query(
+        "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0].role',7) WHERE kind='turn' AND thread_id=?",
+      )
+      .run(other.id);
+    f.native.recover().unwrap();
+    expect(f.native.read("alice", { threadId: f.thread.id, messageId }).unwrap().view.state).toBe(
+      "interrupted",
+    );
+  });
+
   test("sync dismissal reports cancellation", async () => {
     const f = await fixture();
     const handle = (await f.service.begin({ ...f.args, mode: "sync" })).unwrap();

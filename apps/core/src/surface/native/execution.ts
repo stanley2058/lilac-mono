@@ -945,8 +945,10 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       for (const thread of pending) {
         if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
-        yield* reconcileCanonical(thread.id);
-        yield* store.finishMutation(thread.id, thread.historyGeneration);
+        const finished = reconcileCanonical(thread.id).andThen(() =>
+          store.finishMutation(thread.id, thread.historyGeneration),
+        );
+        yield* store.skipUnreadable(thread.id, finished);
       }
       return Result.ok(undefined);
     });

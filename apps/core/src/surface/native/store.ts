@@ -38,7 +38,12 @@ import type {
 } from "@stanley2058/lilac-client-protocol";
 import {
   classifyBunSqliteError,
+  CorruptPersistedFields,
+  createLogger,
+  formatTaggedErrorForLog,
+  MalformedSerialization,
   runBunSqliteTransaction,
+  UnsupportedVersion,
   type PersistedDataError,
   type DurableResolvedModelRequest,
 } from "@stanley2058/lilac-utils";
@@ -64,6 +69,8 @@ import { TURN_CREATED_AT, turnCompletedAtSql } from "./turn-timing";
 import { nativeFailure, type NativeStoreFailure } from "./errors";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
 import { wireActivityPart, wireChange, wireMessage } from "./activity-text";
+
+const logger = createLogger({ module: "surface:native:store" });
 
 export type NativeStoreError = NativeStoreFailure | PersistedDataError;
 export type NativeStoreResult<T> = ResultType<T, NativeStoreError>;
@@ -153,6 +160,14 @@ function nativeTextParts(text: string): DisplayMessage["parts"] {
   }
   if (parts.length === 0) parts.push({ type: "text", text: "" });
   return parts;
+}
+
+function isPersistedDataError(error: Error): error is PersistedDataError {
+  return (
+    error instanceof CorruptPersistedFields ||
+    error instanceof MalformedSerialization ||
+    error instanceof UnsupportedVersion
+  );
 }
 
 function nullableAuthority<T>(result: NativeStoreResult<T>): NativeStoreResult<T | null> {
@@ -259,6 +274,7 @@ export class NativeStore {
   // Runner and workflow state: both are re-reported after a restart, so neither is persisted.
   private readonly waitingRuns = new Map<string, string>();
   private readonly activeWorkflows = new Map<string, Set<string>>();
+  private readonly reportedUnreadable = new Set<string>();
   constructor(
     private readonly db: Database,
     private readonly now: () => number = Date.now,
@@ -381,6 +397,40 @@ export class NativeStore {
     return Result.all(rows.map((row) => decodeNativeRecord(row))).map((decoded) =>
       decoded.map((record) => record.value),
     );
+  }
+
+  /** As readRows, for steps that span threads or repeat: one bad row must not stop them. */
+  private readableRows(
+    sql: string,
+    params: (string | number)[],
+  ): NativeStoreResult<NativeRecord[]> {
+    const rows = this.db.query<StoredRow, (string | number)[]>(sql).all(...params);
+    return Result.all(rows.map((row) => this.skipUnreadable(row.id, decodeNativeRecord(row)))).map(
+      (decoded) => decoded.flatMap((record) => (record ? [record.value] : [])),
+    );
+  }
+
+  /**
+   * Yields undefined when a stored row behind the item does not decode, so that a step over many
+   * items goes on. Most of these steps run again on each change, so an item is logged once.
+   */
+  skipUnreadable<T, E extends Error>(
+    id: string,
+    result: ResultType<T, E>,
+  ): ResultType<T | undefined, E> {
+    return result.match<ResultType<T | undefined, E>>({
+      ok: (value) => Result.ok(value),
+      err: (error) => {
+        if (!isPersistedDataError(error)) return Result.err(error);
+        if (!this.reportedUnreadable.has(id))
+          logger.warn("native item skipped because a stored row does not decode", {
+            id,
+            ...formatTaggedErrorForLog(error),
+          });
+        this.reportedUnreadable.add(id);
+        return Result.ok(undefined);
+      },
+    });
   }
 
   private writeRecord(id: string, record: NativeRecord, threadId?: string, position = 0): void {
@@ -1563,7 +1613,7 @@ export class NativeStore {
 
   listEphemeralThreads(): NativeStoreResult<NativeThreadRecord[]> {
     return nativeStoreTransaction(this.db, () =>
-      this.readRows(
+      this.readableRows(
         "SELECT * FROM native_records WHERE kind='thread' AND json_extract(data_json,'$.value.ephemeral') IS NOT NULL AND (json_extract(data_json,'$.value.deleted')=0 OR json_extract(data_json,'$.value.mutationPending')=1)",
         [],
       ).map((records) =>
@@ -2069,7 +2119,7 @@ export class NativeStore {
     const sql =
       "SELECT * FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL";
     return nativeStoreTransaction(this.db, () =>
-      this.readRows(
+      this.readableRows(
         `${sql}${threadId ? " AND thread_id=?" : ""} ORDER BY position,id`,
         threadId ? [threadId] : [],
       ).map((records) =>
@@ -3282,7 +3332,7 @@ export class NativeStore {
 
   listPendingMutations(): NativeStoreResult<NativeThreadRecord[]> {
     return nativeStoreTransaction(this.db, () =>
-      this.readRows(
+      this.readableRows(
         "SELECT * FROM native_records WHERE kind='thread' AND json_extract(data_json,'$.value.mutationPending')=1",
         [],
       ).map((records) =>
@@ -3584,7 +3634,7 @@ export class NativeStore {
 
   listUnsettledSurfaceSends(): NativeStoreResult<Array<{ requestId: string; deliveryId: string }>> {
     return nativeStoreTransaction(this.db, () =>
-      this.readRows(
+      this.readableRows(
         "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.settled')=0",
         [],
       ).map((groups) =>
@@ -3600,7 +3650,7 @@ export class NativeStore {
   settleSurfaceSends(requestId: string, untrackedOnly = false): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const groups = yield* this.readRows(
+        const groups = yield* this.readableRows(
           "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.requestId')=?",
           [requestId],
         );
@@ -3623,7 +3673,7 @@ export class NativeStore {
   ): NativeStoreResult<{ requestIds: string[]; notifications: string[] }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const groups = yield* this.readRows(
+        const groups = yield* this.readableRows(
           "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=0 AND (?='' OR thread_id=?) ORDER BY thread_id,position",
           [threadId ?? "", threadId ?? ""],
         );
@@ -3634,42 +3684,47 @@ export class NativeStore {
           if (record.kind !== "send-group") continue;
           const group = record.value;
           if (blocked.has(group.threadId)) continue;
-          const thread = yield* nullableAuthority(
-            this.authorizeThread(group.actorId, group.threadId, true),
-          );
-          if (!thread || thread.historyGeneration !== group.historyGeneration) {
-            this.db
-              .query("DELETE FROM native_records WHERE kind='send-group' AND id=?")
-              .run(group.id);
+          const delivered = nativeStoreTransaction(this.db, () => this.deliverSendGroup(group));
+          const outcome = yield* this.skipUnreadable(group.id, delivered);
+          if (outcome === "dropped") continue;
+          if (outcome !== "delivered") {
+            blocked.add(group.threadId);
             continue;
           }
-          const pending = yield* this.listPendingInputs(thread.id);
-          if (
-            !group.settled ||
-            thread.activeRunId ||
-            thread.mutationPending ||
-            pending.length > 0
-          ) {
-            blocked.add(thread.id);
-            continue;
-          }
-          for (const entry of group.messages) {
-            yield* this.postMessage(group.actorId, thread.id, {
-              ...entry.message,
-              metadata: { ...entry.message.metadata, createdAt: this.now() },
-            });
-            if (!entry.silent) notify.add(thread.id);
-          }
+          if (group.messages.some((entry) => !entry.silent)) notify.add(group.threadId);
           requestIds.add(group.transcriptRequestId ?? group.requestId);
-          this.db
-            .query(
-              "UPDATE native_records SET data_json=json_set(data_json,'$.value.delivered',json('true')) WHERE kind='send-group' AND id=?",
-            )
-            .run(group.id);
         }
         return Result.ok({ requestIds: [...requestIds], notifications: [...notify] });
       }, this),
     );
+  }
+
+  private deliverSendGroup(
+    group: NativeSendGroup,
+  ): NativeStoreResult<"dropped" | "waiting" | "delivered"> {
+    return Result.gen(function* () {
+      const thread = yield* nullableAuthority(
+        this.authorizeThread(group.actorId, group.threadId, true),
+      );
+      if (!thread || thread.historyGeneration !== group.historyGeneration) {
+        this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
+        return Result.ok("dropped" as const);
+      }
+      const pending = yield* this.listPendingInputs(thread.id);
+      if (!group.settled || thread.activeRunId || thread.mutationPending || pending.length > 0)
+        return Result.ok("waiting" as const);
+      for (const entry of group.messages)
+        yield* this.postMessage(group.actorId, thread.id, {
+          ...entry.message,
+          metadata: { ...entry.message.metadata, createdAt: this.now() },
+        });
+      this.db
+        .query(
+          "UPDATE native_records SET data_json=json_set(data_json,'$.value.delivered',json('true')) WHERE kind='send-group' AND id=?",
+        )
+        .run(group.id);
+      return Result.ok("delivered" as const);
+    }, this);
   }
 
   postMessage(actorId: string, threadId: string, message: DisplayMessage): NativeStoreResult<void> {
@@ -3781,39 +3836,48 @@ export class NativeStore {
   interruptPendingSyncQuestions(): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* (this: NativeStore) {
-        const records = yield* this.readRows(
+        const records = yield* this.readableRows(
           "SELECT * FROM native_records WHERE kind='turn' AND EXISTS(SELECT 1 FROM json_each(json_extract(data_json,'$.value.messages')) m, json_each(json_extract(m.value,'$.parts')) p WHERE json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending' AND json_extract(p.value,'$.data.mode')='sync')",
           [],
         );
         for (const record of records) {
           if (record.kind !== "turn") continue;
-          for (const message of record.value.messages) {
-            for (const part of message.parts) {
-              if (
-                part.type !== "data-question" ||
-                part.data.view.state !== "pending" ||
-                part.data.mode !== "sync"
-              )
-                continue;
-              const request = yield* this.getInputByRequestId(part.data.requestId);
-              if (!request) continue;
-              const thread = yield* this.getThreadRecord(request.threadId);
-              if (
-                thread.deleted ||
-                thread.mutationPending ||
-                part.data.historyGeneration !== thread.historyGeneration
-              )
-                continue;
-              yield* this.updateQuestion(thread.starterId, thread.id, {
-                ...part.data,
-                view: { state: "interrupted" },
-              });
-            }
-          }
+          const turn = record.value;
+          const interrupted = nativeStoreTransaction(this.db, () =>
+            this.interruptTurnSyncQuestions(turn),
+          );
+          yield* this.skipUnreadable(turn.turnId, interrupted);
         }
         return Result.ok(undefined);
       }, this),
     );
+  }
+
+  private interruptTurnSyncQuestions(turn: ReadyTurnSlot): NativeStoreResult<void> {
+    return Result.gen(function* (this: NativeStore) {
+      for (const part of turn.messages.flatMap((message) => message.parts)) {
+        if (
+          part.type !== "data-question" ||
+          part.data.view.state !== "pending" ||
+          part.data.mode !== "sync"
+        )
+          continue;
+        const request = yield* this.getInputByRequestId(part.data.requestId);
+        if (!request) continue;
+        const thread = yield* this.getThreadRecord(request.threadId);
+        if (
+          thread.deleted ||
+          thread.mutationPending ||
+          part.data.historyGeneration !== thread.historyGeneration
+        )
+          continue;
+        yield* this.updateQuestion(thread.starterId, thread.id, {
+          ...part.data,
+          view: { state: "interrupted" },
+        });
+      }
+      return Result.ok(undefined);
+    }, this);
   }
 
   dismissQuestion(

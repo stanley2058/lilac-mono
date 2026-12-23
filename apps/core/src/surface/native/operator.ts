@@ -135,7 +135,8 @@ export function createNativeOperator(options: {
           thread.ephemeral.lastSeenAt + OPERATOR_GRACE_MS > now()
         )
           continue;
-        yield* Result.await(end(thread.ephemeral.sessionId));
+        const ended = await end(thread.ephemeral.sessionId);
+        yield* store.skipUnreadable(thread.id, ended);
       }
       return Result.ok();
     });

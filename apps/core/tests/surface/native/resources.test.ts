@@ -233,6 +233,22 @@ describe("native resources", () => {
     expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(1);
   });
 
+  test("a file whose upload does not decode stays, and the other orphans are released", async () => {
+    const f = await fixture();
+    const unreadable = value(await f.service.upload("alice", f.reserve().id, f.source()));
+    value(await f.service.upload("alice", f.reserve().id, f.source()));
+    f.db
+      .query(
+        "UPDATE native_records SET data_json=json_set(data_json,'$.value.size','large') WHERE kind='upload' AND id=?",
+      )
+      .run(unreadable.id);
+    f.advanceClock(25 * 60 * 60_000);
+    expect(value(f.service.reconcileReferences())).toBe(1);
+    expect(
+      value(f.resources.listNativeResourceReferences()).map((reference) => reference.uploadId),
+    ).toEqual([unreadable.id]);
+  });
+
   test("reports both upload and failed-state persistence errors", async () => {
     const f = await fixture();
     const upload = f.reserve();

@@ -470,12 +470,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     return Result.gen(async function* () {
       for (const thread of yield* threads) {
         if (!thread.ephemeral) continue;
-        yield* Result.await(
-          execution.deleteThread(thread.starterId, {
-            threadId: thread.id,
-            commandId: `operator-end:${thread.ephemeral.sessionId}`,
-          }),
-        );
+        const ended = await execution.deleteThread(thread.starterId, {
+          threadId: thread.id,
+          commandId: `operator-end:${thread.ephemeral.sessionId}`,
+        });
+        yield* store.skipUnreadable(thread.id, ended);
       }
       return Result.ok();
     });
@@ -586,7 +585,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     return Result.gen(function* () {
       yield* reconcileNativeDeferredSends(store, options.deliveryState);
       const delivered = yield* store.deliverSurfaceSends(threadId);
-      for (const requestId of delivered.requestIds) yield* linkProjectedMessages(requestId);
+      for (const requestId of delivered.requestIds)
+        yield* store.skipUnreadable(requestId, linkProjectedMessages(requestId));
       for (const id of delivered.notifications) push.posted(id);
       return Result.ok(undefined);
     });

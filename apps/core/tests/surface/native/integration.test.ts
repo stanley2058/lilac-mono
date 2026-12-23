@@ -474,6 +474,80 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("startup skips stored rows that do not decode and finishes the work of the others", async () => {
+    let accepted = "";
+    const threads: Record<string, string> = {};
+    const fixture = await createNativeIntegrationFixture({
+      realBus: true,
+      operatorTokenSha256: "0".repeat(64),
+      seed: (store, _transcript, database) => {
+        const broken: [kind: string, id: string, field: string][] = [];
+        const create = (name: string, ephemeralSessionId?: string) => {
+          threads[name] = store
+            .createThread("owner", { commandId: name, title: name, ephemeralSessionId })
+            .unwrap().id;
+          return threads[name];
+        };
+        const accept = (threadId: string) =>
+          store.acceptInput("owner", nativePrompt(threadId, "Answer this")).unwrap().inputId;
+
+        broken.push(["input", accept(create("input-broken")), "text"]);
+        accepted = accept(create("input"));
+
+        for (const name of ["deleted-row", "deleted-input", "deleted"]) {
+          const id = create(name);
+          const input = accept(id);
+          store.deleteThread("owner", { threadId: id, commandId: `delete-${name}` }).unwrap();
+          if (name === "deleted-row") broken.push(["thread", id, "title"]);
+          if (name === "deleted-input") broken.push(["input", input, "text"]);
+        }
+
+        broken.push(["thread", create("temporary-broken", crypto.randomUUID()), "title"]);
+        create("temporary", crypto.randomUUID());
+
+        for (const name of ["sends-row", "sends-thread", "sends-turn", "sends"]) {
+          const id = create(name);
+          const message = {
+            id: name,
+            role: "assistant" as const,
+            parts: [{ type: "text" as const, text: name }],
+          };
+          store.queueSurfaceSend("owner", id, name, message, true).unwrap();
+          if (name !== "sends-row") store.settleSurfaceSends(name).unwrap();
+          if (name === "sends-turn") {
+            store.postMessage("owner", id, message).unwrap();
+            broken.push(["turn", name, "messages[0].role"]);
+          }
+          if (name === "sends-thread") broken.push(["thread", id, "title"]);
+        }
+        for (const [kind, id, field] of broken)
+          database
+            .query(
+              "UPDATE native_records SET data_json=json_set(data_json,?,7) WHERE kind=? AND id=?",
+            )
+            .run(`$.value.${field}`, kind, id);
+        database.run(
+          "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0].silent',7) WHERE kind='send-group' AND thread_id=?",
+          [threads["sends-row"]!],
+        );
+      },
+    });
+    try {
+      const { store, runtime } = fixture;
+      expect(store.getInput(accepted).unwrap().state).not.toBe("queued");
+      (await runtime.recoverOperator()).unwrap();
+      await runtime.stopOutput();
+      (await runtime.startOutput()).unwrap();
+      expect(store.getThreadRecord(threads.deleted!).unwrap().mutationPending).toBe(false);
+      expect(store.getThreadRecord(threads["deleted-input"]!).unwrap().mutationPending).toBe(true);
+      expect(store.getThreadRecord(threads.temporary!).unwrap().deleted).toBe(true);
+      expect(store.readDisplayMessage("owner", threads.sends!, "sends").unwrap().id).toBe("sends");
+      expect(fixture.fatalErrors).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("sidebar pagination crosses the RPC boundary with more than 100 conversations", async () => {
     const fixture = await createNativeIntegrationFixture({ realBus: true });
     try {
