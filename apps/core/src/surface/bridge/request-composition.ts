@@ -586,6 +586,15 @@ async function registerDiscordResourceParts(input: {
   });
 }
 
+function formatLeftOutNotice(messageIds: readonly string[]): string {
+  const sorted = messageIds.toSorted(compareDiscordSnowflakeLike);
+  const which =
+    sorted.length === 1
+      ? `1 new message was left out of this request: message_id ${sorted[0]}.`
+      : `${sorted.length} new messages were left out of this request, from message_id ${sorted[0]} to ${sorted.at(-1)}.`;
+  return `System notice: ${which} If you have the surface.messages.list tool, you can read what was left out with it.`;
+}
+
 async function composeSelectedDiscordChain(input: {
   adapter: SurfaceAdapter;
   sessionId: string;
@@ -600,6 +609,7 @@ async function composeSelectedDiscordChain(input: {
   attachmentCacheTtl?: RetentionLimit;
   resourceRegistry?: ResourceRegistry;
   resolvedProjections?: ReadonlyMap<string, CoreSurfaceProjection | null>;
+  leftOutMessageIds?: readonly string[];
 }): Promise<
   ResultType<
     {
@@ -954,15 +964,24 @@ async function composeSelectedDiscordChain(input: {
       flushSurface();
     }
 
-    const messages: StoredMessageV1[] = segmentInputs.flatMap(
-      (segment) => segment.canonicalMessages,
-    );
     const currentSegmentIndex = segmentInputs.findIndex((segment) =>
       segment.atoms.some(
         (atom) => atom.kind === "surface" && currentMessageIds.has(atom.messageId),
       ),
     );
     if (currentSegmentIndex < 0) lineageComplete = false;
+    if (input.leftOutMessageIds?.length) {
+      segmentInputs.splice(Math.max(0, currentSegmentIndex), 0, {
+        atoms: [],
+        canonicalMessages: [
+          { role: "user", content: formatLeftOutNotice(input.leftOutMessageIds) },
+        ],
+      });
+      lineageComplete = false;
+    }
+    const messages: StoredMessageV1[] = segmentInputs.flatMap(
+      (segment) => segment.canonicalMessages,
+    );
     const currentCanonicalStart =
       currentSegmentIndex < 0
         ? Math.max(
@@ -1828,6 +1847,14 @@ export async function composeRequestMessages(
   }));
 }
 
+function findLeftOutMessageIds(
+  currentMessageIds: readonly string[] | undefined,
+  chain: readonly ReplyChainMessage[],
+): string[] {
+  const included = new Set(chain.map((message) => message.messageId));
+  return (currentMessageIds ?? []).filter((messageId) => !included.has(messageId));
+}
+
 export async function composeRecentChannelMessages(
   adapter: SurfaceAdapter,
   opts: ComposeRecentChannelMessagesOpts,
@@ -1952,6 +1979,7 @@ export async function composeRecentChannelMessages(
           attachmentCache: opts.attachmentCache,
           attachmentCacheTtl: opts.attachmentCacheTtl,
           resolvedProjections: layered.projections,
+          leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
         });
         return composed.map((value) => ({
           messages: value.messages,
@@ -2142,6 +2170,7 @@ export async function composeRecentChannelMessages(
     attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
+    leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
   });
   return composed.map((value) => ({
     messages: value.messages,

@@ -2522,6 +2522,26 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  it("keeps the newest message of a batch whose events arrive out of order", async () => {
+    const now = Date.now();
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage("chan", "m1", { text: "first part", ts: now }),
+        discordMessage("chan", "m2", { text: "second part", ts: now + 1 }),
+      ],
+      config: routingConfig({ gate: false }),
+    });
+
+    await triggerRouterDebounce(async () => {
+      await publishMessage("m2");
+      await publishMessage("m1");
+    }, waitForRequest());
+
+    expect(collectUserText(received[0].data.messages)).toContain("first part");
+    expect(collectUserText(received[0].data.messages)).toContain("second part");
+    await stop();
+  });
+
   it("forwards active channel batch when gate is disabled", async () => {
     const sessionId = "chan";
     const msgId = "m1";

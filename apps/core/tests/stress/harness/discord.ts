@@ -56,8 +56,12 @@ export async function withDiscord(
     config,
     env,
     channels = ["main"],
+    router,
     ...options
-  }: StressOptions & { readonly channels?: readonly string[] },
+  }: StressOptions & {
+    readonly channels?: readonly string[];
+    readonly router?: { readonly defaultMode: "active" };
+  },
   use: (
     lane: Lane,
     discord: FakeDiscord,
@@ -72,7 +76,10 @@ export async function withDiscord(
       name,
       {
         ...options,
-        config: { ...config, surface: { discord: discord.coreConfig() } },
+        config: {
+          ...config,
+          surface: { ...(router && { router }), discord: discord.coreConfig() },
+        },
         env: { ...env, ...discord.coreEnv(), DISCORD_API_BASE_URL: rest.apiBase },
       },
       async (lane, findings) => {

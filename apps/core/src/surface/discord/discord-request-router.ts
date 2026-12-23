@@ -79,6 +79,7 @@ import {
   resolveSessionModelOverride,
   buildDiscordUserAliasById,
   getDiscordFlags,
+  compareMessagePosition,
 } from "./discord-request-router/common";
 
 import {
@@ -2950,6 +2951,14 @@ export async function startDiscordRequestRouter(
     })();
   }
 
+  /** Events can arrive in another order than Discord got the messages. */
+  function compareBufferedMessages(a: BufferedMessage, b: BufferedMessage): number {
+    return compareMessagePosition(
+      { ts: a.ts, messageId: a.msgRef.messageId },
+      { ts: b.ts, messageId: b.msgRef.messageId },
+    );
+  }
+
   async function flushDebounce(sessionId: string): Promise<void> {
     const b = buffers.get(sessionId);
     if (!b) return;
@@ -3057,7 +3066,7 @@ export async function startDiscordRequestRouter(
       overrideCarrier?.model ?? b.messages[b.messages.length - 1]?.sessionModelOverride;
     const self = await adapter.getSelf();
     if (superseded()) return;
-    const newestBufferedMessage = b.messages[b.messages.length - 1];
+    const newestBufferedMessage = b.messages.toSorted(compareBufferedMessages).at(-1);
 
     // Claim the session before publication awaits composition and admission. A mention that
     // arrives meanwhile then joins this request instead of publishing a second one.

@@ -186,13 +186,17 @@ const withoutSpace = (text: string) => text.replaceAll(/\s/gu, "");
 test("Discord answers some calls with an error while it gets an answer", async () => {
   const id = "discord-errors";
   const answer = WORDS(600);
-  const findings = await withDiscord(id, {}, async (lane, discord, findings, rest) => {
+  const options = { channels: ["main", "burst"], router: { defaultMode: "active" } } as const;
+  const findings = await withDiscord(id, options, async (lane, discord, findings, rest) => {
     const { core } = lane;
-    const tag = core.model.script(id, (_request, model) =>
-      model.lastUserText.includes("again")
-        ? { text: "Still here." }
-        : { text: answer, pace: { delta: 64, durationMs: 5_000 } },
-    );
+    const tag = core.model.script(id, (_request, model) => {
+      if (model.lastUserText.includes("again")) return { text: "Still here." };
+      const asked = model.userTexts.join("\n");
+      const parts = asked.match(/part \d+ of a burst/gu)?.length;
+      if (!parts) return { text: answer, pace: { delta: 64, durationMs: 5_000 } };
+      const leftOut = /(\d+) new messages were left out/u.exec(asked)?.[1] ?? 0;
+      return { text: `I got ${parts} parts and miss ${leftOut}.` };
+    });
     const began = new Map<string, number>();
     const fails = (what: string) => {
       const at = began.get(what) ?? performance.now();
@@ -229,6 +233,13 @@ test("Discord answers some calls with an error while it gets an answer", async (
         if (posted() !== withoutSpace(answer))
           report("LOSS", `Discord got ${posted().length} characters`);
         if (began.size !== 3) report("FAILED", `only failed: ${[...began.keys()].join(", ")}`);
+        const burst = discord.channel("burst");
+        for (let part = 1; part <= 12; part += 1)
+          discord.userMessage({ channelId: burst, content: `${tag} part ${part} of a burst` });
+        const told = () =>
+          discord.botMessages(burst).find(({ content }) => content.startsWith("I got "))?.content;
+        await poll(() => told() !== undefined, 20_000);
+        if (told() !== "I got 8 parts and miss 4.") report("LOSS", `the model said: ${told()}`);
         const left = await core.unhandled(BOUNDS.idleMs);
         if (left) report("STUCK", left);
         return core.exitCode === null;

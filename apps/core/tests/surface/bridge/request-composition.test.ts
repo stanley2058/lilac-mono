@@ -1261,6 +1261,37 @@ describe("request-composition active channel burst rules", () => {
     expect(adapter.listMsgCalls).toEqual([{ limit: 16, beforeMessageId: "40" }]);
   });
 
+  it("tells the model how many new messages it leaves out", async () => {
+    const adapter = new ListFakeAdapter(makeSequentialActiveMessages({ count: 12 }));
+    const burst = { limit: 8, triggerMsgRef: discordRef("12") };
+
+    const cut = await composeChannel(adapter, { ...burst, currentMessageIds: idRange(1, 12) });
+    expect(cut.chainMessageIds).toEqual(idRange(5, 12));
+    expect(cut.messages[0]?.content).toContain(
+      "4 new messages were left out of this request, from message_id 1 to 4.",
+    );
+    expect(cut.corePrimaryLineage.currentCanonicalStart).toBe(0);
+
+    const whole = await composeChannel(adapter, { ...burst, currentMessageIds: idRange(5, 12) });
+    expect(combinedText(whole.messages)).not.toContain("left out");
+  });
+
+  it("tells the model about new messages outside the thread that it follows", async () => {
+    const adapter = new ListFakeAdapter([
+      postedMessage("1", "the root", 1, bot),
+      postedMessage("2", "an unrelated remark", 2, user1),
+      postedMessage("3", "a reply", 3, replyTo("1")),
+    ]);
+
+    const out = await composeChannel(adapter, {
+      triggerMsgRef: discordRef("3"),
+      currentMessageIds: ["2", "3"],
+    });
+
+    expect(combinedText(out.messages)).not.toContain("an unrelated remark");
+    expect(combinedText(out.messages)).toContain("1 new message was left out of this request");
+  });
+
   it("stops active history fetch at the first 16-message rung when a gap cutoff is already visible", async () => {
     const msgs = makeSequentialActiveMessages({ count: 40, gapAfterId: 24 });
     const adapter = new ListFakeAdapter(msgs);
