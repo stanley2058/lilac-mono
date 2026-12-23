@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync, readlinkSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Panic, Result } from "better-result";
@@ -201,17 +202,97 @@ describe("JobService", () => {
     expect(read.output.output).toBe("listening on :3000\n");
   });
 
-  it("caps captured output and keeps the job running to completion", async () => {
+  it("keeps the end of an output past the cap, and names what it left out", async () => {
     const maxOutputBytes = 64 * 1024;
     const capped = new JobService({ store, logDir: path.join(dir, "logs"), maxOutputBytes });
     services.push(capped);
+    const fill = 200 * 1024;
+    const last = "error: the build failed";
+    const commands = {
+      process: launch(`echo first; head -c ${fill} /dev/zero | tr '\\0' 'x'; printf '\\n${last}'`),
+      "in-process": {
+        kind: "in-process" as const,
+        cwd: dir,
+        redactedCommand: "build",
+        run: async () => ({ stdout: `first\n${"é".repeat(fill / 2)}`, stderr: last, exitCode: 1 }),
+      },
+    };
+    for (const command of Object.values(commands)) {
+      const job = ok<JobRecord>(
+        await capped.start({
+          owner,
+          toolCallId: crypto.randomUUID(),
+          mode: "await",
+          label: "build",
+          launch: command,
+        }),
+      );
+      const ended = await untilEnded(capped, job.jobId);
+      expect(ended.status).toBe("exited");
+      expect(ended.outputTruncated).toBe(true);
+      const log = readFileSync(path.join(dir, "logs", `${job.jobId}.log`));
+      expect(ended.outputBytes).toBe(log.byteLength);
+      const text = log.toString("utf8");
+      expect(text).toStartWith("first\n");
+      expect(text).not.toContain("\ufffd");
+      const [note, omitted] = /\n\[(\d+) bytes of output omitted\]\n/.exec(text)!;
+      const written = "first\n".length + fill + "\n".length + last.length;
+      expect(log.byteLength - note.length + Number(omitted)).toBe(written);
+      expect(log.byteLength).toBeLessThanOrEqual(
+        maxOutputBytes + note.length + 2 * JOB_LIMITS.outputEndBytes,
+      );
+      const [event] = (await capped.pendingEvents(owner.sessionId)).filter(
+        (pending) => pending.job.jobId === job.jobId,
+      );
+      expect(event?.outputTail).toEndWith(last);
+    }
+  });
+
+  it("keeps an error that a lot of other output follows", async () => {
+    const maxOutputBytes = 64 * 1024;
+    const capped = new JobService({ store, logDir: path.join(dir, "logs"), maxOutputBytes });
+    services.push(capped);
+    const fill = "head -c 409600 /dev/zero | tr '\\0' 'x'";
     const job = ok<JobRecord>(
-      await start(capped, `head -c ${maxOutputBytes + 1024} /dev/zero | tr '\\0' 'x'`),
+      await start(capped, `${fill}; echo 'error: no such file' >&2; ${fill}; echo; echo done`),
     );
+    await untilEnded(capped, job.jobId);
+    const log = readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8");
+    expect(log).toContain("error: no such file\n");
+    expect(log).toContain("x\ndone\n");
+  });
+
+  it("omits nothing from an output whose end still fits", async () => {
+    const maxOutputBytes = 64 * 1024;
+    const capped = new JobService({ store, logDir: path.join(dir, "logs"), maxOutputBytes });
+    services.push(capped);
+    const size = maxOutputBytes + 1024;
+    const job = ok<JobRecord>(await start(capped, `head -c ${size} /dev/zero | tr '\\0' 'x'`));
     const ended = await untilEnded(capped, job.jobId);
-    expect(ended.status).toBe("exited");
-    expect(ended.outputTruncated).toBe(true);
-    expect(ended.outputBytes).toBe(maxOutputBytes);
+    expect(ended.outputTruncated).toBe(false);
+    expect(ended.outputBytes).toBe(size);
+    expect(readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8")).toBe("x".repeat(size));
+  });
+
+  it("reports output that could not be written, and lets the command finish", async () => {
+    const handle = await open(path.join(dir, "probe"), "w");
+    const append = spyOn(
+      Object.getPrototypeOf(handle) as { appendFile: (data: Uint8Array) => Promise<void> },
+      "appendFile",
+    ).mockRejectedValueOnce(new Error("no space left on device"));
+    try {
+      const job = ok<JobRecord>(
+        await start(service, "head -c 1048576 /dev/zero | tr '\\0' 'x'; echo last; exit 3"),
+      );
+      const ended = await untilEnded(service, job.jobId);
+      expect(ended.exitCode).toBe(3);
+      expect(ended.outputTruncated).toBe(true);
+      const read = await service.read(owner.sessionId, job.jobId, {});
+      expect(read.isOk() && read.value.output.output).toEndWith("last\n");
+    } finally {
+      append.mockRestore();
+      await handle.close();
+    }
   });
 
   it("stops a job on request without leaving an event for the agent", async () => {

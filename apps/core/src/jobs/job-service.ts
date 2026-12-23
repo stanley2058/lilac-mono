@@ -23,6 +23,7 @@ import {
   type JobStatus,
   type JobStopReason,
 } from "./job-domain";
+import { JobOutputLog } from "./job-output-log";
 import type { JobStoreError, SqliteJobStore } from "./job-store";
 
 const logger = createLogger({ module: "background-jobs" });
@@ -692,10 +693,10 @@ export class JobService {
     readonly literalSecrets: readonly string[];
   }): Promise<void> {
     const { job, running, child, logHandle, literalSecrets } = input;
-    const capture = { bytes: 0, truncated: false };
+    const log = this.#openLog(logHandle);
     const streams = Promise.all(
-      [child.stdout, child.stderr].map((stream) =>
-        this.#captureStream({ stream, literalSecrets, logHandle, capture }),
+      (["stdout", "stderr"] as const).map((source) =>
+        this.#captureStream({ source, stream: child[source], literalSecrets, log }),
       ),
     );
     const exitCode = await child.exited;
@@ -707,8 +708,8 @@ export class JobService {
     await Promise.race([streams, Bun.sleep(JOB_LIMITS.streamDrainMs)]);
     if (running.hardKillTimer) clearTimeout(running.hardKillTimer);
     signalProcessGroup(child.pid, "SIGKILL");
-    await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
-    this.#recordEnd({ job, running, exitCode, capture });
+    await log.close();
+    this.#recordEnd({ job, running, exitCode, log });
   }
 
   /** Restricted Bash cannot stream, so its output reaches the log when the command ends. */
@@ -748,20 +749,12 @@ export class JobService {
       return this.#abandonOnPanic({ job, logHandle, panic: settled.panic });
     }
     const { output } = settled;
-    const capture = { bytes: 0, truncated: false };
-    const text = [output.stdout, output.stderr].filter((part) => part.length > 0).join("\n");
-    const bytes = Buffer.from(text, "utf8");
-    const kept =
-      bytes.byteLength > this.#maxOutputBytes ? bytes.subarray(0, this.#maxOutputBytes) : bytes;
-    capture.bytes = kept.byteLength;
-    capture.truncated = kept.byteLength < bytes.byteLength;
-    const written = await Result.tryPromise({
-      try: () => logHandle.appendFile(kept),
-      catch: captureRuntimeError,
-    });
-    if (written.isErr()) logger.warn("job output capture ended early");
-    await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
-    this.#recordEnd({ job, running, exitCode: output.exitCode, capture });
+    const log = this.#openLog(logHandle);
+    const separator = output.stdout && output.stderr ? "\n" : "";
+    await log.append("stdout", output.stdout + separator);
+    await log.append("stderr", output.stderr);
+    await log.close();
+    this.#recordEnd({ job, running, exitCode: output.exitCode, log });
   }
 
   /**
@@ -782,9 +775,9 @@ export class JobService {
     readonly job: JobRecord;
     readonly running: RunningJob;
     readonly exitCode: number;
-    readonly capture: { readonly bytes: number; readonly truncated: boolean };
+    readonly log: JobOutputLog;
   }): void {
-    const { job, running, exitCode, capture } = input;
+    const { job, running, exitCode, log } = input;
     this.#running.delete(job.jobId);
     if (this.#closing) return;
 
@@ -794,8 +787,8 @@ export class JobService {
       exitCode: stop ? null : exitCode,
       stopReason: stop?.stopReason ?? null,
       delivery: stop?.delivery ?? "pending",
-      outputBytes: capture.bytes,
-      outputTruncated: capture.truncated,
+      outputBytes: log.bytes,
+      outputTruncated: log.omittedBytes > 0,
     } as const;
     const finished = this.#store.finish(job.jobId, ending);
     finished.match({
@@ -816,37 +809,31 @@ export class JobService {
     if (ending.delivery === "pending") this.#scheduleWake(job.sessionId);
   }
 
+  #openLog(handle: FileHandle): JobOutputLog {
+    return new JobOutputLog({
+      handle,
+      maxBytes: this.#maxOutputBytes,
+      maxEndBytes: JOB_LIMITS.outputEndBytes,
+    });
+  }
+
   async #captureStream(input: {
+    readonly source: "stdout" | "stderr";
     readonly stream: ReadableStream<Uint8Array>;
     readonly literalSecrets: readonly string[];
-    readonly logHandle: FileHandle;
-    readonly capture: { bytes: number; truncated: boolean };
+    readonly log: JobOutputLog;
   }): Promise<void> {
-    const { stream, literalSecrets, logHandle, capture } = input;
+    const { source, stream, literalSecrets, log } = input;
     const sanitizer = createBashOutputSanitizer(literalSecrets);
-    const maxOutputBytes = this.#maxOutputBytes;
-    const append = async (text: string) => {
-      const bytes = Buffer.from(text, "utf8");
-      const remaining = maxOutputBytes - capture.bytes;
-      // Output past the cap is still drained, because a full pipe would stall the job.
-      if (remaining <= 0) {
-        capture.truncated ||= bytes.byteLength > 0;
-        return;
-      }
-      const kept = bytes.byteLength > remaining ? bytes.subarray(0, remaining) : bytes;
-      capture.truncated ||= kept.byteLength < bytes.byteLength;
-      capture.bytes += kept.byteLength;
-      await logHandle.appendFile(kept);
-    };
     const copied = await Result.tryPromise({
       try: async () => {
         const reader = stream.getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          await append(sanitizer.write(value));
+          await log.append(source, sanitizer.write(value));
         }
-        await append(sanitizer.end());
+        await log.append(source, sanitizer.end());
       },
       catch: captureRuntimeError,
     });

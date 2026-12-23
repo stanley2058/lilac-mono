@@ -7,6 +7,8 @@ export const JOB_LIMITS = {
   maxRunningPerSession: 8,
   maxRunningGlobal: 64,
   maxOutputBytes: 50 * 1024 * 1024,
+  /** The end of each stream of a longer output is kept as well. */
+  outputEndBytes: 64 * 1024,
   eventTailBytes: 4 * 1024,
   defaultReadBytes: 16 * 1024,
   maxReadBytes: 64 * 1024,

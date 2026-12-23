@@ -14,8 +14,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "full-disk": ["EXIT"],
   // A new artifact removes older ones of the session, also those that the same step returned.
   "many-large-results": ["LOSS"],
-  // The log keeps the first 50 MiB, so the report shows the end of those.
-  "large-job": ["LOSS"],
   // Pages are cut at a byte, which can be in the middle of a character.
   "job-pages": ["CORRUPT", "LOSS"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
