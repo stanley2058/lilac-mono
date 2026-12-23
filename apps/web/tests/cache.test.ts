@@ -10,6 +10,7 @@ const scope: CacheScope = {
   protocolVersion: 1,
   projectionVersion: 1,
 };
+const emptyDraft = { text: "", skillIds: [] };
 const caches: WebNativeCache[] = [];
 afterEach(() => {
   mock.restore();
@@ -895,6 +896,49 @@ describe("failed draft storage", () => {
       return original.apply(this, args);
     });
   }
+
+  function failDeletes(times: number) {
+    const original = IDBObjectStore.prototype.delete;
+    let failures = 0;
+    return spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (failures++ < times) throw new DOMException("Read failed", "UnknownError");
+      return original.apply(this, args);
+    });
+  }
+
+  test("a conversation leaves the device although its first removal fails", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.commit(scope, "thread", patch());
+    await first.saveDraft(scope, "thread", { text: "Private", skillIds: [] });
+    await first.saveDraft(scope, "other", { text: "Kept", skillIds: [] });
+    const remove = failDeletes(1);
+    await first.remove(scope, "thread");
+    remove.mockRestore();
+    first.close();
+    expect(await cache(factory).read(scope, "thread")).toBeUndefined();
+    expect(await draftRowKeys(factory)).toEqual(["other"]);
+  });
+
+  test.each([
+    ["cleared", (drafts: WebNativeCache) => drafts.saveDraft(scope, "sent", emptyDraft)],
+    ["deleted", (drafts: WebNativeCache) => drafts.deleteDraft(scope, "sent")],
+  ])("a draft that is %s goes, or the user learns that it stays", async (_, drop) => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "sent", { text: "Sent", skillIds: [] });
+    const failing = failDeletes(2);
+    await expect(drop(first)).rejects.toThrow("could not delete your draft");
+    expect(await draftRowKeys(factory)).toEqual(["sent"]);
+    failing.mockRestore();
+    const failingOnce = failDeletes(1);
+    await drop(first);
+    failingOnce.mockRestore();
+    expect(await draftRowKeys(factory)).toEqual([]);
+  });
 
   test("a draft that does not fit takes the space of cached threads", async () => {
     const factory = new IDBFactory();

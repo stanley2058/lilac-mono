@@ -645,7 +645,7 @@ export class WebNativeCache implements NativeCache {
       )
         this.residentThreads.delete(id);
     }
-    await this.run(async (db) => {
+    const removed = await this.run(async (db) => {
       const tx = db.transaction(["threads", "slots", "drafts"], "readwrite");
       const done = completed(tx);
       const threads = tx.objectStore("threads");
@@ -662,6 +662,10 @@ export class WebNativeCache implements NativeCache {
       tx.objectStore("drafts").delete(key);
       await assertCommitted(done);
     });
+    if ("failed" in removed) {
+      await this.dropCopies();
+      await this.deleteDraftRow(key);
+    }
     this.drafts.delete(key);
   }
 
@@ -861,35 +865,38 @@ export class WebNativeCache implements NativeCache {
     const { scope, threadId, value, settled } = draft;
     if (!this.factory) return settled.resolve();
     const key = threadKey(scope, threadId);
-    if (draftIsEmpty(value)) {
-      await this.deleteDraftRow(key);
-      return settled.resolve();
-    }
-    if (!(await this.writeDraft(draft))) {
+    const cleared = draftIsEmpty(value);
+    const store = () => (cleared ? this.deleteDraftRow(key) : this.writeDraft(draft));
+    if (!(await store())) {
       await this.dropCopies();
       // Meanwhile the draft can have changed or gone, and the old text must not come back.
-      const current = this.drafts.get(key) === value;
-      if (current && !(await this.writeDraft(draft))) return this.reportUnsavedDraft(settled);
+      const current = this.drafts.get(key) === (cleared ? undefined : value);
+      if (current && !(await store())) return this.reportDraftFailure(settled, cleared);
     }
-    this.draftFailureReported = false;
+    if (!cleared) this.draftFailureReported = false;
     settled.resolve();
   }
-  private reportUnsavedDraft(settled: PromiseWithResolvers<void>): void {
+  private reportDraftFailure(settled: PromiseWithResolvers<void>, cleared: boolean): void {
     if (this.draftFailureReported) return settled.resolve();
     this.draftFailureReported = true;
     settled.reject(
-      new Error("This browser could not save your draft. Keep the page open until you send it."),
+      new Error(
+        cleared
+          ? "This browser could not delete your draft. It can come back when you reload the page."
+          : "This browser could not save your draft. Keep the page open until you send it.",
+      ),
     );
   }
   /** An empty draft reads back the same as a missing row, so it frees its slot under the cap. */
-  private async deleteDraftRow(key: string): Promise<void> {
-    await this.run(async (db) => {
+  private async deleteDraftRow(key: string): Promise<boolean> {
+    const deleted = await this.run(async (db) => {
       const tx = db.transaction("drafts", "readwrite");
       const done = completed(tx);
       tx.objectStore("drafts").delete(key);
       tx.commit();
       await assertCommitted(done);
     });
+    return "value" in deleted;
   }
   private async writeDraft({ scope, threadId, value }: PendingDraft): Promise<boolean> {
     const key = threadKey(scope, threadId);
@@ -997,10 +1004,11 @@ export class WebNativeCache implements NativeCache {
       ),
     );
   }
-  async deleteDraft(scope: CacheScope, threadId: string): Promise<void> {
-    const key = threadKey(scope, threadId);
-    this.forgetDraft(key);
-    await this.deleteDraftRow(key);
+  deleteDraft(scope: CacheScope, threadId: string): Promise<void> {
+    this.forgetDraft(threadKey(scope, threadId));
+    const settled = Promise.withResolvers<void>();
+    void this.storeDraft({ scope, threadId, value: { text: "", skillIds: [] }, settled });
+    return settled.promise;
   }
   close(): void {
     this.database?.close();
