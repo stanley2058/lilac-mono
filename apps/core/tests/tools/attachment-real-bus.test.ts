@@ -22,7 +22,7 @@ afterEach(async () => {
 
 describe("attachment tools through the production Redis bus", () => {
   for (const level of ["level1", "level2"] as const) {
-    it(`${level} registers a durable blob and delivers a readable binary output handle`, async () => {
+    it(`${level} delivers a readable blob, and nothing of a call with a file that it cannot read`, async () => {
       const fixture = await createRealCoreBusFixture();
       cleanups.push(() => fixture.close());
       const requestDeliveryId = crypto.randomUUID();
@@ -36,6 +36,7 @@ describe("attachment tools through the production Redis bus", () => {
       const text = "Attachment bytes survive a real Redis round trip.\n";
       const filename = join(fixture.directory, "report.txt");
       await writeFile(filename, text);
+      const missing = join(fixture.directory, "missing.txt");
       const outputLifecycle: AttachmentOutputLifecycle = {
         registerOutputHandle(input) {
           return fixture.coordinator
@@ -94,13 +95,18 @@ describe("attachment tools through the production Redis bus", () => {
             outputLifecycle,
             cwd: fixture.directory,
           })["attachment.add_files"];
+          const options = { toolCallId: "attachment", messages: [], context };
+          await expect(
+            Promise.resolve(
+              tool.execute!(
+                { paths: [filename, missing], filenames: undefined, mimeTypes: undefined },
+                options,
+              ),
+            ),
+          ).rejects.toThrow("missing.txt");
           const result = await tool.execute!(
             { paths: [filename], filenames: ["shared.txt"], mimeTypes: ["text/plain"] },
-            {
-              toolCallId: "attachment",
-              messages: [],
-              context,
-            },
+            options,
           );
           expect(result).toMatchObject({
             ok: true,
@@ -112,6 +118,12 @@ describe("attachment tools through the production Redis bus", () => {
             blobStore: fixture.blobs,
             outputLifecycle,
           });
+          const refused = await tool.call(
+            "attachment.add_files",
+            { paths: [filename, missing] },
+            { context },
+          );
+          expect(refused.isErr()).toBe(true);
           const result = requireBusOk(
             await tool.call(
               "attachment.add_files",

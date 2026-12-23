@@ -151,10 +151,10 @@ export function attachmentTools(params: {
         const runAddFiles = async () => {
           let totalBytes = 0;
 
-          const out: Array<{
+          const files: Array<{
             filename: string;
             mimeType: string;
-            bytes: number;
+            bytes: Uint8Array<ArrayBuffer>;
           }> = [];
 
           for (let i = 0; i < input.paths.length; i++) {
@@ -192,6 +192,10 @@ export function attachmentTools(params: {
               typeFromBytes?.mime ||
               inferMimeTypeFromFilename(filename);
 
+            files.push({ filename, mimeType, bytes });
+          }
+
+          for (const { filename, mimeType, bytes } of files) {
             const upload = (
               await blobStore.startUpload({
                 source: bytes,
@@ -244,10 +248,13 @@ export function attachmentTools(params: {
                 },
               ),
             );
-
-            out.push({ filename, mimeType, bytes: bytes.byteLength });
           }
 
+          const out = files.map(({ filename, mimeType, bytes }) => ({
+            filename,
+            mimeType,
+            bytes: bytes.byteLength,
+          }));
           const result = { ok: true as const, attachments: out };
 
           logger.info("attachment.add_files done", {

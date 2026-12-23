@@ -451,7 +451,7 @@ describe("tool-server attachment", () => {
     expect(publishCount).toBe(0);
   });
 
-  it("enforces the total byte limit across mixed local and resource sources", async () => {
+  it("publishes no file when all of them together are over the total byte limit", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "lilac-att-mixed-limit-"));
     const localPath = join(root, "local.txt");
     await fs.writeFile(localPath, "x", "utf8");
@@ -488,7 +488,7 @@ describe("tool-server attachment", () => {
           message: expect.stringContaining("Total attachment bytes too large"),
         });
       }
-      expect(publishCount).toBe(2);
+      expect(publishCount).toBe(0);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

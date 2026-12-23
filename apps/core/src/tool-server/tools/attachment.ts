@@ -308,6 +308,12 @@ export type NativeAttachmentOutput = (
   },
 ) => Promise<ResultType<void, ServerToolFailure>>;
 
+type OutboundFile = {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+};
+
 export class Attachment implements ServerTool {
   id = "attachment";
   private readonly tool: ServerTool;
@@ -380,6 +386,30 @@ export class Attachment implements ServerTool {
     if ("failure" in headersBranch) return Result.err(headersBranch.failure);
     const headers = headersBranch.value;
 
+    const loadedBranch = resultBranch(await this.loadFiles(input, ctx, signal));
+    if ("failure" in loadedBranch) return Result.err(loadedBranch.failure);
+    const files = loadedBranch.value;
+
+    for (const file of files) {
+      const publishedBranch = resultBranch(await this.publishFile(file, ctx, headers));
+      if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
+    }
+
+    return Result.ok({
+      ok: true as const,
+      attachments: files.map(({ filename, mimeType, bytes }) => ({
+        filename,
+        mimeType,
+        bytes: bytes.byteLength,
+      })),
+    });
+  }
+
+  private async loadFiles(
+    input: z.output<typeof attachmentAddFilesInputSchema>,
+    ctx: RequestContext | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<ResultType<OutboundFile[], ServerToolFailure>> {
     const cwd = ctx?.cwd ?? process.cwd();
     const transientAccess =
       this.params.toolResultArtifacts && ctx?.sessionId
@@ -388,7 +418,7 @@ export class Attachment implements ServerTool {
 
     let totalBytes = 0;
 
-    const out: Array<{ filename: string; mimeType: string; bytes: number }> = [];
+    const files: OutboundFile[] = [];
 
     for (let i = 0; i < input.paths.length; i++) {
       const sourceInput = input.paths[i]!;
@@ -427,64 +457,71 @@ export class Attachment implements ServerTool {
         source.mimeType ||
         inferMimeTypeFromFilename(filename);
 
-      if (ctx?.requestClient === "native" || ctx?.requestInitiator?.platform === "native") {
-        if (!this.params.nativeOutput)
-          return Result.err(
-            attachmentFailure("unavailable", "Native attachment output is unavailable"),
-          );
-        const delivered = await this.params.nativeOutput(ctx, {
-          filename,
-          mediaType: mimeType,
-          bytes,
-        });
-        const deliveredBranch = resultBranch(delivered);
-        if ("failure" in deliveredBranch) return Result.err(deliveredBranch.failure);
-        out.push({ filename, mimeType, bytes: bytes.byteLength });
-        continue;
-      }
-
-      const uploadResult = (
-        await this.params.blobStore.startUpload({
-          source: bytes,
-          retention: { kind: "durable" },
-          expectedByteLength: bytes.byteLength,
-        })
-      ).mapError((error) =>
-        attachmentFailure("unavailable", `Failed to reserve attachment output: ${error.message}`),
-      );
-      const uploadBranch = resultBranch(uploadResult);
-      if ("failure" in uploadBranch) return Result.err(uploadBranch.failure);
-      const upload = uploadBranch.value;
-
-      const registered = (
-        await this.params.outputLifecycle.registerOutputHandle({
-          requestId: headers.request_id,
-          requestDeliveryId: headers.request_delivery_id,
-          handle: upload.handle,
-          mimeType,
-          filename,
-        })
-      ).mapError((error) => attachmentFailure("unavailable", error.message));
-      const registeredBranch = resultBranch(registered);
-      if ("failure" in registeredBranch) {
-        const deleted = await this.params.blobStore.delete(upload.handle);
-        deleted.match({ ok: () => undefined, err: () => undefined });
-        return Result.err(registeredBranch.failure);
-      }
-
-      const published = (
-        await this.params.bus.publish(
-          lilacEventTypes.EvtAgentOutputResponseBinary,
-          { blob: upload.handle, mimeType, filename },
-          { headers },
-        )
-      ).mapError((error) => attachmentFailure("unavailable", error.message));
-      const publishedBranch = resultBranch(published);
-      if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
-
-      out.push({ filename, mimeType, bytes: bytes.byteLength });
+      files.push({ filename, mimeType, bytes });
     }
 
-    return Result.ok({ ok: true as const, attachments: out });
+    return Result.ok(files);
+  }
+
+  private async publishFile(
+    { filename, mimeType, bytes }: OutboundFile,
+    ctx: RequestContext | undefined,
+    headers: RequestHeaders,
+  ): Promise<ResultType<void, ServerToolFailure>> {
+    if (ctx?.requestClient === "native" || ctx?.requestInitiator?.platform === "native") {
+      if (!this.params.nativeOutput)
+        return Result.err(
+          attachmentFailure("unavailable", "Native attachment output is unavailable"),
+        );
+      const delivered = await this.params.nativeOutput(ctx, {
+        filename,
+        mediaType: mimeType,
+        bytes,
+      });
+      const deliveredBranch = resultBranch(delivered);
+      if ("failure" in deliveredBranch) return Result.err(deliveredBranch.failure);
+      return Result.ok(undefined);
+    }
+
+    const uploadResult = (
+      await this.params.blobStore.startUpload({
+        source: bytes,
+        retention: { kind: "durable" },
+        expectedByteLength: bytes.byteLength,
+      })
+    ).mapError((error) =>
+      attachmentFailure("unavailable", `Failed to reserve attachment output: ${error.message}`),
+    );
+    const uploadBranch = resultBranch(uploadResult);
+    if ("failure" in uploadBranch) return Result.err(uploadBranch.failure);
+    const upload = uploadBranch.value;
+
+    const registered = (
+      await this.params.outputLifecycle.registerOutputHandle({
+        requestId: headers.request_id,
+        requestDeliveryId: headers.request_delivery_id,
+        handle: upload.handle,
+        mimeType,
+        filename,
+      })
+    ).mapError((error) => attachmentFailure("unavailable", error.message));
+    const registeredBranch = resultBranch(registered);
+    if ("failure" in registeredBranch) {
+      const deleted = await this.params.blobStore.delete(upload.handle);
+      deleted.match({ ok: () => undefined, err: () => undefined });
+      return Result.err(registeredBranch.failure);
+    }
+
+    const published = (
+      await this.params.bus.publish(
+        lilacEventTypes.EvtAgentOutputResponseBinary,
+        { blob: upload.handle, mimeType, filename },
+        { headers },
+      )
+    ).mapError((error) => attachmentFailure("unavailable", error.message));
+    const publishedBranch = resultBranch(published);
+    if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
+
+    return Result.ok(undefined);
   }
 }
