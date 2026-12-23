@@ -53,6 +53,15 @@ describe("transient model retry", () => {
     ).toBe("server_is_overloaded: Our servers are currently overloaded. Please try again later.");
   });
 
+  it("cuts a long provider error for display", () => {
+    const page = `Bad gateway ${"<div></div>".repeat(100_000)}`;
+    for (const error of [new Error(page), { responseBody: page }, page]) {
+      const shown = formatUnknownErrorForDisplay(error);
+      expect(shown).toStartWith("Bad gateway <div>");
+      expect(shown).toHaveLength(2_003);
+    }
+  });
+
   it("classifies transient errors inside arrays", () => {
     expect(
       isRetryableTransientModelError({

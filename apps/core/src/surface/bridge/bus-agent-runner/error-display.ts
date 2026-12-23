@@ -2,6 +2,9 @@ import { isRecord } from "@stanley2058/lilac-utils";
 
 import { safeStringify } from "./formatting";
 
+const MAX_MESSAGE_LENGTH = 2_000;
+const MAX_SERIALIZED_LENGTH = 500;
+
 function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
@@ -59,10 +62,13 @@ function extractReadableErrorMessage(
   return null;
 }
 
+function cut(text: string, maxLength: number): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+}
+
 export function formatUnknownErrorForDisplay(error: unknown): string {
   const readable = extractReadableErrorMessage(error, new Set<unknown>(), 0);
-  if (readable) return readable;
+  if (readable) return cut(readable, MAX_MESSAGE_LENGTH);
 
-  const formatted = safeStringify(error);
-  return formatted.length > 500 ? `${formatted.slice(0, 500)}...` : formatted;
+  return cut(safeStringify(error), MAX_SERIALIZED_LENGTH);
 }
