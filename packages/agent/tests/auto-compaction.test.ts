@@ -2936,6 +2936,7 @@ describe("newest user message", () => {
     prompt: string | ModelMessage | ModelMessage[];
     toolRounds?: number;
     contextLimit?: number | null;
+    thresholdFraction?: number;
     onMainCall?: (call: number) => void;
   }) {
     let calls = 0;
@@ -2985,6 +2986,7 @@ describe("newest user message", () => {
       modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
+      thresholdFraction: input.thresholdFraction,
       ...(contextLimit === null
         ? {}
         : { resolveContextLimit: async () => ({ context: contextLimit, output: 1_000 }) }),
@@ -3046,6 +3048,49 @@ describe("newest user message", () => {
     expect(replacements[0]).toMatchObject({ replacementSuffixStart: 2 });
   });
 
+  it("stays word for word when it reads like a compaction summary", async () => {
+    const pasted = __autoCompactionInternals.buildCompactionSummaryMessage(large);
+    const { outcome, agent, summaryPrompts } = await promptWith({
+      messages: answered,
+      prompt: pasted,
+      toolRounds: 8,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(summaryPrompts.length).toBeGreaterThan(1);
+    expect(agent.state.messages[1]).toEqual(pasted);
+    expect(JSON.stringify(agent.state.messages).split("Condensed history.")).toHaveLength(2);
+  });
+
+  it("is compacted around only at the hard limit when it is above the early threshold", async () => {
+    const prompt = `ABOVE ${"e".repeat(21_000)}`;
+    const { outcome, agent, mainPrompts, summaryPrompts } = await promptWith({
+      prompt,
+      toolRounds: 3,
+      thresholdFraction: 0.5,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(mainPrompts).toHaveLength(4);
+    expect(summaryPrompts).toHaveLength(1);
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: prompt });
+  });
+
+  it("is sent again when only the smaller budget after a second refusal has no room for it", async () => {
+    const prompt = `AGAIN ${"f".repeat(22_000)}`;
+    const { outcome, agent, mainPrompts } = await promptWith({
+      messages: answered,
+      prompt,
+      onMainCall: (call) => {
+        if (call <= 2) overflow();
+      },
+    });
+
+    expect(outcome).toBe("completed");
+    expect(mainPrompts).toHaveLength(3);
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: prompt });
+  });
+
   it("fails the turn with advice when it does not fit", async () => {
     const { outcome, mainPrompts, summaryPrompts } = await promptWith({
       messages: answered,
@@ -3101,5 +3146,29 @@ describe("newest user message", () => {
     expect(agent.state.messages.slice(1, -1)).toEqual(parts.slice(1));
     expect(summaryPrompts.join("\n")).toContain("one ppp");
     expect(summaryPrompts.join("\n")).not.toContain("two ppp");
+  });
+
+  it.each([
+    ["at once when nothing else can be summarized", [], 1],
+    ["after summarizing the history did not help", answered, 2],
+  ])("gives up the earlier messages without an answer %s", async (_name, messages, refusals) => {
+    const parts = ["one", "two"].map((name): ModelMessage => ({
+      role: "user",
+      content: `${name} ${"p".repeat(5_000)}`,
+    }));
+    const { outcome, agent, mainPrompts, summaryPrompts } = await promptWith({
+      messages,
+      prompt: parts,
+      onMainCall: (call) => {
+        if (call <= refusals) overflow();
+      },
+    });
+
+    expect(outcome).toBe("completed");
+    for (const prompt of mainPrompts.slice(0, refusals))
+      expect(JSON.stringify(prompt)).toContain("one ppp");
+    expect(agent.state.messages.slice(1, -1)).toEqual(parts.slice(1));
+    expect(summaryPrompts.at(-1)).toContain("one ppp");
+    expect(summaryPrompts.at(-1)).not.toContain("two ppp");
   });
 });

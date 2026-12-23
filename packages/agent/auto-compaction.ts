@@ -1737,7 +1737,8 @@ function findNewestInput(messages: readonly ModelMessage[]): number[] {
       if (indexes.length > 0) break;
       continue;
     }
-    if (isCompactionSummaryMessage(message)) break;
+    // A user can paste the text of a summary, but a real summary always has a newer input after it.
+    if (indexes.length > 0 && isCompactionSummaryMessage(message)) break;
     if (isAutoContinueMessage(message) || isGeneratedMessage(message)) continue;
     indexes.push(index);
   }
@@ -1757,7 +1758,8 @@ type NewestInputSelection = VerbatimInput & {
 
 /**
  * The newest message always stays as it is. The earlier ones of the same input stay as long as they
- * leave the recent tail its share, so that the next steps do not need a compaction each.
+ * leave the recent tail its share, so that the next steps do not need a compaction each. When the
+ * provider refuses the request, they go too, but after everything else.
  */
 async function selectNewestInput(params: {
   canonicalMessages: readonly ModelMessage[];
@@ -1766,6 +1768,7 @@ async function selectNewestInput(params: {
   context: TransformMessagesContext;
   inputBudget: number;
   keepRecentTokens: number;
+  overflowAttempts: number;
 }): Promise<NewestInputSelection> {
   const reservedTokens = await estimateModelInputTokens({
     messages: params.requestOnlyMessages,
@@ -1775,10 +1778,14 @@ async function selectNewestInput(params: {
   const room = available - resolveSummaryRoom(params.inputBudget);
   const roomWithTail = room - resolveRetainedTailTokenCap(available, params.keepRecentTokens);
 
+  const input = findNewestInput(params.canonicalMessages);
+  const hasOtherMessages = input.length < params.canonicalMessages.length;
+  const onlyNewest = params.overflowAttempts > (hasOtherMessages ? 1 : 0);
+
   const indexes = new Set<number>();
   let newestTokens = 0;
   let tokens = 0;
-  for (const index of findNewestInput(params.canonicalMessages)) {
+  for (const index of onlyNewest ? input.slice(0, 1) : input) {
     const prepared = await params.prepareFullModelView([params.canonicalMessages[index]!], {
       ...params.context,
       canonicalStartIndex: index,
@@ -1798,15 +1805,14 @@ function newestMessageTooLarge(message: string, cause?: OpaqueAgentValue): AutoC
 
 function describeNewestMessageOverBudget(
   spec: ModelSpecifier,
-  selection: NewestInputSelection,
+  newestTokens: number,
+  availableRoom: number,
 ): string {
-  const room = Math.floor(selection.room);
+  const room = Math.floor(availableRoom);
   if (room <= 0) {
     return `The instructions and tools fill the context window of ${spec}. Choose a model with a larger context window.`;
   }
-  const [size, limit] = [selection.newestTokens, room].map((value) =>
-    value.toLocaleString("en-US"),
-  );
+  const [size, limit] = [newestTokens, room].map((value) => value.toLocaleString("en-US"));
   return `The newest message takes about ${size} tokens, but ${spec} has room for only about ${limit}. Shorten it, send it in parts, or choose a model with a larger context window.`;
 }
 
@@ -2427,17 +2433,36 @@ export async function attachAutoCompaction(
       context,
       inputBudget: activeBudget.inputBudget,
       keepRecentTokens,
+      overflowAttempts: overflowRecoveryAttempts,
     });
     const tokensOverBudget = Math.max(0, newestInput.newestTokens - newestInput.room);
-    if (latestCapability.known && newestInput.indexes.size > 0 && tokensOverBudget > 0) {
+    // The early threshold is out of reach with this message, so each step would compact again.
+    if (
+      pendingReason === "threshold" &&
+      tokensOverBudget > 0 &&
+      !evaluateThresholdWithBudget(observedInputTokens, activeBudget.safeInputBudget)
+    ) {
+      pendingCompactionReason = null;
+      return;
+    }
+    // Only the safe budget is a limit. Without a known context window it is a guess too.
+    const safeInputBudget = latestCapability.known ? activeBudget.safeInputBudget : Infinity;
+    const neededInputBudget = activeBudget.inputBudget + tokensOverBudget;
+    if (newestInput.indexes.size > 0 && neededInputBudget > safeInputBudget) {
       return signalAutoCompactionHost(
-        newestMessageTooLarge(describeNewestMessageOverBudget(latestCapability.spec, newestInput)),
+        newestMessageTooLarge(
+          describeNewestMessageOverBudget(
+            latestCapability.spec,
+            newestInput.newestTokens,
+            newestInput.room + safeInputBudget - activeBudget.inputBudget,
+          ),
+        ),
       );
     }
-    // Without a known limit the budget is a guess, which is no reason to refuse a message.
-    const budget = latestCapability.known
-      ? activeBudget
-      : { ...activeBudget, inputBudget: activeBudget.inputBudget + tokensOverBudget };
+    const budget = {
+      ...activeBudget,
+      inputBudget: Math.min(neededInputBudget, safeInputBudget),
+    };
 
     const turnsToKeep = pendingReason === "manual" ? 1 : keepRecentTurns;
     const boundary = await chooseCompactionBoundary({
