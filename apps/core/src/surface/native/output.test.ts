@@ -36,7 +36,7 @@ function texts(events: readonly NativeOutputEvent[]) {
 describe("native semantic output", () => {
   test("paragraph delimiters and CRLF survive every provider split", async () => {
     const input = "first\r\n\r\n```ts\r\n\r\ncode\r\n```\r\ntail\r";
-    const expected = ["first\n\n", "```ts\n\n", "code\n```\ntail\r"];
+    const expected = ["first\n\n", "```ts\n\ncode\n```\ntail\r"];
     for (let split = 0; split <= input.length; split += 1) {
       const { events, publisher } = fixture("paragraph");
       publisher.textStart({ partId: "part", stepId: "step" });
@@ -46,9 +46,7 @@ describe("native semantic output", () => {
       void publisher.captureBarrier();
       publisher.textEnd("part");
       await publisher.captureBarrier();
-      const published = texts(events).map((part) => part.text);
-      expect(published.join("")).toBe(expected.join(""));
-      expect(published.slice(0, -1).every((text) => text.endsWith("\n\n"))).toBe(true);
+      expect(texts(events).map((part) => part.text)).toEqual(expected);
       expect(texts(events).every((part) => part.phase === "unspecified")).toBe(true);
     }
   });
@@ -304,6 +302,43 @@ describe("joined paragraphs", () => {
     add("two\n\n");
     expect(publisher.captureCheckpoint().frontier.ordinal).toBe(2);
     expect(publisher.captureCheckpoint().frontier.ordinal).toBe(2);
+  });
+
+  test.each([
+    ["backticks", "```md\n[a](/b)\n\n[c](/d)\n```\n\n"],
+    ["tildes around backticks", "~~~\n```\n\n[c](/d)\n~~~\n\n"],
+    ["a longer fence around a shorter one", "````\n```\n\n```\n\n[c](/d)\n`````\n\n"],
+    ["a line that only starts like an end", "```\n\n```js\n\n[c](/d)\n```\n\n"],
+    ["a list", "1. One\n\n   - ```md\n     a\n\n     [c](/d)\n     ```\n\n"],
+  ])("a code block with a blank line is not cut: %s", async (_name, block) => {
+    const { publisher, add, published } = streaming();
+    const start = block.startsWith("1.") ? "1. One\n\n" : "";
+    if (start) add(start);
+    for (const character of block.slice(start.length, -1)) add(character);
+    jest.advanceTimersByTime(1_000);
+    expect((await published()).join("")).toBe(start);
+    expect(publisher.hasPendingText()).toBe(true);
+    add("\n");
+    expect((await published()).at(-1)).toBe(block.slice(start.length));
+    add("after\n\n");
+    jest.advanceTimersByTime(250);
+    expect((await published()).at(-1)).toBe("after\n\n");
+  });
+
+  test("inline code at the start of a line does not hold the text back", async () => {
+    const { add, published } = streaming();
+    add("```code``` in a line\n\n");
+    expect(await published()).toEqual(["```code``` in a line\n\n"]);
+  });
+
+  test("a long code block appears in pieces, and all of it at the end of its part", async () => {
+    const { publisher, add, published } = streaming();
+    add("```\n");
+    const paragraph = `${"x".repeat(1_022)}\n\n`;
+    for (let index = 0; index < 9; index += 1) add(paragraph);
+    expect(await published()).toEqual([`\`\`\`\n${paragraph.repeat(8)}`]);
+    publisher.textEnd("part");
+    expect((await published()).at(-1)).toBe(paragraph);
   });
 });
 

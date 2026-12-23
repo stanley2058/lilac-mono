@@ -20,6 +20,22 @@ export type NativeOutputSink = (event: NativeOutputEvent) => Promise<NativeOutpu
 /** An event costs its reader about the same at any size, so paragraphs that end close together share one. */
 const JOIN_WINDOW_MS = 250;
 const JOIN_LIMIT = 64 * 1024;
+/** A longer code block appears in pieces, so that its reader does not wait for all of it. */
+const FENCE_LIMIT = 8 * 1024;
+const FENCE_LINE = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/gmu;
+
+/** Returns the marker of the code fence that is open after `text`, given the one that is open before it. */
+function openFence(text: string, before: string | null): string | null {
+  let open = before;
+  for (const [, marker = "", rest = ""] of text.matchAll(FENCE_LINE)) {
+    if (open !== null) {
+      if (marker.startsWith(open) && rest.trim() === "") open = null;
+      continue;
+    }
+    if (marker.startsWith("~") || !rest.includes("`")) open = marker;
+  }
+  return open;
+}
 
 interface TextPart {
   readonly partId: string;
@@ -29,6 +45,10 @@ interface TextPart {
   /** The engine copies a joined text to search it, so the pieces are only joined to publish them. */
   pieces: string[];
   trailingCarriageReturn: boolean;
+  /** Marker of the code fence that is open after the last whole paragraph. */
+  fence: string | null;
+  /** Whole paragraphs since that fence opened. A piece of a code block does not parse as code. */
+  fenced: string;
   /** Whole paragraphs that wait for the end of the join window. */
   ready: string;
 }
@@ -120,7 +140,12 @@ export function createNativeOutputPublisher(options: {
   }
 
   function finishParagraph(part: TextPart): void {
-    part.ready += takeText(part);
+    const paragraph = takeText(part);
+    part.fence = openFence(paragraph, part.fence);
+    part.fenced += paragraph;
+    if (part.fence !== null && part.fenced.length < FENCE_LIMIT) return;
+    part.ready += part.fenced;
+    part.fenced = "";
     if (part.ready.length >= JOIN_LIMIT) publishReady();
   }
 
@@ -132,9 +157,10 @@ export function createNativeOutputPublisher(options: {
 
   function flushPart(part: TextPart, incomplete: boolean): void {
     finishNormalization(part);
-    const paragraphs = part.ready;
+    const paragraphs = part.ready + part.fenced;
     const rest = takeText(part);
     part.ready = "";
+    part.fenced = "";
     publishPart(part, paragraphs + rest, incomplete && rest.length > 0);
   }
 
@@ -152,6 +178,8 @@ export function createNativeOutputPublisher(options: {
       position,
       pieces: [],
       trailingCarriageReturn: false,
+      fence: null,
+      fenced: "",
       ready: "",
     });
   }
@@ -277,7 +305,9 @@ export function createNativeOutputPublisher(options: {
   }
 
   function hasPendingText(): boolean {
-    return parts.some((part) => part.pieces.length > 0 || part.trailingCarriageReturn);
+    return parts.some(
+      (part) => part.pieces.length > 0 || part.trailingCarriageReturn || part.fenced.length > 0,
+    );
   }
 
   function captureCheckpoint(): {

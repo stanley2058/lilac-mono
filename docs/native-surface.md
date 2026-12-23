@@ -227,7 +227,8 @@ authenticated resource endpoint and preserve the original resource's access rule
 `resource://t1_` references and explicit SSH URIs are not supported in Markdown.
 
 Settings > Deployment controls response streaming for the instance. Paragraph publishes text at
-blank-line boundaries. It joins paragraphs that end within 250 ms. Full publishes the buffered text at model-step completion or tool handoff. Clients never receive token-by-token text.
+blank-line boundaries. It joins paragraphs that end within 250 ms, and keeps a code block of up to 8 KiB
+in one piece. Full publishes the buffered text at model-step completion or tool handoff. Clients never receive token-by-token text.
 Compaction and activity remain explicit display events. Native structured questions use web question
 cards; the TUI has no answer controls.
 
