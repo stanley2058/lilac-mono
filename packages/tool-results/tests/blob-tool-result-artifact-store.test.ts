@@ -19,6 +19,7 @@ import { createBlobBackedToolResultArtifactStore } from "../src/blob-tool-result
 import {
   ToolResultArtifactContentMismatch,
   ToolResultArtifactDecryptAuthenticationFailed,
+  ToolResultArtifactNotRetained,
   ToolResultArtifactReadCancelled,
   ToolResultArtifactReadTooLarge,
   ToolResultArtifactStorageFailure,
@@ -657,6 +658,45 @@ describe("blob-backed tool result artifact store", () => {
 
     const created = await artifacts.create(params("stored"));
     expect(created.status).toBe("ok");
+  });
+
+  it("removes no result of the current step to make room, and refuses the one that does not fit", async () => {
+    const refs: BlobRefV1[] = [];
+    const blobs = await memoryStore();
+    const artifacts = createBlobBackedToolResultArtifactStore(baseDir, observeUploads(blobs, refs));
+    await artifacts.init();
+    const create = async (content: string, requestId = "request-a") =>
+      artifacts.create({ ...params(content, 10), requestId });
+    const uri = async (content: string, requestId?: string) => {
+      const created = await create(content, requestId);
+      if (created.isErr()) throw created.error;
+      return created.value.uri;
+    };
+    const isReadable = async (target: string) => (await artifacts.read(target, "scope-a")).isOk();
+
+    artifacts.startStep("request-a");
+    const earlier = await uri("earlier");
+    artifacts.startStep("request-a");
+    const first = await uri("first");
+    expect(await isReadable(earlier)).toBe(false);
+    const second = await uri("two");
+
+    const refused = await create("third");
+    expect(refused.isErr() && refused.error).toBeInstanceOf(ToolResultArtifactNotRetained);
+    expect((await blobs.open(refs.at(-1)!)).isErr()).toBe(true);
+    expect(await create("longer than the limit").then((result) => result.isErr())).toBe(true);
+    const fits = await uri("4");
+    for (const target of [first, second, fits]) expect(await isReadable(target)).toBe(true);
+
+    artifacts.startStep("request-a");
+    const next = await uri("next step");
+    expect(await isReadable(first)).toBe(false);
+    expect(await isReadable(next)).toBe(true);
+
+    artifacts.endSteps("request-a");
+    const other = await uri("other", "request-b");
+    expect(await isReadable(next)).toBe(false);
+    expect(await isReadable(other)).toBe(true);
   });
 
   it("unlinks evicted metadata before deleting its blob", async () => {

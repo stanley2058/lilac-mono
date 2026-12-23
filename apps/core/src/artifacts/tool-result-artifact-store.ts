@@ -3,6 +3,7 @@ import {
   createBlobBackedToolResultArtifactStore,
   TOOL_RESULT_URI_PREFIX,
   type CreatedToolResultArtifact,
+  type ToolResultArtifactSteps,
   type ToolResultArtifactStore,
   type ToolResultArtifactStoreOptions,
 } from "@stanley2058/lilac-tool-results";
@@ -49,9 +50,13 @@ function projectCreatedArtifact(artifact: CreatedToolResultArtifact): CreatedToo
   };
 }
 
-function adaptCoreToolResultArtifactStore(store: ToolResultArtifactStore): ToolResultArtifactStore {
+function adaptCoreToolResultArtifactStore(
+  store: ToolResultArtifactStore & ToolResultArtifactSteps,
+): ToolResultArtifactStore & ToolResultArtifactSteps {
   return {
     rootDir: store.rootDir,
+    startStep: (requestId) => store.startStep(requestId),
+    endSteps: (requestId) => store.endSteps(requestId),
     init: () => store.init(),
     create: async (params) => (await store.create(params)).map(projectCreatedArtifact),
     createFromFile: async (params) =>
@@ -69,7 +74,7 @@ export function createToolResultArtifactStore(
   rootDir: string,
   blobStore: BlobStore,
   options: ToolResultArtifactStoreOptions = {},
-): ToolResultArtifactStore {
+): ToolResultArtifactStore & ToolResultArtifactSteps {
   return adaptCoreToolResultArtifactStore(
     createBlobBackedToolResultArtifactStore(rootDir, blobStore, options),
   );

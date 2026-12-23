@@ -115,7 +115,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../plugins";
-import type { ToolResultArtifactStore } from "../../artifacts/tool-result-artifact-store";
+import type {
+  ToolResultArtifactSteps,
+  ToolResultArtifactStore,
+} from "../../artifacts/tool-result-artifact-store";
 import { createAgentOutputActivityPublisher } from "../../shared/agent-output-activity";
 import {
   createToolResultOutputNormalizer,
@@ -1406,7 +1409,7 @@ export async function startBusAgentRunner(params: {
   conversationThreads?: ConversationThreadToolService;
   cwd?: string;
   transcriptStore?: TranscriptStore;
-  toolResultArtifacts?: ToolResultArtifactStore;
+  toolResultArtifacts?: ToolResultArtifactStore & ToolResultArtifactSteps;
   workflowLiveParentBridge?: WorkflowLiveParentBridge;
   workflowSubagentDispatcher?: WorkflowSubagentDispatcher;
   durableWorkflowStore?: DurableWorkflowStore;
@@ -6146,6 +6149,7 @@ export async function startBusAgentRunner(params: {
             }
 
             if (event.type === "turn_start") {
+              params.toolResultArtifacts?.startStep(next.requestId);
               runWait.resume();
               runSpeed.resume();
               turnHasSkipReplyCall = false;
@@ -7983,6 +7987,7 @@ export async function startBusAgentRunner(params: {
           });
         }
         await liveParentSession?.close();
+        params.toolResultArtifacts?.endSteps(next.requestId);
         stopQuestionNotifications?.();
         stopJobNotifications?.();
         await params.questions?.cancelRequest(next.requestId);

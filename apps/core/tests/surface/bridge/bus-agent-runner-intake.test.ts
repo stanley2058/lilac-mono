@@ -21,6 +21,7 @@ import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from 
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import { createToolResultArtifactStore } from "../../../src/artifacts/tool-result-artifact-store";
 import type { CoreToolPluginManager } from "../../../src/plugins";
 import type { ResourceAccess } from "../../../src/resource/service";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
@@ -1082,6 +1083,68 @@ describe("startBusAgentRunner production path", () => {
       expect(steeringIndex).toBeGreaterThan(toolResultIndex);
     } finally {
       releaseTool.resolve(undefined);
+    }
+  });
+
+  it("keeps the large results of one step together, and says which one it could not keep", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lilac-step-results-"));
+    const toolResultArtifacts = createToolResultArtifactStore(directory, TEST_BLOB_STORE);
+    expect((await toolResultArtifacts.init()).isOk()).toBe(true);
+    const config = fictionalModelConfig("openai/large-results");
+    config.tools.output = { ...config.tools.output, maxPreviewBytes: 100 };
+    config.tools.output.artifactMaxBytesPerSession = 250;
+    const prompts: ModelMessage[][] = [];
+    const steps = [["one", "two", "three"], ["four"]];
+    await using harness = await startScriptedRunner({
+      config,
+      toolResultArtifacts,
+      pluginManager: corePrimaryTestPluginManager(undefined, {
+        ...level1TestToolset({ builtinExecute: () => "x".repeat(110) }),
+        genericOutputNormalizerBypassTools: new Set(),
+      }),
+      doStream: async (call) => {
+        const calls = steps[prompts.length];
+        prompts.push([...call.prompt]);
+        if (!calls) return level1TextStep("done");
+        return level1ToolCallStep(calls.map((toolCallId) => ({ toolCallId, toolName: "builtin" })));
+      },
+    });
+    try {
+      const sessionId = "large-results";
+      const requestId = `discord:${sessionId}:input`;
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({ requestId, sessionId, requestClient: "discord", text: "go" });
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+
+      const outputs = new Map(
+        prompts
+          .at(-1)!
+          .flatMap((message) =>
+            message.role === "tool"
+              ? message.content.flatMap((part) =>
+                  part.type === "tool-result"
+                    ? [[part.toolCallId, JSON.stringify(part.output)] as const]
+                    : [],
+                )
+              : [],
+          ),
+      );
+      const kept = [...outputs].map(([id, output]) => [id, /resource:\/\/\w+/u.exec(output)?.[0]]);
+      expect(kept.map(([id, uri]) => [id, uri !== undefined])).toEqual([
+        ["one", true],
+        ["two", true],
+        ["three", false],
+        ["four", true],
+      ]);
+      expect(outputs.get("three")).toContain("The complete output could not be retained.");
+      const readable = await Promise.all(
+        kept.map(async ([, uri]) =>
+          uri ? (await toolResultArtifacts.read(uri, sessionId)).isOk() : undefined,
+        ),
+      );
+      expect(readable).toEqual([false, true, undefined, true]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
   });
 

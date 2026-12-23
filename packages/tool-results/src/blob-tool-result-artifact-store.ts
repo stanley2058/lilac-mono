@@ -32,6 +32,7 @@ import {
   ToolResultArtifactDecryptAuthenticationFailed,
   ToolResultArtifactInvalidInput,
   ToolResultArtifactMaintenanceAndCleanupFailure,
+  ToolResultArtifactNotRetained,
   ToolResultArtifactReadCancelled,
   ToolResultArtifactReadTooLarge,
   ToolResultArtifactStorageFailure,
@@ -47,6 +48,7 @@ import {
   type ToolResultArtifactMetadataReadError,
   type ToolResultArtifactReadOperationError,
   type ToolResultArtifactReadOptions,
+  type ToolResultArtifactSteps,
   type ToolResultArtifactStore,
   type ToolResultArtifactStoreOptions,
   type ToolResultArtifactWriteError,
@@ -355,12 +357,13 @@ export function createBlobBackedToolResultArtifactStore(
   rootDir: string,
   blobStore: BlobStore,
   options: ToolResultArtifactStoreOptions = {},
-): ToolResultArtifactStore {
+): ToolResultArtifactStore & ToolResultArtifactSteps {
   const resolvedRoot = path.resolve(rootDir);
   const encryptionKey = randomBytes(32);
   const logger = createLogger({ module: "tool-result-artifacts" });
   let queue = Promise.resolve();
   const metadataIndex = new Map<string, Metadata>();
+  const currentSteps = new Map<string, Set<string>>();
   let maintenanceTimer: ReturnType<typeof setTimeout> | undefined;
 
   function failure(operation: StorageOperation, cause?: Error): ToolResultArtifactStorageFailure {
@@ -766,8 +769,29 @@ export function createBlobBackedToolResultArtifactStore(
         .filter((item) => item.expiresAt > createdAt && item.scopeId === owner)
         .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
       let scopeBytes = artifacts.reduce((sum, item) => sum + item.bytes, 0);
+      const step = currentSteps.get(params.requestId);
+      const stepBytes = artifacts.reduce(
+        (sum, item) => (step?.has(item.storageKey) ? sum + item.bytes : sum),
+        0,
+      );
+      if (stepBytes > 0 && stepBytes + uploadedOutcome.value.bytes > limit) {
+        const full = new ToolResultArtifactNotRetained({
+          maxBytesPerScope: limit,
+          message: `Tool result artifact does not fit in ${limit} bytes with the other results of its step`,
+        });
+        const deleted = outcome(await deleteBlob(uploadedOutcome.value.ref));
+        return deleted.ok
+          ? Result.err(full)
+          : Result.err(
+              new ToolResultArtifactWriteAndCleanupFailure({
+                primaryError: full,
+                cleanupErrors: [deleted.error],
+                message: "Tool result artifact write and cleanup failed",
+              }),
+            );
+      }
       let evicted = 0;
-      const victims = uploadedOutcome.value.bytes > limit ? artifacts : artifacts.slice();
+      const victims = artifacts.filter((item) => !step?.has(item.storageKey));
       while (
         victims.length > 0 &&
         (uploadedOutcome.value.bytes > limit || scopeBytes + uploadedOutcome.value.bytes > limit)
@@ -816,6 +840,7 @@ export function createBlobBackedToolResultArtifactStore(
         }
         return Result.err(written.error);
       }
+      step?.add(storageKey);
       const total = scopeBytes + metadata.bytes;
       logger.info("tool.artifact.created", {
         toolName: params.toolName,
@@ -933,6 +958,8 @@ export function createBlobBackedToolResultArtifactStore(
 
   return {
     rootDir: resolvedRoot,
+    startStep: (requestId) => void currentSteps.set(requestId, new Set()),
+    endSteps: (requestId) => void currentSteps.delete(requestId),
     init: () =>
       captureFs("initialize", async () => {
         if (maintenanceTimer) clearTimeout(maintenanceTimer);

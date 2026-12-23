@@ -184,17 +184,25 @@ test("a large web page while another thread works", async () => {
 test("results that take more room than one session has", async () => {
   const id = "many-large-results";
   const config = { tools: { output: { artifactMaxBytesPerSession: 1 * MIB } } };
+  let refused = 0;
+  const isLossTold = (seen: string) => {
+    const isTold = seen.includes("the complete output could not be retained");
+    if (isTold) refused += 1;
+    return isTold;
+  };
   const findings = await withLane(id, { config }, async (own, found) => {
     const deliveries = await Promise.all(
       Array.from({ length: 6 }, async (_, index) => {
         const sent = payload("lines", 200 * KIB, index + 1);
         const file = await writeFile(own, `${id}-${index}.txt`, sent.text);
         const call = { name: "bash", args: { command: `cat ${file}` } };
-        return { label: `result ${index}`, sent, call };
+        return { label: `result ${index}`, sent, call, isLossTold };
       }),
     );
     found.push(...(await runTools(own, id, deliveries)));
   });
+  // Five of the six results fit.
+  if (refused > 1) findings.push({ verdict: "LOSS", detail: `${refused} results were refused` });
   check(id, findings);
 });
 

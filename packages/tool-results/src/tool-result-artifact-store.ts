@@ -58,6 +58,11 @@ export class ToolResultArtifactTooLargeError extends TaggedError(
   readonly message: string;
 }> {}
 
+export class ToolResultArtifactNotRetained extends TaggedError("ToolResultArtifactNotRetained")<{
+  readonly maxBytesPerScope: number;
+  readonly message: string;
+}> {}
+
 export class ToolResultArtifactStorageFailure extends TaggedError(
   "ToolResultArtifactStorageFailure",
 )<{
@@ -150,6 +155,7 @@ export type ToolResultArtifactWriteOperationError =
   | ToolResultArtifactMetadataReadError
   | ToolResultArtifactContentMismatch
   | ToolResultArtifactInvalidInput
+  | ToolResultArtifactNotRetained
   | ToolResultArtifactTooLargeError;
 
 export type ToolResultArtifactWriteError =
@@ -240,6 +246,15 @@ export type ToolResultArtifactStore = {
   maintain(
     now?: number,
   ): Promise<ResultType<ToolResultArtifactMaintenanceResult, ToolResultArtifactMaintenanceError>>;
+};
+
+/**
+ * Whoever runs a request says when each of its steps starts. The model sees the results of a step
+ * only after the step, so they never make room for another result of the same step.
+ */
+export type ToolResultArtifactSteps = {
+  startStep(requestId: string): void;
+  endSteps(requestId: string): void;
 };
 
 export function adaptToolResultArtifactReadToAvailability<T extends object>(

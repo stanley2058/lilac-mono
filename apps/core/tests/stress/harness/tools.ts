@@ -5,7 +5,13 @@ import { SECRET, verify, type Payload } from "./payload";
 type Call = { readonly name: string; readonly args: Record<string, unknown> };
 
 /** A call whose result has to hold all of `sent`, in the result itself or behind its link. */
-export type Delivery = { readonly label: string; readonly call: Call; readonly sent: Payload };
+export type Delivery = {
+  readonly label: string;
+  readonly call: Call;
+  readonly sent: Payload;
+  /** Whether the result itself tells the model that a part of it is gone. */
+  readonly isLossTold?: (seen: string) => boolean;
+};
 
 const COMMAND_MS = 300_000;
 const LINK = /(?:resource|tool-result):\/\/[\w-]+/u;
@@ -84,9 +90,9 @@ export function deliver(deliveries: readonly Delivery[]): {
       return toolCalls.length ? { toolCalls } : { text: "done" };
     },
     damage: () =>
-      deliveries.flatMap(({ label, sent }, index) => {
+      deliveries.flatMap(({ label, sent, isLossTold }, index) => {
         const text = seen[index] ?? "";
-        const findings: Finding[] = verify(sent, text);
+        const findings: Finding[] = isLossTold?.(text) ? [] : verify(sent, text);
         if (text.includes(SECRET))
           findings.push({ verdict: "LEAK", detail: "the model sees the credential" });
         return findings.map(({ verdict, detail }) => ({ verdict, detail: `${label}: ${detail}` }));

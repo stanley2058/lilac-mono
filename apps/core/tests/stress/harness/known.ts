@@ -12,8 +12,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "stop-while-busy": ["MEMORY"],
   // A write that fails for lack of space ends the process.
   "full-disk": ["EXIT"],
-  // A new artifact removes older ones of the session, also those that the same step returned.
-  "many-large-results": ["LOSS"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
   "edit-invalid-text": ["FAILED"],
   // Each of the 505 agents takes about 2 MiB while it waits for the model.
