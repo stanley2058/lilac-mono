@@ -3,12 +3,13 @@ import type { BinaryRelay } from "@stanley2058/lilac-utils/binary-relay";
 import { decodeNativeViewerRequest, type NativeComputer } from "./computer";
 import { RPCHandler } from "@orpc/server/bun-ws";
 import { RPCHandler as HttpRPCHandler, BodyLimitPlugin } from "@orpc/server/fetch";
-import { AsyncIteratorClass, onError, ORPCError } from "@orpc/server";
+import { AsyncIteratorClass, onError, ORPCError, ValidationError } from "@orpc/server";
 import {
   bootstrapInputSchema,
   type NativeUser,
   type BootstrapInput,
 } from "@stanley2058/lilac-client-protocol";
+import { createLogger } from "@stanley2058/lilac-utils";
 import { Result, TaggedError } from "better-result";
 import { z } from "zod";
 import { createNativeMetrics, type NativeMetrics } from "./metrics";
@@ -24,6 +25,9 @@ import {
   type NativeRpcServices,
   type NativeServiceError,
 } from "./rpc";
+
+const logger = createLogger({ module: "surface:native:gateway" });
+const MAX_LOGGED_PATHS = 10;
 
 export class NativeGatewayError extends TaggedError("NativeGatewayError")<{ message: string }> {}
 export type NativeGatewayOptions = {
@@ -109,7 +113,26 @@ function validateNativeFrame(message: string): Result<void, NativeGatewayError> 
   );
 }
 
-function observeNativeGatewayFailure(error: unknown, report: (error: Error) => void): void {
+type FailedCall = { procedure: readonly string[]; report: (error: Error) => void };
+
+function logRejectedReply(rejected: ValidationError, procedure: readonly string[]): void {
+  const paths = rejected.issues.map(({ path = [] }) =>
+    path.map((part) => String(typeof part === "object" ? part.key : part)).join("."),
+  );
+  logger.error("native reply rejected by its own schema", {
+    procedure: procedure.join("."),
+    issueCount: rejected.issues.length,
+    issuePaths: [...new Set(paths)].slice(0, MAX_LOGGED_PATHS),
+  });
+}
+
+function observeNativeGatewayFailure(error: unknown, { procedure, report }: FailedCall): void {
+  // Input that fails its schema has the same cause, but that is the caller's mistake.
+  if (error instanceof ORPCError && error.code === "BAD_REQUEST") return;
+  if (error instanceof ORPCError && error.cause instanceof ValidationError) {
+    logRejectedReply(error.cause, procedure);
+    return;
+  }
   if (error instanceof ORPCError && error.code !== "INTERNAL_SERVER_ERROR") return;
   if (error instanceof ORPCError && error.cause instanceof Error) {
     report(error.cause);
@@ -124,13 +147,13 @@ function rethrowNativeGatewayFailure(error: Error): never {
 
 async function observeNativeIteratorStep<T>(
   operation: () => Promise<T>,
-  report: (error: Error) => void,
+  call: FailedCall,
 ): Promise<T> {
   const captured = await Result.tryPromise({ try: operation, catch: captureError });
   const settle = captured.match({
     ok: (value) => () => value,
     err: (failure) => () => {
-      observeNativeGatewayFailure(failure.cause, report);
+      observeNativeGatewayFailure(failure.cause, call);
       return rethrowNativeGatewayFailure(failure.cause);
     },
   });
@@ -139,13 +162,13 @@ async function observeNativeIteratorStep<T>(
 
 function observeNativeIterator<T, TReturn, TNext>(
   iterator: AsyncIteratorClass<T, TReturn, TNext>,
-  report: (error: Error) => void,
+  call: FailedCall,
 ): AsyncIteratorClass<T, TReturn, TNext> {
   return new AsyncIteratorClass(
-    () => observeNativeIteratorStep(() => iterator.next(), report),
+    () => observeNativeIteratorStep(() => iterator.next(), call),
     async (reason) => {
       if (reason === "next") return;
-      await observeNativeIteratorStep(() => iterator.return(), report);
+      await observeNativeIteratorStep(() => iterator.return(), call);
     },
   );
 }
@@ -261,7 +284,9 @@ export function createNativeGateway(options: NativeGatewayOptions) {
   const failureInterceptors: NonNullable<
     ConstructorParameters<typeof HttpRPCHandler<NativeRpcContext>>[1]
   >["clientInterceptors"] = [
-    onError((error) => observeNativeGatewayFailure(error, options.reportFatalError)),
+    onError((error, { path: procedure }) =>
+      observeNativeGatewayFailure(error, { procedure, report: options.reportFatalError }),
+    ),
   ];
   const router = createNativeRouter(options.services, options.getViewer);
   const httpConnections = new Map<AbortController, HttpContext>();
@@ -270,11 +295,14 @@ export function createNativeGateway(options: NativeGatewayOptions) {
     eventIteratorKeepAliveInterval: 15_000,
     clientInterceptors: [
       ...failureInterceptors,
-      async ({ next, context }) => {
+      async ({ next, context, path: procedure }) => {
         const output = await next();
         if (!(output instanceof AsyncIteratorClass)) return output;
         context.http.streaming = true;
-        const observed = observeNativeIterator(output, options.reportFatalError);
+        const observed = observeNativeIterator(output, {
+          procedure,
+          report: options.reportFatalError,
+        });
         return new AsyncIteratorClass(
           () => observed.next(),
           async (reason) => {
@@ -288,10 +316,10 @@ export function createNativeGateway(options: NativeGatewayOptions) {
   const handler = new RPCHandler(router, {
     clientInterceptors: [
       ...failureInterceptors,
-      async ({ next }) => {
+      async ({ next, path: procedure }) => {
         const output = await next();
         if (!(output instanceof AsyncIteratorClass)) return output;
-        return observeNativeIterator(output, options.reportFatalError);
+        return observeNativeIterator(output, { procedure, report: options.reportFatalError });
       },
     ],
   });

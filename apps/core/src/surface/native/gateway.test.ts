@@ -7,6 +7,7 @@ import { RPCLink } from "@orpc/client/websocket";
 import { RPCLink as HttpRPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import { nativeContract } from "@stanley2058/lilac-client-protocol";
+import { Logger } from "@stanley2058/simple-module-logger";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import { createNativeClerkAuthenticator } from "./auth-clerk";
 import { authFailure } from "./auth";
@@ -966,6 +967,70 @@ test("HTTP RPC uses the same auth, domain errors and SSE replay as WebSocket", a
   expect(getMutation.status).toBe(405);
   expect(f.fatalErrors).toEqual([]);
 });
+
+for (const [transport, open] of [
+  ["WebSocket", (url: string, token: string) => connect(url, token).client],
+  ["HTTP", connectHttp],
+] as const) {
+  test(`${transport} logs a reply that its schema rejects and stays up`, async () => {
+    const f = await fixture();
+    const logged = spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    cleanup.push(() => logged.mockRestore());
+    const reply = {
+      kind: "unchanged" as const,
+      checkpoint: { ...checkpoint, projectionRevision: -1 },
+    };
+    f.services.threads.sync = () => Result.ok({ ...reply, secret: "private text" });
+    f.services.threads.watch = () =>
+      Result.ok(
+        (async function* () {
+          yield { kind: "replay" as const, reply };
+        })(),
+      );
+    const client = open(f.url, f.token);
+    await expect(client.threads.sync({ threadId: "thread" })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+    });
+    const stream = await client.threads.watch({ threadId: "thread" });
+    await expect(stream.next()).rejects.toMatchObject({ code: "EVENT_ITERATOR_VALIDATION_FAILED" });
+    await expect(client.threads.sync({ threadId: "" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    const message = "native reply rejected by its own schema";
+    expect(logged.mock.calls).toEqual([
+      [
+        message,
+        {
+          procedure: "threads.sync",
+          issueCount: 2,
+          issuePaths: ["checkpoint.projectionRevision", ""],
+        },
+      ],
+      [
+        message,
+        {
+          procedure: "threads.watch",
+          issueCount: 1,
+          issuePaths: ["reply.checkpoint.projectionRevision"],
+        },
+      ],
+    ]);
+    expect(f.fatalErrors).toEqual([]);
+  });
+
+  test(`${transport} reports a defect in a handler as fatal`, async () => {
+    const f = await fixture();
+    const defect = new Error("broken invariant");
+    f.services.threads.sync = () => {
+      throw defect;
+    };
+    const client = open(f.url, f.token);
+    await expect(client.threads.sync({ threadId: "thread" })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+    });
+    expect(await f.fatal).toBe(defect);
+  });
+}
 
 for (const ending of ["cancel", "logout", "shutdown"] as const) {
   test(`HTTP SSE ${ending} releases an idle server subscription`, async () => {
