@@ -1,8 +1,11 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils/core-config";
+import { Logger } from "@stanley2058/simple-module-logger";
 import { Result } from "better-result";
 import {
   bootstrapReplySchema,
+  nativeContract,
   nativeUserSchema,
   threadEventSchema,
   type NativeRpcInputs,
@@ -11,7 +14,10 @@ import type { NativeAuthenticator, NativePrincipal } from "./auth";
 import { authFailure } from "./auth";
 import { NativeConfigService } from "./config-service";
 import { nativeFailure } from "./errors";
-import { createNativeRpcServices } from "./rpc-services";
+import { NativeCatalogService } from "./catalogs";
+import { NativeReferences } from "./references";
+import { createNativeRpcServices, type NativeRpcServiceOptions } from "./rpc-services";
+import { NativeExternalThreads } from "./search-external";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore } from "./store-surface";
 import { NativeSearchStore } from "./store-search";
@@ -31,7 +37,8 @@ const reader: NativePrincipal = {
 };
 
 function fixture(
-  profileProvider?: Parameters<typeof createNativeRpcServices>[0]["profileProvider"],
+  profileProvider?: NativeRpcServiceOptions["profileProvider"],
+  overrides: Partial<Pick<NativeRpcServiceOptions, "catalogs" | "config">> = {},
 ) {
   const db = new Database(":memory:");
   const store = new NativeStore(db);
@@ -79,8 +86,25 @@ function fixture(
   let modelAvailable = true;
   let modelResolutions = 0;
   let kickCalls = 0;
+  const references = new NativeReferences(
+    store,
+    surface,
+    new NativeExternalThreads({
+      getUser: (id) => store.getUser(id),
+      adapters: { resolve: () => null, registeredPlatforms: () => [] },
+      transcripts: {
+        listDiscoveryRecords: () => [],
+        listDiscoveryRecordsInSurfaceChannel: () => [],
+        getRequestTranscript: () => Result.ok(null),
+        getCorePrimaryLineageManifest: () => Result.ok(null),
+        getCoreSurfaceProjection: () => Result.ok(null),
+        getLatestCoreSurfaceSegment: () => Result.ok(null),
+      },
+    }),
+  );
   const services = createNativeRpcServices({
     profileProvider,
+    references,
     store,
     auth,
     resolveModel: () => {
@@ -147,10 +171,12 @@ function fixture(
       list: async () => Result.ok({ items: [] }),
       read: async () => Result.err(nativeFailure("not-found", "Unavailable")),
     },
+    ...overrides,
   });
   const thread = store.createThread("owner", { commandId: "create", title: "Thread" }).unwrap();
   return {
     store,
+    surface,
     services,
     thread,
     auth,
@@ -904,4 +930,184 @@ test("title regeneration rejects stale revisions and other thread changes", asyn
     "Thread changed before this update",
   );
   expect(state.store.getThreadRecord(state.thread.id).unwrap().archived).toBe(false);
+});
+
+function parsedReply<T>(
+  procedure: { "~orpc": { outputSchema?: { parse: (value: unknown) => T } } },
+  result: Result<object, Error>,
+): T {
+  return procedure["~orpc"].outputSchema!.parse(result.unwrap());
+}
+
+test("replies built from oversized values keep the limits of the contract", async () => {
+  const numbered = (count: number) => Array.from({ length: count }, (_, index) => index);
+  const longId = "m".repeat(300);
+  const config = parseCoreConfigV2ToUniversal({
+    models: {
+      main: { model: longId },
+      def: {
+        [longId]: { model: "openai/main", comment: "c".repeat(2000) },
+        ...Object.fromEntries(
+          numbered(300).map((index) => [`model-${index}`, { model: `openai/${index}` }]),
+        ),
+      },
+    },
+  });
+  using state = fixture(undefined, {
+    catalogs: new NativeCatalogService({
+      config,
+      skills: numbered(600).map((index) => ({
+        name: `skill-${index}`,
+        description: "d".repeat(2000),
+        location: "/skill",
+        baseDir: "/",
+        source: "agent-user" as const,
+      })),
+      commands: numbered(600).map((index) => ({
+        name: `command-${index}`,
+        description: "Command",
+        args: [],
+      })),
+    }),
+    config: new NativeConfigService({
+      dataDir: "/unused",
+      ownerId: "owner",
+      registry: {
+        reload: async () =>
+          Result.ok(
+            numbered(300).map((index) => ({
+              serverId: `server-${index}`,
+              reconciliation: "changed" as const,
+              result: "retained" as const,
+              error: "e".repeat(5000),
+            })),
+          ),
+        list: () =>
+          numbered(300).map((index) => ({
+            serverId: `server-${index}`,
+            transport: "http" as const,
+            status: "available" as const,
+            toolCount: 1,
+          })),
+      },
+    }),
+  });
+  const { services, store, surface, thread } = state;
+  const logged = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+  using _restore = { [Symbol.dispose]: () => logged.mockRestore() };
+
+  for (const index of numbered(300)) {
+    const id = `member-${index}`;
+    store
+      .upsertUser({
+        id,
+        providerId: id,
+        displayName: "\u540d".repeat(256),
+        role: "participant",
+        toolMode: "restricted",
+      })
+      .unwrap();
+    store.shareThread("owner", { threadId: thread.id, userId: id, grant: "read" }).unwrap();
+  }
+  const participants = parsedReply(
+    nativeContract.participants.list,
+    await services.participants.list(principal, { threadId: thread.id }),
+  );
+  expect(participants.items).toHaveLength(256);
+
+  const quoted = store.createThread("owner", { commandId: "quoted", title: "Quoted" }).unwrap();
+  store
+    .postMessage("owner", quoted.id, {
+      id: "long-message",
+      role: "assistant",
+      parts: numbered(200).map((index) => ({ type: "text", text: `${index}` })),
+    })
+    .unwrap();
+  const page = parsedReply(
+    nativeContract.references.read,
+    await services.references.read(principal, {
+      target: { surface: "native", sessionId: quoted.id, messageId: "long-message" },
+    }),
+  );
+  expect(page.messages[0]?.parts).toHaveLength(128);
+
+  store
+    .postMessage("owner", thread.id, {
+      id: "reacted",
+      role: "assistant",
+      parts: numbered(27).map(() => ({ type: "text", text: "t".repeat(8000) })),
+    })
+    .unwrap();
+  for (const emoji of numbered(20))
+    for (const actor of numbered(5))
+      surface
+        .setReaction("owner", thread.id, "reacted", `${emoji}`, true, `member-${actor}`)
+        .unwrap();
+  const reply = parsedReply(
+    nativeContract.threads.sync,
+    await services.threads.sync(principal, { threadId: thread.id }),
+  );
+  const reactions = JSON.stringify(reply).match(/"userNames":\[/g);
+  expect(reactions?.length).toBeGreaterThan(0);
+  expect(reactions?.length).toBeLessThan(20);
+  const { historyGeneration, projectionRevision } = reply.checkpoint;
+  parsedReply(
+    nativeContract.threads.turnPage,
+    await services.threads.turnPage(principal, {
+      threadId: thread.id,
+      turnId: "reacted",
+      historyGeneration,
+      projectionRevision,
+      cursor: "p_0_0",
+    }),
+  );
+
+  const bootstrap = bootstrapReplySchema.parse(
+    (await services.bootstrap.get(principal, { threadId: thread.id })).unwrap(),
+  );
+  if (bootstrap.catalog.kind !== "catalog") throw new Error("Expected a catalog");
+  const { models, skills, commands } = bootstrap.catalog.catalog;
+  expect([models.length, skills.length, commands.length]).toEqual([256, 512, 512]);
+  parsedReply(nativeContract.catalogs.models, await services.catalogs.models(principal, {}));
+
+  const upload = store
+    .reserveUpload("owner", {
+      threadId: thread.id,
+      filename: "n".repeat(1024),
+      mediaType: "text/plain",
+      size: 1,
+    })
+    .unwrap();
+  const resource = parsedReply(
+    nativeContract.resources.get,
+    await services.resources.get(principal, { resourceId: upload.id }),
+  );
+  expect(resource.name).toHaveLength(512);
+
+  const reload = parsedReply(
+    nativeContract.config.reloadMcp,
+    await services.config.reloadMcp(principal, {}),
+  );
+  expect(reload.servers).toHaveLength(256);
+  const status = parsedReply(
+    nativeContract.config.mcpStatus,
+    await services.config.mcpStatus(principal, {}),
+  );
+  expect(status.servers).toHaveLength(256);
+
+  const cut = logged.mock.calls.flatMap(([message, details]) =>
+    message === "native reply list cut to the limit of its contract" ? [details] : [],
+  );
+  expect(cut).toEqual([
+    { reply: "participants.list", count: 301, limit: 256 },
+    { reply: "references.read parts", count: 200, limit: 128 },
+    { reply: "catalog models", count: 301, limit: 256 },
+    { reply: "catalog skills", count: 600, limit: 512 },
+    { reply: "catalog commands", count: 603, limit: 512 },
+    { reply: "config.reloadMcp", count: 300, limit: 256 },
+    { reply: "config.mcpStatus", count: 300, limit: 256 },
+  ]);
+  expect(logged.mock.calls.map(([message]) => message)).toContain(
+    "native reply leaves out reactor names over its byte limit",
+  );
 });

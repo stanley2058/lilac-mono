@@ -10,6 +10,7 @@ import {
 import type { NativeStore, NativeStoreResult } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 import type { NativeExternalThreads } from "./search-external";
+import { cutReplyList } from "./reply-limits";
 import {
   readReferenceRange,
   renderReferencePreview,
@@ -52,9 +53,13 @@ export class NativeReferences {
       for (const message of value.messages) {
         if (message.metadata?.position !== undefined) positions.add(message.metadata.position);
       }
+      const messages = value.messages.map((message) => ({
+        ...message,
+        parts: cutReplyList("references.read parts", message.parts, 128),
+      }));
       return this.store
         .listTurns(userId, input.target.sessionId, [...positions])
-        .map((turns) => ({ ...value, turns }));
+        .map((turns) => ({ ...value, messages, turns }));
     });
   }
 

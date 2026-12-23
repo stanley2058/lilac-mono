@@ -69,7 +69,7 @@ export type NativeStoreError = NativeStoreFailure | PersistedDataError;
 export type NativeStoreResult<T> = ResultType<T, NativeStoreError>;
 const REPLAY_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const REPLAY_BYTE_CAP = 128 * 1024 * 1024;
-const WINDOW_BYTES = 224 * 1024;
+export const WINDOW_BYTES = 224 * 1024;
 const WINDOW_TURNS = 5;
 // One below the slot's message limit, so a turn's first message can rejoin its newest ones.
 const WINDOW_TURN_MESSAGES = 127;

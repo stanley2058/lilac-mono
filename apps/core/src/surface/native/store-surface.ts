@@ -1,13 +1,18 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import type { DisplayMessage, DisplayPart } from "@stanley2058/lilac-client-protocol";
+import {
+  MAX_REPLAY_BATCH_BYTES,
+  type DisplayMessage,
+  type DisplayPart,
+} from "@stanley2058/lilac-client-protocol";
+import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { SQL_WHITESPACE } from "../../shared/sqlite";
 import type { LimitOpts, SurfaceReactionDetail, SurfaceSessionParticipantsResult } from "../types";
 import type { ThreadTimelineView } from "../thread-control";
 import { decodeNativeRecord, type NativePersistedRow } from "./codec";
 import { nativeFailure } from "./errors";
-import { NativeStore, nativeStoreTransaction, type NativeStoreResult } from "./store";
+import { NativeStore, nativeStoreTransaction, WINDOW_BYTES, type NativeStoreResult } from "./store";
 
 export type NativeActionInput = {
   threadId: string;
@@ -32,6 +37,32 @@ const SHOWN_IN_VIEW: Record<ThreadTimelineView, string> = {
   messages: ` AND EXISTS (SELECT 1 FROM json_each(m.value,'$.parts') p WHERE ${HAS_TEXT_OR_FILE})`,
   activity: ` AND EXISTS (SELECT 1 FROM json_each(m.value,'$.parts') p WHERE ${HAS_TEXT_OR_FILE} OR json_extract(p.value,'$.type')='data-activity')`,
 };
+
+const logger = createLogger({ module: "surface:native:store-surface" });
+const REPLY_ENVELOPE_BYTES = 8 * 1024;
+
+function jsonBytes(value: object): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+/**
+ * Reactor names join a reply after the store has filled it, so all names of one reply share what
+ * is left of its byte limit. A reaction without names still shows its count.
+ */
+export class ReactorNameBudget {
+  private left = MAX_REPLAY_BATCH_BYTES - WINDOW_BYTES - REPLY_ENVELOPE_BYTES;
+  private exceeded = false;
+
+  take(bytes: number): boolean {
+    if (bytes <= this.left) {
+      this.left -= bytes;
+      return true;
+    }
+    if (!this.exceeded) logger.warn("native reply leaves out reactor names over its byte limit");
+    this.exceeded = true;
+    return false;
+  }
+}
 
 function decodeMessageRow(row: MessageRow): NativeStoreResult<NativeSurfaceMessage> {
   return decodeNativeRecord(row).andThen(({ value }) =>
@@ -271,6 +302,7 @@ export class NativeSurfaceStore {
     threadId: string,
     messageId: string,
     part: DisplayPart,
+    budget: ReactorNameBudget,
   ): NativeStoreResult<DisplayPart> {
     if (part.type !== "data-reactions") return Result.ok(part);
 
@@ -301,12 +333,16 @@ export class NativeSurfaceStore {
         return Result.ok({
           ...part,
           data: {
-            items: part.data.items.map((item) => ({
-              ...item,
-              reacted: reacted.has(item.emoji),
-              userNames: names.get(item.emoji) ?? [],
-              overflowCount: Math.max(0, item.count - (names.get(item.emoji)?.length ?? 0)),
-            })),
+            items: part.data.items.map((item) => {
+              const own = { ...item, reacted: reacted.has(item.emoji) };
+              const userNames = names.get(item.emoji) ?? [];
+              const named = {
+                ...own,
+                userNames,
+                overflowCount: Math.max(0, item.count - userNames.length),
+              };
+              return budget.take(jsonBytes(named) - jsonBytes(item)) ? named : own;
+            }),
           },
         });
       }, this),
@@ -317,9 +353,12 @@ export class NativeSurfaceStore {
     actorId: string,
     threadId: string,
     message: DisplayMessage,
+    budget: ReactorNameBudget,
   ): NativeStoreResult<DisplayMessage> {
     return Result.all(
-      message.parts.map((part) => this.personalizePart(actorId, threadId, message.id, part)),
+      message.parts.map((part) =>
+        this.personalizePart(actorId, threadId, message.id, part, budget),
+      ),
     ).map((parts) => ({ ...message, parts }));
   }
 

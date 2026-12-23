@@ -40,7 +40,9 @@ import type { NativeStore } from "./store";
 import type { NativeTitleGeneration } from "./title-generation";
 import type { NativeVoice } from "./voice";
 import type { NativeSearchStore } from "./store-search";
-import type { NativeSurfaceStore } from "./store-surface";
+import { ReactorNameBudget, type NativeSurfaceStore } from "./store-surface";
+import { cutResourceName } from "./output-projection";
+import { cutReplyList } from "./reply-limits";
 
 /** Clients delete what they lose access to, so a failed read must not look like lost access. */
 function accessEnded(error: NativeServiceError): boolean {
@@ -109,7 +111,7 @@ export function nativeViewer(user: StoredUser): NativeUser {
 function displayResource(upload: NativeUploadRecord): ResourceDisplay {
   return {
     id: upload.id,
-    name: upload.filename,
+    name: cutResourceName(upload.filename),
     mediaType: upload.mediaType,
     size: upload.size,
     state: upload.state,
@@ -271,12 +273,13 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     threadId: string,
     slots: TurnSlot[],
   ): Result<TurnSlot[], Error> {
+    const budget = new ReactorNameBudget();
     return Result.all(
       slots.map((slot): Result<TurnSlot, Error> => {
         if (slot.kind !== "ready") return Result.ok(slot);
         return Result.all(
           slot.messages.map((message) =>
-            options.surface.personalizeMessage(principal.userId, threadId, message),
+            options.surface.personalizeMessage(principal.userId, threadId, message, budget),
           ),
         ).map((messages) => ({ ...slot, messages }));
       }),
@@ -287,21 +290,22 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     principal: NativePrincipal,
     threadId: string,
     change: LiveUpdate["changes"][number],
+    budget: ReactorNameBudget,
   ): Result<LiveUpdate["changes"][number], Error> {
     switch (change.kind) {
       case "insert":
         return Result.all(
           change.slot.messages.map((message) =>
-            options.surface.personalizeMessage(principal.userId, threadId, message),
+            options.surface.personalizeMessage(principal.userId, threadId, message, budget),
           ),
         ).map((messages) => ({ ...change, slot: { ...change.slot, messages } }));
       case "append-message":
         return options.surface
-          .personalizeMessage(principal.userId, threadId, change.message)
+          .personalizeMessage(principal.userId, threadId, change.message, budget)
           .map((message) => ({ ...change, message }));
       case "set-part":
         return options.surface
-          .personalizePart(principal.userId, threadId, change.messageId, change.part)
+          .personalizePart(principal.userId, threadId, change.messageId, change.part, budget)
           .map((part) => ({ ...change, part }));
       default:
         return Result.ok(change);
@@ -319,10 +323,12 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           ...reply,
           slots,
         }));
-      case "delta":
+      case "delta": {
+        const budget = new ReactorNameBudget();
         return Result.all(
-          reply.changes.map((change) => personalizeChange(principal, threadId, change)),
+          reply.changes.map((change) => personalizeChange(principal, threadId, change, budget)),
         ).map((changes) => ({ ...reply, changes }));
+      }
       default:
         return Result.ok(reply);
     }
@@ -359,16 +365,17 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
   function pageThread(principal: NativePrincipal, input: NativeRpcInputs["threads"]["turnPage"]) {
     return Result.gen(function* () {
       const page = yield* store.turnPage(principal.userId, input);
+      const budget = new ReactorNameBudget();
       const messages = yield* Result.all(
         page.messages.map((message) =>
-          options.surface.personalizeMessage(principal.userId, input.threadId, message),
+          options.surface.personalizeMessage(principal.userId, input.threadId, message, budget),
         ),
       );
       if (!page.chunks) return Result.ok({ ...page, messages });
       const chunks = yield* Result.all(
         page.chunks.map((chunk) =>
           options.surface
-            .personalizePart(principal.userId, input.threadId, chunk.messageId, chunk.part)
+            .personalizePart(principal.userId, input.threadId, chunk.messageId, chunk.part, budget)
             .map((part) => ({ ...chunk, part })),
         ),
       );
@@ -947,7 +954,9 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     },
     participants: {
       list(principal, input) {
-        return store.listParticipants(principal.userId, input.threadId).map((items) => ({ items }));
+        return store
+          .listParticipants(principal.userId, input.threadId)
+          .map((items) => ({ items: cutReplyList("participants.list", items, 256) }));
       },
       set(principal, input) {
         return store.shareThread(principal.userId, { ...input, grant: input.role }).map(success);
@@ -1164,30 +1173,38 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       },
       async reloadMcp(principal) {
         return (await config.reloadMcp(principal.userId)).map((outcomes) => ({
-          servers: outcomes.map((outcome) => ({
-            name: outcome.serverId,
-            state: outcome.result,
-            reconciliation: outcome.reconciliation,
-            ...(outcome.error ? { error: outcome.error } : {}),
-          })),
+          servers: cutReplyList(
+            "config.reloadMcp",
+            outcomes.map((outcome) => ({
+              name: outcome.serverId,
+              state: outcome.result,
+              reconciliation: outcome.reconciliation,
+              ...(outcome.error ? { error: outcome.error.slice(0, 4096) } : {}),
+            })),
+            256,
+          ),
         }));
       },
       mcpStatus(principal) {
         return config.mcpStatus(principal.userId).map(({ servers, oauthCallbackUrl }) => ({
-          servers: servers.map((status) =>
-            status.status === "available"
-              ? {
-                  name: status.serverId,
-                  transport: status.transport,
-                  state: status.status,
-                  toolCount: status.toolCount,
-                }
-              : {
-                  name: status.serverId,
-                  transport: status.transport,
-                  state: status.status,
-                  error: status.error.slice(0, 4096),
-                },
+          servers: cutReplyList(
+            "config.mcpStatus",
+            servers.map((status) =>
+              status.status === "available"
+                ? {
+                    name: status.serverId,
+                    transport: status.transport,
+                    state: status.status,
+                    toolCount: status.toolCount,
+                  }
+                : {
+                    name: status.serverId,
+                    transport: status.transport,
+                    state: status.status,
+                    error: status.error.slice(0, 4096),
+                  },
+            ),
+            256,
           ),
           ...(oauthCallbackUrl ? { oauthCallbackUrl } : {}),
         }));

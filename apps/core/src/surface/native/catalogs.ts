@@ -8,10 +8,15 @@ import {
   type ModelReasoningEffort,
 } from "@stanley2058/lilac-utils";
 import { createHash } from "node:crypto";
-import type { AgentIdentity, DisplayCatalog } from "@stanley2058/lilac-client-protocol";
+import type {
+  AgentIdentity,
+  DisplayCatalog,
+  ModelChoice,
+} from "@stanley2058/lilac-client-protocol";
 import type { CoreConfig } from "@stanley2058/lilac-utils/core-config";
 import type { DiscoveredSkill } from "@stanley2058/lilac-utils/skills";
 import type { CustomCommandDef } from "@stanley2058/lilac-utils/custom-commands";
+import { cutReplyList } from "./reply-limits";
 
 export type NativeCatalogSource = {
   config: CoreConfig;
@@ -115,7 +120,7 @@ export class NativeCatalogService {
         config.configVersion === 3
           ? configuredCatalogProviders(config)
           : [...new Set(catalog.map((model) => model.provider))].sort(compareCatalogProviders),
-      models: entries.slice(offset, offset + 100),
+      models: entries.slice(offset, offset + 100).map(boundedModel),
       ...(offset + 100 < entries.length ? { nextCursor: String(offset + 100) } : {}),
     };
   }
@@ -159,9 +164,9 @@ export class NativeCatalogService {
         )
       : source.commands;
     const display = {
-      models: source.models,
-      skills,
-      commands,
+      models: cutReplyList("catalog models", source.models, 256),
+      skills: cutReplyList("catalog skills", skills, 512),
+      commands: cutReplyList("catalog commands", commands, 512),
       ...(source.agent ? { agent: source.agent } : {}),
     };
     const nextRevision = createHash("sha256")
@@ -184,16 +189,24 @@ function catalogReply(
   return { kind: "catalog", catalog };
 }
 
+function boundedModel<T extends ModelChoice>(model: T): T {
+  return {
+    ...model,
+    label: model.label.slice(0, 256),
+    ...(model.description ? { description: model.description.slice(0, 1024) } : {}),
+  };
+}
+
 function projectCatalog(source: NativeCatalogSource): Omit<DisplayCatalog, "revision"> {
-  const models = Object.entries(source.config.models.def).map(([id, model]) => ({
-    id,
-    label: id,
-    ...(model.comment ? { description: model.comment.slice(0, 1024) } : {}),
-  }));
+  const models: ModelChoice[] = Object.entries(source.config.models.def).map(([id, model]) =>
+    boundedModel({ id, label: id, ...(model.comment ? { description: model.comment } : {}) }),
+  );
   const primaryId = source.config.models.main.model;
   const primaryIndex = models.findIndex((model) => model.id === primaryId);
   const primary =
-    primaryIndex >= 0 ? models.splice(primaryIndex, 1)[0]! : { id: primaryId, label: primaryId };
+    primaryIndex >= 0
+      ? models.splice(primaryIndex, 1)[0]!
+      : boundedModel({ id: primaryId, label: primaryId });
   models.unshift(primary);
   return {
     models,

@@ -12,7 +12,7 @@ import { Surface } from "../../tool-server/tools/surface";
 import { SurfaceRuntimeRegistry } from "../runtime-descriptor";
 import { NativeSurfaceAdapter } from "./adapter";
 import { NativeStore } from "./store";
-import { NativeSurfaceStore } from "./store-surface";
+import { NativeSurfaceStore, ReactorNameBudget } from "./store-surface";
 import {
   createNativeSurfaceRuntimeDescriptor,
   createNativeWorkflowProgressPort,
@@ -424,7 +424,9 @@ describe("native surface adapter", () => {
     expect(
       stored.parts.find((part) => part.type === "data-reactions")?.data.items[0]?.userNames,
     ).toBeUndefined();
-    const message = f.surface.personalizeMessage("person-6", f.source.id, stored).unwrap();
+    const message = f.surface
+      .personalizeMessage("person-6", f.source.id, stored, new ReactorNameBudget())
+      .unwrap();
     expect(message.parts.find((part) => part.type === "data-reactions")?.data.items[0]).toEqual({
       emoji: "👍",
       count: 7,
@@ -441,7 +443,9 @@ describe("native surface adapter", () => {
         toolMode: "full",
       })
       .unwrap();
-    const renamed = f.surface.personalizeMessage("owner", f.source.id, stored).unwrap();
+    const renamed = f.surface
+      .personalizeMessage("owner", f.source.id, stored, new ReactorNameBudget())
+      .unwrap();
     expect(
       renamed.parts.find((part) => part.type === "data-reactions")?.data.items[0]?.userNames?.[0],
     ).toBe("Renamed");
@@ -460,8 +464,12 @@ describe("native surface adapter", () => {
     f.store
       .shareThread("owner", { threadId: f.source.id, userId: "reader", grant: "edit" })
       .unwrap();
-    const owner = f.surface.personalizeMessage("owner", f.source.id, message).unwrap();
-    const reader = f.surface.personalizeMessage("reader", f.source.id, message).unwrap();
+    const owner = f.surface
+      .personalizeMessage("owner", f.source.id, message, new ReactorNameBudget())
+      .unwrap();
+    const reader = f.surface
+      .personalizeMessage("reader", f.source.id, message, new ReactorNameBudget())
+      .unwrap();
     expect(owner.parts.find((part) => part.type === "data-reactions")?.data.items[0]?.reacted).toBe(
       true,
     );
