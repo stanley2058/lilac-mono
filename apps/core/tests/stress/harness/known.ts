@@ -36,7 +36,8 @@ const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
   "turn-in-long-thread": { STALL: 3_000 },
   // 192 agents start at once and share one thread with everything else. A busy machine needs seconds for it.
   "wide-workflows": { BLEED: 15_000 },
-  "many-threads": { STALL: 3_000 },
+  // The canary waits behind 30 answers that start together: 0.7 s alone, and up to 2.8 s beside other lanes.
+  "many-threads": { BLEED: 4_000, STALL: 3_000 },
   // About 500 agents start, wait, and end together, on one thread with everything else.
   "full-pool-mentions": { STALL: 3_000 },
   // Turns block Core, as in `turn-in-long-thread`.
