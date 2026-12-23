@@ -427,6 +427,15 @@ function safePreview(text: string, max = 4000): string {
   return `${t.slice(0, max)}\n... (truncated)`;
 }
 
+const COMMAND_MAX_CHARS = 4_000;
+
+function commandForPrompt(text: string): string {
+  const command = text.trim();
+  if (command.length <= COMMAND_MAX_CHARS) return command;
+  const missing = command.length - COMMAND_MAX_CHARS;
+  return `${command.slice(0, COMMAND_MAX_CHARS)}\n\nSystem notice: the last ${missing} characters of the trigger message were left out. If you have the surface.messages.read tool, you can read the whole message with it.`;
+}
+
 function newGithubRequestId(input: {
   sessionId: string;
   triggerId: string;
@@ -995,7 +1004,7 @@ async function onIssueCommentCreated(input: {
       issueUrl: issueData.html_url,
       triggerUrl: typeof htmlUrl === "string" ? htmlUrl : undefined,
       triggerAuthor: typeof author === "string" ? author : undefined,
-      triggerBody: safePreview(triggerText),
+      triggerBody: commandForPrompt(triggerText),
       recentComments: recent.map((c) => ({
         author: typeof c.user?.login === "string" ? c.user.login : undefined,
         body: typeof c.body === "string" ? safePreview(c.body, 1000) : undefined,

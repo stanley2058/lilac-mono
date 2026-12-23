@@ -94,6 +94,15 @@ describe("GitHub webhook dispatch", () => {
     });
     clearGithubRequest(result.requestId!);
   });
+  it("tells the model how much of a long command is missing", async () => {
+    const f = fixture();
+    const comment = { ...f.comment.comment, body: `/lilac ${"x".repeat(4_250)}` };
+    const result = await f.run("issue_comment", { ...f.comment, comment });
+    const prompt = JSON.stringify(f.publications[0]?.payload);
+    expect(prompt).toContain(`@stanley: ${"x".repeat(4_000)}\\n`);
+    expect(prompt).toContain("the last 250 characters of the trigger message were left out");
+    clearGithubRequest(result.requestId!);
+  });
   it("includes context when the trigger starts a new page", async () => {
     const f = fixture();
     f.api.getIssue = async () => ({ title: "issue", body: null, comments: 31 });
