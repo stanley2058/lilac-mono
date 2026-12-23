@@ -309,6 +309,50 @@ describe("native search authority", () => {
     ).toHaveLength(5);
   });
 
+  test("finds the text of a running answer, and indexes its turn only when a search needs it", () => {
+    const running = thread("alice", "Running", "question");
+    store
+      .appendMessage(
+        running.id,
+        0,
+        running.turnId,
+        { id: "msg_answer", role: "assistant", parts: [{ type: "text", text: "first_words" }] },
+        "evt_answer",
+      )
+      .unwrap();
+    const found = (query: string) =>
+      messages
+        .searchMessages("alice", { query, limit: 10 })
+        .unwrap()
+        .map((row) => row.text);
+    const write = (before: string, after: string) =>
+      db
+        .query(
+          "UPDATE native_records SET data_json = replace(data_json, ?, ?) WHERE kind = 'turn' AND thread_id = ?",
+        )
+        .run(before, after, running.id);
+    const indexed = () =>
+      db
+        .query("SELECT text FROM temp.native_search_messages WHERE message_id = 'msg_answer'")
+        .all();
+    expect(found("first_words")).toEqual(["first_words"]);
+
+    write("first_words", "second_words");
+    write("second_words", "third_words");
+    expect(indexed()).toEqual([{ text: "first_words" }]);
+
+    expect(found("third_words")).toEqual(["third_words"]);
+    expect(found("first_words")).toEqual([]);
+    expect(indexed()).toEqual([{ text: "third_words" }]);
+    write("third_words", "fourth_words");
+    expect(
+      messages
+        .readThread("alice", running.id)
+        .unwrap()
+        .messages.map((row) => row.text),
+    ).toEqual(["question", "fourth_words"]);
+  });
+
   test("preserves SQLite title case folding, rollback recovery, and malformed-thread isolation", () => {
     const unicodeThread = thread("alice", "AΣ漢字", "unrelated message body");
     const unicodeHits = messages.searchMessages("alice", { query: "Σ漢字", limit: 10 }).unwrap();

@@ -182,19 +182,6 @@ function createSearchIndexTriggers(db: Database): void {
     dataJsonExpr: "new.data_json",
     whereClause: "new.kind = 'thread' AND json_valid(new.data_json)",
   });
-  const newTurnValid = validTurnJsonSql("new.data_json");
-  const turnInsertValid = turnProjectionInsertSql({
-    idExpr: "r.id",
-    threadIdExpr: "r.thread_id",
-    positionExpr: "r.position",
-    dataJsonExpr: "r.data_json",
-    fromClause: `FROM (
-      SELECT new.id AS id, new.thread_id AS thread_id, new.position AS position, new.data_json AS data_json
-      WHERE new.kind = 'turn' AND new.thread_id IS NOT NULL AND ${newTurnValid}
-    ) r
-    JOIN json_each(r.data_json, '$.value.messages') m`,
-    whereClause: "m.type = 'object'",
-  });
 
   db.run(`
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_messages_ai
@@ -247,28 +234,58 @@ function createSearchIndexTriggers(db: Database): void {
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_ai
     AFTER INSERT ON main.native_records WHEN new.kind = 'turn'
     BEGIN
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'turn' AND record_id = new.id;
-      ${turnInsertValid};
-      INSERT OR REPLACE INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-      SELECT 'turn', new.id, new.thread_id WHERE new.thread_id IS NOT NULL AND NOT ${newTurnValid};
+      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (new.id);
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_au
     AFTER UPDATE ON main.native_records WHEN old.kind = 'turn' OR new.kind = 'turn'
     BEGIN
-      DELETE FROM temp.native_search_messages WHERE record_id = old.id;
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'turn' AND record_id = old.id;
-      ${turnInsertValid};
-      INSERT OR REPLACE INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-      SELECT 'turn', new.id, new.thread_id WHERE new.kind = 'turn' AND new.thread_id IS NOT NULL AND NOT ${newTurnValid};
+      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (old.id), (new.id);
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_ad
     AFTER DELETE ON main.native_records WHEN old.kind = 'turn'
     BEGIN
-      DELETE FROM temp.native_search_messages WHERE record_id = old.id;
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'turn' AND record_id = old.id;
+      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (old.id);
     END;
+  `);
+}
+
+function indexTurnsSql(recordFilter: string): string {
+  const turnValid = validTurnJsonSql("data_json");
+  const turnInsert = turnProjectionInsertSql({
+    idExpr: "r.id",
+    threadIdExpr: "r.thread_id",
+    positionExpr: "r.position",
+    dataJsonExpr: "r.data_json",
+    fromClause: `FROM (
+      SELECT id, thread_id, position, data_json
+      FROM main.native_records
+      WHERE kind = 'turn' AND thread_id IS NOT NULL AND ${recordFilter} AND ${turnValid}
+    ) r
+    JOIN json_each(r.data_json, '$.value.messages') m`,
+    whereClause: "m.type = 'object'",
+  });
+  return `
+    INSERT INTO temp.native_search_invalid_records(kind, record_id, thread_id)
+    SELECT 'turn', id, thread_id
+    FROM main.native_records
+    WHERE kind = 'turn' AND thread_id IS NOT NULL AND ${recordFilter} AND NOT ${turnValid};
+
+    ${turnInsert};
+  `;
+}
+
+/** Each output event writes its whole turn, so a turn is indexed when a search needs it. */
+function indexChangedTurns(db: Database): void {
+  const changed = db.query("SELECT 1 FROM temp.native_search_changed_turns LIMIT 1").get();
+  if (!changed) return;
+  const changedIds = "(SELECT record_id FROM temp.native_search_changed_turns)";
+  db.run(`
+    DELETE FROM temp.native_search_messages WHERE record_id IN ${changedIds};
+    DELETE FROM temp.native_search_invalid_records WHERE kind = 'turn' AND record_id IN ${changedIds};
+    ${indexTurnsSql(`id IN ${changedIds}`)}
+    DELETE FROM temp.native_search_changed_turns;
   `);
 }
 
@@ -279,20 +296,6 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
     dataJsonExpr: "data_json",
     fromClause: "FROM main.native_records",
     whereClause: "kind = 'thread' AND json_valid(data_json)",
-  });
-  const rowTurnValid = validTurnJsonSql("data_json");
-  const turnBackfill = turnProjectionInsertSql({
-    idExpr: "r.id",
-    threadIdExpr: "r.thread_id",
-    positionExpr: "r.position",
-    dataJsonExpr: "r.data_json",
-    fromClause: `FROM (
-      SELECT id, thread_id, position, data_json
-      FROM main.native_records
-      WHERE kind = 'turn' AND thread_id IS NOT NULL AND ${rowTurnValid}
-    ) r
-    JOIN json_each(r.data_json, '$.value.messages') m`,
-    whereClause: "m.type = 'object'",
   });
 
   db.run(`
@@ -306,6 +309,7 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
       thread_id TEXT,
       PRIMARY KEY(kind, record_id)
     );
+    CREATE TEMP TABLE IF NOT EXISTS native_search_changed_turns (record_id TEXT PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS native_search_threads (
       thread_id TEXT PRIMARY KEY,
       title,
@@ -339,17 +343,17 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
       USING fts5(text, content='native_search_messages', content_rowid='id', tokenize='trigram');
 
     DELETE FROM temp.native_search_invalid_records;
+    DELETE FROM temp.native_search_changed_turns;
     DELETE FROM temp.native_search_threads;
     DELETE FROM temp.native_search_messages;
 
     INSERT INTO temp.native_search_invalid_records(kind, record_id, thread_id)
     SELECT kind, id, thread_id
     FROM main.native_records
-    WHERE (kind = 'thread' AND NOT json_valid(data_json))
-       OR (kind = 'turn' AND thread_id IS NOT NULL AND NOT ${rowTurnValid});
+    WHERE kind = 'thread' AND NOT json_valid(data_json);
 
     ${threadBackfill};
-    ${turnBackfill};
+    ${indexTurnsSql("TRUE")}
 
     INSERT INTO temp.native_search_messages_fts(native_search_messages_fts) VALUES ('rebuild');
   `);
@@ -533,7 +537,7 @@ export class NativeSearchStore {
           "SELECT data_version FROM temp.native_search_meta WHERE id = 1",
         )
         .get()?.data_version;
-      if (storedVersion === currentDataVersion) return;
+      if (storedVersion === currentDataVersion) return indexChangedTurns(this.params.db);
     }
 
     rebuildSearchIndex(this.params.db, currentDataVersion);
