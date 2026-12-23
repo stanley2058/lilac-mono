@@ -6,10 +6,6 @@ import { verdicts, type Finding, type Verdict } from "./audit";
  * here, so a new failure and a fixed one both show. Remove the entry with the fix.
  */
 const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
-  // Each empty line is a paragraph event, which leaves rows in the native store.
-  "empty-line-run": ["AMPLIFY"],
-  // Each flush publishes the whole reasoning text so far, cut at 4,000 characters.
-  "long-reasoning": ["AMPLIFY"],
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
   // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
@@ -36,8 +32,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "tool-image": ["FAILED", "POISON"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.
   "slow-compaction": ["FAILED", "LOSS", "POISON"],
-  // One reader applies the text of all threads, about 11 ms for each paragraph.
-  "many-threads": ["BLEED"],
   // The child process of a run does not wait for a write to end before it starts the next one.
   "large-prompts": ["FAILED"],
   // Each agent holds two of the 256 connections that wait for events.
