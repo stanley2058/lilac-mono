@@ -781,6 +781,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private displayFailed = false;
   // Only an answer waits for Discord. A cancel, a tool call, or a notice gets one attempt.
   private finalRetries = RetryBudget.none();
+  private finishing: Promise<SurfaceOperationResult<SurfaceOutputResult>> | null = null;
   private previewNonce: string | null = null;
   private finalTextSegments: readonly string[] | null = null;
   private renderedTextCacheInput: string | null = null;
@@ -1299,6 +1300,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
           return msg;
         });
       },
+      repeatsCreate: () => this.previewNonce !== null,
       getContent: (isStreaming) => this.getStreamingDisplayText(isStreaming),
       getProgressTitle: () => this.getProgressTitle(),
       getReasoningValue: () => this.getReasoningValue(),
@@ -1802,7 +1804,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
-    return await this.captureFinishOutput(() => this.finishOutput());
+    this.finishing = this.captureFinishOutput(() => this.finishOutput());
+    return await this.finishing;
   }
 
   async sendPlain(
@@ -1924,7 +1927,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     };
   }
 
+  /** During `finish`, this ends the wait for another attempt. A finished output stays as it is. */
   async abort(_reason?: string): Promise<SurfaceOperationResult<void>> {
+    this.finalRetries.cancel();
+    const finished = await this.finishing;
+    if (finished?.isOk()) return Result.ok(undefined);
     return await captureDiscordOutputOperation("abort-output", () => this.abortOutput(_reason));
   }
 
@@ -1958,7 +1965,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     this.done.resolve();
     await this.displayBestEffort(async () => await (this.running ?? undefined));
-    if (this.displayFailed) await this.displayBestEffort(async () => this.embedPusher?.settle());
+    if (this.displayFailed) {
+      // A notice follows a failed answer, so the answer must not appear after all.
+      await this.displayBestEffort(async () =>
+        reason === "failed" ? this.embedPusher?.freeze() : this.embedPusher?.settle(),
+      );
+    }
 
     if ((isReanchor || isCancel) && this.firstMsg && !this.embedPusher) {
       await safeEdit(this.firstMsg, {

@@ -50,6 +50,33 @@ it("gives up at once when the service asks for more time than the limit", async 
   expect(clock.waits).toEqual([]);
 });
 
+it("ends a wait when the budget is cancelled, and starts no further attempt", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const budget = new RetryBudget({
+    now: () => 0,
+    sleep: () => {
+      waiting.resolve();
+      return new Promise(() => {});
+    },
+  });
+  let attempts = 0;
+  const retried = retryTemporary(
+    budget,
+    async () => {
+      attempts += 1;
+      return Result.err(failure);
+    },
+    () => 0,
+  );
+
+  await waiting.promise;
+  budget.cancel();
+
+  expect((await retried).isErr()).toBe(true);
+  expect(attempts).toBe(1);
+  expect(await budget.wait(0)).toBe(false);
+});
+
 it("does not repeat a permanent failure", async () => {
   const clock = instantClock();
 

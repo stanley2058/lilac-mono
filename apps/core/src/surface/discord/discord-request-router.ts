@@ -1379,20 +1379,18 @@ export async function startDiscordRequestRouter(
             msg.data.state === "cancelled"
           ) {
             relayNoncesByRequestId.delete(requestId);
-            const cur = activeBySession.get(sessionId);
-            if (cur?.requestId === requestId) {
-              const flushed = await flushPendingMentionReplyBatchAsPrompt({
-                sessionId,
-                sourceRequestId: requestId,
-              });
-              const flushError = flushed.match({ ok: () => null, err: (error) => error });
-              if (flushError) return Result.err(flushError);
+            if (activeBySession.get(sessionId)?.requestId === requestId) {
               activeBySession.delete(sessionId);
             }
+            return flushPendingMentionReplyBatchAsPrompt({
+              sessionId,
+              sourceRequestId: requestId,
+            });
           }
         });
         if (routed.isErr()) {
-          await reportUnansweredMessage(routed.error, waiting?.msgRef, ctx);
+          const gaveUp = await reportUnansweredMessage(routed.error, waiting?.msgRef, ctx);
+          if (gaveUp) takePendingMentionReplyBatch({ sessionId, sourceRequestId: requestId });
         }
         return routed;
       },
@@ -1919,18 +1917,19 @@ export async function startDiscordRequestRouter(
   });
   if (adapterStartFailure) return adapterStartFailure;
 
+  /** Resolves to true when the user was asked to send the message again. */
   async function reportUnansweredMessage(
     error: BusRequestRouterRoutingError,
     msgRef: MsgRef | undefined,
     delivery?: EventDeliveryContext,
-  ): Promise<void> {
-    if (!msgRef || !error.unansweredRequest) return;
+  ): Promise<boolean> {
+    if (!msgRef || !error.unansweredRequest) return false;
     const comesAgain =
       error.unansweredRequest.retryable &&
       delivery !== undefined &&
       delivery.mode !== "tail" &&
       delivery.attempt < EVENT_DEAD_LETTER_MAX_ATTEMPTS;
-    if (comesAgain) return;
+    if (comesAgain) return false;
     const sent = await adapter.sendMsg(
       { platform: "discord", channelId: msgRef.channelId },
       { text: UNANSWERED_NOTICE, style: "plain" },
@@ -1947,6 +1946,7 @@ export async function startDiscordRequestRouter(
           }),
         ),
     });
+    return true;
   }
 
   function supersedeDebounceBuffer(sessionId: string) {
@@ -3280,10 +3280,13 @@ export async function startDiscordRequestRouter(
         const publishError = published.match({ ok: () => null, err: (error) => error });
         if (publishError) return Result.err(publishError);
 
-        return flushPendingMentionReplyBatchAsFollowUp({
+        // A failure must not repeat this event, because the steer went through. What stays in the
+        // batch starts when the request ends.
+        await flushPendingMentionReplyBatchAsFollowUp({
           sessionId,
           sourceRequestId: active.requestId,
         });
+        return Result.ok(undefined);
       }
       return enqueuePendingMentionReplyBatch({
         sessionId,

@@ -1545,8 +1545,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
+    let finishing = false;
+    let cancelled = false;
     const finishOutput = async (): Promise<ResultType<SurfaceOutputResult, OutReqFinishFailed>> => {
+      finishing = true;
       const finished = await out.finish();
+      finishing = false;
       return finished.mapError((error) => {
         logger.error(
           "failed to finish relay output",
@@ -1925,7 +1929,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           })()
             .then(async (settled) => {
               // Before the flag changes, because relayStop would then wait for this handler.
-              if (processingError) await giveUpOutput();
+              if (processingError && !cancelled) await giveUpOutput();
               return settled;
             })
             .finally(() => {
@@ -2021,21 +2025,23 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       stopTyping,
       stop: relayStop,
       cancel: async () => {
+        cancelled = true;
+        const abortOutput = () =>
+          runBusToAdapterBestEffort({
+            operation: "abort-output",
+            effect: async () => {
+              adaptSurfaceOperationToRelay("abort-output", await out.abort("cancel"));
+            },
+            logger,
+            logLevel: "error",
+            logMessage: "failed to abort output stream on cancel",
+            context: { requestId },
+          });
+        // An output that waits to repeat a write holds the queue until it is aborted.
+        const aborted = finishing ? abortOutput() : null;
         await enqueue(async () => {
-          await superviseBusToAdapterCleanup([
-            () =>
-              runBusToAdapterBestEffort({
-                operation: "abort-output",
-                effect: async () => {
-                  adaptSurfaceOperationToRelay("abort-output", await out.abort("cancel"));
-                },
-                logger,
-                logLevel: "error",
-                logMessage: "failed to abort output stream on cancel",
-                context: { requestId },
-              }),
-            relayStop,
-          ]);
+          if (stopped) return;
+          await superviseBusToAdapterCleanup([() => aborted ?? abortOutput(), relayStop]);
         });
       },
       startedAt: relayStartedAt,

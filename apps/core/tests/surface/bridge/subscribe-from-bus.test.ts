@@ -79,6 +79,9 @@ class FakeOutputStream {
   public nextPushFailure: Error | null = null;
   public nextAbortFailure: Error | null = null;
   public finishFailure: string | null = null;
+  /** Holds `finish` back, as a stream does while it waits for another attempt. */
+  public waitToFinish: (() => Promise<void>) | null = null;
+  public onAbort: (() => void) | null = null;
   public finishResult: SurfaceOutputResult | null = null;
   private created = false;
 
@@ -133,6 +136,7 @@ class FakeOutputStream {
   }
 
   async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
+    await this.waitToFinish?.();
     if (this.finishFailure !== null) {
       return Result.err(
         new SurfaceUnavailable({
@@ -162,6 +166,7 @@ class FakeOutputStream {
       );
     }
     this.aborted = reason;
+    this.onAbort?.();
     return Result.ok(undefined);
   }
 
@@ -1979,6 +1984,35 @@ describe("bridgeBusToAdapter", () => {
     expect(adapter.stream.aborted).toBe("failed");
     expect(adapter.typingStops).toBe(1);
 
+    await bridge.stop();
+  });
+
+  it("lets a cancel end the retries of an answer, without a notice", async () => {
+    const requestId = "discord:chan:cancel_while_finishing";
+    const { bus, adapter, bridge, publishReply, publishDelta, publishFinal } =
+      await startRelay(requestId);
+    await publishReply();
+    await publishDelta("partial");
+    if (!adapter.stream) throw new Error("relay output stream was not started");
+    const waiting = Promise.withResolvers<void>();
+    const retries = Promise.withResolvers<void>();
+    adapter.stream.finishFailure = "forced finish failure";
+    adapter.stream.waitToFinish = () => {
+      waiting.resolve();
+      return retries.promise;
+    };
+    adapter.stream.onAbort = retries.resolve;
+
+    const finished = publishFinal("partial answer");
+    await waiting.promise;
+    await bus.publish(lilacEventTypes.CmdRequestMessage, interruptRequest({ cancel: true }), {
+      headers: discordHeaders(requestId),
+    });
+    await finished;
+
+    expect(adapter.stream.aborted).toBe("cancel");
+    expect(adapter.sentTexts).toEqual([]);
+    expect(adapter.typingStops).toBe(1);
     await bridge.stop();
   });
 

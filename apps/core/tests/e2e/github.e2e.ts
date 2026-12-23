@@ -254,7 +254,7 @@ test("a review request on a pull request gives the agent the PR the API returned
   expect(prompt).toContain(`Head SHA (must stay stable for this review): ${head.sha}`);
   expect(prompt).toContain(`gh pr view 12 --repo ${REPO}`);
   // A review request targets the PR body, so the permalink prefix has no comment anchor.
-  expect((reply.body as { body: string }).body).toBe(
+  expect((reply.body as { body: string }).body.replace(/^<!-- lilac:part .+ -->\n/mu, "")).toBe(
     `<!-- lilac:agent-comment -->\nIn reply to ${github.url}/${REPO}/issues/12:\n\nReviewed: the guard looks right.`,
   );
 }, 60_000);

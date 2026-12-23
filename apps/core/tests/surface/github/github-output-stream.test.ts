@@ -7,6 +7,7 @@ import {
   type SurfaceOutputPart,
   type SurfaceOutputPartDisposition,
 } from "../../../src/surface/adapter";
+import { isMarkedGithubAgentComment } from "../../../src/github/github-comment-marker";
 import { GithubOutputStream } from "../../../src/surface/github/output/github-output-stream";
 import { instantClock } from "../../shared/instant-clock";
 
@@ -112,7 +113,7 @@ it("splits at a line end and keeps a code block a code block", async () => {
   expect(comments.every((comment) => comment.length <= 65_536)).toBe(true);
   const [first, second] = comments.map((comment) => comment.split("\n"));
   expect(first?.at(-1)).toBe("~~~");
-  expect(second?.slice(0, 2)).toEqual([expect.stringContaining("<!--"), "~~~ts"]);
+  expect(second?.[2]).toBe("~~~ts");
   const posted = [...first!, ...second!].filter((line) => line.startsWith("line "));
   expect(posted).toEqual(lines);
 });
@@ -127,9 +128,77 @@ it("splits a long line between two words", async () => {
 
   await stream.finish();
 
-  const words = comments.flatMap((comment) => comment.split("\n")[1]!.trim().split(" "));
+  const words = comments.flatMap((comment) => comment.split("\n")[2]!.trim().split(" "));
   expect(words).toHaveLength(10_000);
   expect(new Set(words)).toEqual(new Set(["sentence"]));
+});
+
+it("posts an answer although an earlier one with the same text is in the list", async () => {
+  const comments: Array<{ id: number; body: string }> = [];
+  const answer = async (failures: number) => {
+    const stream = new GithubOutputStream(
+      { platform: "github", channelId: "owner/repo#1" },
+      createApi([], {
+        createComment: async (body) => {
+          if (failures-- > 0) {
+            return Result.err(
+              new SurfaceUnavailable({
+                platform: "github",
+                operation: "finish-output",
+                message: "502",
+              }),
+            );
+          }
+          comments.push({ id: comments.length + 1, body });
+          return Result.ok({ id: comments.length });
+        },
+        listCommentsSince: async () => Result.ok(comments),
+      }),
+      { retryClock: instantClock() },
+    );
+    await stream.push({ type: "text.set", text: "Done." });
+    const finished = await stream.finish();
+    if (finished.isErr()) throw finished.error;
+    return finished.value.last.messageId;
+  };
+
+  expect(await answer(0)).toBe("1");
+  expect(await answer(1)).toBe("2");
+  expect(comments).toHaveLength(2);
+  expect(comments.every(({ body }) => isMarkedGithubAgentComment(body))).toBe(true);
+});
+
+it("ends the retries of a comment on a cancel", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const stream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi([], {
+      createComment: async () =>
+        Result.err(
+          new SurfaceUnavailable({
+            platform: "github",
+            operation: "finish-output",
+            message: "502",
+          }),
+        ),
+    }),
+    {
+      retryClock: {
+        now: () => 0,
+        sleep: () => {
+          waiting.resolve();
+          return new Promise(() => {});
+        },
+      },
+    },
+  );
+  await stream.push({ type: "text.set", text: "Done." });
+
+  const finished = stream.finish();
+  await waiting.promise;
+  await stream.abort("cancel");
+
+  expect((await finished).isErr()).toBe(true);
 });
 
 describe("a comment that GitHub does not confirm", () => {

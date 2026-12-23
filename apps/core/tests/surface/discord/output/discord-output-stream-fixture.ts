@@ -13,6 +13,8 @@ export function createFakeDiscordClient(opts?: {
   failEditWithFiles?: boolean;
   sendFailure?: unknown;
   failSendAt?: number;
+  /** Discord stores the message of this attempt, but its answer does not arrive. */
+  loseSendAnswerAt?: number;
   failReplyAt?: number;
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
@@ -53,6 +55,7 @@ export function createFakeDiscordClient(opts?: {
   const deletedMessageIds: string[] = [];
   const createdMessageIds: string[] = [];
   const messages = new Map<string, FakeMessage>();
+  const messagesByNonce = new Map<unknown, FakeMessage>();
   let nextMessageId = 1;
   let nextAttachmentId = 1;
   let replyAttempts = 0;
@@ -170,7 +173,13 @@ export function createFakeDiscordClient(opts?: {
       if (sendAttempts.length === opts?.failSendAt) {
         throw Object.assign(new Error("send unavailable"), { status: 503 });
       }
-      return createMessage({ operation: "send", options });
+      const { nonce } = options as { nonce?: string };
+      const message = messagesByNonce.get(nonce) ?? createMessage({ operation: "send", options });
+      if (nonce) messagesByNonce.set(nonce, message);
+      if (sendAttempts.length === opts?.loseSendAnswerAt) {
+        throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      }
+      return message;
     },
     messages: {
       fetch: async (messageId: string) => {

@@ -138,6 +138,8 @@ function addStreamingIndicator(chunk: string): string {
 type EmbedPusherParams = {
   createFirst: (emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
   createReply: (parent: Message, emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
+  /** True when the next create can return the message of an earlier attempt, with its content. */
+  repeatsCreate?: () => boolean;
   getContent: (isStreaming: boolean) => string;
   getProgressTitle?: () => string | null;
   getReasoningValue?: () => string | null;
@@ -169,6 +171,8 @@ export type EmbedPusher = {
   run(): Promise<EmbedPusherResult>;
   /** Tries once more to show the finished content after `run` has failed. */
   settle(): Promise<void>;
+  /** Removes the streaming indicator from what is shown, and adds nothing. */
+  freeze(): Promise<void>;
 };
 
 export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
@@ -272,6 +276,7 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
         didUpdate = true;
       };
       const createChunkMessage = async (): Promise<ResultType<void, DiscordEmbedSyncFailed>> => {
+        const repeated = params.repeatsCreate?.() ?? false;
         const created =
           i === 0
             ? await params.createFirst(emb)
@@ -280,7 +285,8 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
           .map((msg) => {
             chunkMessages[i] = msg;
             discordMessageCreated.push(msg.id);
-            recordSent();
+            didUpdate = true;
+            if (!repeated) recordSent();
           })
           .mapError(
             (cause) =>
@@ -395,6 +401,15 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
     },
     settle: async () => {
       if (chunkMessages.length > 0) await syncToDiscord(params.getContent(false));
+    },
+    freeze: async () => {
+      const index = sentColors.indexOf(EMBED_COLOR_INCOMPLETE);
+      const message = chunkMessages[index];
+      if (!message) return;
+      const description = sentDescriptions[index]!.slice(0, -STREAMING_INDICATOR.length);
+      await params.editMessage(message, {
+        embeds: [buildEmbed({ description, color: EMBED_COLOR_COMPLETE, isStreaming: false })],
+      });
     },
   };
 }

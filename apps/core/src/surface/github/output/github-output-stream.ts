@@ -14,10 +14,11 @@ import { githubReplyPrefix } from "../../../github/github-ids";
 import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
 
 const COMMENT_LOOKUP_CLOCK_SKEW_MS = 5 * 60 * 1_000;
+const COMMENT_MARKER = markGithubAgentComment("");
 
-/** GitHub trims a comment and may change its line endings. */
-function comparableBody(body: string | undefined): string {
-  return (body ?? "").replaceAll("\r\n", "\n").trim();
+/** Tells a part of an answer from every other comment, also from one with the same text. */
+function newPartId(): string {
+  return `<!-- lilac:part ${crypto.randomUUID()} -->`;
 }
 
 const FENCE_LINE_MAX_CHARS = 1_000;
@@ -70,6 +71,7 @@ function splitComment(text: string, capacity: number): string[] {
 export class GithubOutputStream implements SurfaceOutputStream {
   private text = "";
   private created: MsgRef[] = [];
+  private retries = RetryBudget.none();
 
   constructor(
     private readonly sessionRef: GithubSessionRef,
@@ -136,49 +138,43 @@ export class GithubOutputStream implements SurfaceOutputStream {
   }
 
   private async findPostedComment(
-    body: string,
+    partId: string,
     sinceMs: number,
   ): Promise<SurfaceOperationResult<{ readonly id: number } | undefined>> {
     const recent = await this.api.listCommentsSince(sinceMs);
-    return recent.map((comments) =>
-      comments.findLast(
-        (comment) =>
-          comparableBody(comment.body) === comparableBody(body) &&
-          !this.created.some((ref) => ref.messageId === String(comment.id)),
-      ),
-    );
+    return recent.map((comments) => comments.find((comment) => comment.body?.includes(partId)));
   }
 
   /** The API retries a rate limit. After any other failure, the comment may exist already. */
   private async postComment(
-    body: string,
-    retries: RetryBudget,
+    text: string,
   ): Promise<SurfaceOperationResult<{ readonly id: number }>> {
+    const partId = newPartId();
     const sinceMs = Date.now() - COMMENT_LOOKUP_CLOCK_SKEW_MS;
     let mayExist = false;
     return await retryTemporary(
-      retries,
+      this.retries,
       async () => {
         const posted = mayExist
-          ? await this.findPostedComment(body, sinceMs)
+          ? await this.findPostedComment(partId, sinceMs)
           : Result.ok(undefined);
         if (posted.isErr()) return Result.err(posted.error);
         if (posted.value) return Result.ok(posted.value);
         mayExist = true;
-        return await this.api.createComment(body);
+        return await this.api.createComment(`${COMMENT_MARKER}\n${partId}\n${text}`);
       },
       (error) => (error._tag === "SurfaceUnavailable" ? 0 : null),
     );
   }
 
   async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
+    this.retries = new RetryBudget(this.opts?.retryClock);
     const replyPrefix = await this.replyPrefix();
-    const retries = new RetryBudget(this.opts?.retryClock);
 
     const text = `${replyPrefix}${this.text}`.trim();
-    const capacity = 65_536 - markGithubAgentComment("").length - 1;
+    const capacity = 65_536 - `${COMMENT_MARKER}\n${newPartId()}\n`.length;
     for (const chunk of splitComment(text, capacity)) {
-      const res = await this.postComment(`${markGithubAgentComment("")}\n${chunk}`, retries);
+      const res = await this.postComment(chunk);
       if (res.isErr()) return Result.err(res.error);
       const id = res.value.id;
       this.created.push({
@@ -190,7 +186,9 @@ export class GithubOutputStream implements SurfaceOutputStream {
     return Result.ok({ created: this.created, last: this.created[this.created.length - 1]! });
   }
 
+  /** During `finish`, this ends the wait for another attempt. */
   async abort(_reason?: string): Promise<SurfaceOperationResult<void>> {
+    this.retries.cancel();
     return Result.ok(undefined);
   }
 }

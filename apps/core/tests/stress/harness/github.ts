@@ -51,5 +51,5 @@ export function answersOn(github: FakeGithub): string[] {
   return github
     .commentsOn(REPO, 1)
     .filter((comment) => comment.user.login === github.botLogin)
-    .map(({ body }) => body.replace(/^<!--.*-->\n/u, "").replace(/^In reply to .*\n/u, ""));
+    .map(({ body }) => body.replace(/^(?:<!--.*-->\n)+/u, "").replace(/^In reply to .*\n/u, ""));
 }

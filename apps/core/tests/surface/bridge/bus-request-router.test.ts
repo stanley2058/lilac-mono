@@ -3982,6 +3982,118 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  describe("a deferred reply that cannot be composed", () => {
+    const sessionId = "chan";
+    const activeRequestId = `discord:${sessionId}:anchor`;
+    const toOutput = { reference: { messageId: "output", channelId: sessionId } };
+    const file = {
+      url: "https://cdn.discordapp.com/attachments/1/2/file.zip",
+      filename: "file.zip",
+      mimeType: "application/zip",
+    };
+
+    async function deferReply() {
+      const now = Date.now();
+      const registry = createTestResourceRegistry();
+      const storage = { fails: true };
+      const resourceRegistry: ResourceRegistry = {
+        register: async (input) =>
+          storage.fails
+            ? Result.err(new ResourceStoreFailure({ operation: "register", message: "locked" }))
+            : registry.register(input),
+      };
+      const messages = [
+        discordMessage(sessionId, "output", { userId: "bot", text: "A output", ts: now }),
+        discordMessage(sessionId, "deferred", {
+          text: "with a file",
+          ts: now + 1,
+          raw: { ...toOutput, discord: { attachments: [file] } },
+        }),
+        discordMessage(sessionId, "steer", {
+          text: "<@bot> steer now",
+          ts: now + 2,
+          raw: toOutput,
+        }),
+        discordMessage(sessionId, "later", { text: "one more", ts: now + 3, raw: toOutput }),
+      ];
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      const routing = await startRouting({
+        messages,
+        adapter,
+        resourceRegistry,
+        config: routingConfig({ defaultMode: "mention" }),
+      });
+      const reply = (messageId: string, flags: Record<string, unknown> = {}) =>
+        routing.publishMessage(messageId, {
+          replyToBot: true,
+          replyToMessageId: "output",
+          ...flags,
+        });
+      await publishLifecycle(routing.bus, "running", activeRequestId, sessionId);
+      await publishOutputMessage(routing.bus, activeRequestId, sessionId, "output");
+      await reply("deferred", { attachments: [file] });
+      return {
+        ...routing,
+        adapter,
+        storage,
+        reply,
+        endRequest: () => publishLifecycle(routing.bus, "resolved", activeRequestId, sessionId),
+        published: () =>
+          routing.received.map((message) => [message.data.queue, message.headers?.request_id]),
+        disposition: (topic: string) =>
+          routing.raw.deliveryActions.findLast((delivery) => delivery.topic === topic)?.action
+            .disposition,
+      };
+    }
+
+    it("waits for the end of the request when a steer went through before it", async () => {
+      const { storage, reply, endRequest, published, disposition, stop } = await deferReply();
+
+      await reply("steer", { mentionsBot: true });
+      expect(published()).toEqual([["steer", activeRequestId]]);
+      expect(disposition("evt.adapter")).toBe("commit");
+
+      storage.fails = false;
+      await endRequest();
+      expect(published()).toEqual([
+        ["steer", activeRequestId],
+        ["prompt", `discord:${sessionId}:deferred`],
+      ]);
+      await stop();
+    });
+
+    it("starts on a later delivery of the end, also when the next request runs already", async () => {
+      const { bus, storage, adapter, endRequest, published, disposition, stop } =
+        await deferReply();
+
+      await endRequest();
+      expect(disposition("evt.request")).toBe("retry");
+      await publishLifecycle(bus, "running", `discord:${sessionId}:next`, sessionId);
+      storage.fails = false;
+      await endRequest();
+
+      expect(published()).toEqual([["prompt", `discord:${sessionId}:deferred`]]);
+      expect(adapter.sent).toEqual([]);
+      await stop();
+    });
+
+    it("leaves nothing of the finished request behind after the notice", async () => {
+      const { raw, router, storage, adapter, reply, endRequest, published, stop } =
+        await deferReply();
+
+      raw.deliverAsAttempt(5);
+      await endRequest();
+      expect(adapter.sent).toHaveLength(1);
+      expect(router.activeRequest(sessionId)).toBeUndefined();
+
+      storage.fails = false;
+      await reply("later");
+      await endRequest();
+      expect(published()).toEqual([["prompt", `discord:${sessionId}:later`]]);
+      await stop();
+    });
+  });
+
   it("propagates session model override from adapter raw", async () => {
     const sessionId = "chan";
     const msgId = "m1";

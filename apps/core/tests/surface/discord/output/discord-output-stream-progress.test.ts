@@ -762,6 +762,17 @@ describe.concurrent("output operation failures", () => {
     expect(embedDescriptionsFromOptions(last?.options)).toEqual(["hello"]);
   });
 
+  it("shows the whole inline answer although the answer to the first message is lost", async () => {
+    const { out, operations, createdMessageIds } = inlineOutput({ loseSendAnswerAt: 1 });
+
+    await out.push({ type: "text.delta", delta: "First" });
+    await out.push({ type: "text.delta", delta: " and final" });
+    resultValue(await out.finish());
+
+    expect(createdMessageIds).toHaveLength(1);
+    expect(embedDescriptionsFromOptions(operations.at(-1)?.options)).toEqual(["First and final"]);
+  });
+
   it("repeats the last edit of an inline answer", async () => {
     const failures: Parameters<typeof createFakeDiscordClient>[0] = {};
     let edits = 0;
@@ -779,12 +790,13 @@ describe.concurrent("output operation failures", () => {
     expect(retryClock.waits).toEqual([1_000]);
   });
 
-  it("removes the streaming indicator after the answer has failed", async () => {
+  it("removes only the streaming indicator after the answer has failed", async () => {
     const failures: Parameters<typeof createFakeDiscordClient>[0] = {
       editFailure: { status: 503 },
     };
     const { out, operations } = inlineOutput(failures);
     await out.push({ type: "text.delta", delta: "hello" });
+    await out.push({ type: "text.delta", delta: " and the rest" });
     expect((await out.finish()).status).toBe("error");
 
     failures.editFailure = undefined;
@@ -889,6 +901,50 @@ describe.concurrent("output operation failures", () => {
     expect(nonces).toHaveLength(3);
     expect(nonces[1]).toBe(nonces[0]!);
     expect(new Set(nonces).size).toBe(2);
+  });
+
+  it("ends the retries of the final reply on a cancel", async () => {
+    const waiting = Promise.withResolvers<void>();
+    const { client, sendAttempts } = createFakeDiscordClient({ failSendAt: 2 });
+    const out = new DiscordOutputStream({
+      client,
+      sessionRef: { platform: "discord", channelId: "chan" },
+      retryClock: {
+        now: () => 0,
+        sleep: () => {
+          waiting.resolve();
+          return new Promise(() => {});
+        },
+      },
+      useSmartSplitting: false,
+      outputMode: "preview",
+      outputPreviewModeFinalStyle: "plain",
+      reasoningDisplayMode: "none",
+      workingIndicators: ["Working"],
+    });
+    await out.push({ type: "text.delta", delta: "hello" });
+
+    const finished = out.finish();
+    await waiting.promise;
+    expect((await out.abort("cancel")).status).toBe("ok");
+
+    expect((await finished).status).toBe("error");
+    expect(sendAttempts).toHaveLength(2);
+  });
+
+  it("changes nothing when a cancel arrives after the final reply", async () => {
+    const failures: Parameters<typeof createFakeDiscordClient>[0] = {
+      editFailure: { status: 503 },
+    };
+    const { out, operations } = previewOutput(failures);
+    await out.push({ type: "text.delta", delta: "hello" });
+    resultValue(await out.finish());
+    const posted = operations.length;
+
+    failures.editFailure = undefined;
+    await out.abort("cancel");
+
+    expect(operations).toHaveLength(posted);
   });
 
   it.each(["cancel", "reanchor", "reanchor_interrupt"])(
