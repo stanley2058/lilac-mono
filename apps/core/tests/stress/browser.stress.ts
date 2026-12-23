@@ -85,7 +85,7 @@ async function answerTest(
     readonly records?: Payload;
     readonly end: string;
     readonly durationMs?: number;
-    readonly during?: (tab: Tab) => Promise<void>;
+    readonly during?: (tab: Tab, report: Report) => Promise<void>;
     readonly after?: (tab: Tab, report: Report) => Promise<void>;
   },
 ): Promise<void> {
@@ -100,7 +100,7 @@ async function answerTest(
     modelCalls: 1,
     script: () => ({ text, pace: durationMs ? { delta: 64, durationMs } : undefined }),
     fault: async (_core, report) => {
-      await during?.(tab);
+      await during?.(tab, report);
       await answered(id, thread);
       await checkPage(id, tab, options, report);
       await options.after?.(tab, report);
@@ -230,6 +230,22 @@ test("a page that opens in the middle of a long turn", async () => {
   check(id, findings);
 });
 
+test("a draft while the page stores an answer", async () => {
+  const draft = "A draft to keep";
+  await answerTest("browser-draft-slow-storage", "The end.", {
+    end: "The end.",
+    during: async (tab, report) => {
+      await tab.slowStorage(10_000);
+      await tab.shows("The end.", 10_000);
+      await tab.compose(draft);
+      // test-wait-justification: the page stores a draft 400 ms after the last key
+      await Bun.sleep(1_000);
+      await tab.page.reload();
+      if (!(await tab.shows(draft, 5_000))) report("LOSS", "the page lost the draft");
+    },
+  });
+});
+
 test("a draft in a browser without space", async () => {
   const id = "browser-no-space";
   const records = payload("paragraphs", 64 * KIB);
@@ -237,8 +253,7 @@ test("a draft in a browser without space", async () => {
   await answerTest(id, records.text, {
     ...whole(records),
     during: async (tab) => {
-      await tab.page.getByLabel("Message", { exact: true }).click();
-      await tab.page.keyboard.type(draft);
+      await tab.compose(draft);
       // test-wait-justification: the page stores a draft 400 ms after the last key
       await Bun.sleep(1_000);
       await tab.page.reload();
@@ -246,8 +261,7 @@ test("a draft in a browser without space", async () => {
       await tab.fillStorage();
     },
     after: async (tab, report) => {
-      await tab.page.getByLabel("Message", { exact: true }).click();
-      await tab.page.keyboard.type(" and more");
+      await tab.compose(" and more");
       if (!(await tab.shows("could not save your draft", 5_000)))
         report("FAILED", "the page does not say that it cannot store the draft");
       await tab.page.reload();

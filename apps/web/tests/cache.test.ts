@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { IDBDatabase, IDBFactory, IDBIndex, IDBObjectStore, IDBTransaction } from "fake-indexeddb";
 import { NativeClient, type CachePatch, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
@@ -12,6 +12,7 @@ const scope: CacheScope = {
 };
 const caches: WebNativeCache[] = [];
 afterEach(() => {
+  mock.restore();
   for (const cache of caches.splice(0)) cache.close();
 });
 function cache(
@@ -712,6 +713,80 @@ for (const event of ["hide", "leave"] as const)
     expect((await cache(factory).readDraft(scope, "thread")).text).toBe("Typed before leaving");
     expect(await draftRowKeys(factory)).toEqual(["thread"]);
   });
+
+/** Resolves once the cache has begun to write the copy of a thread. */
+function copyWriteBegins(): Promise<void> {
+  const begun = Promise.withResolvers<void>();
+  const { transaction } = IDBDatabase.prototype;
+  spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...options
+  ) {
+    const tx = transaction.apply(this, options);
+    if (tx.objectStoreNames.contains("slots")) begun.resolve();
+    return tx;
+  });
+  return begun.promise;
+}
+
+for (const state of ["waits", "has begun"] as const)
+  test(`leaving while the write of a draft ${state} cancels open writes of thread copies`, async () => {
+    const factory = new IDBFactory();
+    await withPage(async (page) => {
+      const first = cache(factory, { draftWriteDelayMs: 60_000 });
+      await first.commit(scope, "thread", patch());
+      const begun = copyWriteBegins();
+      const abort = spyOn(IDBTransaction.prototype, "abort");
+      void first.saveDraft(scope, "thread", { text: "Typed", skillIds: [] });
+      const copied = first.commit(scope, "thread", patch());
+      await begun;
+      if (state === "has begun") void first.flushDrafts();
+      page.leave();
+      expect(abort).toHaveBeenCalledTimes(1);
+      await copied;
+      first.close();
+    });
+    expect((await cache(factory).readDraft(scope, "thread")).text).toBe("Typed");
+  });
+
+test("leaving without an unsaved draft lets the write of a thread copy end", async () => {
+  const factory = new IDBFactory();
+  await withPage(async (page) => {
+    const first = cache(factory);
+    const begun = copyWriteBegins();
+    const abort = spyOn(IDBTransaction.prototype, "abort");
+    const copied = first.commit(scope, "thread", patch());
+    await begun;
+    page.leave();
+    await copied;
+    expect(abort).not.toHaveBeenCalled();
+    first.close();
+  });
+});
+
+test("the write of a draft is committed in the same step that begins it", async () => {
+  const first = cache(new IDBFactory(), { draftWriteDelayMs: 60_000 });
+  await first.readDraft(scope, "thread");
+  const steps: string[] = [];
+  const { put } = IDBObjectStore.prototype;
+  const { commit } = IDBTransaction.prototype;
+  spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    ...options
+  ) {
+    steps.push("put");
+    queueMicrotask(() => steps.push("next step"));
+    return put.apply(this, options);
+  });
+  spyOn(IDBTransaction.prototype, "commit").mockImplementation(function (this: IDBTransaction) {
+    steps.push("commit");
+    commit.apply(this);
+  });
+  void first.saveDraft(scope, "thread", { text: "Typed", skillIds: [] });
+  await first.flushDrafts();
+  expect(steps).toEqual(["put", "commit", "next step"]);
+  first.close();
+});
 
 function oversizedPatch(parts: number): CachePatch {
   const value = patch();

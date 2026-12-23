@@ -105,6 +105,33 @@ export class Tab {
     await this.page.context().setOffline(false);
   }
 
+  /** Types into the message box once it takes text. */
+  async compose(text: string): Promise<void> {
+    await this.page.locator('[aria-label="Message"][contenteditable="true"]').click();
+    await this.page.keyboard.type(text);
+  }
+
+  /** Makes each write of a thread in the browser take `durationMs`, until the page loads again. */
+  async slowStorage(durationMs: number): Promise<void> {
+    await this.page.evaluate((durationMs) => {
+      const begin = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...options) {
+        const transaction = begin.apply(this, options);
+        const stores = transaction.objectStoreNames;
+        if (transaction.mode !== "readwrite" || !stores.contains("slots")) return transaction;
+        const slots = transaction.objectStore("slots");
+        const end = performance.now() + durationMs;
+        const stayOpen = () => {
+          slots.count("").onsuccess = () => {
+            if (performance.now() < end) stayOpen();
+          };
+        };
+        stayOpen();
+        return transaction;
+      };
+    }, durationMs);
+  }
+
   /** Fails what the page stores from now on, until it loads again. */
   async fillStorage(): Promise<void> {
     await this.page.evaluate(() => {

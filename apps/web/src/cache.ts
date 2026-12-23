@@ -278,6 +278,10 @@ export class WebNativeCache implements NativeCache {
   private readonly snapshots = new Map<string, CachedBootstrap>();
   private readonly drafts = new Map<string, WebDraft>();
   private readonly pendingDrafts = new Map<string, PendingDraft>();
+  /** Drafts whose write has begun and not ended. */
+  private readonly draftWrites = new Set<PendingDraft>();
+  /** Open transactions that change only rows that Core has too. */
+  private readonly copyWrites = new Set<IDBTransaction>();
   /** One IndexedDB write runs per thread; patches that arrive meanwhile merge into the next one. */
   private readonly threadWrites = new Map<
     string,
@@ -317,7 +321,11 @@ export class WebNativeCache implements NativeCache {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.flushDraftsBeforeHide();
     });
-    window.addEventListener("pagehide", () => this.flushDraftsBeforeHide());
+    window.addEventListener("pagehide", () => {
+      // The browser runs one write at a time, and drops those that wait when the page goes.
+      if (this.pendingDrafts.size || this.draftWrites.size) this.abortCopyWrites();
+      this.flushDraftsBeforeHide();
+    });
   }
   get persistent(): boolean {
     return Boolean(this.factory) && !this.disabled;
@@ -391,11 +399,23 @@ export class WebNativeCache implements NativeCache {
     await this.dropCopies();
     return undefined;
   }
+  private writeCopies(db: IDBDatabase, stores: string | string[]): IDBTransaction {
+    const tx = db.transaction(stores, "readwrite");
+    this.copyWrites.add(tx);
+    for (const end of ["complete", "abort"])
+      tx.addEventListener(end, () => this.copyWrites.delete(tx));
+    return tx;
+  }
+  private abortCopyWrites(): void {
+    for (const tx of this.copyWrites)
+      // One that is about to complete cannot be aborted.
+      void Result.try({ try: () => tx.abort(), catch: () => undefined });
+  }
   /** Core has these rows too, so they make room for the drafts, which exist only here. */
   private async dropCopies(): Promise<void> {
     this.disabled = true;
     await this.run(async (db) => {
-      const tx = db.transaction(["threads", "slots"], "readwrite");
+      const tx = this.writeCopies(db, ["threads", "slots"]);
       const done = completed(tx);
       tx.objectStore("threads").clear();
       tx.objectStore("slots").clear();
@@ -430,7 +450,7 @@ export class WebNativeCache implements NativeCache {
     for (let writes = this.threadWrites.get(key); writes; writes = this.threadWrites.get(key))
       await writes.running;
     const loaded = await this.attempt(async (db) => {
-      const tx = db.transaction(["threads", "slots"], "readwrite");
+      const tx = this.writeCopies(db, ["threads", "slots"]);
       const done = completed(tx);
       const row = decodeThread(await idbRequest(tx.objectStore("threads").get(key)));
       if (!row || row.scopeKey !== cacheProjectionKey(scope) || row.threadId !== threadId) {
@@ -545,7 +565,7 @@ export class WebNativeCache implements NativeCache {
       bytes: encode.encode(JSON.stringify(data)).byteLength,
     }));
     const bytes = await this.attempt(async (db) => {
-      const tx = db.transaction(["threads", "slots"], "readwrite");
+      const tx = this.writeCopies(db, ["threads", "slots"]);
       const done = completed(tx);
       const threads = tx.objectStore("threads");
       const slots = tx.objectStore("slots");
@@ -707,7 +727,7 @@ export class WebNativeCache implements NativeCache {
     this.snapshots.set(key, value);
     trimMap(this.snapshots, this.maxThreads);
     await this.attempt(async (db) => {
-      const tx = db.transaction("snapshots", "readwrite");
+      const tx = this.writeCopies(db, "snapshots");
       const done = completed(tx);
       const store = tx.objectStore("snapshots");
       store.put({ key, ...value });
@@ -784,11 +804,23 @@ export class WebNativeCache implements NativeCache {
     return settled.promise;
   }
   async flushDrafts(): Promise<void> {
+    await this.storeDrafts(this.takePendingDrafts());
+  }
+  private async storeDrafts(drafts: PendingDraft[]): Promise<void> {
+    await Promise.all(
+      drafts.map(async (draft) => {
+        await this.storeDraft(draft);
+        this.draftWrites.delete(draft);
+      }),
+    );
+  }
+  private takePendingDrafts(): PendingDraft[] {
     clearTimeout(this.draftTimer);
     this.draftTimer = undefined;
     const pending = [...this.pendingDrafts.values()];
     this.pendingDrafts.clear();
-    await Promise.all(pending.map((draft) => this.storeDraft(draft)));
+    for (const draft of pending) this.draftWrites.add(draft);
+    return pending;
   }
   /**
    * The browser may run no more script after this handler, so the writes are queued and committed
@@ -800,10 +832,7 @@ export class WebNativeCache implements NativeCache {
       void this.flushDrafts();
       return;
     }
-    clearTimeout(this.draftTimer);
-    this.draftTimer = undefined;
-    const pending = [...this.pendingDrafts.values()];
-    this.pendingDrafts.clear();
+    const pending = this.takePendingDrafts();
     if (!pending.length) return;
     const started = Result.try({
       try: () => {
@@ -821,8 +850,11 @@ export class WebNativeCache implements NativeCache {
     });
     const committed = started.match({ ok: completed, err: () => Promise.resolve(false) });
     void committed.then((stored) => {
-      if (!stored) return Promise.all(pending.map((draft) => this.storeDraft(draft)));
-      for (const draft of pending) draft.settled.resolve();
+      if (!stored) return this.storeDrafts(pending);
+      for (const draft of pending) {
+        this.draftWrites.delete(draft);
+        draft.settled.resolve();
+      }
     });
   }
   private async storeDraft(draft: PendingDraft): Promise<void> {
@@ -855,6 +887,7 @@ export class WebNativeCache implements NativeCache {
       const tx = db.transaction("drafts", "readwrite");
       const done = completed(tx);
       tx.objectStore("drafts").delete(key);
+      tx.commit();
       await assertCommitted(done);
     });
   }
@@ -866,11 +899,22 @@ export class WebNativeCache implements NativeCache {
       const done = completed(tx);
       const store = tx.objectStore("drafts");
       store.put({ key, scopeKey, ...value, updatedAt: Date.now() });
-      const count = await idbRequest(store.index("scope").count(scopeKey));
-      if (typeof count === "number" && count <= this.maxDrafts) {
-        await assertCommitted(done);
-        return;
-      }
+      const counted = idbRequest(store.index("scope").count(scopeKey));
+      // The browser finishes a committed write after the page goes, and drops any other.
+      tx.commit();
+      const count = await counted;
+      await assertCommitted(done);
+      return typeof count === "number" && count <= this.maxDrafts;
+    });
+    if ("failed" in written) return false;
+    if (!written.value) await this.trimDrafts(scopeKey);
+    return true;
+  }
+  private async trimDrafts(scopeKey: string): Promise<void> {
+    await this.run(async (db) => {
+      const tx = db.transaction("drafts", "readwrite");
+      const done = completed(tx);
+      const store = tx.objectStore("drafts");
       const all = await idbRequest(store.index("scope").getAll(scopeKey));
       const rows = Array.isArray(all)
         ? all
@@ -881,7 +925,6 @@ export class WebNativeCache implements NativeCache {
       for (const row of rows.slice(this.maxDrafts)) store.delete(row.key);
       await assertCommitted(done);
     });
-    return "value" in written;
   }
   private forgetDraft(key: string): void {
     this.draftDeletedAt.set(key, ++this.draftDeletions);
