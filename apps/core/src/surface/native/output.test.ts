@@ -254,12 +254,12 @@ describe("joined paragraphs", () => {
     add("one\n\n");
     expect(await published()).toEqual(["one\n\n"]);
     add("two\n\n");
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(400);
     add("three\n\nrest");
     expect(await published()).toEqual(["one\n\n"]);
-    jest.advanceTimersByTime(50);
+    jest.advanceTimersByTime(100);
     expect(await published()).toEqual(["one\n\n", "two\n\nthree\n\n"]);
-    jest.advanceTimersByTime(250);
+    jest.advanceTimersByTime(500);
     add(" of four\n\n");
     expect(await published()).toEqual(["one\n\n", "two\n\nthree\n\n", "rest of four\n\n"]);
   });
@@ -321,7 +321,7 @@ describe("joined paragraphs", () => {
     add("\n");
     expect((await published()).at(-1)).toBe(block.slice(start.length));
     add("after\n\n");
-    jest.advanceTimersByTime(250);
+    jest.advanceTimersByTime(500);
     expect((await published()).at(-1)).toBe("after\n\n");
   });
 

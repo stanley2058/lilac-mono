@@ -18,7 +18,7 @@ export type NativeOutputPublication = ResultType<void, NativeOutputPublishFailed
 export type NativeOutputSink = (event: NativeOutputEvent) => Promise<NativeOutputPublication>;
 
 /** An event costs its reader about the same at any size, so paragraphs that end close together share one. */
-const JOIN_WINDOW_MS = 250;
+const JOIN_WINDOW_MS = 500;
 const JOIN_LIMIT = 64 * 1024;
 /** A longer code block appears in pieces, so that its reader does not wait for all of it. */
 const FENCE_LIMIT = 8 * 1024;
