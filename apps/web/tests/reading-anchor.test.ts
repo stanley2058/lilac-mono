@@ -26,6 +26,20 @@ describe("bufferedRange", () => {
     const range = { startIndex: 0, endIndex: 1, overscan: 1, count: 3 };
     expect(bufferedRange(range, rows.slice(0, 3), 0, 800)).toEqual({ ...range, endIndex: 2 });
   });
+
+  test("keeps the last turn when its growth moved the offset past the end of the list", () => {
+    const [header, turn, trailing, footer] = [
+      { start: 0, end: 48 },
+      { start: 48, end: 96_877 },
+      { start: 96_877, end: 96_877 },
+      { start: 96_877, end: 97_017 },
+    ];
+    const range = { startIndex: 3, endIndex: 3, overscan: 1, count: 4 };
+    expect(bufferedRange(range, [header, turn, trailing, footer], 99_585, 900)).toEqual({
+      ...range,
+      startIndex: 1,
+    });
+  });
 });
 
 describe("resizeCorrection", () => {

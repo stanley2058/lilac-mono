@@ -28,9 +28,12 @@ export function bufferedRange(
   size: number,
 ): Range {
   const reach = size * BUFFER_VIEWPORTS;
+  // While a turn grows, the offset can run ahead of the measured heights. Past the end of the list, it
+  // would unmount the turn that is on screen.
+  const top = Math.min(offset, (items[items.length - 1]?.end ?? Infinity) - size);
   let { startIndex, endIndex } = range;
-  while (startIndex > 0 && (items[startIndex]?.start ?? 0) > offset - reach) startIndex--;
-  while (endIndex < range.count - 1 && (items[endIndex]?.end ?? Infinity) < offset + size + reach)
+  while (startIndex > 0 && (items[startIndex]?.start ?? 0) > top - reach) startIndex--;
+  while (endIndex < range.count - 1 && (items[endIndex]?.end ?? Infinity) < top + size + reach)
     endIndex++;
   return { ...range, startIndex, endIndex };
 }
