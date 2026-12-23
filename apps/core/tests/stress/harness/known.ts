@@ -44,8 +44,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "wide-workflows": ["FAILED"],
   // The output that a command had written so far stays in /tmp.
   "crash-artifact-close": ["LEAK"],
-  // The page renders the whole answer again for each piece of it.
-  "browser-stream": ["STALL"],
   // The page puts each row of a table in the document.
   "browser-table": ["STALL"],
   // The Markdown parser takes quadratic time for this.

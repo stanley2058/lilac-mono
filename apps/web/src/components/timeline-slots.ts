@@ -7,10 +7,34 @@ import {
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import { type ReadyTurnSlot, type TurnSlot } from "@stanley2058/lilac-client-protocol";
+import { cancelNotification, notifyBeforePaint } from "../frame-updates";
+
+/**
+ * An unsettled turn can change many times before the page paints, so those changes are joined. Core
+ * keeps the turn of a message `pending` while its answer streams.
+ */
+export function subscribeSlotPaints(
+  store: NativeThreadStore,
+  slotId: string,
+  listener: () => void,
+): () => void {
+  const stop = store.subscribeSlot(slotId, () => {
+    const slot = store.get(slotId);
+    if (slot?.kind === "ready" && (slot.state === "pending" || slot.state === "running")) {
+      notifyBeforePaint(listener);
+      return;
+    }
+    listener();
+  });
+  return () => {
+    stop();
+    cancelNotification(listener);
+  };
+}
 
 export function useSlot(store: NativeThreadStore, slotId: string | undefined) {
   const subscribe = useCallback(
-    (listener: () => void) => (slotId ? store.subscribeSlot(slotId, listener) : () => {}),
+    (listener: () => void) => (slotId ? subscribeSlotPaints(store, slotId, listener) : () => {}),
     [store, slotId],
   );
   const snapshot = useCallback(() => (slotId ? store.get(slotId) : undefined), [store, slotId]);
