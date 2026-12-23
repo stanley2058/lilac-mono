@@ -9,6 +9,13 @@ describe("known stress failures", () => {
       { verdict: "SHUTDOWN", detail: "SIGTERM took 6000 ms and exited with 0, 40 ms on the disk" },
       { verdict: "STALL", detail: "Core did not answer for 1642 ms" },
     ]);
+    check("stop-while-busy", [
+      {
+        verdict: "SHUTDOWN",
+        detail:
+          "SIGTERM took 4711 ms and exited with 1: error: 'Native output publication failed', causes: [] }",
+      },
+    ]);
     check("large-web-page", [
       { verdict: "MEMORY", detail: "RSS went from 550.15 MiB to 1231.07 MiB" },
     ]);
@@ -25,6 +32,7 @@ describe("known stress failures", () => {
       "SIGTERM took 60000 ms and exited with null, 0 ms on the disk",
     ],
     ["index-while-active", "STALL", "Core did not answer for 5469 ms"],
+    ["stop-while-busy", "SHUTDOWN", "SIGTERM took 900 ms and exited with 1: Shutdown failed"],
     ["stop-while-busy", "MEMORY", "RSS went from 401.48 MiB to 3395.12 MiB"],
     ["wide-workflows", "BLEED", 'the canary got ""'],
   ] as const)("%s does not cover another %s: %s", (id, verdict, detail) => {

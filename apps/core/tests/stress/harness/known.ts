@@ -19,7 +19,8 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 /** What a possible failure looks like, with the number that its limit applies to. */
 const MEASURED: Partial<Record<Verdict, RegExp>> = {
   STALL: /^Core did not answer for (\d+) ms$/u,
-  SHUTDOWN: /^SIGTERM took (\d+) ms and exited with 0,/u,
+  SHUTDOWN:
+    /^SIGTERM took (\d+) ms and exited with (?:0[,:]|1: .*'Native output publication failed')/u,
   MEMORY: /^RSS went from .+ to ([\d.]+) MiB$/u,
   BLEED: /^the canary took (\d+) ms/u,
 };
@@ -30,7 +31,9 @@ const MEASURED: Partial<Record<Verdict, RegExp>> = {
  */
 const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
   // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
-  "stop-while-busy": { MEMORY: 2_000 },
+  // On a busy machine, that takes longer than Core waits for it. The reply then meets a closed bus, which
+  // ends Core with 1, and the next start continues with the stored reply.
+  "stop-while-busy": { MEMORY: 2_000, SHUTDOWN: 10_000 },
   // Each step decodes, hashes, and stores the whole history again. With 1,000 turns, that takes about
   // 0.5 s at a time, and more on a busy machine.
   "turn-in-long-thread": { STALL: 3_000 },

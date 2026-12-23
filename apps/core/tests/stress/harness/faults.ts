@@ -14,7 +14,10 @@ export async function start(core: StressCore, report: Report): Promise<void> {
 export async function stop(core: StressCore, report: Report): Promise<void> {
   const { ms, code } = await core.terminate();
   if (ms > BOUNDS.shutdownMs || code !== 0)
-    report("SHUTDOWN", `SIGTERM took ${Math.round(ms)} ms and exited with ${code}`);
+    report(
+      "SHUTDOWN",
+      `SIGTERM took ${Math.round(ms)} ms and exited with ${code}: ${await core.log()}`,
+    );
 }
 
 export async function crash(core: StressCore, report: Report): Promise<void> {

@@ -555,7 +555,7 @@ export class Lane {
     if (ms > BOUNDS.shutdownMs || code !== 0)
       report(
         "SHUTDOWN",
-        `SIGTERM took ${Math.round(ms)} ms and exited with ${code}, ${Math.round(onDisk)} ms on the disk`,
+        `SIGTERM took ${Math.round(ms)} ms and exited with ${code}, ${Math.round(onDisk)} ms on the disk: ${await this.core.log()}`,
       );
     if (code === null) await this.core.kill();
   }
