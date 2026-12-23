@@ -225,10 +225,10 @@ fanoutTest("three wide workflows at once", "wide-workflows", async (own) => {
 
 test.concurrent("mentions while agents hold every connection", async () => {
   const id = "full-pool-mentions";
-  // Together they are the 64 runs that may be active, and hold most of the 512 connections. Core needs the
+  // Together they are the 64 runs that may be active, and hold most of the 384 connections. Core needs the
   // rest for itself.
-  const wideRuns = 7;
-  const singleRuns = 57;
+  const wideRuns = 5;
+  const singleRuns = 59;
   const channels = ["one", "two", "three", "four"];
   // Bun sends 256 requests at once and lets the others wait, so most agents would not reach the model.
   const env = { BUN_CONFIG_MAX_HTTP_REQUESTS: "4096" };

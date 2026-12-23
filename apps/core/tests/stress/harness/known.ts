@@ -12,7 +12,7 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "full-disk": ["EXIT"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
   "edit-invalid-text": ["FAILED"],
-  // Each of the 505 agents takes about 2 MiB while it waits for the model.
+  // Each of about 375 agents takes about 2 MiB while it waits for the model.
   "full-pool-mentions": ["MEMORY"],
 };
 
@@ -41,7 +41,7 @@ const POSSIBLE: Readonly<Record<string, Partial<Record<Verdict, number>>>> = {
   "wide-workflows": { BLEED: 15_000 },
   // The canary waits behind 30 answers that start together: 0.7 s alone, and up to 2.8 s beside other lanes.
   "many-threads": { BLEED: 4_000, STALL: 3_000 },
-  // About 500 agents start, wait, and end together, on one thread with everything else.
+  // About 375 agents start, wait, and end together, on one thread with everything else.
   "full-pool-mentions": { STALL: 3_000 },
   // Turns block Core, as in `turn-in-long-thread`.
   "index-while-active": { SHUTDOWN: 10_000, STALL: 3_000 },

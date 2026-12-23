@@ -253,7 +253,7 @@ function captureCoreRawBusConstruction(
               min: 16,
               // A waiting agent takes one of these and about 1 MiB of the main isolate. The connections
               // have to run out before the memory watchdog ends Core.
-              cap: 512,
+              cap: 384,
               cooldownMs: 30_000,
             },
           },
