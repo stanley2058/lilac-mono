@@ -151,6 +151,33 @@ describe("withBlankLineBetweenTextParts", () => {
 
     expect(out).toBe("Fresh reply.");
   });
+
+  it("adds what is missing to a blank line for every mix of whitespace at the end", () => {
+    const pieces = ["\n", " ", "\t", "\r", "\u00a0", "\u2028", "\ufeff", "a"];
+    let texts = [""];
+    for (let length = 1; length <= 5; length += 1) {
+      texts = texts.flatMap((text) => pieces.map((piece) => text + piece));
+      const wrong = texts.filter((text) => {
+        const separator = /\n\s*\n\s*$/u.test(text) ? "" : /\n\s*$/u.test(text) ? "\n" : "\n\n";
+        const out = withBlankLineBetweenTextParts({
+          accumulatedText: text,
+          delta: "b",
+          partChanged: true,
+        });
+        return out !== `${separator}b`;
+      });
+      expect(wrong).toEqual([]);
+    }
+  });
+
+  it("joins a part to a text with a long run of empty lines", () => {
+    const run = "\n".repeat(4_000);
+    const join = (accumulatedText: string) =>
+      withBlankLineBetweenTextParts({ accumulatedText, delta: "b", partChanged: true });
+
+    expect(join(`a${run}`)).toBe("b");
+    expect(join(`a${run}a`)).toBe("\n\nb");
+  });
 });
 
 describe("silent assistant turn removal", () => {

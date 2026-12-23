@@ -13,8 +13,10 @@ export function withBlankLineBetweenTextParts(params: {
   if (params.accumulatedText.length === 0) return params.delta;
   if (params.delta.length === 0) return params.delta;
   if (/^\s/u.test(params.delta)) return params.delta;
-  if (/\n\s*\n\s*$/u.test(params.accumulatedText)) return params.delta;
-  if (/\n\s*$/u.test(params.accumulatedText)) return `\n${params.delta}`;
+  const trailingWhitespace = params.accumulatedText.slice(params.accumulatedText.trimEnd().length);
+  const lineEnds = trailingWhitespace.split("\n").length - 1;
+  if (lineEnds >= 2) return params.delta;
+  if (lineEnds === 1) return `\n${params.delta}`;
   return `\n\n${params.delta}`;
 }
 
