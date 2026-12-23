@@ -94,6 +94,44 @@ it("splits large final output within GitHub's comment limit", async () => {
   expect(comments.every((comment) => comment.length <= 65_536)).toBe(true);
 });
 
+it("splits at a line end and keeps a code block a code block", async () => {
+  const comments: string[] = [];
+  const stream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi(comments),
+  );
+  const lines = Array.from({ length: 5_000 }, (_, index) => `line ${index} of the program`);
+  await stream.push({
+    type: "text.set",
+    text: ["Here it is:", "~~~ts", ...lines, "~~~", "Done."].join("\n"),
+  });
+
+  await stream.finish();
+
+  expect(comments).toHaveLength(2);
+  expect(comments.every((comment) => comment.length <= 65_536)).toBe(true);
+  const [first, second] = comments.map((comment) => comment.split("\n"));
+  expect(first?.at(-1)).toBe("~~~");
+  expect(second?.slice(0, 2)).toEqual([expect.stringContaining("<!--"), "~~~ts"]);
+  const posted = [...first!, ...second!].filter((line) => line.startsWith("line "));
+  expect(posted).toEqual(lines);
+});
+
+it("splits a long line between two words", async () => {
+  const comments: string[] = [];
+  const stream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi(comments),
+  );
+  await stream.push({ type: "text.set", text: "sentence ".repeat(10_000) });
+
+  await stream.finish();
+
+  const words = comments.flatMap((comment) => comment.split("\n")[1]!.trim().split(" "));
+  expect(words).toHaveLength(10_000);
+  expect(new Set(words)).toEqual(new Set(["sentence"]));
+});
+
 describe("a comment that GitHub does not confirm", () => {
   const failures = {
     unavailable: new SurfaceUnavailable({

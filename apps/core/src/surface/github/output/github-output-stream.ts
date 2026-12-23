@@ -20,6 +20,53 @@ function comparableBody(body: string | undefined): string {
   return (body ?? "").replaceAll("\r\n", "\n").trim();
 }
 
+const FENCE_LINE_MAX_CHARS = 1_000;
+
+/** The code fence that is still open at the end of the text. */
+function openFence(text: string): { readonly line: string; readonly marker: string } | null {
+  let open: { line: string; marker: string } | null = null;
+  for (const line of text.split("\n")) {
+    const [, marker, info] = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line) ?? [];
+    if (!marker || info === undefined) continue;
+    if (open) {
+      if (marker.startsWith(open.marker) && !info.trim()) open = null;
+      continue;
+    }
+    if (marker.startsWith("`") && info.includes("`")) continue;
+    open = { line, marker };
+  }
+  return open && open.line.length <= FENCE_LINE_MAX_CHARS ? open : null;
+}
+
+/** The last line end before the limit, else the last space, else the limit. */
+function splitPoint(text: string, limit: number): number {
+  for (const separator of ["\n", " "]) {
+    const end = text.lastIndexOf(separator, limit - 1) + 1;
+    if (end > limit / 2) return end;
+  }
+  const lastCodeUnit = text.charCodeAt(limit - 1);
+  return lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff ? limit - 1 : limit;
+}
+
+function splitComment(text: string, capacity: number): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > capacity) {
+    const end = splitPoint(rest, capacity - FENCE_LINE_MAX_CHARS - 1);
+    const part = rest.slice(0, end);
+    const fence = openFence(part);
+    rest = rest.slice(end);
+    if (!fence) {
+      parts.push(part);
+      continue;
+    }
+    parts.push(`${part}${part.endsWith("\n") ? "" : "\n"}${fence.marker}`);
+    rest = `${fence.line}\n${rest}`;
+  }
+  parts.push(rest);
+  return parts;
+}
+
 export class GithubOutputStream implements SurfaceOutputStream {
   private text = "";
   private created: MsgRef[] = [];
@@ -130,11 +177,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
 
     const text = `${replyPrefix}${this.text}`.trim();
     const capacity = 65_536 - markGithubAgentComment("").length - 1;
-    for (let offset = 0; offset < text.length || offset === 0;) {
-      let end = Math.min(text.length, offset + capacity);
-      const lastCodeUnit = text.charCodeAt(end - 1);
-      if (end < text.length && lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) end--;
-      const chunk = text.slice(offset, end);
+    for (const chunk of splitComment(text, capacity)) {
       const res = await this.postComment(`${markGithubAgentComment("")}\n${chunk}`, retries);
       if (res.isErr()) return Result.err(res.error);
       const id = res.value.id;
@@ -143,8 +186,6 @@ export class GithubOutputStream implements SurfaceOutputStream {
         channelId: this.sessionRef.channelId,
         messageId: String(id),
       });
-      if (end === text.length) break;
-      offset = end;
     }
     return Result.ok({ created: this.created, last: this.created[this.created.length - 1]! });
   }
