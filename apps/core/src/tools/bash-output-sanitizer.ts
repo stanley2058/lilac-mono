@@ -213,10 +213,11 @@ export class StreamingLiteralRedactor {
 }
 
 type AssignmentState = "plain" | "key" | "opening" | "redacting";
+/** In the query of a URL, `#` ends a value. Everywhere else it can belong to a password. */
+type UrlState = "none" | "address" | "query";
 type AssignmentScan = { readonly input: string; output: string; copiedFrom: number };
 
 const EQUALS = 0x3d;
-const QUESTION_MARK = 0x3f;
 const WORD_END = /[\s"']/;
 // A key part that straddles two chunks has at most this many characters in the first one.
 const KEY_TAIL_CHARS = Math.max(...SENSITIVE_ASSIGNMENT_KEY_PARTS.map((part) => part.length)) - 1;
@@ -244,17 +245,16 @@ export class StreamingSensitiveAssignmentRedactor {
   private keyTail = "";
   private sensitiveKey = false;
   private valueBody = VALUE_BODY;
-  /** The last character of the text before. */
+  /** The last two characters of the text before. */
   private previous = "";
-  /** True after a `?` in the same word. Without one, `&` belongs to a command or a form body. */
-  private isInQuery = false;
+  private url: UrlState = "none";
 
   // No text is held back between chunks.
   write(input: string): string {
     const scan: AssignmentScan = { input, output: "", copiedFrom: 0 };
     let index = 0;
     while (index < input.length) index = this.advance(scan, index);
-    this.previous = input.at(-1) ?? this.previous;
+    this.previous = this.textBefore(input, input.length);
     if (scan.copiedFrom === 0) return input;
     return scan.output + input.slice(scan.copiedFrom);
   }
@@ -275,20 +275,30 @@ export class StreamingSensitiveAssignmentRedactor {
   private findKeyStart(input: string, from: number): number {
     let index = from;
     while (index < input.length && !isKeyCode(input.charCodeAt(index))) {
-      this.isInQuery = this.isInQuery
-        ? !WORD_END.test(input.charAt(index))
-        : input.charCodeAt(index) === QUESTION_MARK;
+      this.url = this.urlStateAfter(input, index);
       index += 1;
     }
     if (index === input.length) return index;
 
-    const before = input[index - 1] ?? this.previous;
-    const isParameter = this.isInQuery && (before === "?" || before === "&");
+    const isParameter = this.url === "query" && /[?&]$/.test(this.textBefore(input, index));
     this.valueBody = isParameter ? QUERY_VALUE_BODY : VALUE_BODY;
     this.state = "key";
     this.keyTail = "";
     this.sensitiveKey = false;
     return index;
+  }
+
+  private textBefore(input: string, index: number): string {
+    const text = input.slice(Math.max(0, index - 2), index);
+    return text.length === 2 ? text : (this.previous + text).slice(-2);
+  }
+
+  private urlStateAfter(input: string, index: number): UrlState {
+    const character = input.charAt(index);
+    if (this.url === "none")
+      return character === "/" && this.textBefore(input, index) === ":/" ? "address" : "none";
+    if (WORD_END.test(character)) return "none";
+    return character === "?" ? "query" : this.url;
   }
 
   private readKey(scan: AssignmentScan, from: number): number {
@@ -320,7 +330,7 @@ export class StreamingSensitiveAssignmentRedactor {
 
   private dropOpening(scan: AssignmentScan, from: number): number {
     const end = matchEnd(VALUE_OPENING, scan.input, from);
-    if (WORD_END.test(scan.input.slice(from, end))) this.isInQuery = false;
+    if (WORD_END.test(scan.input.slice(from, end))) this.url = "none";
     scan.copiedFrom = end;
     if (end < scan.input.length) this.state = "redacting";
     return end;
@@ -351,13 +361,14 @@ const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
 const NOT_A_PORT = String.raw`(?!\d{1,5}[/?#"'])`;
+const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[[\da-f:.]*(?:\]|$))`;
 const OPEN_USERINFO = new RegExp(
-  String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)[^\s/:@]*(?::${NOT_A_PORT}|$))`,
+  String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)${NOT_AN_IPV6_ADDRESS}[^\s/:@]*(?::${NOT_A_PORT}|$))`,
   "gi",
 );
 const USERINFO_END = /[\s@]/g;
 const UNENDED_USERINFO = new RegExp(
-  String.raw`(https?:\/\/)[^\s/:@"'&#]*(?::${NOT_A_PORT}[^\s@"'&#]*|$)`,
+  String.raw`(https?:\/\/)${NOT_AN_IPV6_ADDRESS}[^\s/:@"'&#]*(?::${NOT_A_PORT}[^\s@"'&#]*|$)`,
   "gi",
 );
 const REDACTED_USERINFO_END = /https?:\/\/<redacted>:<redacted>$/i;

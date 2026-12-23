@@ -159,6 +159,8 @@ describe("bash output sanitizer stream", () => {
     ["PASSWORD=a?b&TOKEN=ab#cd", "PASSWORD=<redacted>&TOKEN=<redacted>"],
     [`?key="a&PASSWORD=ab#cd`, `?key=<redacted>&PASSWORD=<redacted>`],
     ["curl -d 'user=a&password=ab#cd'", "curl -d 'user=a&password=<redacted>'"],
+    ["curl -d 'q=why?&password=ab#cd'", "curl -d 'q=why?&password=<redacted>'"],
+    ["see://x&password=ab#cd", "see://x&password=<redacted>"],
     ["https://x.test/?a=1&token=ab#frag", "https://x.test/?a=1&token=<redacted>#frag"],
     [
       "https://x.test/?token=ab&key=cd#frag",
@@ -187,6 +189,8 @@ describe("bash output sanitizer stream", () => {
         `https://x.test:8443/${segments}end`,
         `http://localhost:80?${segments}end`,
         `"http://localhost:3000/a","https://x.test:65535#a","http://localhost:80",`.repeat(4_000),
+        `http://[2001:db8::1]:8080/${segments}end`,
+        `http://[::ffff:10.0.0.1]/${segments}end`,
       ]) {
         expect(await sanitize(url)).toBe(url);
       }
