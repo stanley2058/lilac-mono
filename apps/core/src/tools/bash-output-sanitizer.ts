@@ -214,7 +214,7 @@ export class StreamingLiteralRedactor {
 
 type AssignmentState = "plain" | "key" | "opening" | "redacting";
 /** In the query of a URL, `#` ends a value. Everywhere else it can belong to a password. */
-type UrlState = "none" | "address" | "query";
+type UrlState = "none" | "address" | "query" | "fragment";
 type AssignmentScan = { readonly input: string; output: string; copiedFrom: number };
 
 const EQUALS = 0x3d;
@@ -298,7 +298,8 @@ export class StreamingSensitiveAssignmentRedactor {
     if (this.url === "none")
       return character === "/" && this.textBefore(input, index) === ":/" ? "address" : "none";
     if (WORD_END.test(character)) return "none";
-    return character === "?" ? "query" : this.url;
+    if (character === "#") return "fragment";
+    return character === "?" && this.url === "address" ? "query" : this.url;
   }
 
   private readKey(scan: AssignmentScan, from: number): number {
@@ -338,6 +339,7 @@ export class StreamingSensitiveAssignmentRedactor {
 
   private dropValue(scan: AssignmentScan, from: number): number {
     const end = matchEnd(this.valueBody, scan.input, from);
+    if (this.url !== "none" && scan.input.slice(from, end).includes("#")) this.url = "fragment";
     scan.copiedFrom = end;
     if (end < scan.input.length) this.state = "plain";
     return end;
@@ -361,7 +363,8 @@ const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
 const NOT_A_PORT = String.raw`(?!\d{1,5}[/?#"'])`;
-const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[[\da-f:.]*(?:\]|$))`;
+// A user name can have brackets too, so only what follows the address or its port tells them apart.
+const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[[\da-f:.]*\](?::\d{1,5})?[/?#"'\s])`;
 const OPEN_USERINFO = new RegExp(
   String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)${NOT_AN_IPV6_ADDRESS}[^\s/:@]*(?::${NOT_A_PORT}|$))`,
   "gi",

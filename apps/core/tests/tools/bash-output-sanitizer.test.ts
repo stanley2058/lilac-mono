@@ -141,6 +141,22 @@ describe("bash output sanitizer stream", () => {
     ).toBe(`${prefix}https://<redacted>:<redacted>@example.com/path`);
   });
 
+  it.each([
+    ["https://[dead]:secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
+    ["https://[::1]:80secret@x.test/ end", "https://<redacted>:<redacted>@x.test/ end"],
+    ["http://[2001:db8::1]:8080/a end", "http://[2001:db8::1]:8080/a end"],
+    ["http://[::1] end", "http://[::1] end"],
+  ])(
+    "tells the address from the user name in %j wherever a long line is cut",
+    async (url, shown) => {
+      const prefix = "word ".repeat(13_200);
+      for (let cut = 1; cut < url.length; cut += 1) {
+        const chunks = [prefix + url.slice(0, cut), url.slice(cut)];
+        expect(await sanitizeChunks(chunks, [])).toBe(prefix + shown);
+      }
+    },
+  );
+
   it("suppresses long authorization values through the line boundary", async () => {
     const value = "a".repeat(64 * 1024 - "Authorization: Bearer ".length);
     expect(
@@ -166,6 +182,9 @@ describe("bash output sanitizer stream", () => {
       "https://x.test/?token=ab&key=cd#frag",
       "https://x.test/?token=<redacted>&key=<redacted>#frag",
     ],
+    ["https://x.test/#a?token=ab#cd", "https://x.test/#a?token=<redacted>"],
+    ["https://x.test/?a=1#b&token=ab#cd", "https://x.test/?a=1#b&token=<redacted>"],
+    ["https://x.test/key=a#b&c?token=ab#cd", "https://x.test/key=<redacted>&c?token=<redacted>"],
   ])("ends a value at `#` in %j only inside a URL query", async (input, expected) => {
     for (let cut = 1; cut < input.length; cut += 1) {
       const chunks = [input.slice(0, cut), input.slice(cut)];
