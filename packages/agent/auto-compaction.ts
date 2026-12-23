@@ -88,6 +88,11 @@ export class AutoCompactionFailed extends TaggedError("AutoCompactionFailed")<{
   readonly message: string;
 }> {}
 
+/** The user has to act on this one, so no retry or compaction may follow it. */
+class NewestMessageTooLarge extends TaggedError("NewestMessageTooLarge")<{
+  readonly message: string;
+}> {}
+
 function autoCompactionFailure(cause: OpaqueAgentValue, message = stringifyUnknown(cause)) {
   return new AutoCompactionFailed({ cause, message });
 }
@@ -951,6 +956,8 @@ const DEFAULT_RESERVED_OUTPUT_FRACTION = 0.2;
 const DEFAULT_RESERVED_OUTPUT_MIN_TOKENS = 1_024;
 const DEFAULT_COMPACTION_MAX_PASSES = 4;
 const DEFAULT_SUMMARY_MAX_CHARS_FLOOR = 2_000;
+const SUMMARY_ROOM_TOKENS = 500;
+const SUMMARY_ROOM_FRACTION = 0.1;
 
 // Leave room for prompt framing and summary output.
 const DEFAULT_SUMMARY_PROMPT_RESERVE_TOKENS = 8_192;
@@ -961,6 +968,10 @@ function resolveRetainedTailTokenCap(inputBudget: number, configuredLimit: numbe
     1,
     Math.min(configuredLimit, Math.floor(inputBudget * DEFAULT_KEEP_RECENT_TOKEN_FRACTION)),
   );
+}
+
+function resolveSummaryRoom(inputBudget: number): number {
+  return Math.min(SUMMARY_ROOM_TOKENS, Math.floor(inputBudget * SUMMARY_ROOM_FRACTION));
 }
 
 export type CompactionBudget = {
@@ -1713,12 +1724,119 @@ async function chooseCanonicalRetainedTailStart(params: {
   return params.canonicalMessages.length;
 }
 
+/**
+ * The messages of the user that no answer separates, newest first. They are one input, because
+ * people split a request over several messages.
+ */
+function findNewestInput(messages: readonly ModelMessage[]): number[] {
+  const indexes: number[] = [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role !== "user") {
+      if (indexes.length > 0) break;
+      continue;
+    }
+    if (isCompactionSummaryMessage(message)) break;
+    if (isAutoContinueMessage(message) || isGeneratedMessage(message)) continue;
+    indexes.push(index);
+  }
+  return indexes;
+}
+
+type VerbatimInput = {
+  readonly indexes: ReadonlySet<number>;
+  readonly tokens: number;
+};
+
+type NewestInputSelection = VerbatimInput & {
+  readonly newestTokens: number;
+  /** What the newest message may take. */
+  readonly room: number;
+};
+
+/**
+ * The newest message always stays as it is. The earlier ones of the same input stay as long as they
+ * leave the recent tail its share, so that the next steps do not need a compaction each.
+ */
+async function selectNewestInput(params: {
+  canonicalMessages: readonly ModelMessage[];
+  prepareFullModelView: PrepareFullModelView;
+  requestOnlyMessages: readonly ModelMessage[];
+  context: TransformMessagesContext;
+  inputBudget: number;
+  keepRecentTokens: number;
+}): Promise<NewestInputSelection> {
+  const reservedTokens = await estimateModelInputTokens({
+    messages: params.requestOnlyMessages,
+    context: params.context,
+  });
+  const available = params.inputBudget - reservedTokens;
+  const room = available - resolveSummaryRoom(params.inputBudget);
+  const roomWithTail = room - resolveRetainedTailTokenCap(available, params.keepRecentTokens);
+
+  const indexes = new Set<number>();
+  let newestTokens = 0;
+  let tokens = 0;
+  for (const index of findNewestInput(params.canonicalMessages)) {
+    const prepared = await params.prepareFullModelView([params.canonicalMessages[index]!], {
+      ...params.context,
+      canonicalStartIndex: index,
+    });
+    const messageTokens = estimateTokensFromText(stringifyTextOnly(prepared));
+    if (indexes.size > 0 && tokens + messageTokens > roomWithTail) break;
+    if (indexes.size === 0) newestTokens = messageTokens;
+    indexes.add(index);
+    tokens += messageTokens;
+  }
+  return { indexes, tokens, newestTokens, room };
+}
+
+function newestMessageTooLarge(message: string): AutoCompactionFailed {
+  return autoCompactionFailure(new NewestMessageTooLarge({ message }));
+}
+
+function describeNewestMessageOverBudget(
+  spec: ModelSpecifier,
+  selection: NewestInputSelection,
+): string {
+  const room = Math.floor(selection.room);
+  if (room <= 0) {
+    return `The instructions and tools fill the context window of ${spec}. Choose a model with a larger context window.`;
+  }
+  const [size, limit] = [selection.newestTokens, room].map((value) =>
+    value.toLocaleString("en-US"),
+  );
+  return `The newest message takes about ${size} tokens, but ${spec} has room for only about ${limit}. Shorten it, send it in parts, or choose a model with a larger context window.`;
+}
+
+/** Zero when there is nothing to summarize. */
+async function chooseCompactionBoundary(params: {
+  canonicalMessages: readonly ModelMessage[];
+  prepareFullModelView: PrepareFullModelView;
+  context: TransformMessagesContext;
+  keepRecentTokens: number;
+  keepRecentTurns: number;
+  verbatimInput: ReadonlySet<number>;
+  forceCompaction: boolean;
+}): Promise<number> {
+  let minimumStart = 0;
+  while (true) {
+    const tailStart = await chooseCanonicalRetainedTailStart({ ...params, minimumStart });
+    let boundary = tailStart;
+    while (params.verbatimInput.has(boundary - 1)) boundary -= 1;
+    if (boundary > 0 || !params.forceCompaction) return boundary;
+    if (tailStart === params.canonicalMessages.length) return boundary;
+    minimumStart = tailStart + 1;
+  }
+}
+
 type CompactCanonicalMessagesResult = {
   readonly canonicalMessages: ModelMessage[];
   readonly preparedMessages: ModelMessage[];
   readonly summary: string;
   readonly usesServerCompaction: boolean;
   readonly originalCanonicalSuffixStart: number;
+  readonly replacementSuffixStart: number;
 };
 
 async function compactCanonicalMessages(options: {
@@ -1732,6 +1850,7 @@ async function compactCanonicalMessages(options: {
   providerOptions?: { [x: string]: JSONObject };
   keepRecentTurns: number;
   keepRecentTokens: number;
+  verbatimInput: VerbatimInput;
   summarySystem: string;
   buildSummaryPrompt: (prefix: string) => string;
   buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
@@ -1752,33 +1871,36 @@ async function compactCanonicalMessages(options: {
     );
   }
 
-  let retainedTokenCap = Math.min(
-    resolveRetainedTailTokenCap(availableBudget, options.keepRecentTokens),
-    availableBudget - overlayTokens,
+  const summaryRoom = resolveSummaryRoom(options.budget.inputBudget);
+  let retainedTokenCap = Math.max(
+    0,
+    Math.min(
+      resolveRetainedTailTokenCap(availableBudget, options.keepRecentTokens),
+      availableBudget - overlayTokens - options.verbatimInput.tokens - summaryRoom,
+    ),
   );
 
   for (let pass = 0; pass < DEFAULT_COMPACTION_MAX_PASSES; pass += 1) {
-    let suffixStart = await chooseCanonicalRetainedTailStart({
+    const suffixStart = await chooseCompactionBoundary({
       canonicalMessages: options.canonicalMessages,
       prepareFullModelView: options.prepareFullModelView,
       context: options.context,
       keepRecentTokens: retainedTokenCap,
       keepRecentTurns: options.keepRecentTurns,
+      verbatimInput: options.verbatimInput.indexes,
+      forceCompaction: options.forceCompaction,
     });
-    if (options.forceCompaction && suffixStart === 0) {
-      suffixStart = await chooseCanonicalRetainedTailStart({
-        canonicalMessages: options.canonicalMessages,
-        prepareFullModelView: options.prepareFullModelView,
-        context: options.context,
-        keepRecentTokens: retainedTokenCap,
-        keepRecentTurns: options.keepRecentTurns,
-        minimumStart: 1,
-      });
-    }
     if (suffixStart === 0) return Result.ok(null);
 
+    // The work on these messages is summarized, so the summary request gets to see them too.
+    const inputBeforeSuffix = [...options.verbatimInput.indexes]
+      .filter((index) => index < suffixStart)
+      .sort((left, right) => left - right);
     const canonicalPrefix = options.canonicalMessages.slice(0, suffixStart);
-    const canonicalSuffix = options.canonicalMessages.slice(suffixStart);
+    const canonicalSuffix = [
+      ...inputBeforeSuffix.map((index) => options.canonicalMessages[index]!),
+      ...options.canonicalMessages.slice(suffixStart),
+    ];
     const transformedPrefix = repairTranscriptForCompaction(
       await options.prepareFullModelView(canonicalPrefix, {
         ...options.context,
@@ -1786,22 +1908,34 @@ async function compactCanonicalMessages(options: {
       }),
     ).messages;
     if (transformedPrefix.length === 0) return Result.ok(null);
-    const transformedSuffix = await options.prepareFullModelView(canonicalSuffix, {
-      ...options.context,
-      canonicalStartIndex: suffixStart,
+    const transformedSuffix: ModelMessage[] = [];
+    for (const index of inputBeforeSuffix) {
+      transformedSuffix.push(
+        ...(await options.prepareFullModelView([options.canonicalMessages[index]!], {
+          ...options.context,
+          canonicalStartIndex: index,
+        })),
+      );
+    }
+    transformedSuffix.push(
+      ...(await options.prepareFullModelView(options.canonicalMessages.slice(suffixStart), {
+        ...options.context,
+        canonicalStartIndex: suffixStart,
+      })),
+    );
+    const keptTokens = await estimateModelInputTokens({
+      messages: [...transformedSuffix, ...options.overlay],
+      context: options.context,
     });
-    const suffixAndOverlayTokens = estimateMessagesTokens([
-      ...transformedSuffix,
-      ...options.overlay,
-    ]);
-    if (suffixAndOverlayTokens >= availableBudget) {
-      retainedTokenCap = Math.max(0, Math.floor(retainedTokenCap * 0.6));
+    if (retainedTokenCap > 0 && keptTokens + summaryRoom > options.budget.inputBudget) {
+      const lastTry = pass === DEFAULT_COMPACTION_MAX_PASSES - 2;
+      retainedTokenCap = lastTry ? 0 : Math.floor(retainedTokenCap * 0.6);
       continue;
     }
 
     const prefixBudget: InputCompactionBudget = {
       ...options.budget,
-      inputBudget: availableBudget - suffixAndOverlayTokens,
+      inputBudget: options.budget.inputBudget - keptTokens,
     };
     const compactedPrefixOutcome = resultOutcome(
       await compactRepairedMessages({
@@ -1867,6 +2001,7 @@ async function compactCanonicalMessages(options: {
         summary,
         usesServerCompaction,
         originalCanonicalSuffixStart: suffixStart,
+        replacementSuffixStart: 1 + inputBeforeSuffix.length,
       });
     }
     break;
@@ -2007,6 +2142,7 @@ export async function attachAutoCompaction(
   };
 
   const turnErrorHandler: TurnErrorHandler = async (error, context) => {
+    if (error instanceof NewestMessageTooLarge) return "fail";
     if (options.baseTurnErrorHandler) {
       const baseDecision = await options.baseTurnErrorHandler(error, context);
       if (baseDecision === "retry") return "retry";
@@ -2278,22 +2414,49 @@ export async function attachAutoCompaction(
     });
     if (!activeBudget) return;
 
-    if (pendingReason === "threshold") {
-      const retainedTailTokenCap = resolveRetainedTailTokenCap(
-        activeBudget.inputBudget,
-        keepRecentTokens,
+    const preparedTrailer = await prepareBudgetBase(separated.trailer, {
+      ...context,
+      canonicalStartIndex: separated.messages.length,
+    });
+    const newestInput = await selectNewestInput({
+      canonicalMessages: compactableMessages,
+      prepareFullModelView: prepareBudgetBase,
+      requestOnlyMessages: [...overlay, ...preparedTrailer],
+      context,
+      inputBudget: activeBudget.inputBudget,
+      keepRecentTokens,
+    });
+    const tokensOverBudget = Math.max(0, newestInput.newestTokens - newestInput.room);
+    if (latestCapability.known && newestInput.indexes.size > 0 && tokensOverBudget > 0) {
+      return signalAutoCompactionHost(
+        newestMessageTooLarge(describeNewestMessageOverBudget(latestCapability.spec, newestInput)),
       );
-      const boundary = await chooseCanonicalRetainedTailStart({
-        canonicalMessages: compactableMessages,
-        prepareFullModelView: prepareBudgetBase,
-        context,
-        keepRecentTokens: retainedTailTokenCap,
-        keepRecentTurns,
-      });
-      if (boundary === 0) {
-        pendingCompactionReason = null;
-        return;
-      }
+    }
+    // Without a known limit the budget is a guess, which is no reason to refuse a message.
+    const budget = latestCapability.known
+      ? activeBudget
+      : { ...activeBudget, inputBudget: activeBudget.inputBudget + tokensOverBudget };
+
+    const turnsToKeep = pendingReason === "manual" ? 1 : keepRecentTurns;
+    const boundary = await chooseCompactionBoundary({
+      canonicalMessages: compactableMessages,
+      prepareFullModelView: prepareBudgetBase,
+      context,
+      keepRecentTokens: resolveRetainedTailTokenCap(budget.inputBudget, keepRecentTokens),
+      keepRecentTurns: turnsToKeep,
+      verbatimInput: newestInput.indexes,
+      forceCompaction: pendingReason !== "threshold",
+    });
+    if (boundary === 0 && pendingReason === "overflow") {
+      return signalAutoCompactionHost(
+        newestMessageTooLarge(
+          `${latestCapability.spec} refused the newest message as too large. Shorten it, send it in parts, or choose a model with a larger context window.`,
+        ),
+      );
+    }
+    if (boundary === 0) {
+      pendingCompactionReason = null;
+      return;
     }
 
     const estimatedInputTokens = floorAwareFullViewTokens;
@@ -2309,9 +2472,9 @@ export async function attachAutoCompaction(
       inputTokenSource: eventInputTokenSource,
       estimatedInputTokens,
       budget: {
-        inputBudget: activeBudget.inputBudget,
-        safeInputBudget: activeBudget.safeInputBudget,
-        reservedOutputTokens: activeBudget.reservedOutputTokens,
+        inputBudget: budget.inputBudget,
+        safeInputBudget: budget.safeInputBudget,
+        reservedOutputTokens: budget.reservedOutputTokens,
       },
     };
 
@@ -2320,12 +2483,8 @@ export async function attachAutoCompaction(
       await captureAgentPromise(async () => {
         options.onCompactionStart?.(compactionEventBase);
 
-        const preparedTrailer = await prepareBudgetBase(separated.trailer, {
-          ...context,
-          canonicalStartIndex: separated.messages.length,
-        });
         const trailerTokens = estimateMessagesTokens(preparedTrailer);
-        if (trailerTokens >= activeBudget.inputBudget) {
+        if (trailerTokens >= budget.inputBudget) {
           return signalAutoCompactionHost(
             autoCompactionFailure(
               new Error("Compaction continuation trailer exceeds the input budget."),
@@ -2333,8 +2492,8 @@ export async function attachAutoCompaction(
           );
         }
         const contentBudget = {
-          ...activeBudget,
-          inputBudget: activeBudget.inputBudget - trailerTokens,
+          ...budget,
+          inputBudget: budget.inputBudget - trailerTokens,
         };
 
         const summaryContextLimit = pickSummaryContextLimit({
@@ -2343,7 +2502,7 @@ export async function attachAutoCompaction(
           }),
           fallbackContextLimit: latestCapability.known
             ? latestCapability.contextLimit
-            : Math.max(2_048, Math.floor(activeBudget.inputBudget * 1.5)),
+            : Math.max(2_048, Math.floor(budget.inputBudget * 1.5)),
         });
         const compactionResult = await compactCanonicalMessages({
           canonicalMessages: compactableMessages,
@@ -2357,8 +2516,9 @@ export async function attachAutoCompaction(
           serverCompaction: options.serverCompaction,
           serverCompactionEnabled: options.serverCompactionEnabled,
           onServerCompactionError: options.onServerCompactionError,
-          keepRecentTurns: pendingReason === "manual" ? 1 : keepRecentTurns,
+          keepRecentTurns: turnsToKeep,
           keepRecentTokens,
+          verbatimInput: newestInput,
           summarySystem,
           buildSummaryPrompt,
           buildSummaryUpdatePrompt,
@@ -2411,7 +2571,7 @@ export async function attachAutoCompaction(
         lastModelInputEstimate = refreshedInputEstimate.effective;
         if (latestCapability.known) {
           pendingCompactionReason =
-            refreshedInputEstimate.effective > activeBudget.inputBudget ? "threshold" : null;
+            refreshedInputEstimate.effective > budget.inputBudget ? "threshold" : null;
         } else {
           pendingCompactionReason = null;
         }
@@ -2433,7 +2593,7 @@ export async function attachAutoCompaction(
             originalMessageCount: canonicalMessages.length,
             originalSuffixStart: compactionOutcome.originalCanonicalSuffixStart,
             replacementMessageCount: compacted.length,
-            replacementSuffixStart: 1,
+            replacementSuffixStart: compactionOutcome.replacementSuffixStart,
           },
         });
       }),

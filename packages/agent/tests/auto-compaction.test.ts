@@ -403,7 +403,7 @@ describe("auto-compaction internals", () => {
     expect(__autoCompactionInternals.retainServerCompactionUserMessages(messages, 20)).toEqual([]);
   });
 
-  it("summarizes an oversized newest user turn instead of exceeding the hard cap", async () => {
+  it("leaves an oversized newest user turn out of the recent tail", async () => {
     const messages: ModelMessage[] = [
       { role: "user", content: "older request" },
       { role: "assistant", content: "older response" },
@@ -2888,4 +2888,194 @@ it("compacts an over-budget restored transcript after removing a superseded trai
   expect(agent.state.messages[0]?.content).toContain("Restored transcript summary.");
   expect(agent.state.messages.at(-2)?.content).toBe("new actual request");
   expect(JSON.stringify(agent.state.messages)).not.toContain("autoCompactionContinue");
+});
+
+describe("newest user message", () => {
+  const overflow = () => {
+    throw new APICallError({
+      message: "prompt is too long",
+      url: "https://provider.test",
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+    });
+  };
+  const answered: ModelMessage[] = [
+    { role: "user", content: `old request ${"a".repeat(12_000)}` },
+    { role: "assistant", content: `old answer ${"b".repeat(12_000)}` },
+  ];
+  /** 4,000 tokens of a budget of 8,000, which is more than the recent tail may take. */
+  const large = `LARGE ${"c".repeat(16_000)}`;
+
+  async function promptWith(input: {
+    messages?: ModelMessage[];
+    prompt: string | ModelMessage | ModelMessage[];
+    toolRounds?: number;
+    contextLimit?: number | null;
+    onMainCall?: (call: number) => void;
+  }) {
+    let calls = 0;
+    const mainModel = new MockLanguageModelV4({
+      doStream: async () => {
+        calls += 1;
+        input.onMainCall?.(calls);
+        if (calls > (input.toolRounds ?? 0)) return summaryResponse("answer");
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              {
+                type: "tool-call" as const,
+                toolCallId: `call-${calls}`,
+                toolName: "read",
+                input: "{}",
+              },
+              {
+                type: "finish" as const,
+                finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
+                usage: zeroUsage(),
+              },
+            ],
+          }),
+        };
+      },
+    });
+    const summaryModel = new MockLanguageModelV4({
+      doStream: async () => summaryResponse("Condensed history."),
+    });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: mainModel,
+      modelSpecifier: "test/main",
+      messages: input.messages,
+      tools: {
+        read: tool({
+          inputSchema: jsonSchema({ type: "object" }),
+          execute: () => `result ${"r".repeat(4_000)}`,
+        }),
+      },
+    });
+    const replacements: unknown[] = [];
+    const contextLimit = input.contextLimit === undefined ? 10_000 : input.contextLimit;
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      summaryModel,
+      thresholdInputSource: "transcript-estimate",
+      ...(contextLimit === null
+        ? {}
+        : { resolveContextLimit: async () => ({ context: contextLimit, output: 1_000 }) }),
+      onCompactionEnd: (event) => replacements.push(event.canonicalReplacement),
+    });
+    const outcome = await agent.prompt(input.prompt).then(
+      () => "completed",
+      (error: Error) => error.message,
+    );
+    detach();
+    return {
+      outcome,
+      agent,
+      replacements,
+      summaryPrompts: summaryModel.doStreamCalls.map((call) => JSON.stringify(call.prompt)),
+      mainPrompts: mainModel.doStreamCalls.map((call) => call.prompt),
+    };
+  }
+
+  it("stays word for word when the history before it is summarized", async () => {
+    const { outcome, agent, summaryPrompts, replacements } = await promptWith({
+      messages: answered,
+      prompt: large,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(summaryPrompts).toHaveLength(1);
+    expect(summaryPrompts[0]).toContain("old request");
+    expect(summaryPrompts[0]).not.toContain("LARGE");
+    expect(JSON.stringify(agent.state.messages[0])).toContain("Condensed history.");
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
+    expect(replacements).toEqual([
+      {
+        mode: "local",
+        originalMessageCount: 3,
+        originalSuffixStart: 2,
+        replacementMessageCount: 2,
+        replacementSuffixStart: 1,
+      },
+    ]);
+  });
+
+  it("stays word for word when the steps after it are summarized", async () => {
+    const { outcome, agent, mainPrompts, summaryPrompts, replacements } = await promptWith({
+      prompt: large,
+      toolRounds: 5,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(summaryPrompts.length).toBeGreaterThan(0);
+    expect(summaryPrompts[0]).toContain("LARGE");
+    expect(JSON.stringify(agent.state.messages[0])).toContain("Condensed history.");
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
+    expect(JSON.stringify(agent.state.messages)).toContain("call-5");
+    for (const prompt of mainPrompts) {
+      expect(JSON.stringify(prompt).split("LARGE")).toHaveLength(2);
+      expect(__autoCompactionInternals.isValidSuffix(prompt, 1)).toBe(true);
+    }
+    expect(replacements[0]).toMatchObject({ replacementSuffixStart: 2 });
+  });
+
+  it("fails the turn with advice when it does not fit", async () => {
+    const { outcome, mainPrompts, summaryPrompts } = await promptWith({
+      messages: answered,
+      prompt: "d".repeat(40_000),
+    });
+
+    expect(outcome).toMatch(
+      /^The newest message takes about 10,0\d\d tokens, but test\/main has room for only about 7,4\d\d\. Shorten it, send it in parts, or choose a model with a larger context window\.$/,
+    );
+    expect(mainPrompts).toHaveLength(0);
+    expect(summaryPrompts).toHaveLength(0);
+  });
+
+  it("fails the turn with advice when the provider refuses it by itself", async () => {
+    const { outcome, mainPrompts, summaryPrompts } = await promptWith({
+      prompt: large,
+      onMainCall: overflow,
+    });
+
+    expect(outcome).toStartWith("test/main refused the newest message as too large. Shorten it");
+    expect(mainPrompts).toHaveLength(1);
+    expect(summaryPrompts).toHaveLength(0);
+  });
+
+  it("is not refused because of a guessed context limit", async () => {
+    const { outcome, agent } = await promptWith({
+      messages: [
+        { role: "user", content: "short question" },
+        { role: "assistant", content: "ok" },
+      ],
+      prompt: large,
+      contextLimit: null,
+      onMainCall: (call) => {
+        if (call === 1) overflow();
+      },
+    });
+
+    expect(outcome).toBe("completed");
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
+  });
+
+  it("includes earlier messages without an answer as far as they leave room for the steps", async () => {
+    const parts = ["one", "two", "three"].map((name): ModelMessage => ({
+      role: "user",
+      content: `${name} ${"p".repeat(10_000)}`,
+    }));
+    const { outcome, agent, summaryPrompts } = await promptWith({
+      messages: answered,
+      prompt: parts,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(agent.state.messages.slice(1, -1)).toEqual(parts.slice(1));
+    expect(summaryPrompts.join("\n")).toContain("one ppp");
+    expect(summaryPrompts.join("\n")).not.toContain("two ppp");
+  });
 });
