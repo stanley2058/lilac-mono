@@ -160,6 +160,35 @@ describe("bash output sanitizer stream", () => {
     },
   );
 
+  it.each([1_100, 60_000, 120_000])(
+    "hides a password of %d characters that begins like an address",
+    async (length) => {
+      const prefix = "word ".repeat(13_200);
+      for (const start of [`user:80"`, "user:443,", "[::1],", "[::1]:80;"]) {
+        const chunks = [`${prefix}https://${start}${"p".repeat(length)}`, "secret@x.test/ end"];
+        expect(await sanitizeChunks(chunks, [])).toBe(
+          `${prefix}https://<redacted>:<redacted>@x.test/ end`,
+        );
+      }
+    },
+  );
+
+  it("hides a password with a quote in a query value wherever a long line is cut", async () => {
+    const prefix = "word ".repeat(13_200);
+    const url = `?code=https://user:p"secret@x.test/ end`;
+    for (let cut = 1; cut < url.length; cut += 1) {
+      const chunks = [prefix + url.slice(0, cut), url.slice(cut)];
+      expect(await sanitizeChunks(chunks, [])).not.toMatch(/user|secret/);
+    }
+  });
+
+  it("hides a password after an address that text without spaces follows", async () => {
+    const start = `http://localhost:80,${"a/".repeat(80_000)},`;
+    expect(await sanitizeChunks([`${start}https://user:p"`, "secret@x.test/ end"], [])).toBe(
+      `${start}https://<redacted>:<redacted>@x.test/ end`,
+    );
+  });
+
   it("suppresses long authorization values through the line boundary", async () => {
     const value = "a".repeat(64 * 1024 - "Authorization: Bearer ".length);
     expect(
@@ -215,6 +244,9 @@ describe("bash output sanitizer stream", () => {
         `http://[::ffff:10.0.0.1]/${segments}end`,
         `http://[::1]:80,${segments}end`,
         `http://[::1],${segments}end`,
+        `http://[::1]${segments}end`,
+        `http://[::1]${"a".repeat(70_000)}`,
+        `http://localhost:80,${segments}end`,
       ]) {
         expect(await sanitize(url)).toBe(url);
       }

@@ -19,6 +19,7 @@ import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters
 
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
 const MAX_PATTERN_REDACTION_BUFFER_CHARS = 64 * 1024;
+const MAX_USERINFO_CHARS = 128 * 1024;
 export const MIN_PRE_OVERFLOW_RAW_BYTES = 1024 * 1024;
 /**
  * Hard memory ceiling for raw output retained before sanitized output exceeds
@@ -355,25 +356,27 @@ export class StreamingSensitiveAssignmentRedactor {
 
 type OpenSecret = {
   readonly at: number;
-  /** False when only the text that follows decides whether this is a secret. */
-  readonly isCertain: boolean;
+  /** True while the text that follows can still decide whether this is a secret. */
+  readonly canWait: boolean;
 };
 
 const VALUE_END = /[\s"'&#]/g;
 const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
 const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
+const IPV6 = String.raw`\[(?:[\da-f.]*:){2,}[\da-f.]*\]`;
 // Only `/`, `?`, or `#` ends an address. After any other character, the text so far can be the first part
-// of a password, unless more text without a space or `@` follows than a password has.
-const NOT_A_PORT = String.raw`(?!\d{1,5}(?:[/?#]|["'][^\s@]{1024}))`;
-const NOT_AN_IPV6_ADDRESS = String.raw`(?!\[(?:[\da-f.]*:){2,}[\da-f.]*\](?::\d{1,5})?(?:[/?#]|[^\w@:][^\s@]{1024}))`;
+// of a password.
 const OPEN_USERINFO = new RegExp(
-  String.raw`https?:(?:\/?$|\/\/(?!<redacted>:<redacted>)${NOT_AN_IPV6_ADDRESS}[^\s/:@]*(?::${NOT_A_PORT}|$))`,
+  String.raw`h(?:t(?:t(?:ps?:?\/?)?)?)?$|https?:\/\/(?!<redacted>:<redacted>|${IPV6}(?::\d{1,5})?[/?#])[^\s/:@]*(?::(?!\d{1,5}[/?#])|$)`,
   "gi",
 );
 const USERINFO_END = /[\s@]/g;
-const UNENDED_USERINFO = new RegExp(
-  String.raw`(https?:\/\/)${NOT_AN_IPV6_ADDRESS}[^\s/:@"'&#]*(?::${NOT_A_PORT}[^\s@"'&#]*|$)`,
-  "gi",
+// Text without a space or `@` for this long is hardly a password, so here a port can end at other
+// punctuation, and an IPv6 address at its bracket.
+const PORT = String.raw`\d{1,5}[^\w.~%!$*+=:-]`;
+const LONG_USERINFO = new RegExp(
+  String.raw`(https?:\/\/)(?!${IPV6}(?:[^:]|:${PORT}))[^\s/:@"'&#]*(?::(?!${PORT})[^\s@"'&#]*|$)`,
+  "iy",
 );
 const REDACTED_USERINFO_END = /https?:\/\/<redacted>:<redacted>$/i;
 const TOKEN_PREFIX = /github_pat_|gh[pousr]_|\b(?:xox[baprs]-|sk-|AIza)/g;
@@ -392,15 +395,30 @@ function findUnended(text: string, start: RegExp, end: RegExp): RegExpExecArray 
   return null;
 }
 
-/** Finds a user name whose `@` is still to come, or the value that such a name begins in. */
-function findOpenUserinfo(text: string): number {
-  const at = findUnended(text, OPEN_USERINFO, USERINFO_END)?.index;
-  if (at === undefined) return -1;
+/**
+ * Finds the first user name whose `@` can still come, or the value that such a name begins in. Hides those
+ * before it that waited too long and do not look like an address.
+ */
+function findOpenUserinfo(text: string): { readonly text: string; readonly at: number } {
+  let output = "";
+  let copiedFrom = 0;
+  let next = findUnended(text, OPEN_USERINFO, USERINFO_END);
+  while (next && text.length - next.index >= MAX_USERINFO_CHARS) {
+    LONG_USERINFO.lastIndex = next.index;
+    const long = LONG_USERINFO.exec(text);
+    if (long) {
+      output += `${text.slice(copiedFrom, next.index)}${long[1]}<redacted>:<redacted>`;
+      copiedFrom = LONG_USERINFO.lastIndex;
+    }
+    OPEN_USERINFO.lastIndex = long ? copiedFrom : next.index + 1;
+    next = OPEN_USERINFO.exec(text);
+  }
+  if (!next) return { text: output + text.slice(copiedFrom), at: -1 };
 
-  const before = text.slice(0, at);
-  const header = HEADER_WITHOUT_VALUE.exec(before)?.index ?? at;
-  const query = findUnended(before, OPEN_QUERY_VALUE, VALUE_END)?.index ?? at;
-  return Math.min(at, header, query);
+  const before = output + text.slice(copiedFrom, next.index);
+  const header = HEADER_WITHOUT_VALUE.exec(before)?.index ?? before.length;
+  const query = findUnended(before, OPEN_QUERY_VALUE, VALUE_END)?.index ?? before.length;
+  return { text: before + text.slice(next.index), at: Math.min(header, query) };
 }
 
 /** Finds the first secret that the end of `text` can cut off, or else the last word. */
@@ -410,23 +428,25 @@ function findOpenSecret(text: string, userinfo: number): OpenSecret {
   // A longer word can still end with the first part of a marker.
   const lastWord = LAST_WORD.exec(text)?.index ?? text.length - LONGEST_MARKER;
   const isRedactedUserinfo = REDACTED_USERINFO_END.test(text.slice(-64));
+  const undecided = (at: number): OpenSecret => ({
+    at,
+    canWait: text.length - at < MAX_PATTERN_REDACTION_BUFFER_CHARS,
+  });
 
+  // Of two at the same place, the first one counts: a password goes on where the query value would end.
   const open: readonly OpenSecret[] = [
-    { at: query?.index ?? -1, isCertain: true },
-    { at: isRedactedUserinfo ? text.length : -1, isCertain: true },
-    { at: userinfo, isCertain: false },
-    { at: text.search(HEADER_WITHOUT_VALUE), isCertain: false },
-    { at: text.search(OPEN_QUERY_NAME), isCertain: false },
-    { at: token?.index ?? -1, isCertain: false },
-    { at: lastWord, isCertain: false },
+    { at: userinfo, canWait: true },
+    // A value that has not begun can still be a URL with a password.
+    { at: query?.index ?? -1, canWait: text.endsWith(query?.[0] ?? "") },
+    { at: isRedactedUserinfo ? text.length : -1, canWait: false },
+    undecided(text.search(HEADER_WITHOUT_VALUE)),
+    undecided(text.search(OPEN_QUERY_NAME)),
+    undecided(token?.index ?? -1),
+    undecided(lastWord),
   ];
   return open
     .filter(({ at }) => at >= 0)
     .reduce((first, next) => (first.at <= next.at ? first : next));
-}
-
-function isTooLong(text: string, at: number): boolean {
-  return text.length - at >= MAX_PATTERN_REDACTION_BUFFER_CHARS;
 }
 
 class StreamingPatternRedactor {
@@ -462,21 +482,15 @@ class StreamingPatternRedactor {
   }
 
   private cutLongLine(): string {
-    const userinfo = findOpenUserinfo(this.carry);
-    // No password is this long. Text without a space after a port number looks like one.
-    const isPort = userinfo >= 0 && isTooLong(this.carry, userinfo);
-    const text = isPort
-      ? this.carry.slice(0, userinfo) +
-        this.carry.slice(userinfo).replace(UNENDED_USERINFO, "$1<redacted>:<redacted>")
-      : this.carry;
-    const open = findOpenSecret(text, isPort ? -1 : userinfo);
+    const { text, at } = findOpenUserinfo(this.carry);
+    const open = findOpenSecret(text, at);
     const rest = text.slice(open.at);
     const before = this.redactPart(text.slice(0, open.at));
     if (this.openValueEnd) {
       this.carry = this.dropOpenValue(rest);
       return before;
     }
-    if (!open.isCertain && !isTooLong(text, open.at)) {
+    if (open.canWait) {
       this.carry = rest;
       return before;
     }
