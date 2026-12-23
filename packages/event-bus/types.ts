@@ -169,6 +169,12 @@ export type WorkOrFanoutSubscriptionOptions = {
   consumerId?: string;
   /** Destroy this consumer group when the subscription stops. */
   ephemeral?: boolean;
+  /**
+   * Hand out each entry only once every older one is settled or parked. An entry that waits for a
+   * retry therefore holds back all newer ones. Only for a group with one reader, because a reader
+   * takes over at its start what others hold.
+   */
+  ordered?: boolean;
   batch?: SubscriptionWaitOptions;
 };
 

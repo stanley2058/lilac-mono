@@ -54,3 +54,15 @@ local function claim_source(stream, group, consumer, id)
   local claimed = redis.call("XCLAIM", stream, group, consumer, 0, id)
   return #claimed == 1 and claimed[1][1] == id
 end
+
+local function oldest_open(stream, group, state_prefix)
+  local start = "-"
+  while true do
+    local page = redis.call("XPENDING", stream, group, start, "+", 64)
+    for _, entry in ipairs(page) do
+      if redis.call("HGET", state_prefix .. entry[1], "state") ~= "parked-manual" then return entry[1] end
+    end
+    if #page < 64 then return nil end
+    start = "(" .. page[#page][1]
+  end
+end

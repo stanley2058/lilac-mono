@@ -10,6 +10,7 @@ import {
   BEGIN_TERMINAL_SCRIPT,
   CLAIM_RECOVERABLE_SCRIPT,
   COMMIT_SCRIPT,
+  END_LEASES_SCRIPT,
   FINALIZE_TERMINAL_SCRIPT,
   HEARTBEAT_SCRIPT,
   PARK_SCRIPT,
@@ -124,6 +125,8 @@ export type ManagedParkResult = { readonly status: "parked" } | { readonly statu
 
 export type ManagedRecoveryResult =
   | { readonly status: "none" }
+  /** Ordered delivery only: the oldest entry is not due yet, so nothing newer may be read. */
+  | { readonly status: "waiting"; readonly delayMs: number }
   | { readonly status: "claimed"; readonly id: string; readonly claim: ManagedClaim }
   | {
       readonly status: "exhausted";
@@ -340,6 +343,7 @@ export class RedisManagedDelivery {
     private readonly physicalGroup: string,
     private readonly consumerId: string,
     private readonly ownerId: string,
+    private readonly ordered = false,
   ) {
     if (
       streamKey.length === 0 ||
@@ -382,6 +386,8 @@ export class RedisManagedDelivery {
         token,
         this.ownerId,
         String(MANAGED_REDIS_LEASE_MS),
+        this.ordered ? "1" : "0",
+        this.statePrefix,
       ),
     );
     if (response.status === "panic") return panic(response.message);
@@ -534,6 +540,7 @@ export class RedisManagedDelivery {
         this.statePrefix,
         String(MANAGED_REDIS_LEASE_MS),
         String(RECOVERY_SCAN_LIMIT),
+        this.ordered ? "1" : "0",
         ...orphanDeliveryIds,
       );
     let response: DecodedRecoveryResponse = decodeClaimRecoverableResponse(
@@ -551,6 +558,7 @@ export class RedisManagedDelivery {
       if (response.status === "orphans") return { status: "none" };
     }
     if (response.status === "none") return { status: "none" };
+    if (response.status === "waiting") return response;
     assertId(response.id);
     if (response.status === "claimed") {
       if (
@@ -587,6 +595,19 @@ export class RedisManagedDelivery {
     }
     assertTerminalMaterial(response.material);
     return response;
+  }
+
+  /** Makes what this reader, or every other one, still holds recoverable at once. */
+  async endLeases(holder: "own" | "other"): Promise<void> {
+    await this.redis.eval(
+      END_LEASES_SCRIPT,
+      2,
+      this.leaseKey,
+      this.terminalKey,
+      this.statePrefix,
+      this.ownerId,
+      holder,
+    );
   }
 
   async beginTerminal(

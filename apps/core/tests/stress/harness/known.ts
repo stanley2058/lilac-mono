@@ -25,11 +25,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "old-threads": ["GROWTH"],
   // The store accepts a name of 1,024 characters, the event schema 512. The event stays in Redis.
   "attachment-name-513": ["DEADLETTER", "POISON", "STUCK"],
-  // An event whose reader is gone waits for its 60 s lease. The next reader takes newer events first, so
-  // this one lands at the end of the text.
-  "lost-redis-reply": ["CORRUPT"],
-  "crash-output": ["CORRUPT"],
-  "stop-output": ["CORRUPT"],
   // The timer that enforces the shutdown deadline runs on the blocked event loop.
   "stop-while-busy": ["MEMORY", "SHUTDOWN", "STALL"],
   // A write that fails for lack of space ends the process.
@@ -108,9 +103,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */
 const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
-  // The cause of `crash-output`, when the crash comes while an event is applied. If Core then starts the
-  // reply again, the late event puts a paragraph of the first try back.
-  "random-crash": ["CORRUPT", "REPEAT"],
   // Each step decodes, hashes, copies, and stores the whole history again. With 1,000 turns, that takes
   // about 0.6 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],

@@ -3,6 +3,8 @@ if not type_is(KEYS[2], "hash", true) then return {"panic", "state-type"} end
 if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or not type_is(KEYS[5], "zset", true) then
   return {"panic", "index-type"}
 end
+-- A refused entry stays pending without state, and recovery hands it out in its turn.
+if ARGV[8] == "1" and oldest_open(KEYS[1], ARGV[2], ARGV[9]) ~= ARGV[1] then return {"stale"} end
 if not source_exists(KEYS[1], ARGV[1]) then return {"panic", "source-missing"} end
 local owner = pending_owner(KEYS[1], ARGV[2], ARGV[1])
 if owner == nil then return {"panic", "pending-missing"} end

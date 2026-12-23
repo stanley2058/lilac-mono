@@ -1641,7 +1641,8 @@ export class RedisStreamsBus implements RawBus {
     let managedDelivery: RedisManagedDelivery | null = null;
     let managedRedisClient: Redis | null = null;
     let createdGroup = false;
-    const subscriptionOwnerKey = `${streamKey}:subscription-owner:${this.ownerId}:${randomConsumerId()}`;
+    const subscriptionOwner = `${this.ownerId}:${randomConsumerId()}`;
+    const subscriptionOwnerKey = `${streamKey}:subscription-owner:${subscriptionOwner}`;
     const subscriptionRegistryKey = `${streamKey}:subscription-owners:v1`;
     let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
     let maintenanceCursor = "0";
@@ -1713,6 +1714,7 @@ export class RedisStreamsBus implements RawBus {
       });
     };
     const ephemeral = opts.mode !== "tail" && Boolean(opts.ephemeral);
+    const ordered = opts.mode !== "tail" && Boolean(opts.ordered);
     const ephemeralIncarnation = ephemeral ? randomConsumerId() : undefined;
     const tailMaxMessages =
       opts.mode === "tail" ? (opts.batch?.maxMessages ?? DEFAULT_MAX_MESSAGES) : 1;
@@ -1775,8 +1777,10 @@ export class RedisStreamsBus implements RawBus {
           streamKey,
           group,
           consumerId,
-          this.ownerId,
+          subscriptionOwner,
+          ordered,
         );
+        if (ordered) await managedDelivery.endLeases("other");
       }
       return Result.ok(undefined);
     };
@@ -2045,6 +2049,8 @@ export class RedisStreamsBus implements RawBus {
 
     type ActiveAttempt = { shutdown(): void };
     let activeAttempt: ActiveAttempt | null = null;
+    let heldEntry: { readonly id: Cursor; readonly lease: ManagedLease; finished: boolean } | null =
+      null;
 
     const runTailLoop = async (): Promise<ResultType<void, EventDeliveryDoneError>> => {
       if (opts.mode !== "tail") {
@@ -2416,6 +2422,8 @@ export class RedisStreamsBus implements RawBus {
         lease: ManagedLease,
       ): Promise<EntryHandlingResult> => {
         const scope = startLeaseHeartbeat(entry.id, lease);
+        const held = { id: entry.id, lease, finished: false };
+        heldEntry = held;
         type HandlerCompletion =
           | { readonly status: "action"; readonly action: RawDeliveryAction }
           | {
@@ -2439,10 +2447,10 @@ export class RedisStreamsBus implements RawBus {
           catch: captureRedisStreamsFailure,
         }).then(async (invoked) =>
           settleRedisStreamsCapture(invoked).match<Promise<HandlerCompletion>>({
-            ok: async (action) => ({
-              status: "action",
-              action,
-            }),
+            ok: async (action) => {
+              held.finished = action.disposition === "commit" && !scope.signal.aborted;
+              return { status: "action", action };
+            },
             err: async (failure) => {
               const phase = failure.kind === "panic" ? "delivery-action" : "handler";
               await reportFatal(
@@ -2605,6 +2613,18 @@ export class RedisStreamsBus implements RawBus {
         );
       };
 
+      const waitForOldestEntry = (delayMs: number): Promise<void> =>
+        new Promise((resolve) => {
+          if (abortController.signal.aborted) return resolve();
+          const finish = (): void => {
+            clearTimeout(timer);
+            abortController.signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, delayMs);
+          abortController.signal.addEventListener("abort", finish);
+        });
+
       let recoveryBatchSize = 0;
       while (!abortController.signal.aborted) {
         const recovered = await captureTransport(
@@ -2620,6 +2640,10 @@ export class RedisStreamsBus implements RawBus {
         switch (recovery.status) {
           case "none":
             break;
+          case "waiting":
+            // Another reader can settle the entry before its lease ends, so look again after a while.
+            await waitForOldestEntry(Math.min(recovery.delayMs, blockMs));
+            continue;
           case "terminal": {
             const recoveryId = recovery.id;
             const recoveryLease = recovery.lease;
@@ -2668,7 +2692,7 @@ export class RedisStreamsBus implements RawBus {
           return Result.err(recoveryHandled.error);
         }
         if (abortController.signal.aborted) break;
-        if (recoveryHandled && ++recoveryBatchSize < 64) continue;
+        if (recoveryHandled && (ordered || ++recoveryBatchSize < 64)) continue;
         recoveryBatchSize = 0;
 
         const read = settleRedisStreamsCapture(
@@ -2814,10 +2838,26 @@ export class RedisStreamsBus implements RawBus {
       });
     });
 
+    // Uses the shared connection, because the delivery connection is closed by now and its last
+    // command may have lost its reply.
+    const releaseHeldEntry = async (physicalGroup: string, consumer: string): Promise<void> => {
+      const managed = new RedisManagedDelivery(
+        this.redis,
+        streamKey,
+        physicalGroup,
+        consumer,
+        subscriptionOwner,
+        ordered,
+      );
+      if (heldEntry?.finished) await managed.commit(heldEntry.id, heldEntry.lease);
+      await managed.endLeases("own");
+    };
+
     const cleanupGroup = async (): Promise<CleanupAttempt> => {
       const cleanGroup = async (): Promise<CleanupAttempt> => {
         clearInterval(maintenanceTimer);
         await maintenancePending;
+        if (ordered && group && consumerId) await releaseHeldEntry(group, consumerId);
         if (group && consumerId) {
           await this.redis.del(subscriptionOwnerKey);
           if (ephemeral && createdGroup) {

@@ -58,6 +58,7 @@ import { createNativeExecution, type NativeRunnerControl } from "./execution";
 import { nativeFailure } from "./errors";
 import { createNativeGateway } from "./gateway";
 import { captureError } from "../../shared/error-capture";
+import { consumerId } from "../../shared/event-bus-consumer";
 import { createNativeOperator, NATIVE_OPERATOR_PORT } from "./operator";
 import type { NativeAuthenticator } from "./auth";
 import { createNativeMetrics } from "./metrics";
@@ -607,7 +608,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           mode: "fanout",
           startFrom: "beginning",
           subscriptionId: `${options.subscriptionPrefix}:native-output`,
-          consumerId: `${options.subscriptionPrefix}:native-output:${process.pid}`,
+          consumerId: consumerId(`${options.subscriptionPrefix}:native-output`),
+          ordered: true,
         },
         async (message) =>
           Result.gen(function* () {

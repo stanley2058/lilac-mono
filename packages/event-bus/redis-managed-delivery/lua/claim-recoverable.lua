@@ -11,6 +11,7 @@ local token = ARGV[4]
 local state_prefix = ARGV[5]
 local lease_ms = tonumber(ARGV[6])
 local limit = tonumber(ARGV[7])
+local ordered = ARGV[8] == "1"
 local now = now_ms()
 
 local function state_key(id)
@@ -77,7 +78,7 @@ local function validate_reason(raw)
   return raw
 end
 
-for index = 8, #ARGV, 2 do
+for index = 9, #ARGV, 2 do
   local id = ARGV[index]
   local delivery_id = ARGV[index + 1]
   if not valid_stream_id(id) or not delivery_id or string.len(delivery_id) ~= 64
@@ -100,10 +101,16 @@ for index = 8, #ARGV, 2 do
   elseif not type_is(key, "hash", false) then return {"panic", "state-type"} end
 end
 
-local cursor = redis.call("GET", KEYS[5]) or "-"
-if cursor ~= "-" and not valid_stream_id(cursor) then return {"panic", "cursor-malformed"} end
-local start = cursor == "-" and "-" or "(" .. cursor
-local pending = redis.call("XPENDING", KEYS[1], group, start, "+", limit)
+local head = ordered and oldest_open(KEYS[1], group, state_prefix) or nil
+local pending
+if ordered then
+  pending = head and redis.call("XPENDING", KEYS[1], group, head, head, 1) or {}
+else
+  local cursor = redis.call("GET", KEYS[5]) or "-"
+  if cursor ~= "-" and not valid_stream_id(cursor) then return {"panic", "cursor-malformed"} end
+  local start = cursor == "-" and "-" or "(" .. cursor
+  pending = redis.call("XPENDING", KEYS[1], group, start, "+", limit)
+end
 local orphan_ids = {}
 for _, entry in ipairs(pending) do
   if type(entry) ~= "table" or #entry < 4 or type(entry[1]) ~= "string" or type(entry[2]) ~= "string"
@@ -120,7 +127,18 @@ if #pending < limit then redis.call("SET", KEYS[5], "-")
 else redis.call("SET", KEYS[5], pending[#pending][1]) end
 if #orphan_ids > 0 then return {"orphans", orphan_ids} end
 
-local terminal = redis.call("ZRANGEBYSCORE", KEYS[4], "-inf", now, "WITHSCORES", "LIMIT", 0, limit)
+local function recoverable(index_key)
+  if not ordered then
+    return redis.call("ZRANGEBYSCORE", index_key, "-inf", now, "WITHSCORES", "LIMIT", 0, limit)
+  end
+  local score = head and redis.call("ZSCORE", index_key, head)
+  if not score then return {} end
+  -- An ordered reader asks only between entries, so a lease of its own is left from a reply that was lost.
+  if tonumber(score) > now and redis.call("HGET", state_key(head), "owner_id") ~= owner_id then return {} end
+  return {head, score}
+end
+
+local terminal = recoverable(KEYS[4])
 for index = 1, #terminal, 2 do
   local id = terminal[index]
   local score = tonumber(terminal[index + 1])
@@ -181,7 +199,7 @@ for index = 1, #terminal, 2 do
     tostring(index_score), index_max_len, ttl_seconds}
 end
 
-local due = redis.call("ZRANGEBYSCORE", KEYS[2], "-inf", now, "WITHSCORES", "LIMIT", 0, limit)
+local due = recoverable(KEYS[2])
 for index = 1, #due, 2 do
   local id = due[index]
   local score = tonumber(due[index + 1])
@@ -201,7 +219,7 @@ for index = 1, #due, 2 do
   return {"claimed", id, tostring(candidate[3]), token, candidate[2], tostring(deadline)}
 end
 
-local expired = redis.call("ZRANGEBYSCORE", KEYS[3], "-inf", now, "WITHSCORES", "LIMIT", 0, limit)
+local expired = recoverable(KEYS[3])
 for index = 1, #expired, 2 do
   local id = expired[index]
   local score = tonumber(expired[index + 1])
@@ -236,4 +254,10 @@ for index = 1, #expired, 2 do
   return {"claimed", id, tostring(candidate[3]), token, candidate[2], tostring(deadline)}
 end
 
+if head then
+  local score = redis.call("ZSCORE", KEYS[2], head) or redis.call("ZSCORE", KEYS[3], head)
+    or redis.call("ZSCORE", KEYS[4], head)
+  if not score then return {"panic", "index-mismatch"} end
+  return {"waiting", tostring(tonumber(score) - now)}
+end
 return {"none"}
