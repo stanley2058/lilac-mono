@@ -282,7 +282,7 @@ describe("JobService", () => {
     ).mockRejectedValueOnce(new Error("no space left on device"));
     try {
       const job = ok<JobRecord>(
-        await start(service, "head -c 1048576 /dev/zero | tr '\\0' 'x'; echo last; exit 3"),
+        await start(service, "head -c 2097152 /dev/zero | tr '\\0' 'x'; echo last; exit 3"),
       );
       const ended = await untilEnded(service, job.jobId);
       expect(ended.exitCode).toBe(3);

@@ -10,7 +10,6 @@ import {
   createBashOutputSanitizer,
   getPreOverflowRawByteLimit,
   MAX_PRE_OVERFLOW_RAW_BYTES,
-  MIN_PRE_OVERFLOW_RAW_BYTES,
   readSanitizedStreamTextCapped,
   readSanitizedStreamTextCappedResult,
 } from "../../src/tools/bash-output-sanitizer";
@@ -22,6 +21,12 @@ async function sanitizeChunks(
 ): Promise<string> {
   const sanitizer = createBashOutputSanitizer(secrets);
   return chunks.map((chunk) => sanitizer.write(Buffer.from(chunk))).join("") + sanitizer.end();
+}
+
+function chunksOf(text: string, size: number): string[] {
+  return Array.from({ length: Math.ceil(text.length / size) }, (_, index) =>
+    text.slice(index * size, (index + 1) * size),
+  );
 }
 
 function chunkPartitions(input: string): string[][] {
@@ -65,8 +70,8 @@ function streamFromBytes(chunks: readonly Uint8Array[]): ReadableStream<Uint8Arr
 
 describe("bash output sanitizer stream", () => {
   it("scales and hard-caps pre-overflow raw retention", () => {
-    expect(getPreOverflowRawByteLimit(0)).toBe(MIN_PRE_OVERFLOW_RAW_BYTES);
-    expect(getPreOverflowRawByteLimit(512 * 1024)).toBe(2 * 1024 * 1024 + 64 * 1024);
+    expect(getPreOverflowRawByteLimit(0)).toBe(4 * 1024 * 1024);
+    expect(getPreOverflowRawByteLimit(512 * 1024)).toBe(6 * 1024 * 1024);
     expect(getPreOverflowRawByteLimit(Number.POSITIVE_INFINITY)).toBe(MAX_PRE_OVERFLOW_RAW_BYTES);
     expect(getPreOverflowRawByteLimit(Number.MAX_SAFE_INTEGER)).toBe(MAX_PRE_OVERFLOW_RAW_BYTES);
   });
@@ -125,7 +130,7 @@ describe("bash output sanitizer stream", () => {
   });
 
   it("suppresses long token continuations after a pattern buffer flush", async () => {
-    const prefix = "x".repeat(64 * 1024 - 300);
+    const prefix = `${"x".repeat(64 * 1024 - 301)},`;
     const tokenStart = `github_pat_${"A".repeat(289)}`;
     const tokenEnd = `${"B".repeat(400)} suffix`;
     expect(await sanitizeChunks([`${prefix}${tokenStart}`, tokenEnd], [])).toBe(
@@ -185,8 +190,49 @@ describe("bash output sanitizer stream", () => {
   it("hides a password after an address that text without spaces follows", async () => {
     const start = `http://localhost:80,${"a/".repeat(80_000)},`;
     expect(await sanitizeChunks([`${start}https://user:p"`, "secret@x.test/ end"], [])).toBe(
-      `${start}https://<redacted>:<redacted>@x.test/ end`,
+      "http://<redacted>:<redacted>@x.test/ end",
     );
+  });
+
+  it("hides a password that begins with a known secret in a long line", async () => {
+    const prefix = "word ".repeat(13_200);
+    for (const rest of ["", "hidden"]) {
+      const chunks = [`${prefix}https://alice:first`, `${rest}@x.test/path end`];
+      expect(await sanitizeChunks(chunks, ["alice", "first"])).toBe(
+        `${prefix}https://<redacted>:<redacted>@x.test/path end`,
+      );
+    }
+  });
+
+  it.each([64 * 1024, 4 * 1024])(
+    "redacts a long line in chunks of %d as it does a complete line",
+    async (size) => {
+      const long = "a".repeat(135_000);
+      for (const line of [
+        `https://a&b:${long}@x.test/ end`,
+        `https://a"b:${long}@x.test/ end`,
+        `http://[fe80::1%25eth0]/${long}`,
+        `?code=${"http://localhost:80,".repeat(200_000)}`,
+        `"authorization":"Basic hidden=","a":"https://user:hidden@x.test/",`.repeat(40_000),
+      ]) {
+        const complete = await sanitizeChunks([`${line}\n`], []);
+        expect(`${await sanitizeChunks(chunksOf(line, size), [])}\n`).toBe(complete);
+      }
+    },
+  );
+
+  it("hides all of a value that is too long to hold", async () => {
+    const long = "hidden,".repeat(300_000);
+    for (const [text, shown] of [
+      [`?code=${long}","next":"visible"`, `?code=<redacted>","next":"visible"`],
+      [`Authorization: Digest ${long}\nvisible`, "Authorization: <redacted>\nvisible"],
+      [
+        `Authorization: Digest a=b,\n  ${long} ${long}\nvisible`,
+        "Authorization: <redacted>\n  <redacted>\nvisible",
+      ],
+    ] as const) {
+      expect(await sanitizeChunks(chunksOf(text, 64 * 1024), [])).toBe(shown);
+    }
   });
 
   it("suppresses long authorization values through the line boundary", async () => {
@@ -227,13 +273,7 @@ describe("bash output sanitizer stream", () => {
   it.each([64 * 1024, 4 * 1024])(
     "tells a port from a password in long text without spaces in chunks of %d",
     async (size) => {
-      const sanitize = (text: string) =>
-        sanitizeChunks(
-          Array.from({ length: Math.ceil(text.length / size) }, (_, index) =>
-            text.slice(index * size, (index + 1) * size),
-          ),
-          [],
-        );
+      const sanitize = (text: string) => sanitizeChunks(chunksOf(text, size), []);
       const segments = "a/".repeat(80_000);
 
       for (const url of [
@@ -252,7 +292,7 @@ describe("bash output sanitizer stream", () => {
       }
       for (const start of ["", "8443", "123456/", "8443-/"]) {
         expect(await sanitize(`https://user:${start}${"p".repeat(160_000)}@x.test/ end`)).toBe(
-          "https://<redacted>:<redacted> end",
+          "https://<redacted>:<redacted>@x.test/ end",
         );
       }
     },
@@ -356,6 +396,14 @@ describe("bash output sanitizer stream", () => {
 
   it("does not split Unicode surrogate pairs at the carry boundary", async () => {
     expect(await sanitizeChunks(["😀A"], ["abc"])).toBe("😀A");
+  });
+
+  it("does not split Unicode surrogate pairs in a long line without spaces", () => {
+    const text = `a${"😀".repeat(600_000)}`;
+    const sanitizer = createBashOutputSanitizer([]);
+    const parts = [sanitizer.write(Buffer.from(text)), sanitizer.end()];
+    expect(parts.every((part) => part !== "" && part.isWellFormed())).toBeTrue();
+    expect(parts.join("")).toBe(text);
   });
 
   it("normalizes malformed UTF-16 literals consistently", async () => {

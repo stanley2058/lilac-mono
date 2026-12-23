@@ -6,11 +6,10 @@ import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { AuthorizationHeaderRedactor, HEADER_WITHOUT_VALUE } from "./bash-authorization-redactor";
+import { AuthorizationHeaderRedactor } from "./bash-authorization-redactor";
 import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
 import {
   redactSecrets,
-  SECRET_QUERY_NAME,
   SECRET_QUERY_VALUE_BODY,
   SECRET_VALUE_BODY,
   SECRET_VALUE_OPENING,
@@ -18,9 +17,10 @@ import {
 import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
 
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
-const MAX_PATTERN_REDACTION_BUFFER_CHARS = 64 * 1024;
-const MAX_USERINFO_CHARS = 128 * 1024;
-export const MIN_PRE_OVERFLOW_RAW_BYTES = 1024 * 1024;
+/** A line without a break is released at its last space from this length on. */
+const LONG_LINE_CHARS = 64 * 1024;
+/** Text without a space is redacted whole up to this length. No secret is half as long. */
+const MAX_HELD_CHARS = 1024 * 1024;
 /**
  * Hard memory ceiling for raw output retained before sanitized output exceeds
  * its preview cap. Complete overflow retention is abandoned at this boundary.
@@ -30,8 +30,7 @@ export const MAX_PRE_OVERFLOW_RAW_BYTES = 64 * 1024 * 1024;
 export function getPreOverflowRawByteLimit(maxChars: number): number {
   if (maxChars === Number.POSITIVE_INFINITY) return MAX_PRE_OVERFLOW_RAW_BYTES;
   const normalizedMaxChars = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 0;
-  const scaledLimit = normalizedMaxChars * 4 + MAX_PATTERN_REDACTION_BUFFER_CHARS;
-  return Math.min(MAX_PRE_OVERFLOW_RAW_BYTES, Math.max(MIN_PRE_OVERFLOW_RAW_BYTES, scaledLimit));
+  return Math.min(MAX_PRE_OVERFLOW_RAW_BYTES, (normalizedMaxChars + MAX_HELD_CHARS) * 4);
 }
 const SENSITIVE_ASSIGNMENT_KEY_PARTS = [
   "TOKEN",
@@ -354,126 +353,54 @@ export class StreamingSensitiveAssignmentRedactor {
   }
 }
 
-type OpenSecret = {
-  readonly at: number;
-  /** True while the text that follows can still decide whether this is a secret. */
-  readonly canWait: boolean;
-};
-
-const VALUE_END = /[\s"'&#]/g;
-const OPEN_QUERY_VALUE = new RegExp(SECRET_QUERY_NAME + SECRET_VALUE_OPENING, "gi");
-const OPEN_QUERY_NAME = /[?&][a-z0-9_.%+-]{0,256}$/i;
-const IPV6 = String.raw`\[(?:[\da-f.]*:){2,}[\da-f.]*\]`;
-// Only `/`, `?`, or `#` ends an address. After any other character, the text so far can be the first part
-// of a password.
-const OPEN_USERINFO = new RegExp(
-  String.raw`h(?:t(?:t(?:ps?:?\/?)?)?)?$|https?:\/\/(?!<redacted>:<redacted>|${IPV6}(?::\d{1,5})?[/?#])[^\s/:@]*(?::(?!\d{1,5}[/?#])|$)`,
-  "gi",
-);
-const USERINFO_END = /[\s@]/g;
-// Text without a space or `@` for this long is hardly a password, so here a port can end at other
-// punctuation, and an IPv6 address at its bracket.
-const PORT = String.raw`\d{1,5}[^\w.~%!$*+=:-]`;
-const LONG_USERINFO = new RegExp(
-  String.raw`(https?:\/\/)(?!${IPV6}(?:[^:]|:${PORT}))[^\s/:@"'&#]*(?::(?!${PORT})[^\s@"'&#]*|$)`,
-  "iy",
-);
-const REDACTED_USERINFO_END = /https?:\/\/<redacted>:<redacted>$/i;
-const TOKEN_PREFIX = /github_pat_|gh[pousr]_|\b(?:xox[baprs]-|sk-|AIza)/g;
-const TOKEN_END = /[^\w-]/g;
-const LAST_WORD = /(?<![\w-])[\w-]{0,256}$/;
-const LONGEST_MARKER = "authorization".length;
-
-/** Finds the first match of `start` that no match of `end` follows. Both patterns are global. */
-function findUnended(text: string, start: RegExp, end: RegExp): RegExpExecArray | null {
-  start.lastIndex = 0;
-  for (let match = start.exec(text); match; match = start.exec(text)) {
-    end.lastIndex = start.lastIndex;
-    if (!end.test(text)) return match;
-    start.lastIndex = end.lastIndex;
-  }
-  return null;
-}
+const LAST_SPACE = /\s\S*$/;
+const LAST_DELIMITER = /[\s,;"'&|][^\s,;"'&|]*$/;
+const VALUE_END = /[\s"'&#]/;
+const CUT_TRIES = 16;
+const GOLDEN_RATIO = 0.618;
 
 /**
- * Finds the first user name whose `@` can still come, or the value that such a name begins in. Hides those
- * before it that waited too long and do not look like an address.
+ * Finds where a text can be divided so that both parts show what the whole shows. At least half of the text
+ * follows that place, so a secret that starts before it has its end in the text.
  */
-function findOpenUserinfo(text: string): { readonly text: string; readonly at: number } {
-  let output = "";
-  let copiedFrom = 0;
-  let next = findUnended(text, OPEN_USERINFO, USERINFO_END);
-  while (next && text.length - next.index >= MAX_USERINFO_CHARS) {
-    LONG_USERINFO.lastIndex = next.index;
-    const long = LONG_USERINFO.exec(text);
-    if (long) {
-      output += `${text.slice(copiedFrom, next.index)}${long[1]}<redacted>:<redacted>`;
-      copiedFrom = LONG_USERINFO.lastIndex;
-    }
-    OPEN_USERINFO.lastIndex = long ? copiedFrom : next.index + 1;
-    next = OPEN_USERINFO.exec(text);
+function findSafeCut(text: string): number {
+  const redacted = redactSecrets(text);
+  for (let tries = 0; tries < CUT_TRIES; tries += 1) {
+    // Uneven distances, because in a repeated text even ones can all lead into the same secret.
+    const limit = Math.floor((text.length / 2) * (1 - ((tries * GOLDEN_RATIO) % 1)));
+    const delimiter = text.slice(0, limit).search(LAST_DELIMITER);
+    const isInsidePair = /[\uDC00-\uDFFF]/.test(text.charAt(limit));
+    const cut = delimiter > 0 ? delimiter : limit - Number(isInsidePair);
+    if (redactSecrets(text.slice(0, cut)) + redactSecrets(text.slice(cut)) === redacted) return cut;
   }
-  if (!next) return { text: output + text.slice(copiedFrom), at: -1 };
-
-  const before = output + text.slice(copiedFrom, next.index);
-  const header = HEADER_WITHOUT_VALUE.exec(before)?.index ?? before.length;
-  const query = findUnended(before, OPEN_QUERY_VALUE, VALUE_END)?.index ?? before.length;
-  return { text: before + text.slice(next.index), at: Math.min(header, query) };
-}
-
-/** Finds the first secret that the end of `text` can cut off, or else the last word. */
-function findOpenSecret(text: string, userinfo: number): OpenSecret {
-  const query = findUnended(text, OPEN_QUERY_VALUE, VALUE_END);
-  const token = findUnended(text, TOKEN_PREFIX, TOKEN_END);
-  // A longer word can still end with the first part of a marker.
-  const lastWord = LAST_WORD.exec(text)?.index ?? text.length - LONGEST_MARKER;
-  const isRedactedUserinfo = REDACTED_USERINFO_END.test(text.slice(-64));
-  const undecided = (at: number): OpenSecret => ({
-    at,
-    canWait: text.length - at < MAX_PATTERN_REDACTION_BUFFER_CHARS,
-  });
-
-  // Of two at the same place, the first one counts: a password goes on where the query value would end.
-  const open: readonly OpenSecret[] = [
-    { at: userinfo, canWait: true },
-    // A value that has not begun can still be a URL with a password.
-    { at: query?.index ?? -1, canWait: text.endsWith(query?.[0] ?? "") },
-    { at: isRedactedUserinfo ? text.length : -1, canWait: false },
-    undecided(text.search(HEADER_WITHOUT_VALUE)),
-    undecided(text.search(OPEN_QUERY_NAME)),
-    undecided(token?.index ?? -1),
-    undecided(lastWord),
-  ];
-  return open
-    .filter(({ at }) => at >= 0)
-    .reduce((first, next) => (first.at <= next.at ? first : next));
+  return -1;
 }
 
 class StreamingPatternRedactor {
-  private carry = "";
+  private held = "";
+  /** The length of the held text from which on a part of it can be released. */
+  private releaseAt = LONG_LINE_CHARS;
   private isMidLine = false;
-  private openValueEnd: RegExp | null = null;
-  /** Backslashes that belong to the next character of an open value. */
-  private droppedEscapes = "";
+  /** Ends a value that was too long to hold. */
+  private droppedUntil: RegExp | null = null;
   private readonly assignmentRedactor = new StreamingSensitiveAssignmentRedactor();
   private readonly headerRedactor = new AuthorizationHeaderRedactor();
 
   write(input: string): string {
-    this.carry += this.dropOpenValue(this.assignmentRedactor.write(input));
-    const lastNewline = this.carry.lastIndexOf("\n");
-    if (lastNewline >= 0) {
-      const completeLines = this.redact(this.carry.slice(0, lastNewline + 1));
-      this.carry = this.carry.slice(lastNewline + 1);
-      this.isMidLine = false;
-      return completeLines;
-    }
+    const text = this.dropLongValue(this.assignmentRedactor.write(input));
+    const lineStart = text.lastIndexOf("\n") + 1;
+    if (lineStart === 0) return this.hold(text);
 
-    return this.carry.length < MAX_PATTERN_REDACTION_BUFFER_CHARS ? "" : this.cutLongLine();
+    const lines = this.redact(this.held + text.slice(0, lineStart));
+    this.held = "";
+    this.releaseAt = LONG_LINE_CHARS;
+    this.isMidLine = false;
+    return lines + this.hold(text.slice(lineStart));
   }
 
   end(): string {
-    const output = this.redact(this.carry);
-    this.carry = "";
+    const output = this.redact(this.held);
+    this.held = "";
     return output;
   }
 
@@ -481,46 +408,53 @@ class StreamingPatternRedactor {
     return redactSecrets(text, [], (part) => this.headerRedactor.redact(part, this.isMidLine));
   }
 
-  private cutLongLine(): string {
-    const { text, at } = findOpenUserinfo(this.carry);
-    const open = findOpenSecret(text, at);
-    const rest = text.slice(open.at);
-    const before = this.redactPart(text.slice(0, open.at));
-    if (this.openValueEnd) {
-      this.carry = this.dropOpenValue(rest);
-      return before;
-    }
-    if (open.canWait) {
-      this.carry = rest;
-      return before;
-    }
-    this.carry = "";
-    const value = this.redactPart(rest);
-    this.openValueEnd ??= VALUE_END;
-    return before + value;
-  }
-
-  private redactPart(text: string): string {
-    if (text === "") return "";
-    const output = this.redact(text);
-    this.isMidLine = true;
-    this.openValueEnd = this.headerRedactor.openValueEnd;
+  private hold(text: string): string {
+    this.held += text;
+    let output = "";
+    while (this.held.length >= this.releaseAt) output += this.releaseLongLine();
     return output;
   }
 
-  private dropOpenValue(input: string): string {
-    if (!this.openValueEnd) return input;
+  private releaseLongLine(): string {
+    const text = this.held.slice(0, MAX_HELD_CHARS);
+    // Of all secrets, only the value of a header can have spaces.
+    const mayHaveHeader = this.headerRedactor.hasOpenHeader || /authorization/i.test(text);
+    const lastSpace = mayHaveHeader ? -1 : text.search(LAST_SPACE);
+    if (lastSpace > 0) return this.release(lastSpace);
+    if (text.length < MAX_HELD_CHARS) {
+      this.releaseAt = Math.min(this.held.length + LONG_LINE_CHARS, MAX_HELD_CHARS);
+      return "";
+    }
 
-    const text = this.droppedEscapes + input;
-    this.openValueEnd.lastIndex = 0;
-    const valueEnd = this.openValueEnd.exec(text)?.index ?? text.length;
-    const lineEnd = text.indexOf("\n");
-    const end = lineEnd < 0 ? valueEnd : Math.min(valueEnd, lineEnd);
-    this.droppedEscapes = end < text.length ? "" : (/(?<!\\)\\+$/.exec(text)?.[0] ?? "");
-    if (end === text.length) return "";
+    const cut = findSafeCut(text);
+    if (cut > 0) return this.release(cut);
 
-    this.openValueEnd = null;
-    return text.slice(end);
+    const output = this.release(text.length);
+    this.dropUntil(mayHaveHeader ? /\n/ : VALUE_END);
+    return output.endsWith(REDACTION_PLACEHOLDER) ? output : REDACTION_PLACEHOLDER;
+  }
+
+  private release(length: number): string {
+    const output = this.redact(this.held.slice(0, length));
+    this.held = this.held.slice(length);
+    this.releaseAt = LONG_LINE_CHARS;
+    this.isMidLine = true;
+    if (this.headerRedactor.isInWrappedValue) this.dropUntil(/\n/);
+    return output;
+  }
+
+  private dropUntil(end: RegExp): void {
+    this.droppedUntil = end;
+    this.held = this.dropLongValue(this.held);
+  }
+
+  private dropLongValue(input: string): string {
+    if (!this.droppedUntil) return input;
+
+    const end = input.search(this.droppedUntil);
+    if (end < 0) return "";
+    this.droppedUntil = null;
+    return input.slice(end);
   }
 }
 

@@ -47,7 +47,7 @@ export const SECRET_VALUE_OPENING = String.raw`[\\$=(\[{bfru"']*`;
 export const SECRET_VALUE_BODY = String.raw`[^\s"'&]*`;
 /** In a URL, `#` starts the fragment, which is not a part of the value. */
 export const SECRET_QUERY_VALUE_BODY = String.raw`[^\s"'&#]*`;
-export const SECRET_QUERY_NAME = String.raw`[?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=`;
+const SECRET_QUERY_NAME = String.raw`[?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=`;
 
 const SECRET_ASSIGNMENT = new RegExp(
   String.raw`(?<![?&])\b([A-Z0-9_]+=)(?<=(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS)[A-Z0-9_]*=)(?=\S)` +
