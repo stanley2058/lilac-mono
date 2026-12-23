@@ -1585,9 +1585,11 @@ describe("durable request delivery", () => {
         }),
       );
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "prepared" });
+      expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
       value(await delivery.handleDelivery(requestDeliveryId));
       database.run("UPDATE request_delivery_records SET accepted_work_json = '{'");
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "accepted" });
+      expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
       const outcome = { kind: "failed", code: "model" } as const;
       value(
         store.terminalize({
@@ -1598,6 +1600,7 @@ describe("durable request delivery", () => {
         }),
       );
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "terminal", outcome });
+      expect(value(store.listUnfinishedRequestIds())).toEqual([]);
     } finally {
       database.close();
       store.close();

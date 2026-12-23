@@ -1,3 +1,8 @@
+import {
+  claimMcpFilesDirectory,
+  claimPrivateDirectory,
+  mcpRequestDigest,
+} from "../shared/core-temporary-files";
 import { captureError } from "../shared/error-capture.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -13,7 +18,6 @@ import type { McpConvertedTool } from "./registry-types";
 type McpToModelOutput = NonNullable<McpConvertedTool["toModelOutput"]>;
 type McpModelOutput = Awaited<ReturnType<McpToModelOutput>>;
 
-const DEFAULT_ROOT_DIR = "/tmp/lilac-mcp";
 const INITIAL_HASH_LENGTH = 6;
 const HASH_LENGTH_INCREMENT = 2;
 const DIRECTORY_MODE = 0o700;
@@ -93,6 +97,7 @@ async function captureEffect<T>(operation: () => Promise<T>): Promise<CapturedEf
 }
 
 function defaultHashId(domain: "request" | "call", id: string): string {
+  if (domain === "request") return mcpRequestDigest(id);
   return createHash("sha256").update(`${domain}:${id}`).digest("hex");
 }
 
@@ -121,30 +126,6 @@ function binaryContent(output: CallToolResult): BinaryContent[] {
     }
     return [];
   });
-}
-
-async function ensureOwnedRoot(rootDir: string): Promise<ClaimedDirectory> {
-  const created = await captureEffect(() => fs.mkdir(rootDir, { mode: DIRECTORY_MODE }));
-  if (created.kind === "success") return { kind: "success", directory: rootDir };
-  if (errorCode(created.cause) !== "EEXIST") return created;
-
-  const inspected = await captureEffect(() => fs.lstat(rootDir));
-  if (inspected.kind === "failure") return inspected;
-  if (!inspected.value.isDirectory()) {
-    return {
-      kind: "failure",
-      cause: new Error("MCP binary materialization root is not a directory"),
-    };
-  }
-  if (typeof process.getuid === "function" && inspected.value.uid !== process.getuid()) {
-    return {
-      kind: "failure",
-      cause: new Error("MCP binary materialization root is owned by another user"),
-    };
-  }
-
-  const restricted = await captureEffect(() => fs.chmod(rootDir, DIRECTORY_MODE));
-  return restricted.kind === "success" ? { kind: "success", directory: rootDir } : restricted;
 }
 
 async function claimHashedDirectory(params: {
@@ -225,19 +206,19 @@ function appendMaterializationNotice(
 export function createMcpBinaryResultMaterializer(
   options: McpBinaryResultMaterializerOptions,
 ): McpBinaryResultMaterializer {
-  const rootDir = path.resolve(options.rootDir ?? DEFAULT_ROOT_DIR);
+  const { rootDir } = options;
   const hashId = options.hashId ?? defaultHashId;
   let requestDirectory: Promise<ClaimedDirectory> | undefined;
   const callDirectories = new Map<string, Promise<ClaimedDirectory>>();
 
   const getRequestDirectory = (): Promise<ClaimedDirectory> => {
     requestDirectory ??= (async () => {
-      const root = await ensureOwnedRoot(rootDir);
-      if (root.kind === "failure") return root;
+      const root = await (rootDir ? claimPrivateDirectory(rootDir) : claimMcpFilesDirectory());
+      if (root.isErr()) return { kind: "failure", cause: root.error };
       return claimHashedDirectory({
         digest: hashId("request", options.requestId),
         label: "req",
-        parent: root.directory,
+        parent: root.value,
       });
     })();
     return requestDirectory;

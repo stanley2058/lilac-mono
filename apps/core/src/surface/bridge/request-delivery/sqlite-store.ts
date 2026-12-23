@@ -1021,6 +1021,22 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  listUnfinishedRequestIds(): ResultType<readonly string[], RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "list-unfinished",
+      (): ResultType<readonly string[], RequestDeliveryStoreError> =>
+        Result.ok(
+          this.#database
+            .query<{ request_id: string }, []>(
+              "SELECT DISTINCT request_id FROM request_delivery_records WHERE state IN ('prepared', 'accepted')",
+            )
+            .all()
+            .map((row) => row.request_id),
+        ),
+    );
+  }
+
   /** Each row decodes on its own so one bad row stays isolated. */
   listPendingInputCleanup(input?: {
     readonly limit?: number;

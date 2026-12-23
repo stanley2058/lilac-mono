@@ -59,7 +59,7 @@ import {
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
 import { startDiscordSearchIndexer } from "../surface/bridge/discord-search-indexer";
-import { removeToolTemporaryFiles } from "../shared/core-temporary-files";
+import { removeToolTemporaryFiles, sweepMcpFiles } from "../shared/core-temporary-files";
 import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
 import { DiscordSearchService, DiscordSearchStore } from "../surface/store/discord-search-store";
 import { DiscordSurfaceStore } from "../surface/store/discord-surface-store";
@@ -1320,6 +1320,15 @@ export async function createCoreRuntime(
   let requestDeliveryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let requestDeliveryMaintenanceOperation: Promise<void> | null = null;
 
+  async function maintainMcpFiles(): Promise<void> {
+    const unfinished = requestDeliveryStore?.listUnfinishedRequestIds();
+    await unfinished?.match({
+      ok: (runningRequestIds) => sweepMcpFiles({ runningRequestIds }),
+      err: async (error) =>
+        logger.warn("Files of MCP tools were not swept", formatTaggedErrorForLog(error)),
+    });
+  }
+
   function runDetachedRequestDeliveryMaintenance(): void {
     if (requestDeliveryMaintenanceOperation) return;
     const cycle = Promise.resolve().then(async () => {
@@ -1330,6 +1339,7 @@ export async function createCoreRuntime(
         err: (error) =>
           logger.warn("Native surface maintenance deferred", { error: error.message }),
       });
+      await maintainMcpFiles();
       const [
         maintained,
         maintainedBlobs,
@@ -1903,6 +1913,7 @@ export async function createCoreRuntime(
             activeBlobStore,
           );
           await removeToolTemporaryFiles();
+          await maintainMcpFiles();
           const artifactStoreInit = await toolResultArtifacts.init();
           adaptToolResultArtifactStoreInitToHost(artifactStoreInit);
 
