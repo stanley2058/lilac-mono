@@ -298,7 +298,7 @@ export class WebNativeCache implements NativeCache {
   private database: IDBDatabase | undefined;
   /** Set after a failure on the stored copies of Core's data. This page then has them in memory only. */
   private disabled = false;
-  private draftFailureReported = false;
+  private saveFailureReported = false;
   private epoch = 0;
   /** Orders draft deletions, so a read in progress drops only the drafts deleted since it began. */
   private draftDeletions = 0;
@@ -645,28 +645,36 @@ export class WebNativeCache implements NativeCache {
       )
         this.residentThreads.delete(id);
     }
-    const removed = await this.run(async (db) => {
-      const tx = db.transaction(["threads", "slots", "drafts"], "readwrite");
-      const done = completed(tx);
-      const threads = tx.objectStore("threads");
-      const values = await idbRequest(threads.index("scope").getAll(scopeKey));
-      const rows = Array.isArray(values)
-        ? values.map(decodeThread).filter((row) => row !== undefined)
-        : [];
-      for (const row of rows) {
-        if (row.threadId !== threadId && !row.threadId.startsWith(`subagent:${threadId}:`))
-          continue;
-        threads.delete(row.key);
-        await deleteIndex(tx.objectStore("slots"), "thread", row.key);
-      }
-      tx.objectStore("drafts").delete(key);
-      await assertCommitted(done);
-    });
-    if ("failed" in removed) {
+    const removeRows = () =>
+      this.run(async (db) => {
+        const tx = db.transaction(["threads", "slots", "drafts"], "readwrite");
+        const done = completed(tx);
+        const threads = tx.objectStore("threads");
+        const values = await idbRequest(threads.index("scope").getAll(scopeKey));
+        const rows = Array.isArray(values)
+          ? values.map(decodeThread).filter((row) => row !== undefined)
+          : [];
+        for (const row of rows) {
+          if (row.threadId !== threadId && !row.threadId.startsWith(`subagent:${threadId}:`))
+            continue;
+          threads.delete(row.key);
+          await deleteIndex(tx.objectStore("slots"), "thread", row.key);
+        }
+        tx.objectStore("drafts").delete(key);
+        await assertCommitted(done);
+      });
+    let removed = await removeRows();
+    if ("failed" in removed && this.factory) {
       await this.dropCopies();
-      await this.deleteDraftRow(key);
+      removed = await removeRows();
     }
     this.drafts.delete(key);
+    if ("failed" in removed && this.factory)
+      signalWebCacheFailure(
+        new Error(
+          "This browser could not delete its copy of a conversation. Clear this site's data to remove it.",
+        ),
+      );
   }
 
   async purge(scope: CacheScope): Promise<void> {
@@ -780,7 +788,7 @@ export class WebNativeCache implements NativeCache {
   /**
    * Updates the draft in memory now and writes it to IndexedDB once typing pauses, the tab hides,
    * or `flushDrafts` runs. The promise settles when that write finishes. It rejects for the first of
-   * several failed writes.
+   * several failed saves, and for each failed deletion.
    */
   saveDraft(scope: CacheScope, threadId: string, draft: WebDraft): Promise<void> {
     const value: WebDraft = {
@@ -871,21 +879,39 @@ export class WebNativeCache implements NativeCache {
       await this.dropCopies();
       // Meanwhile the draft can have changed or gone, and the old text must not come back.
       const current = this.drafts.get(key) === (cleared ? undefined : value);
-      if (current && !(await store())) return this.reportDraftFailure(settled, cleared);
+      if (current && !(await store()))
+        return cleared ? this.reportFailedDeletion(settled, key) : this.reportFailedSave(settled);
     }
-    if (!cleared) this.draftFailureReported = false;
+    if (!cleared) this.saveFailureReported = false;
     settled.resolve();
   }
-  private reportDraftFailure(settled: PromiseWithResolvers<void>, cleared: boolean): void {
-    if (this.draftFailureReported) return settled.resolve();
-    this.draftFailureReported = true;
+  /** Typing saves again and again, so only the first of several failures is reported. */
+  private reportFailedSave(settled: PromiseWithResolvers<void>): void {
+    if (this.saveFailureReported) return settled.resolve();
+    this.saveFailureReported = true;
+    settled.reject(
+      new Error("This browser could not save your draft. Keep the page open until you send it."),
+    );
+  }
+  private async reportFailedDeletion(
+    settled: PromiseWithResolvers<void>,
+    key: string,
+  ): Promise<void> {
+    if (!(await this.draftMayBeStored(key))) return settled.resolve();
     settled.reject(
       new Error(
-        cleared
-          ? "This browser could not delete your draft. It can come back when you reload the page."
-          : "This browser could not save your draft. Keep the page open until you send it.",
+        "This browser could not delete your draft. It can come back when you reload the page.",
       ),
     );
+  }
+  private async draftMayBeStored(key: string): Promise<boolean> {
+    // Without a database, this page has stored no draft.
+    if (!(await this.open())) return false;
+    const stored = await this.run(async (db) => {
+      const tx = db.transaction("drafts", "readonly");
+      return (await idbRequest(tx.objectStore("drafts").getKey(key))) !== undefined;
+    });
+    return "failed" in stored || stored.value;
   }
   /** An empty draft reads back the same as a missing row, so it frees its slot under the cap. */
   private async deleteDraftRow(key: string): Promise<boolean> {

@@ -923,6 +923,21 @@ describe("failed draft storage", () => {
     expect(await draftRowKeys(factory)).toEqual(["other"]);
   });
 
+  test("the user learns that a conversation stays when its removal fails again", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "thread", { text: "Private", skillIds: [] });
+    const failing = failDeletes(2);
+    await expect(first.remove(scope, "thread")).rejects.toThrow("could not delete its copy");
+    failing.mockRestore();
+    expect(await draftRowKeys(factory)).toEqual(["thread"]);
+    expect((await first.readDraft(scope, "thread")).text).toBe("Private");
+  });
+
+  test("a conversation leaves a browser without storage", async () => {
+    await cache(null).remove(scope, "thread");
+  });
+
   test.each([
     ["cleared", (drafts: WebNativeCache) => drafts.saveDraft(scope, "sent", emptyDraft)],
     ["deleted", (drafts: WebNativeCache) => drafts.deleteDraft(scope, "sent")],
@@ -930,13 +945,27 @@ describe("failed draft storage", () => {
     const factory = new IDBFactory();
     const first = cache(factory);
     await first.saveDraft(scope, "sent", { text: "Sent", skillIds: [] });
-    const failing = failDeletes(2);
+    const failing = failDeletes(4);
+    await expect(drop(first)).rejects.toThrow("could not delete your draft");
     await expect(drop(first)).rejects.toThrow("could not delete your draft");
     expect(await draftRowKeys(factory)).toEqual(["sent"]);
     failing.mockRestore();
     const failingOnce = failDeletes(1);
     await drop(first);
     failingOnce.mockRestore();
+    expect(await draftRowKeys(factory)).toEqual([]);
+  });
+
+  test("a draft that was never stored goes without a warning", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    const put = failDraftWrites(2);
+    const saved = first.saveDraft(scope, "sent", { text: "Sent", skillIds: [] });
+    await expect(saved).rejects.toThrow("could not save your draft");
+    put.mockRestore();
+    const failing = failDeletes(2);
+    await first.deleteDraft(scope, "sent");
+    failing.mockRestore();
     expect(await draftRowKeys(factory)).toEqual([]);
   });
 
