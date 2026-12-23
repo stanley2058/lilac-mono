@@ -745,9 +745,10 @@ export function createBlobBackedToolResultArtifactStore(
       ResultType<{ ref: BlobRefV1; bytes: number; expiresAt: number }, ToolResultArtifactWriteError>
     >,
   ): Promise<ResultType<CreatedToolResultArtifact, ToolResultArtifactError>> {
+    // The queue is the same for all scopes, so a slow upload must not hold it.
+    const uploadedOutcome = outcome(await uploaded);
+    if (!uploadedOutcome.ok) return Result.err(uploadedOutcome.error);
     return exclusive(async () => {
-      const uploadedOutcome = outcome(await uploaded);
-      if (!uploadedOutcome.ok) return Result.err(uploadedOutcome.error);
       const id = randomUUID();
       const storageKey = randomUUID();
       const listed = outcome(await listMetadata());

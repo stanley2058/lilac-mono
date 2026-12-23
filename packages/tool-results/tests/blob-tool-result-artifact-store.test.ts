@@ -660,6 +660,31 @@ describe("blob-backed tool result artifact store", () => {
     expect(created.status).toBe("ok");
   });
 
+  it("lets other scopes go on while one upload is slow", async () => {
+    const blobs = await memoryStore();
+    const artifacts = createBlobBackedToolResultArtifactStore(baseDir, blobs);
+    await artifacts.init();
+    const release = Promise.withResolvers<void>();
+    const source = async function* () {
+      await release.promise;
+      yield "slow";
+    };
+    const { content: _content, ...slowParams } = params("");
+    const slow = artifacts.createFromStream({ ...slowParams, source: Readable.from(source()) });
+    try {
+      const other = await artifacts.create({ ...params("other"), scopeId: "scope-b" });
+      if (other.isErr()) throw other.error;
+      expect((await artifacts.read(other.value.uri, "scope-b")).isOk()).toBe(true);
+    } finally {
+      release.resolve();
+    }
+    const created = await slow;
+    if (created.isErr()) throw created.error;
+    expect(await artifacts.read(created.value.uri, "scope-a")).toMatchObject({
+      value: { content: "slow" },
+    });
+  });
+
   it("removes no result of the current step to make room, and refuses the one that does not fit", async () => {
     const refs: BlobRefV1[] = [];
     const blobs = await memoryStore();
