@@ -1,5 +1,5 @@
 import path from "node:path";
-import { chromium, type Browser as Chromium, type Page } from "playwright";
+import { chromium, type Browser as Chromium, type LaunchOptions, type Page } from "playwright";
 import type { Lane } from "./audit";
 import { REPO_ROOT, caseDirectory } from "./core";
 
@@ -152,6 +152,18 @@ export class Tab {
   }
 }
 
+/** Playwright keeps the profile in `directory`. Chrome does not, because its socket needs a short path. */
+async function launchIn(directory: string, options: LaunchOptions): Promise<Chromium> {
+  const env = { ...process.env };
+  process.env.TMPDIR = directory;
+  try {
+    return await chromium.launch({ ...options, env });
+  } finally {
+    if (env.TMPDIR === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = env.TMPDIR;
+  }
+}
+
 /** A headless browser that uses the web app of this checkout, as Core serves it. */
 export class Browser {
   private constructor(
@@ -165,7 +177,8 @@ export class Browser {
     const cleanup = new AsyncDisposableStack();
     try {
       // The build in the checkout can be old, or in use.
-      const webRoot = path.join(await caseDirectory(cleanup), "web");
+      const directory = await caseDirectory(cleanup);
+      const webRoot = path.join(directory, "web");
       const root = process.env.LILAC_STRESS_ROOT ?? REPO_ROOT;
       const build = await Bun.$`bunx vite build --outDir ${webRoot} --emptyOutDir`
         .cwd(path.join(root, "apps/web"))
@@ -177,7 +190,7 @@ export class Browser {
         Bun.which("chromium") ??
         Bun.which("google-chrome-stable") ??
         undefined;
-      const browser = await chromium.launch({
+      const browser = await launchIn(directory, {
         headless: true,
         executablePath,
         // Otherwise headless Chromium gives scrollers layers of their own, which hides work that a

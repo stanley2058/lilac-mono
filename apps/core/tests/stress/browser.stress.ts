@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, test } from "bun:test";
+import type { NativeThreadStore } from "../../../../packages/client/src/index";
 import { BOUNDS, Lane, reportTo, type Report } from "./harness/audit";
 import { Browser, type Measured, type Tab } from "./harness/browser";
 import { poll } from "./harness/core";
@@ -93,13 +94,27 @@ function whole(records: Payload) {
   return { end: record(records.records - 1), records };
 }
 
+/** The last turn of a thread, when Core has sent it. */
+function lastTurn(store: NativeThreadStore) {
+  const slot = store.get(store.slotIds.at(-1) ?? "");
+  return slot?.kind === "ready" ? slot : undefined;
+}
+
+const isActive = (state: string | undefined) => state === "running" || state === "pending";
+
+/** Whether Core has sent `part` of an answer that goes on. */
+function isStreaming(store: NativeThreadStore, part: string): boolean {
+  const turn = lastTurn(store);
+  return isActive(turn?.state) && JSON.stringify(turn?.messages).includes(part);
+}
+
 /** Waits until Core has the whole answer, which the lane checks by itself. */
 async function answered(id: string, thread: string): Promise<void> {
   await poll(() => lane.core.model.forScenario(id).length > 0, 10_000);
   const store = lane.session.watch(thread);
   await poll(() => {
-    const slot = store.get(store.slotIds.at(-1) ?? "");
-    return slot?.kind === "ready" && slot.state !== "running" && slot.state !== "pending";
+    const turn = lastTurn(store);
+    return turn !== undefined && !isActive(turn.state);
   }, 120_000);
 }
 
@@ -213,12 +228,15 @@ test("a page that opens while other threads stream", async () => {
     script,
     fault: async (_core, report) => {
       // With one thread, the page sometimes gets everything between two changes.
-      const answers = Array.from({ length: 4 }, async (_, index) =>
-        lane.ask(await lane.session.createThread(`Other ${index}`), `${others} go`, 60_000),
+      const threads = await Promise.all(
+        Array.from({ length: 4 }, (_, index) => lane.session.createThread(`Other ${index}`)),
       );
-      const started = () => lane.core.model.forScenario("others").length === answers.length;
-      if (!(await poll(started, 10_000))) throw new Error("The other threads do not stream");
+      const answers = threads.map((thread) => lane.ask(thread, `${others} go`, 60_000));
+      const stores = threads.map((thread) => lane.session.watch(thread));
+      const streaming = () => stores.every((store) => isStreaming(store, record(20)));
+      if (!(await poll(streaming, 10_000))) throw new Error("The other threads do not stream");
       const tab = await browser.open(lane, opened);
+      if (!streaming()) throw new Error("The other threads ended before the page had loaded");
       // test-wait-justification: this is how long the page is watched
       await Bun.sleep(5_000);
       const loads = (await measure(id, tab, report)).calls["/bootstrap/get"] ?? 0;
@@ -265,10 +283,10 @@ test("a page that opens in the middle of a long turn", async () => {
     },
     fault: async (_core, report) => {
       const store = lane.session.watch(thread);
-      const stored = await poll(() => {
-        const slot = store.get(store.slotIds.at(-1) ?? "");
-        return slot?.kind === "ready" && slot.messages.length >= steps.before;
-      }, 60_000);
+      const stored = await poll(
+        () => (lastTurn(store)?.messages.length ?? 0) >= steps.before,
+        60_000,
+      );
       if (!stored) report("STUCK", "Core did not store the tool calls");
       const tab = await browser.open(lane, thread);
       caughtUp.resolve();
@@ -278,7 +296,7 @@ test("a page that opens in the middle of a long turn", async () => {
       if (!(await poll(() => loadMore(tab), 20_000)))
         report("STUCK", "the page does not load the whole turn");
       // The page folds the steps of a turn that has ended.
-      await tab.page.getByRole("button", { name: / for \d+s$/u }).click();
+      await tab.page.locator('[data-ui="work-summary"]').click();
       for (const text of [start, half])
         if (!(await tab.shows(text, 5_000)))
           report("LOSS", `the page does not show ${JSON.stringify(text)}`);

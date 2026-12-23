@@ -72,8 +72,10 @@ export function outliving(script: string, ...args: string[]) {
   };
 }
 
-// Docker prints the ID of a container also when it cannot start it.
-const CONTAINER = `docker run --detach --name "$1" --publish "127.0.0.1:$2:6379" redis:7-alpine \
+// Docker prints the ID of a container also when it cannot start it. The shell ignores SIGPIPE, which
+// would end it before the removal when its test is gone by the time the container has started.
+const CONTAINER = `trap '' PIPE
+docker run --detach --name "$1" --publish "127.0.0.1:$2:6379" redis:7-alpine \
   redis-server --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
 docker rm --force --volumes "$1" >&2`;
 
