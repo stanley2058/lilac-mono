@@ -390,8 +390,7 @@ export async function createNativeIntegrationFixture(
       runner: () => runner,
       workflows: subagentWorkflows,
       deliveryState: (id) =>
-        deliveryStore.load(id).map((record) => {
-          if (!record) return "missing" as const;
+        deliveryStore.state(id).map((record) => {
           if (record.state !== "terminal") return "owned" as const;
           if (record.outcome.kind === "completed") return "completed" as const;
           if (record.outcome.kind === "cancelled") return "cancelled" as const;

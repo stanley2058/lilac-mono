@@ -1984,7 +1984,7 @@ export async function createCoreRuntime(
                     .mapError(() => nativeFailure("sqlite", "Attachment history is unavailable")),
                 deliveryState: (id) =>
                   requestDeliveryStore!
-                    .load(id)
+                    .state(id)
                     .map((record) => {
                       if (record.state !== "terminal") return "owned" as const;
                       const kind = record.outcome.kind;

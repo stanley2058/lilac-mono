@@ -1557,6 +1557,55 @@ describe("durable request delivery", () => {
     }
   });
 
+  test("tells the state of a request without reading the request", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-state-"));
+    const dbPath = path.join(directory, "deliveries.db");
+    const store = new SqliteRequestDeliveryStore<
+      CorePreparedRequestEnvelope,
+      CoreAcceptedRequestWork,
+      CoreRequestOutputMetadata
+    >({ dbPath, codecs: coreRequestDeliveryCodecs });
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "state";
+    const database = new Database(dbPath);
+    try {
+      const missing = store.state(requestDeliveryId);
+      expect(missing.match({ ok: () => null, err: (error) => error._tag })).toBe(
+        "RequestDeliveryNotFound",
+      );
+      value(
+        store.prepare({
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId }),
+          inputHandles: [],
+          createdAt: 1,
+        }),
+      );
+      expect(value(store.state(requestDeliveryId))).toEqual({ state: "prepared" });
+      value(await delivery.handleDelivery(requestDeliveryId));
+      database.run("UPDATE request_delivery_records SET accepted_work_json = '{'");
+      expect(value(store.state(requestDeliveryId))).toEqual({ state: "accepted" });
+      const outcome = { kind: "failed", code: "model" } as const;
+      value(
+        store.terminalize({
+          requestDeliveryId,
+          outcome,
+          terminalAt: 3,
+          transportCommitRequired: false,
+        }),
+      );
+      expect(value(store.state(requestDeliveryId))).toEqual({ state: "terminal", outcome });
+    } finally {
+      database.close();
+      store.close();
+      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test("skips and logs undecodable prepared and cleanup records", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-bad-start-"));
     const dbPath = path.join(directory, "deliveries.db");

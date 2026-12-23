@@ -76,6 +76,10 @@ export type RequestDeliveryRecord<TEnvelope, TWork> =
   | AcceptedRequestDelivery<TWork>
   | TerminalRequestDelivery;
 
+export type RequestDeliveryState =
+  | { readonly state: "prepared" | "accepted" }
+  | { readonly state: "terminal"; readonly outcome: RequestDeliveryTerminalOutcome };
+
 export type RequestOutputLifecycle<TMetadata> = {
   readonly requestDeliveryId: string;
   readonly requestId: string;

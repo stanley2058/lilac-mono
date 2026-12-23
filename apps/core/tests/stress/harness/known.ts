@@ -84,8 +84,6 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   // Each step decodes, hashes, copies, and stores the whole history again. With 1,000 turns, that takes
   // about 0.6 s at a time, and more on a busy machine.
   "turn-in-long-thread": ["STALL"],
-  // Each new message makes Core read the delivery of every one that waits. It takes over 100 to notice.
-  steers: ["STALL"],
   "wide-workflows": ["BLEED"],
   "many-threads": ["STALL"],
   // Turns block Core, as in `turn-in-long-thread`.

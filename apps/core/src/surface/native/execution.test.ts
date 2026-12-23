@@ -503,6 +503,40 @@ describe("native execution admission", () => {
     }
   });
 
+  test("all that wait for a running pass share one more, which sees what they changed", async () => {
+    const asked: string[] = [];
+    const f = fixture(undefined, false, (deliveryId) => {
+      asked.push(deliveryId);
+      return Result.ok("owned");
+    });
+    try {
+      f.submit("first");
+      const running = f.execution.kick(f.thread.id);
+      const second = f.submit("second", "followup");
+      const { deliveryId } = value(f.store.getInput(second.inputId));
+      value(f.store.settleInput(second.inputId, "admitted"));
+      const waiting = Array.from({ length: 10 }, () => f.execution.kick(f.thread.id));
+      for (const result of await Promise.all([running, ...waiting])) value(result);
+      expect(asked.filter((id) => id === deliveryId)).toHaveLength(1);
+
+      const failure = new EventPublishTransportFailed({
+        cause: new Error("offline"),
+        eventType: lilacEventTypes.CmdRequestMessage,
+        topic: "cmd.request",
+        message: "publication uncertain",
+      });
+      f.failPublication(failure);
+      f.submit("third", "steer");
+      const attempts = f.published.length;
+      const failed = Array.from({ length: 3 }, () => f.execution.kick(f.thread.id));
+      for (const result of await Promise.all(failed))
+        expect(result.match({ ok: () => null, err: (error) => error })).toBe(failure);
+      expect(f.published).toHaveLength(attempts + 1);
+    } finally {
+      f.close();
+    }
+  });
+
   test("publishes nothing until every attachment URI is ready and cancellation fences late completion", async () => {
     const f = fixture();
     try {

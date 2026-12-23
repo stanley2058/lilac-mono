@@ -23,6 +23,7 @@ import {
   type RequestDeliveryPublication,
   type RequestDeliveryRecord,
   type RequestDeliverySerializedValue,
+  type RequestDeliveryState,
   type RequestDeliveryStoreError,
   type RequestDeliveryTerminalOutcome,
   type RequestDeliveryTerminalizeResult,
@@ -85,6 +86,13 @@ export type InputCleanupRow = {
   readonly requestDeliveryId: string;
   readonly record: ResultType<TerminalRequestDelivery, RequestDeliveryCodecFailure>;
 };
+
+function invalidState(): RequestDeliveryCodecFailure {
+  return new RequestDeliveryCodecFailure({
+    field: "state",
+    message: "Persisted request delivery state is invalid",
+  });
+}
 
 function sqliteFailure(operation: string, cause: Error): RequestDeliverySqliteFailure | undefined {
   const classified = classifyBunSqliteError(cause);
@@ -462,6 +470,37 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
                 message: "Request delivery record was not found",
               }),
             );
+      },
+    );
+  }
+
+  /** Leaves out the request itself, which holds the whole history that the model gets. */
+  state(requestDeliveryId: string): ResultType<RequestDeliveryState, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "state",
+      (): ResultType<RequestDeliveryState, RequestDeliveryStoreError> => {
+        const row = this.#database
+          .query<Pick<RequestDeliveryRow, "state" | "terminal_outcome_json">, [string]>(
+            "SELECT state, terminal_outcome_json FROM request_delivery_records WHERE request_delivery_id = ?",
+          )
+          .get(requestDeliveryId);
+        if (!row)
+          return Result.err(
+            new RequestDeliveryNotFound({
+              requestDeliveryId,
+              message: "Request delivery record was not found",
+            }),
+          );
+        if (row.state === "prepared" || row.state === "accepted")
+          return Result.ok({ state: row.state });
+        if (row.state === "terminal")
+          return decodeJson(
+            row.terminal_outcome_json ?? "null",
+            terminalOutcomeCodec,
+            "terminalOutcome",
+          ).map((outcome) => ({ state: "terminal", outcome }));
+        return Result.err(invalidState());
       },
     );
   }
@@ -1216,12 +1255,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       case "terminal":
         return this.#decodeTerminal(row);
       default:
-        return Result.err(
-          new RequestDeliveryCodecFailure({
-            field: "state",
-            message: "Persisted request delivery state is invalid",
-          }),
-        );
+        return Result.err(invalidState());
     }
   }
 

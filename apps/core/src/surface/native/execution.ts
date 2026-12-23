@@ -73,6 +73,7 @@ export function createNativeExecution(options: {
 }) {
   const { store } = options;
   const publications = new Map<string, Promise<ResultType<void, Error>>>();
+  const followUps = new Map<string, Promise<ResultType<void, Error>>>();
   const activeCompactions = new Map<string, readonly ModelMessage[]>();
   const cancelingThreads = new Map<string, number>();
   const rewinds = new Map<
@@ -751,19 +752,30 @@ export function createNativeExecution(options: {
         return Result.ok(undefined);
       });
     }
-    const existing = publications.get(threadId);
-    if (existing) {
-      return Result.gen(async function* () {
-        yield* Result.await(existing);
-        yield* Result.await(kick(threadId));
-        return Result.ok(undefined);
-      });
+    const running = publications.get(threadId);
+    if (running) {
+      const followUp = followUps.get(threadId) ?? kickAfter(threadId, running);
+      followUps.set(threadId, followUp);
+      return followUp;
     }
     const operation = publishPending(threadId);
     publications.set(threadId, operation);
     const result = await operation;
     publications.delete(threadId);
     return result;
+  }
+
+  /**
+   * All that wait for the running pass share the one after it, because each pass reads every input.
+   * A failure ends the wait: a pass changes the store, which asks for the next one.
+   */
+  async function kickAfter(
+    threadId: string,
+    running: Promise<ResultType<void, Error>>,
+  ): Promise<ResultType<void, Error>> {
+    const result = await running;
+    followUps.delete(threadId);
+    return result.andThenAsync(() => kick(threadId));
   }
 
   function completeInput(
