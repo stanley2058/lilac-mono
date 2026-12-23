@@ -78,6 +78,7 @@ import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
 const WORKFLOW_LEASE_STALE_MS = 60_000;
 const WORKFLOW_LEASE_HEARTBEAT_MS = 20_000;
 const WORKFLOW_REQUEST_LEASE_STALE_MS = 30_000;
+const USAGE_PUBLICATION_INTERVAL_MS = 1_000;
 
 async function cancelWorkflowSandboxForEngineHost(sandbox: WorkflowSandboxRun): Promise<void> {
   const cancelled: ResultType<void, WorkflowSandboxTerminationFailed> = await sandbox.cancel();
@@ -430,6 +431,11 @@ export class WorkflowEngine {
   /** What each waiting agent does with an event of its request. */
   private readonly lifecycleListeners = new Map<string, (event: RequestEvent) => void>();
   private tickPromise: Promise<void> | null = null;
+  /** When each run last published its usage, and the last operation that came too soon after it. */
+  private readonly usagePublications = new Map<
+    string,
+    { publishedAt: number; skippedOperationId: string | null }
+  >();
 
   constructor(
     private readonly input: {
@@ -832,6 +838,7 @@ export class WorkflowEngine {
       .finally(() => {
         this.active.delete(claimed.runId);
         this.ownedClaims.delete(claimed.runId);
+        this.usagePublications.delete(claimed.runId);
       });
     this.active.set(claimed.runId, {
       controller,
@@ -1923,7 +1930,9 @@ export class WorkflowEngine {
       );
       if (result.usage) {
         yield* Result.await(
-          captureWorkflowExternal(() => this.publishUsage(run, revision, operation.operationId)),
+          captureWorkflowExternal(() =>
+            this.publishUsageAtIntervals(run, revision, operation.operationId),
+          ),
         );
       }
       if (nextState !== "succeeded") {
@@ -2738,6 +2747,12 @@ export class WorkflowEngine {
         .getRun(current.runId)
         .mapError((error) => workflowExecutionFailure(error.message));
       if (!updated) return Result.ok(undefined);
+      const skippedOperationId = this.usagePublications.get(updated.runId)?.skippedOperationId;
+      if (skippedOperationId) {
+        yield* Result.await(
+          captureWorkflowExternal(() => this.publishUsage(updated, revision, skippedOperationId)),
+        );
+      }
       yield* Result.await(
         captureWorkflowExternal(() => this.publishRun(updated, finalState, "running")),
       );
@@ -2797,6 +2812,21 @@ export class WorkflowEngine {
         ts: this.now(),
       }),
     );
+  }
+
+  /** To add up the usage reads every operation of the run, which is slow in a large one. */
+  private async publishUsageAtIntervals(
+    run: WorkflowRun,
+    revision: WorkflowRevision,
+    operationIdValue: string,
+  ): Promise<void> {
+    const last = this.usagePublications.get(run.runId);
+    if (last && this.now() - last.publishedAt < USAGE_PUBLICATION_INTERVAL_MS) {
+      last.skippedOperationId = operationIdValue;
+      return;
+    }
+    this.usagePublications.set(run.runId, { publishedAt: this.now(), skippedOperationId: null });
+    await this.publishUsage(run, revision, operationIdValue);
   }
 
   private async publishUsage(

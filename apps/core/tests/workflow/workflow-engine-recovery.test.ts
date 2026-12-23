@@ -780,6 +780,55 @@ describe("WorkflowEngine", () => {
       }
     },
   );
+  it("publishes the usage of a run at most once a second and once at its end", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-usage-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new CapturingRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    let now = 100_000;
+    let dispatches = 0;
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "usage-workflow-engine",
+      pollMs: 5,
+      now: () => now,
+      loadSnapshot: async () =>
+        workflowSource(
+          "pipeline, agent",
+          `return (await pipeline([1, 2, 3, 4], async () =>
+            agent("inspect", { profile: "explore" }))).length;`,
+        ),
+      compileSource: compileTestWorkflow,
+      dispatchAgentRequest: async () => {
+        dispatches += 1;
+        if (dispatches === 3) now += 1_000;
+        return {
+          state: "resolved",
+          output: "done",
+          detail: null,
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        };
+      },
+    });
+    try {
+      await engine.start();
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      const totals = raw.messages
+        .filter((message) => message.type === "evt.workflow.usage.changed")
+        .map((message) => (message.data as { usage: { totalTokens: number } }).usage.totalTokens);
+      expect(totals).toEqual([2, 6, 8]);
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+
   it("recovers an older expired claim behind a full page of newer live owners", async () => {
     const dbPath = join(tmpdir(), `workflow-recovery-page-${crypto.randomUUID()}.sqlite`);
     // This exercises lease pagination, not reopening a database. Avoid 1,000 disk commits.
