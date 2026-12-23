@@ -48,8 +48,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "browser-table": ["STALL"],
   // The Markdown parser takes quadratic time for this.
   "browser-emphasis": ["STALL"],
-  // The page asks Core about each link by itself, and Core allows 120 calls at once.
-  "browser-links": ["FAILED"],
 };
 
 /** Known failures that a case only meets in some runs, because of random timing or a value near a bound. */

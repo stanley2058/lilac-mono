@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useImageFailure } from "../image-retry";
 import { SkeletonLines } from "./ui/skeleton";
 import { Globe } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { NativeClient } from "@stanley2058/lilac-client";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
-import { queryNativeRPC, useNativeOnline } from "../queries";
+import { queryNativeRPC } from "../queries";
 import { useOptionalWorkspace } from "../workspace-context";
 import { remoteImageUrl } from "../remote-image";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
+import { useVisibleOnline } from "./use-visible-online";
 
 type LinkPreview = NativeRpcOutputs["links"]["preview"];
 
@@ -147,21 +148,15 @@ export function LinkPreviewAnchor({
   preview,
   loading,
   anchorRef,
-  onOpen,
 }: {
   href: string;
   children: ReactNode;
   preview?: LinkPreview;
   loading?: boolean;
-  anchorRef?: React.RefObject<HTMLAnchorElement | null>;
-  onOpen?: () => void;
+  anchorRef?: Ref<HTMLAnchorElement>;
 }) {
   return (
-    <HoverCard
-      onOpenChange={(open) => {
-        if (open) onOpen?.();
-      }}
-    >
+    <HoverCard>
       <HoverCardTrigger
         ref={anchorRef}
         className="markdown-link"
@@ -191,25 +186,13 @@ function ResolvedLink({
   children: ReactNode;
   client: NativeClient;
 }) {
-  const online = useNativeOnline(client);
-  const anchor = useRef<HTMLAnchorElement>(null);
-  const [visible, setVisible] = useState(false);
+  const { ref, enabled } = useVisibleOnline(client);
   const local = localPreview(url);
-  useEffect(() => {
-    if (!anchor.current) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      setVisible(true);
-      observer.disconnect();
-    });
-    observer.observe(anchor.current);
-    return () => observer.disconnect();
-  }, [url]);
   const preview = useQuery({
     queryKey: ["link-preview", url],
     queryFn: ({ signal }) =>
       queryNativeRPC(client, (rpc) => rpc.links.preview({ url }, { signal })),
-    enabled: visible && !local && online,
+    enabled: enabled && !local,
     staleTime: 30 * 60 * 1000,
     gcTime: 30 * 60 * 1000,
     retry: false,
@@ -220,8 +203,7 @@ function ResolvedLink({
       href={href}
       preview={local ?? preview.data}
       loading={!local && preview.isFetching}
-      anchorRef={anchor}
-      onOpen={() => setVisible(true)}
+      anchorRef={ref}
     >
       {children}
     </LinkPreviewAnchor>

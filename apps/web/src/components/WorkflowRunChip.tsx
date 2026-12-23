@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type Ref } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
@@ -6,6 +6,7 @@ import { workflowRunOptions } from "../queries";
 import { useOptionalWorkspace } from "../workspace-context";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useVisibleOnline } from "./use-visible-online";
 import { workflowStatuses } from "./WorkflowStatusIcon";
 
 const WorkflowRunDialog = lazy(() => import("./WorkflowRunDialog"));
@@ -20,15 +21,18 @@ function ChipStatusIcon({ status }: { status: WorkflowRunSummary["card"]["status
 export function WorkflowRunBadge({
   run,
   onClick,
+  ref,
 }: {
   run: WorkflowRunSummary;
   onClick: () => void;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const { name, status, progress } = run.card;
   const label = workflowStatuses[status].label;
   return (
     <Tooltip>
       <TooltipTrigger
+        ref={ref}
         render={
           <Button
             type="button"
@@ -61,15 +65,21 @@ export function WorkflowRunBadge({
 export function WorkflowRunChip({ runId }: { runId: string }) {
   const workspace = useOptionalWorkspace();
   const [open, setOpen] = useState(false);
+  const { ref, enabled } = useVisibleOnline(workspace?.client);
   const query = useQuery({
     ...workflowRunOptions(workspace?.client, runId, true),
-    enabled: !!workspace?.client.rpc,
+    enabled,
     retry: false,
   });
-  if (!query.data) return <code data-ui="workflow-run-id">{runId}</code>;
+  if (!query.data)
+    return (
+      <code ref={ref} data-ui="workflow-run-id">
+        {runId}
+      </code>
+    );
   return (
     <>
-      <WorkflowRunBadge run={query.data} onClick={() => setOpen(true)} />
+      <WorkflowRunBadge ref={ref} run={query.data} onClick={() => setOpen(true)} />
       {open ? (
         <Suspense fallback={null}>
           <WorkflowRunDialog runId={runId} onClose={() => setOpen(false)} />

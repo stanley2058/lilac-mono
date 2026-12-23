@@ -26,7 +26,6 @@ export function referenceOptions(client: ReferenceClient, target: ConversationRe
   return queryOptions({
     queryKey: ["reference", referenceHref(target)],
     queryFn: ({ signal }) => client!.rpc!.references.resolve(target, { signal }),
-    enabled: !!client?.rpc,
     retry: false,
   });
 }

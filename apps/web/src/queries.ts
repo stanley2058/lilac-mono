@@ -77,15 +77,15 @@ export function useDeviceOnline() {
   return useSyncExternalStore(subscribeBrowserOnline, browserOnlineSnapshot, browserOnlineSnapshot);
 }
 
-export function useNativeOnline(client: NativeClient) {
+export function useNativeOnline(client: NativeClient | undefined) {
   const subscribe = useCallback(
     (listener: () => void) =>
-      client.subscribe((event) => {
+      client?.subscribe((event) => {
         if (event.kind === "connection") listener();
-      }),
+      }) ?? (() => {}),
     [client],
   );
-  const snapshot = useCallback(() => client.connectionState === "online", [client]);
+  const snapshot = useCallback(() => client?.connectionState === "online", [client]);
   const online = useSyncExternalStore(subscribe, snapshot, snapshot);
   const deviceOnline = useDeviceOnline();
   return online && deviceOnline;
