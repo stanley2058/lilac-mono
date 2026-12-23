@@ -17,6 +17,10 @@ export class NativeOutputPublishFailed extends TaggedError("NativeOutputPublishF
 export type NativeOutputPublication = ResultType<void, NativeOutputPublishFailed>;
 export type NativeOutputSink = (event: NativeOutputEvent) => Promise<NativeOutputPublication>;
 
+/** An event costs its reader about the same at any size, so paragraphs that end close together share one. */
+const JOIN_WINDOW_MS = 250;
+const JOIN_LIMIT = 64 * 1024;
+
 interface TextPart {
   readonly partId: string;
   readonly stepId: string;
@@ -25,6 +29,8 @@ interface TextPart {
   /** The engine copies a joined text to search it, so the pieces are only joined to publish them. */
   pieces: string[];
   trailingCarriageReturn: boolean;
+  /** Whole paragraphs that wait for the end of the join window. */
+  ready: string;
 }
 
 export function createNativeOutputPublisher(options: {
@@ -48,8 +54,10 @@ export function createNativeOutputPublisher(options: {
   let parts: TextPart[] = [];
   const activityPositions = new Map<string, number>();
   let publicationTail: Promise<NativeOutputPublication> = Promise.resolve(Result.ok(undefined));
+  let joinWindow: ReturnType<typeof setTimeout> | undefined;
 
   function emit(payload: NativeOutputPayload): void {
+    if (payload.type !== "text") publishReady();
     sequence += 1;
     ordinal += 1;
     const event: NativeOutputEvent = {
@@ -95,6 +103,27 @@ export function createNativeOutputPublisher(options: {
     return text;
   }
 
+  /** Text that ends outside a join window goes out at once and opens one. */
+  function publishReady(): void {
+    for (const part of parts) {
+      if (part.ready.length === 0) continue;
+      publishPart(part, part.ready, false);
+      part.ready = "";
+      clearTimeout(joinWindow);
+      joinWindow = setTimeout(endJoinWindow, JOIN_WINDOW_MS);
+    }
+  }
+
+  function endJoinWindow(): void {
+    joinWindow = undefined;
+    publishReady();
+  }
+
+  function finishParagraph(part: TextPart): void {
+    part.ready += takeText(part);
+    if (part.ready.length >= JOIN_LIMIT) publishReady();
+  }
+
   function finishNormalization(part: TextPart): void {
     if (!part.trailingCarriageReturn) return;
     part.pieces.push("\r");
@@ -103,7 +132,10 @@ export function createNativeOutputPublisher(options: {
 
   function flushPart(part: TextPart, incomplete: boolean): void {
     finishNormalization(part);
-    publishPart(part, takeText(part), incomplete);
+    const paragraphs = part.ready;
+    const rest = takeText(part);
+    part.ready = "";
+    publishPart(part, paragraphs + rest, incomplete && rest.length > 0);
   }
 
   function textStart(input: {
@@ -120,6 +152,7 @@ export function createNativeOutputPublisher(options: {
       position,
       pieces: [],
       trailingCarriageReturn: false,
+      ready: "",
     });
   }
 
@@ -144,11 +177,12 @@ export function createNativeOutputPublisher(options: {
     while (delimiter !== -1) {
       const end = delimiter + 2;
       part.pieces.push(searched.slice(start, end));
-      publishPart(part, takeText(part), false);
+      finishParagraph(part);
       start = end;
       delimiter = searched.indexOf("\n\n", start);
     }
     if (start < searched.length) part.pieces.push(searched.slice(start));
+    if (joinWindow === undefined) publishReady();
   }
 
   function textEnd(partId: string): void {
@@ -214,6 +248,7 @@ export function createNativeOutputPublisher(options: {
 
   function reset(nextAttemptId: string, stepId?: string, textOnly?: true): void {
     if (settled || nextAttemptId === attemptId) return;
+    publishReady();
     const previousAttemptId = attemptId;
     attemptId = nextAttemptId;
     sequence = 0;
@@ -232,10 +267,12 @@ export function createNativeOutputPublisher(options: {
     stepEnd(state === "complete" ? "stop" : "error");
     settled = true;
     emit({ type: "terminal", state });
+    clearTimeout(joinWindow);
     return publicationTail;
   }
 
   function captureBarrier(): Promise<NativeOutputPublication> {
+    publishReady();
     return publicationTail;
   }
 
@@ -247,6 +284,7 @@ export function createNativeOutputPublisher(options: {
     readonly frontier: NativeOutputFrontier;
     readonly barrier: Promise<NativeOutputPublication>;
   } {
+    publishReady();
     return { frontier: { ordinal, position }, barrier: publicationTail };
   }
 

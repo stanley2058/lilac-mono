@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 
 import {
@@ -41,10 +41,14 @@ describe("native semantic output", () => {
       const { events, publisher } = fixture("paragraph");
       publisher.textStart({ partId: "part", stepId: "step" });
       publisher.textDelta("part", input.slice(0, split));
+      void publisher.captureBarrier();
       publisher.textDelta("part", input.slice(split));
+      void publisher.captureBarrier();
       publisher.textEnd("part");
       await publisher.captureBarrier();
-      expect(texts(events).map((part) => part.text)).toEqual(expected);
+      const published = texts(events).map((part) => part.text);
+      expect(published.join("")).toBe(expected.join(""));
+      expect(published.slice(0, -1).every((text) => text.endsWith("\n\n"))).toBe(true);
       expect(texts(events).every((part) => part.phase === "unspecified")).toBe(true);
     }
   });
@@ -54,16 +58,17 @@ describe("native semantic output", () => {
     for (let size = 1; size <= input.length; size += 1) {
       const { events, publisher } = fixture("paragraph");
       publisher.textStart({ partId: "part", stepId: "step" });
-      for (let start = 0; start < input.length; start += size)
+      for (let start = 0; start < input.length; start += size) {
         publisher.textDelta("part", input.slice(start, start + size));
+        void publisher.captureBarrier();
+      }
       publisher.textEnd("part");
       await publisher.captureBarrier();
-      expect(texts(events).map((part) => part.text)).toEqual([
-        "a\n\n",
-        "\n\n",
-        "\nb\n\n",
-        "\nc\r\n",
-      ]);
+      const published = texts(events).map((part) => part.text);
+      const paragraphs = ["a\n\n", "\n\n", "\nb\n\n", "\nc\r\n"];
+      expect(published.join("")).toBe(paragraphs.join(""));
+      expect(published.slice(0, -1).every((text) => text.endsWith("\n\n"))).toBe(true);
+      if (size === 1) expect(published).toEqual(paragraphs);
     }
   });
 
@@ -223,6 +228,82 @@ describe("native semantic output", () => {
       events.map((event) => ("position" in event.payload ? event.payload.position : null)),
     ).toEqual([1, 2, 1, 2]);
     expect(JSON.stringify(events)).not.toContain('"delta"');
+  });
+});
+
+describe("joined paragraphs", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function streaming() {
+    jest.useFakeTimers();
+    const { events, publisher } = fixture("paragraph");
+    publisher.textStart({ partId: "part", stepId: "step" });
+    return {
+      publisher,
+      add: (text: string) => publisher.textDelta("part", text),
+      published: async () => {
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+        return texts(events).map((part) => part.text);
+      },
+      order: (): string[] => events.map((event) => event.payload.type),
+    };
+  }
+
+  test("the first paragraph goes out at once, and those that follow closely share one event", async () => {
+    const { add, published } = streaming();
+    add("one\n\n");
+    expect(await published()).toEqual(["one\n\n"]);
+    add("two\n\n");
+    jest.advanceTimersByTime(200);
+    add("three\n\nrest");
+    expect(await published()).toEqual(["one\n\n"]);
+    jest.advanceTimersByTime(50);
+    expect(await published()).toEqual(["one\n\n", "two\n\nthree\n\n"]);
+    jest.advanceTimersByTime(250);
+    add(" of four\n\n");
+    expect(await published()).toEqual(["one\n\n", "two\n\nthree\n\n", "rest of four\n\n"]);
+  });
+
+  test("much text does not wait for the end of the window", async () => {
+    const { add, published } = streaming();
+    add("one\n\n");
+    const paragraph = `${"x".repeat(1_022)}\n\n`;
+    for (let index = 0; index < 64; index += 1) add(paragraph);
+    expect(await published()).toEqual(["one\n\n", paragraph.repeat(64)]);
+  });
+
+  type Publisher = ReturnType<typeof fixture>["publisher"];
+  const followers: [string, (publisher: Publisher) => unknown, string | undefined][] = [
+    [
+      "tool",
+      (publisher) =>
+        publisher.activity({ activityId: "tool", stepId: "step", kind: "tool", state: "complete" }),
+      "activity",
+    ],
+    ["reset", (publisher) => publisher.reset("attempt-2"), "reset"],
+    ["end", (publisher) => publisher.terminal("complete"), "terminal"],
+    ["checkpoint", (publisher) => publisher.captureCheckpoint(), undefined],
+  ];
+  test.each(followers)("a %s sends the text that waits first", async (_name, follow, type) => {
+    const { publisher, add, published, order } = streaming();
+    add("one\n\n");
+    add("two\n\n");
+    expect(publisher.hasPendingText()).toBe(false);
+    follow(publisher);
+    expect(await published()).toEqual(["one\n\n", "two\n\n"]);
+    expect(order()).toEqual(["text", "text", ...(type ? [type] : [])]);
+    jest.advanceTimersByTime(1_000);
+    expect(await published()).toHaveLength(2);
+  });
+
+  test("a checkpoint covers the text that waited", async () => {
+    const { publisher, add } = streaming();
+    add("one\n\n");
+    add("two\n\n");
+    expect(publisher.captureCheckpoint().frontier.ordinal).toBe(2);
+    expect(publisher.captureCheckpoint().frontier.ordinal).toBe(2);
   });
 });
 
