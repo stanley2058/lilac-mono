@@ -562,10 +562,16 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     let catalogChanged = false;
     const pending = new Set<string>();
     const visible = new Map<string, string>();
+    const track = (threadId: string, signature: string) => {
+      visible.set(threadId, signature);
+      if (visible.size <= 1000) return;
+      const oldest = visible.keys().next().value;
+      if (oldest !== undefined) visible.delete(oldest);
+    };
     const trackListed = () =>
       store.listThreads(principal.userId, { limit: 100, excludeSettled: true }).match({
         ok: (threads) => {
-          for (const thread of threads) visible.set(thread.id, catalogThreadSignature(thread));
+          for (const thread of threads) track(thread.id, catalogThreadSignature(thread));
         },
         err: () => undefined,
       });
@@ -576,14 +582,14 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
         notify();
       });
       const stopStore = store.subscribe((threadId) => {
-        if (
-          threadId &&
-          !visible.has(threadId) &&
-          !store
+        if (threadId && !visible.has(threadId)) {
+          const authorized = store
             .authorizeThread(principal.userId, threadId)
-            .match({ ok: () => true, err: () => false })
-        )
-          return;
+            .match({ ok: () => true, err: () => false });
+          if (!authorized) return;
+          // The client can load this thread before the change reaches it here.
+          track(threadId, "");
+        }
         if (!threadId || pending.size >= 100) {
           resync = true;
           pending.clear();
@@ -638,7 +644,10 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
               : !record.ephemeral,
           err: () => true,
         });
-        if (!visibleToClient) continue;
+        if (!visibleToClient) {
+          visible.delete(threadId);
+          continue;
+        }
         const { thread, removed } = store
           .getThread(principal.userId, threadId)
           .match<{ thread?: NativeThread; removed?: boolean }>({
@@ -652,7 +661,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
         }
         if (!thread) {
           // The client can now load a state of this thread that is not known here.
-          visible.set(threadId, "");
+          track(threadId, "");
           yield { kind: "resync", cursor: catalogCursor };
           continue;
         }
@@ -664,11 +673,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           .match({ ok: (value) => value, err: () => false });
         const current = settled ? `settled_${signature}` : signature;
         if (known === current) continue;
-        visible.set(threadId, current);
-        if (visible.size > 1000) {
-          const oldest = visible.keys().next().value;
-          if (oldest !== undefined) visible.delete(oldest);
-        }
+        track(threadId, current);
         if (settled) {
           yield { kind: "resync", cursor: catalogCursor };
           continue;
