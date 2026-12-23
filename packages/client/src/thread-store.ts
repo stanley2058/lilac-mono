@@ -323,7 +323,7 @@ export class NativeThreadStore {
         if (
           !existing ||
           existing.role !== message.role ||
-          JSON.stringify(existing.metadata) !== JSON.stringify(message.metadata)
+          !sameMetadata(existing.metadata, message.metadata)
         )
           return "ignored";
         for (let index = 0; index < message.parts.length; index++) {
@@ -529,13 +529,32 @@ export class NativeThreadStore {
   }
 }
 
+function sameMetadata(a: DisplayMessage["metadata"], b: DisplayMessage["metadata"]): boolean {
+  const left = new Map(Object.entries(a ?? {}));
+  const right = new Map(Object.entries(b ?? {}));
+  return [...new Set([...left.keys(), ...right.keys()])].every(
+    (key) => JSON.stringify(left.get(key)) === JSON.stringify(right.get(key)),
+  );
+}
+
+/** A turn that is loaded in part always has its newest message, so the next one follows it. */
+function appendToPartialTurn(
+  slot: ReadyTurnSlot,
+  message: DisplayMessage,
+): ReadyTurnSlot | undefined {
+  const newest = slot.messages.at(-1)?.metadata?.position;
+  if (newest === undefined) return undefined;
+  const metadata = { ...message.metadata, position: newest + 1 };
+  return { ...slot, messages: [...slot.messages, { ...message, metadata }] };
+}
+
 function applyReadyChange(
   slot: ReadyTurnSlot,
   change: LiveUpdate["changes"][number],
 ): ReadyTurnSlot | undefined {
   if (
     slot.partsCursor &&
-    (change.kind === "append-message" ||
+    ((change.kind === "append-message" && change.beforeMessageId !== undefined) ||
       change.kind === "remove-message" ||
       change.kind === "truncate-parts")
   )
@@ -550,6 +569,7 @@ function applyReadyChange(
     };
   if (change.kind === "append-message") {
     if (slot.messages.some((message) => message.id === change.message.id)) return undefined;
+    if (slot.partsCursor) return appendToPartialTurn(slot, change.message);
     const index =
       change.beforeMessageId === undefined
         ? slot.messages.length

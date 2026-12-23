@@ -278,6 +278,79 @@ describe("NativeThreadStore", () => {
     ]);
   });
 
+  test("a new message joins a turn that is loaded in part, and pages still fill the gap", () => {
+    const store = new NativeThreadStore();
+    const message = (position: number) => ({
+      id: `message_${position}`,
+      role: "assistant" as const,
+      metadata: { createdAt: position, position },
+      parts: [{ type: "text" as const, text: `text ${position}` }],
+    });
+    store.replay({
+      kind: "window",
+      checkpoint: checkpoint(),
+      slots: [{ ...ready(0), messages: [message(0), message(2)], partsCursor: "p_0_0" }],
+    });
+    expect(
+      store.update({
+        checkpoint: checkpoint(2),
+        changes: [
+          {
+            kind: "append-message",
+            turnId: "turn_0",
+            position: 0,
+            message: { ...message(3), metadata: { createdAt: 3 } },
+          },
+        ],
+      }),
+    ).toBe("applied");
+    expect(
+      store.turnPage("slot_0", "p_0_0", {
+        turnId: "turn_0",
+        historyGeneration: 0,
+        projectionRevision: 2,
+        messages: [0, 1, 2, 3].map((position) => ({
+          ...message(position),
+          // The order of the keys differs from the order in the stored messages.
+          metadata: { position, createdAt: position },
+          parts: [],
+        })),
+        chunks: [0, 1, 2, 3].map((position) => ({
+          messageId: `message_${position}`,
+          partIndex: 0,
+          part: message(position).parts[0]!,
+        })),
+      }),
+    ).toBe("applied");
+    const slot = store.get("slot_0");
+    if (slot?.kind !== "ready") throw new Error("The turn is not loaded");
+    expect(slot.messages).toEqual([0, 1, 2, 3].map(message));
+    expect(slot.partsCursor).toBeUndefined();
+  });
+
+  test("a message that goes before another one reloads a turn that is loaded in part", () => {
+    const store = new NativeThreadStore();
+    store.replay({
+      kind: "window",
+      checkpoint: checkpoint(),
+      slots: [{ ...ready(0), partsCursor: "p_0_0" }],
+    });
+    expect(
+      store.update({
+        checkpoint: checkpoint(2),
+        changes: [
+          {
+            kind: "append-message",
+            turnId: "turn_0",
+            position: 0,
+            message: { id: "earlier", role: "assistant", parts: [] },
+            beforeMessageId: "message_0",
+          },
+        ],
+      }),
+    ).toBe("resync");
+  });
+
   test("late page cannot overwrite live updated turn", () => {
     const store = new NativeThreadStore();
     store.replay({
