@@ -2047,6 +2047,14 @@ export class DurableWorkflowStore {
     );
   }
 
+  /** Dates the claims back, so the next engine takes the runs without waiting for them to look abandoned. */
+  releaseRunClaims(claimerId: string): void {
+    this.db.run(
+      `UPDATE workflow_runs SET claimed_at = 0 WHERE state = 'running' AND claimed_by = ?`,
+      [claimerId],
+    );
+  }
+
   createOperation(operationInput: WorkflowOperation, runOwnerId: string): boolean {
     const operation = operationInput;
     const result = this.db

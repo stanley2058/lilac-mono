@@ -640,8 +640,10 @@ export class WorkflowEngine {
     }
     await Promise.allSettled(active.map((run) => run.promise));
     this.active.clear();
+    const wasStarted = this.lifecycleSubscription !== null;
     await stopSubscription("workflow lifecycle", this.lifecycleSubscription);
     this.lifecycleSubscription = null;
+    if (wasStarted) this.input.store.releaseRunClaims(this.workerId);
     if (failures.length > 0) {
       adaptToolResultToHost(
         Result.err(

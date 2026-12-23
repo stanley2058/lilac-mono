@@ -895,6 +895,67 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("continues the runs of a stopped engine at once", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-stop-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new CapturingRawBus();
+    raw.openTestSubscription = async (topic) => ({
+      stop: async () => {
+        // test-wait-justification: simulates a reader that ends after the runs, as one in Redis does
+        if (topic === "evt.workflow") await Bun.sleep(300);
+      },
+    });
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const engine = (
+      subscriptionId: string,
+      dispatchAgentRequest: ConstructorParameters<typeof WorkflowEngine>[0]["dispatchAgentRequest"],
+    ) =>
+      new WorkflowEngine({
+        bus,
+        store,
+        blobStore,
+        dataDir: dirname(dbPath),
+        subscriptionId,
+        pollMs: 5,
+        loadSnapshot: async () => agentWorkflowSource(),
+        compileSource: compileTestWorkflow,
+        dispatchAgentRequest,
+      });
+    const dispatched = Promise.withResolvers<void>();
+    const first = engine("stopped-engine", async ({ signal }) => {
+      dispatched.resolve();
+      return await new Promise((resolve) => {
+        signal.addEventListener(
+          "abort",
+          () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
+          { once: true },
+        );
+      });
+    });
+    const next = engine("next-engine", async () => ({
+      state: "resolved",
+      output: "continued",
+      detail: null,
+      usage: null,
+    }));
+    try {
+      await first.start();
+      await dispatched.promise;
+      await first.stop();
+      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+      await next.start();
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("continued");
+    } finally {
+      await first.stop();
+      await next.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+
   it("fails operations that exceed configured output limits", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-limits-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
