@@ -519,7 +519,7 @@ test("a restarted run saves the preview page of the answer that it had finished"
       workflowRunId: f.child.run.runId,
       prompt: "Research the question",
       recoveryOutputFrontier: frontier,
-      recoveredAnswer: answer,
+      recoveredTexts: [answer],
     });
     integrationValue(await restarted!.terminal("complete"));
 

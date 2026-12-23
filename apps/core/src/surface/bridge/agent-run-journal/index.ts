@@ -45,6 +45,14 @@ const retainedDeliverySchema = z.strictObject({
   outcome: terminalOutcomeSchema,
 });
 
+/** The reply of a run whose last turn ended with a full answer, and the index of its first message. */
+const finishedReplySchema = z.strictObject({
+  start: z.number().int().nonnegative(),
+  text: z.string().min(1),
+});
+
+export type FinishedReply = z.output<typeof finishedReplySchema>;
+
 export const agentRunCheckpointV1Schema = z
   .strictObject({
     version: z.literal(1),
@@ -56,7 +64,7 @@ export const agentRunCheckpointV1Schema = z
     questionResultIds: z.array(z.string().min(1)).optional(),
     currentTurnUserId: z.string().optional(),
     anthropicThinkingRepaired: z.boolean().optional(),
-    answerFinished: z.boolean().optional(),
+    finishedReply: finishedReplySchema.optional(),
     retainedRequestDeliveries: z.array(retainedDeliverySchema),
   })
   .refine(validMcpImageCheckpointReferences, {
@@ -77,7 +85,7 @@ const agentRunCheckpointDeltaSchema = z.strictObject({
   questionResultIds: z.array(z.string().min(1)).optional(),
   currentTurnUserId: z.string().optional(),
   anthropicThinkingRepaired: z.boolean().optional(),
-  answerFinished: z.boolean().optional(),
+  finishedReply: finishedReplySchema.optional(),
   retainedRequestDeliveries: z.array(retainedDeliverySchema),
 });
 
@@ -1194,7 +1202,7 @@ export function createAgentRunCheckpoint(input: {
   readonly questionResultIds?: readonly string[];
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
-  readonly answerFinished?: boolean;
+  readonly finishedReply?: FinishedReply;
   readonly retainedRequestDeliveries?: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -1209,7 +1217,7 @@ export function createAgentRunCheckpoint(input: {
     ...(input.loadedCatalogIds ? { loadedCatalogIds: [...input.loadedCatalogIds] } : {}),
     ...(input.questionResultIds ? { questionResultIds: [...input.questionResultIds] } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
-    ...(input.answerFinished ? { answerFinished: true } : {}),
+    ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: [...(input.retainedRequestDeliveries ?? [])],
   };

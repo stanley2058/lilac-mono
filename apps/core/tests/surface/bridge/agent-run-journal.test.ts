@@ -375,7 +375,7 @@ describe("SqliteAgentRunJournal", () => {
         messages: [...history],
         loadedCatalogIds: [`catalog-${step}`],
         anthropicThinkingRepaired: step >= 1,
-        answerFinished: step === 3,
+        finishedReply: step === 3 ? { start: 1, text: "step 3" } : undefined,
       });
       checkpoints.push(checkpoint);
       handle = unwrap(journal.writeCheckpoint(handle, checkpoint));

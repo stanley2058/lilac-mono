@@ -25,6 +25,7 @@ import {
   type AgentRunJournal,
   type AgentRunJournalError,
   type AgentRunJournalHandle,
+  type FinishedReply,
 } from "./agent-run-journal";
 
 export class AgentRunCheckpointPreparationFailed extends TaggedError(
@@ -220,7 +221,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
   readonly questionResultIds?: readonly string[];
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
-  readonly answerFinished?: boolean;
+  readonly finishedReply?: FinishedReply;
   readonly retainedRequestDeliveries: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -299,7 +300,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     ...(input.loadedCatalogIds ? { loadedCatalogIds: input.loadedCatalogIds } : {}),
     ...(input.questionResultIds ? { questionResultIds: input.questionResultIds } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
-    ...(input.answerFinished ? { answerFinished: true } : {}),
+    ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: input.retainedRequestDeliveries,
   });

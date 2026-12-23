@@ -36,7 +36,6 @@ import {
   type CallWarning,
   type FinishReason,
   type LanguageModelUsage,
-  type AssistantModelMessage,
   type ModelMessage,
   type ToolSet,
 } from "ai";
@@ -286,7 +285,6 @@ import {
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
   resetReasoningChunks,
-  withBlankLineBetweenTextParts,
 } from "./bus-agent-runner/agent-event-projector";
 import {
   BusAgentRunnerAuthenticationProjectionInvalid,
@@ -1375,48 +1373,28 @@ function lastAssistantText(messages: readonly ModelMessage[]): string | undefine
   return last.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
 }
 
-/**
- * The reply of a run that had finished when the server stopped, as that run would have sent it. It
- * starts after the request, or after the compaction summary that took the request in.
- */
-function finishedReply(checkpoint: readonly ModelMessage[], request: ModelMessage | undefined) {
-  const requestText = request && userInputText([request]);
-  const opening = checkpoint.findLastIndex((message) => {
-    if (message.role !== "user") return false;
-    const text = userInputText([message]);
-    return text === requestText || text.startsWith("<context-compaction>\n");
-  });
-  const start =
-    opening < 0
-      ? checkpoint.length - 1
-      : checkpoint.findIndex(({ role }, index) => index > opening && role === "assistant");
-  let text = "";
-  let finalAnswer: string | undefined;
-  for (const [index, message] of checkpoint.entries()) {
-    if (index < start || message.role !== "assistant") continue;
-    // A run takes back the text of a turn that skips the reply.
-    if (completedSkipReply(checkpoint, index + 2)) continue;
-    const parts = assistantTextParts(message);
-    const finalParts = parts.filter(({ phase }) => phase === "final_answer");
-    finalAnswer = finalParts.length > 0 ? finalParts.map((part) => part.text).join("") : undefined;
-    for (const part of parts) {
-      text += withBlankLineBetweenTextParts({
-        accumulatedText: text,
-        delta: part.text,
-        partChanged: true,
-      });
-    }
-  }
-  return text ? { start, text, finalAnswer } : undefined;
-}
-
-function assistantTextParts({ content }: AssistantModelMessage) {
-  if (typeof content === "string") return [{ text: content, phase: undefined }];
-  return content.flatMap((part) =>
+function assistantTextParts(message: ModelMessage | undefined) {
+  if (message?.role !== "assistant") return [];
+  if (typeof message.content === "string") return [{ text: message.content, phase: undefined }];
+  return message.content.flatMap((part) =>
     part.type === "text"
       ? [{ text: part.text, phase: openAIMessagePhase(part.providerOptions) }]
       : [],
   );
+}
+
+function recoveredTexts({
+  finishedReply,
+  checkpointMessages,
+}: NonNullable<Enqueued["recovery"]>): string[] | undefined {
+  if (!finishedReply) return undefined;
+  const messages = checkpointMessages.slice(finishedReply.start).flatMap(assistantTextParts);
+  return [finishedReply.text, ...messages.map(({ text }) => text)];
+}
+
+function finalAnswerOf(message: ModelMessage | undefined): string | undefined {
+  const parts = assistantTextParts(message).filter(({ phase }) => phase === "final_answer");
+  return parts.length > 0 ? parts.map(({ text }) => text).join("") : undefined;
 }
 
 export async function startBusAgentRunner(params: {
@@ -1435,7 +1413,8 @@ export async function startBusAgentRunner(params: {
     readonly raw: AgentRunnerRaw | undefined;
     readonly recovering: boolean;
     readonly recoveryOutputFrontier?: NativeOutputFrontier;
-    readonly recoveredAnswer?: string;
+    /** The stored reply as a whole, and each of its messages. */
+    readonly recoveredTexts?: readonly string[];
     readonly workflowRunId?: string;
     readonly prompt: string;
   }) => NativeOutputPublisher | undefined;
@@ -3576,9 +3555,7 @@ export async function startBusAgentRunner(params: {
       );
     };
     let runSafetyMode: SessionSafetyMode | undefined;
-    const recoveredReply = next.recovery?.answerFinished
-      ? finishedReply(next.recovery.checkpointMessages, next.messages.at(-1))
-      : undefined;
+    const recoveredReply = next.recovery?.finishedReply;
     const nativeOutput = params.createNativeOutput?.({
       getSafetyMode: () => runSafetyMode,
       requestId: next.requestId,
@@ -3587,7 +3564,7 @@ export async function startBusAgentRunner(params: {
       raw: next.raw,
       recovering: next.recovery !== undefined,
       recoveryOutputFrontier: next.recovery?.nativeOutputFrontier,
-      recoveredAnswer: recoveredReply?.text,
+      recoveredTexts: next.recovery && recoveredTexts(next.recovery),
       workflowRunId: workflowHint?.runId,
       prompt: userInputText(next.messages),
     });
@@ -3897,7 +3874,7 @@ export async function startBusAgentRunner(params: {
       modelOverride: next.modelOverride,
       currentTurnUserId: next.currentTurnUserId,
       anthropicThinkingRepaired: next.recovery?.anthropicThinkingRepaired,
-      answerFinished: false,
+      finishedReply: undefined,
       currentTurnMessageRef: next.currentTurnMessageRef,
       raw: next.raw,
       resolvedModelSpec: null,
@@ -5614,6 +5591,12 @@ export async function startBusAgentRunner(params: {
                 };
                 if (status === "completed") {
                   completedCompactionCount += 1;
+                  if (canonicalReplacement) {
+                    const { originalSuffixStart, replacementSuffixStart } = canonicalReplacement;
+                    responseStartIndex =
+                      replacementSuffixStart +
+                      Math.max(0, responseStartIndex - originalSuffixStart);
+                  }
                   if (next.requestClient === "native")
                     params.nativeExecution?.compacted?.(next.requestId, agent.state.messages);
                   if (runProfile === "primary" && next.requestClient === "discord") {
@@ -5972,7 +5955,9 @@ export async function startBusAgentRunner(params: {
           let lastCompletedTurnWasSilent = false;
           let turnFinalAnswerText = "";
           let turnHasFinalAnswerPhase = false;
-          let lastCompletedTurnFinalAnswerText = recoveredReply?.finalAnswer;
+          let lastCompletedTurnFinalAnswerText = recoveredReply
+            ? finalAnswerOf(next.recovery?.checkpointMessages.at(-1))
+            : undefined;
           let currentTextPhase: ReturnType<typeof openAIMessagePhase>;
           let retainedTextPhase: ReturnType<typeof openAIMessagePhase>;
           const publishSkipPreviewReset = () => {
@@ -6208,7 +6193,7 @@ export async function startBusAgentRunner(params: {
               runSpeed.resume();
               turnHasSkipReplyCall = false;
               skippedReply = undefined;
-              if (state.activeRun) state.activeRun.answerFinished = false;
+              if (state.activeRun) state.activeRun.finishedReply = undefined;
               nativeStep += 1;
               attemptStartPhase = retainedTextPhase;
               attemptStartFinalText = stableFinalText;
@@ -6238,8 +6223,9 @@ export async function startBusAgentRunner(params: {
               const turnDeliveryText = turnHasFinalAnswerPhase ? turnFinalAnswerText : turnText;
               const silentTurn = resolveReplyDeliveryFromFinalText(turnDeliveryText) === "skip";
               lastCompletedTurnWasSilent = silentTurn;
-              if (state.activeRun)
-                state.activeRun.answerFinished = event.finishReason === "stop" && !silentTurn;
+              const replyText = finalText || lastAssistantText(agent.state.messages);
+              if (state.activeRun && event.finishReason === "stop" && !silentTurn && replyText)
+                state.activeRun.finishedReply = { start: responseStartIndex, text: replyText };
               lastCompletedTurnFinalAnswerText = turnHasFinalAnswerPhase
                 ? turnFinalAnswerText
                 : undefined;
@@ -8821,7 +8807,7 @@ export async function startBusAgentRunner(params: {
               partialText: "",
               nativeOutputFrontier: recoveryHead.checkpoint.nativeOutput,
               anthropicThinkingRepaired: recoveryHead.checkpoint.anthropicThinkingRepaired,
-              answerFinished: recoveryHead.checkpoint.answerFinished,
+              finishedReply: recoveryHead.checkpoint.finishedReply,
             },
             storedRecoveryCheckpoint: [...recoveryHead.checkpoint.messages],
             recoveryMcpImages: recoveryHead.checkpoint.mcpImages,

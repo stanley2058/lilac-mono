@@ -181,7 +181,7 @@ crashTest("a crash while an answered turn waits for its agent", "crash-answered"
     },
     fault: async (core, report) => {
       // The child has no answer yet, so this is the answer of the parent.
-      await checkpointed(core, '"answerFinished":true');
+      await checkpointed(core, '"finishedReply":');
       restarted = true;
       await crash(core, report);
     },

@@ -24,7 +24,11 @@ import { type RequestMessageCacheOwner } from "../../../tool-server/request-mess
 import { isHeartbeatSessionId } from "../../../heartbeat/common";
 import { type StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
-import { type AgentRunCheckpointV1, type AgentRunJournalHandle } from "../agent-run-journal";
+import {
+  type AgentRunCheckpointV1,
+  type AgentRunJournalHandle,
+  type FinishedReply,
+} from "../agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
   parseBufferedForActiveRequestIdFromRaw,
@@ -69,7 +73,7 @@ export type Enqueued = {
     partialText: string;
     nativeOutputFrontier?: NativeOutputFrontier;
     anthropicThinkingRepaired?: boolean;
-    answerFinished?: boolean;
+    finishedReply?: FinishedReply;
   };
   storedRecoveryCheckpoint?: StoredMessageV1[];
   recoveryMcpImages?: McpImageCheckpointReference[];
@@ -249,8 +253,8 @@ export type SessionQueue = {
     messages: ModelMessage[];
     storedMessages: StoredMessageV1[];
     anthropicThinkingRepaired?: boolean;
-    /** The last model turn ended with a full answer, and no other turn has started. */
-    answerFinished: boolean;
+    /** Set while the last model turn ended with a full answer and no other turn has started. */
+    finishedReply: FinishedReply | undefined;
     corePrimaryLineage?: RunCorePrimaryLineage;
     toolAuthority: LineageToolAuthority;
     questionContinuation: QuestionContinuation;
@@ -298,7 +302,7 @@ export type SessionQueue = {
         readonly nativeOutputBarrier?: Promise<NativeOutputPublication>;
         readonly nativeOutputFrontier?: NativeOutputFrontier;
         readonly anthropicThinkingRepaired?: boolean;
-        readonly answerFinished?: boolean;
+        readonly finishedReply?: FinishedReply;
       } | null;
       operation: Promise<void> | null;
       closed: boolean;

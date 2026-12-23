@@ -19,6 +19,7 @@ import {
   AgentRunJournalConflict,
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
+  type FinishedReply,
 } from "../agent-run-journal";
 import { formatBridgeTaggedErrorForLog } from "../bridge-log";
 import type { startBusAgentRunner } from "../bus-agent-runner";
@@ -124,7 +125,7 @@ export function createRunCheckpointWriter(context: {
     identityProjection: StoredMessageIdentityProjectionV1,
     nativeOutputFrontier?: NativeOutputFrontier,
     anthropicThinkingRepaired?: boolean,
-    answerFinished?: boolean,
+    finishedReply?: FinishedReply,
   ): Promise<"written" | "kept-previous"> => {
     const journal = activeAgentRunJournal;
     const requestDeliveryId = run.requestDeliveryId;
@@ -164,7 +165,7 @@ export function createRunCheckpointWriter(context: {
         : {}),
       loadedCatalogIds: run.toolAuthority.snapshot(),
       anthropicThinkingRepaired,
-      answerFinished,
+      finishedReply,
       questionResultIds: run.questionContinuation.checkpoint(messages),
       ...(run.currentTurnUserId ? { currentTurnUserId: run.currentTurnUserId } : {}),
       retainedRequestDeliveries: [...run.retainedRequestDeliveries]
@@ -281,7 +282,7 @@ export function createRunCheckpointWriter(context: {
       nativeOutputBarrier,
       nativeOutputFrontier: nativeCheckpoint?.frontier,
       anthropicThinkingRepaired: run.anthropicThinkingRepaired,
-      answerFinished: run.answerFinished && messages.at(-1)?.role === "assistant",
+      finishedReply: messages.at(-1)?.role === "assistant" ? run.finishedReply : undefined,
     };
     startRunCheckpointWriter(run);
   };
@@ -366,7 +367,7 @@ export function createRunCheckpointWriter(context: {
         pending.identityProjection,
         pending.nativeOutputFrontier,
         pending.anthropicThinkingRepaired,
-        pending.answerFinished,
+        pending.finishedReply,
       );
       run.checkpointWriter.inFlightInputIds = null;
       if (outcome === "kept-previous") {
@@ -515,7 +516,7 @@ export function createRunCheckpointWriter(context: {
     input.recovery.checkpointMessages = input.messages;
     input.recovery.nativeOutputFrontier = input.checkpoint.nativeOutput;
     input.recovery.anthropicThinkingRepaired = input.checkpoint.anthropicThinkingRepaired;
-    input.recovery.answerFinished = input.checkpoint.answerFinished;
+    input.recovery.finishedReply = input.checkpoint.finishedReply;
     input.entry.questionResultIds = input.checkpoint.questionResultIds;
     input.entry.storedRecoveryCheckpoint = [...input.checkpoint.messages];
     input.entry.recoveryMcpImages = input.checkpoint.mcpImages;

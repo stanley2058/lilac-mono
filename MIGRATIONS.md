@@ -66,10 +66,10 @@ refuses it. Before a rollback, let active runs finish.
 
 ### Finished answers
 
-A stored run checkpoint can now have `answerFinished`, so that a restarted Core ends a run whose answer is
-complete and does not ask the model again. Checkpoints without the field resume as before. An older build
-rejects a checkpoint that has it and restarts the run from its accepted message. Before a rollback, let
-active runs finish.
+A stored run checkpoint can now have `finishedReply`, the text of a complete reply and the index of its
+first message. A restarted Core ends such a run with that reply and does not ask the model again.
+Checkpoints without the field resume as before. An older build rejects a checkpoint that has it and restarts
+the run from its accepted message. Before a rollback, let active runs finish.
 
 ### Text that looks like a data URL
 
