@@ -10,6 +10,7 @@ import {
   type FinishReason,
   type LanguageModelUsage,
   type ModelMessage,
+  type TextPart,
   type UserContent,
 } from "ai";
 import { createHash } from "node:crypto";
@@ -72,6 +73,9 @@ import { adaptToolResultToHost } from "../tools/tool-result-adapters";
 const SUMMARY_HEAD_MESSAGES = 40;
 const SUMMARY_TAIL_MESSAGES = 160;
 const SUMMARY_MAX_MESSAGES = SUMMARY_HEAD_MESSAGES + SUMMARY_TAIL_MESSAGES;
+// Bytes follow the tokens of Chinese, Japanese and Korean text better than characters. This is about
+// 100,000 tokens at most.
+const SUMMARY_MAX_TRANSCRIPT_BYTES = 300_000;
 const SUMMARY_MAX_ENTRIES = 5;
 const DEFAULT_READ_LIMIT = 50;
 const DEFAULT_SEARCH_MIN_SCORE = 0.1;
@@ -958,6 +962,42 @@ function formatMessageForSummary(message: ConversationThreadMessage): string {
   ].join("\n");
 }
 
+/** The size to cut the largest texts to, so that all of them together fit. */
+function resolveTextByteLimit(texts: readonly string[], maxTotalBytes: number): number {
+  const sizes = texts.map((text) => Buffer.byteLength(text)).sort((left, right) => left - right);
+  let remaining = maxTotalBytes;
+  for (const [index, size] of sizes.entries()) {
+    const share = Math.floor(remaining / (sizes.length - index));
+    if (size > share) return share;
+    remaining -= size;
+  }
+  return Infinity;
+}
+
+function cutMiddle(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const bytes = Buffer.from(text);
+  const isInsideCharacter = (offset: number) => (bytes[offset]! & 0xc0) === 0x80;
+  let headEnd = Math.floor(maxBytes / 2);
+  while (isInsideCharacter(headEnd)) headEnd -= 1;
+  let tailStart = bytes.length - Math.floor(maxBytes / 2);
+  while (isInsideCharacter(tailStart)) tailStart += 1;
+  const omitted = bytes.toString("utf8", headEnd, tailStart).length;
+  return [
+    bytes.toString("utf8", 0, headEnd),
+    `[text truncated: ${omitted} middle characters omitted]`,
+    bytes.toString("utf8", tailStart),
+  ].join("\n");
+}
+
+function limitTranscriptText(content: Exclude<UserContent, string>): Exclude<UserContent, string> {
+  const texts = content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+  const maxBytes = resolveTextByteLimit(texts, SUMMARY_MAX_TRANSCRIPT_BYTES);
+  return content.map((part) =>
+    part.type === "text" ? { ...part, text: cutMiddle(part.text, maxBytes) } : part,
+  );
+}
+
 export async function buildThreadSummaryModelMessages(input: {
   previous: string;
   promptContextSection: string | null;
@@ -965,18 +1005,17 @@ export async function buildThreadSummaryModelMessages(input: {
   omittedMessages: number;
   capability?: ModelCapabilityInfo | null;
 }): Promise<ModelMessage[]> {
-  const content: Exclude<UserContent, string> = [
-    {
-      type: "text",
-      text: [
-        "## Previous entries",
-        input.previous,
-        "",
-        ...(input.promptContextSection ? [input.promptContextSection, ""] : []),
-        "## Transcript",
-      ].join("\n"),
-    },
-  ];
+  const introduction: TextPart = {
+    type: "text",
+    text: [
+      "## Previous entries",
+      input.previous,
+      "",
+      ...(input.promptContextSection ? [input.promptContextSection, ""] : []),
+      "## Transcript",
+    ].join("\n"),
+  };
+  const content: Exclude<UserContent, string> = [];
   const attachmentState = createDiscordAttachmentState({ inlineFileData: true });
   for (let index = 0; index < input.messages.length; index += 1) {
     if (input.omittedMessages > 0 && index === SUMMARY_HEAD_MESSAGES) {
@@ -1028,7 +1067,7 @@ export async function buildThreadSummaryModelMessages(input: {
       await appendDiscordAttachmentsToUserContent(content, [attachment], attachmentState);
     }
   }
-  return [{ role: "user", content }];
+  return [{ role: "user", content: [introduction, ...limitTranscriptText(content)] }];
 }
 
 function attachmentMetadataText(input: {

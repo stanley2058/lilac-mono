@@ -2162,7 +2162,7 @@ export class ConversationThreadStore {
         FROM conversation_threads t
         WHERE ${clauses.join(" AND ")}
         ORDER BY
-          CASE WHEN t.maintenance_retry_after IS NOT NULL THEN 0 ELSE 1 END ASC,
+          CASE WHEN t.maintenance_retry_after IS NULL THEN 0 ELSE 1 END ASC,
           t.maintenance_retry_after ASC,
           COALESCE(t.maintenance_attempted_at, 0) ASC,
           t.updated_at ASC,

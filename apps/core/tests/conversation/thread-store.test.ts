@@ -1444,7 +1444,7 @@ describe("conversation thread store", () => {
       threadStore
         .listEligibleForSummarization({ now: now + HOUR })
         .map((item) => item.thread.thread_id),
-    ).toEqual(["discord:channel:c1:a1", "discord:channel:c1:b1", "discord:channel:c2:new-1"]);
+    ).toEqual(["discord:channel:c2:new-1", "discord:channel:c1:a1", "discord:channel:c1:b1"]);
   });
 
   it("does not apply stale failure backoff after concurrent content invalidation", async () => {
@@ -2865,6 +2865,35 @@ describe("conversation thread store", () => {
     const file = content[2];
     expect(file?.type).toBe("file");
     if (file?.type === "file") expect(file.data).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("cuts the longest messages of a summary to a total size and keeps the others", async () => {
+    const long = `start ${"長い文章".repeat(200_000)} end`;
+    const message = diagramSummaryInput.messages[0]!;
+    const texts = [long, "a short question", long, "x".repeat(3_000), long];
+    const messages = await buildThreadSummaryModelMessages({
+      ...diagramSummaryInput,
+      messages: texts.map((text, ordinal) => ({ ...message, ordinal, text, attachments: [] })),
+    });
+    const parts = multipartUserContent(messages).flatMap((part) =>
+      part.type === "text" ? [part.text] : [],
+    );
+    const [introduction, first, second, , fourth, last] = parts;
+    expect(introduction).toContain("## Transcript");
+    expect(Buffer.byteLength(parts.join(""))).toBeLessThan(301_000);
+    expect(Buffer.byteLength(parts.join(""))).toBeGreaterThan(299_000);
+    expect(second).toEndWith("\na short question");
+    expect(fourth).toEndWith(texts[3]!);
+    for (const part of [first!, last!]) {
+      expect(part).toMatch(
+        /\nstart [長い文章]+\n\[text truncated: \d+ middle characters omitted\]\n/u,
+      );
+      expect(part).toEndWith(" end");
+      const omitted = Number(/truncated: (\d+)/u.exec(part)![1]);
+      const marker = `\n[text truncated: ${omitted} middle characters omitted]\n`;
+      const header = part.indexOf("\nstart ") + 1;
+      expect(part.length - header - marker.length + omitted).toBe(long.length);
+    }
   });
 
   it("omits unsupported utility media before downloading it", async () => {
