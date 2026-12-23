@@ -19,7 +19,7 @@ import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
 /** A line without a break is released at its last space from this length on. */
 const LONG_LINE_CHARS = 64 * 1024;
-/** Text without a space is redacted whole up to this length. No secret is half as long. */
+/** Text without a space is redacted whole up to this length. */
 const MAX_HELD_CHARS = 1024 * 1024;
 /**
  * Hard memory ceiling for raw output retained before sanitized output exceeds
@@ -356,25 +356,15 @@ export class StreamingSensitiveAssignmentRedactor {
 const LAST_SPACE = /\s\S*$/;
 const LAST_DELIMITER = /[\s,;"'&|][^\s,;"'&|]*$/;
 const VALUE_END = /[\s"'&#]/;
-const CUT_TRIES = 16;
+const CUT_TRIES = 8;
 const GOLDEN_RATIO = 0.618;
 
 /**
- * Finds where a text can be divided so that both parts show what the whole shows. At least half of the text
- * follows that place, so a secret that starts before it has its end in the text.
+ * A URL password that can still go on. A URL has to encode `/`, `?`, `#`, and `"` in a password, so what has one of
+ * them after the colon is ordinary text.
  */
-function findSafeCut(text: string): number {
-  const redacted = redactSecrets(text);
-  for (let tries = 0; tries < CUT_TRIES; tries += 1) {
-    // Uneven distances, because in a repeated text even ones can all lead into the same secret.
-    const limit = Math.floor((text.length / 2) * (1 - ((tries * GOLDEN_RATIO) % 1)));
-    const delimiter = text.slice(0, limit).search(LAST_DELIMITER);
-    const isInsidePair = /[\uDC00-\uDFFF]/.test(text.charAt(limit));
-    const cut = delimiter > 0 ? delimiter : limit - Number(isInsidePair);
-    if (redactSecrets(text.slice(0, cut)) + redactSecrets(text.slice(cut)) === redacted) return cut;
-  }
-  return -1;
-}
+const OPEN_PASSWORD = /https?:\/\/[^\s/:@]+:[^\s/?#"@]*$/i;
+const PASSWORD_END = /[\s/?#"@]/;
 
 class StreamingPatternRedactor {
   private held = "";
@@ -426,12 +416,44 @@ class StreamingPatternRedactor {
       return "";
     }
 
-    const cut = findSafeCut(text);
+    const openPassword = text.search(OPEN_PASSWORD);
+    const cut = this.findSafeCut(text, openPassword < 0 ? text.length : openPassword);
     if (cut > 0) return this.release(cut);
 
     const output = this.release(text.length);
-    this.dropUntil(mayHaveHeader ? /\n/ : VALUE_END);
+    const end = openPassword < 0 ? VALUE_END : PASSWORD_END;
+    this.dropUntil(mayHaveHeader ? /\n/ : end);
     return output.endsWith(REDACTION_PLACEHOLDER) ? output : REDACTION_PLACEHOLDER;
+  }
+
+  /**
+   * Finds where a text can be divided so that both parts show what the whole shows. Prefers a place that half of
+   * the text follows, because a secret that starts before it then has its end in the text.
+   */
+  private findSafeCut(text: string, last: number): number {
+    const redacted = this.redactParts([text]);
+    for (const end of [text.length / 2, text.length - LONG_LINE_CHARS]) {
+      for (let tries = 0; tries < CUT_TRIES; tries += 1) {
+        // Uneven distances, because in a repeated text even ones can all lead into the same secret.
+        const limit = Math.floor(Math.min(end, last) * (1 - ((tries * GOLDEN_RATIO) % 1)));
+        const delimiter = text.slice(0, limit).search(LAST_DELIMITER);
+        const isInsidePair = /[\uDC00-\uDFFF]/.test(text.charAt(limit));
+        const cut = delimiter > 0 ? delimiter : limit - Number(isInsidePair);
+        if (this.redactParts([text.slice(0, cut), text.slice(cut)]) === redacted) return cut;
+      }
+    }
+    return -1;
+  }
+
+  /** Redacts parts of a line without a change to the state. */
+  private redactParts(parts: readonly string[]): string {
+    const headerRedactor = this.headerRedactor.clone();
+    return parts
+      .map((text, index) => {
+        const isMidLine = this.isMidLine || index > 0;
+        return redactSecrets(text, [], (part) => headerRedactor.redact(part, isMidLine));
+      })
+      .join("");
   }
 
   private release(length: number): string {
@@ -439,7 +461,6 @@ class StreamingPatternRedactor {
     this.held = this.held.slice(length);
     this.releaseAt = LONG_LINE_CHARS;
     this.isMidLine = true;
-    if (this.headerRedactor.isInWrappedValue) this.dropUntil(/\n/);
     return output;
   }
 

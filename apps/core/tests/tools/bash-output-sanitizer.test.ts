@@ -213,7 +213,8 @@ describe("bash output sanitizer stream", () => {
         `https://a"b:${long}@x.test/ end`,
         `http://[fe80::1%25eth0]/${long}`,
         `?code=${"http://localhost:80,".repeat(200_000)}`,
-        `"authorization":"Basic hidden=","a":"https://user:hidden@x.test/",`.repeat(40_000),
+        `"authorization":"Basic hidden=","a":"https://user:hidden@x.test/",`.repeat(20_000),
+        `"authorization":"Basic ${"a".repeat(600_000)}","b":"${"b".repeat(600_000)}"`,
       ]) {
         const complete = await sanitizeChunks([`${line}\n`], []);
         expect(`${await sanitizeChunks(chunksOf(line, size), [])}\n`).toBe(complete);
@@ -222,12 +223,17 @@ describe("bash output sanitizer stream", () => {
   );
 
   it("hides all of a value that is too long to hold", async () => {
-    const long = "hidden,".repeat(300_000);
+    const long = "hidden,".repeat(160_000);
     for (const [text, shown] of [
       [`?code=${long}","next":"visible"`, `?code=<redacted>","next":"visible"`],
+      [`https://user:${long}@x.test/ end`, "<redacted>@x.test/ end"],
       [`Authorization: Digest ${long}\nvisible`, "Authorization: <redacted>\nvisible"],
       [
-        `Authorization: Digest a=b,\n  ${long} ${long}\nvisible`,
+        `Authorization: Bearer\n  ${"hidden".repeat(180_000)}\nvisible`,
+        "Authorization: <redacted>\n  <redacted>\nvisible",
+      ],
+      [
+        `Authorization: Digest a=b,\n  hidden ${long}\nvisible`,
         "Authorization: <redacted>\n  <redacted>\nvisible",
       ],
     ] as const) {

@@ -82,8 +82,6 @@ export function redactAuthorizationHeaders(text: string): string {
 
 /** Redacts text that arrives in parts, so that a value can continue in the next part. */
 export class AuthorizationHeaderRedactor {
-  /** Whether the text ended in a value from an earlier line, which more text on this line continues. */
-  isInWrappedValue = false;
   private headers: readonly OpenHeader[] = [];
   private signColumns = 1;
   private lineIndex = 0;
@@ -93,9 +91,12 @@ export class AuthorizationHeaderRedactor {
     return this.headers.length > 0;
   }
 
+  clone(): AuthorizationHeaderRedactor {
+    return Object.assign(new AuthorizationHeaderRedactor(), this);
+  }
+
   /** `text` starts at the start of a line, unless `isMidLine`. */
   redact(text: string, isMidLine = false): string {
-    this.isInWrappedValue = false;
     const isOrdinary = this.signColumns === 1 && !text.includes("@@@");
     if (this.headers.length === 0 && isOrdinary && !/authorization/i.test(text)) return text;
 
@@ -128,7 +129,6 @@ export class AuthorizationHeaderRedactor {
     const at = steps.findIndex((step) => step.isWrapped);
     const wrappedIn = this.headers[at];
     this.headers = steps.flatMap((step) => step.header ?? []);
-    this.isInWrappedValue = false;
     if (!wrappedIn) {
       this.open(shown, this.lineIndex);
       return redactHeaderValues(line);
@@ -137,7 +137,6 @@ export class AuthorizationHeaderRedactor {
     const quoteAt = nthQuote(line, steps[at]?.quotesBefore);
     if (quoteAt >= 0) {
       const { valueAt, valueEnd, isOpen } = quotedValue(line, quoteAt);
-      this.isInWrappedValue = isOpen;
       const isLacking = lacksCredential(line.slice(valueAt));
       if (isOpen) {
         const open = { ...wrappedIn, isQuoted: isLacking, lacksCredential: isLacking };
@@ -149,8 +148,7 @@ export class AuthorizationHeaderRedactor {
     }
 
     const wrappedValue = /^[^'"]*/.exec(line)?.[0] ?? "";
-    if (wrappedValue === line) this.isInWrappedValue = true;
-    else this.open(shown, this.lineIndex, wrappedIn.prefix);
+    if (wrappedValue !== line) this.open(shown, this.lineIndex, wrappedIn.prefix);
     return (
       wrappedValue.replace(/\S.*/, REDACTION_PLACEHOLDER) +
       redactHeaderValues(line.slice(wrappedValue.length))
