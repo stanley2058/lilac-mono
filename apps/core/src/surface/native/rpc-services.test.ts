@@ -576,6 +576,53 @@ describe("native RPC service projection", () => {
     await stream.return();
   });
 
+  test("access that comes back while a resync waits keeps the thread on the device", async () => {
+    using state = fixture();
+    const { store, services, thread } = state;
+    const second = store.createThread("owner", { commandId: "second", title: "Second" }).unwrap();
+    const grant = (threadId: string, value: "read" | null) =>
+      store.shareThread("owner", { threadId, userId: "reader", grant: value }).unwrap();
+    grant(thread.id, "read");
+    grant(second.id, "read");
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(reader, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    const removed = stream.next();
+    grant(thread.id, null);
+    grant(second.id, null);
+    store.upsertUser(store.getUser("owner").unwrap()).unwrap();
+    expect((await removed).value).toMatchObject({ kind: "removed", threadId: thread.id });
+    grant(second.id, "read");
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    controller.abort();
+    await stream.return();
+  });
+
+  test("a resync takes the place of the changes that are not reported yet", async () => {
+    using state = fixture();
+    const { store, services } = state;
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(principal, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    const first = stream.next();
+    const [one] = ["one", "two"].map((title) =>
+      store.createThread("owner", { commandId: title, title }).unwrap(),
+    );
+    expect((await first).value).toMatchObject({ kind: "thread", thread: { id: one!.id } });
+    const reported = Promise.withResolvers<void>();
+    const stop = store.subscribe(() => reported.resolve());
+    store.upsertUser(store.getUser("owner").unwrap()).unwrap();
+    await reported.promise;
+    stop();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+    controller.abort();
+    await stream.return();
+  });
+
   test("a run that a client first sees after a resync is reported when it ends", async () => {
     using state = fixture();
     const { store, services, thread } = state;

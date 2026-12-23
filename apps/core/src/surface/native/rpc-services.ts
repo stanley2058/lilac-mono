@@ -585,17 +585,10 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       if (authorized) track(threadId, "");
       return authorized;
     };
-    const takeWithdrawn = (): string[] => {
-      const withdrawn: string[] = [];
-      for (const threadId of pending) {
-        const ended = store
-          .authorizeThread(principal.userId, threadId)
-          .match({ ok: () => false, err: accessEnded });
-        if (ended && visible.delete(threadId)) withdrawn.push(threadId);
-      }
-      pending.clear();
-      return withdrawn;
-    };
+    const isWithdrawn = (threadId: string): boolean =>
+      store
+        .authorizeThread(principal.userId, threadId)
+        .match({ ok: () => false, err: accessEnded });
     using wake = new CoalescedWake((notify) => {
       const stopCatalog = catalogs.subscribe(() => {
         catalogChanged = true;
@@ -634,15 +627,20 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       }
       if (resync) {
         resync = false;
+        const changed = [...pending];
+        pending.clear();
         // A client that loads the list again still keeps the threads that are gone from it.
-        for (const threadId of takeWithdrawn())
+        for (const threadId of changed) {
+          if (!isWithdrawn(threadId) || !visible.delete(threadId)) continue;
           yield { kind: "removed", threadId, cursor: catalogCursor };
+        }
         // The client now loads the list again, so later changes count from what it finds there.
         trackListed();
         yield { kind: "resync", cursor: catalogCursor };
         continue;
       }
       for (const threadId of pending) {
+        if (resync) break;
         pending.delete(threadId);
         if (
           signal?.aborted ||
