@@ -956,6 +956,20 @@ describe("failed draft storage", () => {
     expect(await draftRowKeys(factory)).toEqual([]);
   });
 
+  test("the user learns that a draft stays when the database does not open again", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "sent", { text: "Sent", skillIds: [] });
+    first.close();
+    const open = spyOn(factory, "open").mockImplementation(() => {
+      throw new DOMException("Internal error", "UnknownError");
+    });
+    await expect(first.deleteDraft(scope, "sent")).rejects.toThrow("could not delete your draft");
+    await cache(factory).deleteDraft(scope, "sent");
+    open.mockRestore();
+    expect(await draftRowKeys(factory)).toEqual(["sent"]);
+  });
+
   test("a draft that was never stored goes without a warning", async () => {
     const factory = new IDBFactory();
     const first = cache(factory);

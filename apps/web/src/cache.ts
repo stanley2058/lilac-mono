@@ -296,6 +296,7 @@ export class WebNativeCache implements NativeCache {
   private readonly maxBytes: number;
   private connection: Promise<IDBDatabase | undefined> | undefined;
   private database: IDBDatabase | undefined;
+  private hasOpened = false;
   /** Set after a failure on the stored copies of Core's data. This page then has them in memory only. */
   private disabled = false;
   private saveFailureReported = false;
@@ -363,6 +364,7 @@ export class WebNativeCache implements NativeCache {
     const db = result.match({ ok: (value) => value, err: () => undefined });
     if (!db) return undefined;
     this.database = db;
+    this.hasOpened = true;
     db.onversionchange = () => {
       db.close();
       this.database = undefined;
@@ -905,8 +907,8 @@ export class WebNativeCache implements NativeCache {
     );
   }
   private async draftMayBeStored(key: string): Promise<boolean> {
-    // Without a database, this page has stored no draft.
-    if (!(await this.open())) return false;
+    // A page that never had a database has neither stored nor shown a draft from one.
+    if (!(await this.open())) return this.hasOpened;
     const stored = await this.run(async (db) => {
       const tx = db.transaction("drafts", "readonly");
       return (await idbRequest(tx.objectStore("drafts").getKey(key))) !== undefined;
