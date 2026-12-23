@@ -53,8 +53,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "large-command": ["OPAQUE"],
   // A read has no way to be cancelled.
   "read-pipe": ["POISON", "SHUTDOWN", "STUCK"],
-  // The statistics of a finished run write each byte of an image as JSON, once for each step.
-  "image-steps": ["STALL"],
   // OpenAI-compatible providers get the image as base64 text, which no context window holds.
   "tool-image": ["FAILED", "POISON"],
   // A compaction does not count as activity, and each new attempt starts it from the beginning.

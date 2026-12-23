@@ -231,7 +231,8 @@ function withoutInlineMediaPayload(value: unknown): unknown {
   return record["type"] === "data" ? { ...record, data: INLINE_MEDIA_TEXT_PLACEHOLDER } : value;
 }
 
-function stringifyTextOnly(value: unknown, space?: number): string {
+/** Serializes a value with a placeholder for each inline media payload. */
+export function stringifyTextOnly(value: unknown, space?: number): string {
   const attempted = resultOutcome(
     captureAgentOperation(() => {
       const serialized = JSON.stringify(

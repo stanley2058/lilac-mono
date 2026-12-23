@@ -6,6 +6,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
+import { stringifyTextOnly } from "@stanley2058/lilac-agent";
 import type { BusMessageV2 } from "@stanley2058/lilac-event-bus";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
@@ -15,6 +16,8 @@ import { formatInt, formatSeconds, safeStringify } from "./formatting";
 type ToolsLike = Record<string, { description?: unknown; inputSchema?: unknown }>;
 
 export type ContextSnapshotMessage = ModelMessage | BusMessageV2;
+
+type ContentPart = Exclude<ContextSnapshotMessage["content"], string>[number];
 
 export type ContextSnapshotTokenEstimate = {
   readonly systemPrompt: number;
@@ -58,6 +61,10 @@ function isAssistantToolCallMessage(message: ModelMessage): boolean {
   });
 }
 
+function countContentChars(content: ContextSnapshotMessage["content"] | ContentPart): number {
+  return (typeof content === "string" ? content : stringifyTextOnly(content)).length;
+}
+
 function countCharsInMessage(message: ContextSnapshotMessage): {
   systemChars: number;
   assistantChars: number;
@@ -70,17 +77,17 @@ function countCharsInMessage(message: ContextSnapshotMessage): {
   let toolResultChars = 0;
 
   if (message.role === "system") {
-    systemChars += safeStringify(message.content).length;
+    systemChars += countContentChars(message.content);
     return { systemChars, assistantChars, userChars, toolResultChars };
   }
 
   if (message.role === "user") {
-    userChars += safeStringify(message.content).length;
+    userChars += countContentChars(message.content);
     return { systemChars, assistantChars, userChars, toolResultChars };
   }
 
   if (message.role === "tool") {
-    toolResultChars += safeStringify(message.content).length;
+    toolResultChars += countContentChars(message.content);
     return { systemChars, assistantChars, userChars, toolResultChars };
   }
 
@@ -94,15 +101,15 @@ function countCharsInMessage(message: ContextSnapshotMessage): {
       if (!part || typeof part !== "object") continue;
       const t = part.type;
       if (t === "tool-result") {
-        toolResultChars += safeStringify(part).length;
+        toolResultChars += countContentChars(part);
         continue;
       }
-      assistantChars += safeStringify(part).length;
+      assistantChars += countContentChars(part);
     }
     return { systemChars, assistantChars, userChars, toolResultChars };
   }
 
-  assistantChars += safeStringify(message.content).length;
+  assistantChars += countContentChars(message.content);
   return { systemChars, assistantChars, userChars, toolResultChars };
 }
 
@@ -148,38 +155,31 @@ export function estimateContextSnapshotTokens(input: {
   };
 }
 
-function buildPromptSnapshots(params: {
+type PromptUse = { readonly message: ModelMessage; readonly calls: number };
+
+/** Pairs each message with the number of model calls whose prompt held it. */
+function countPromptUses(params: {
   initialMessages: readonly ModelMessage[];
   responseMessages: readonly ModelMessage[];
-}): ModelMessage[][] {
-  const snapshots: ModelMessage[][] = [];
-  const state: ModelMessage[] = [...params.initialMessages];
-  snapshots.push([...state]);
+}): { readonly callCount: number; readonly uses: readonly PromptUse[] } {
+  let laterCalls = params.responseMessages.filter(isAssistantToolCallMessage).length;
+  const callCount = laterCalls + 1;
+  const uses: PromptUse[] = params.initialMessages.map((message) => ({
+    message,
+    calls: callCount,
+  }));
 
-  for (let i = 0; i < params.responseMessages.length; i++) {
-    const msg = params.responseMessages[i];
-    if (!msg) continue;
-
-    if (isAssistantToolCallMessage(msg)) {
-      state.push(msg);
-
-      let j = i + 1;
-      while (j < params.responseMessages.length) {
-        const next = params.responseMessages[j];
-        if (!next || next.role !== "tool") break;
-        state.push(next);
-        j++;
-      }
-
-      snapshots.push([...state]);
-      i = j - 1;
-      continue;
+  let inToolStep = false;
+  for (const message of params.responseMessages) {
+    if (inToolStep && message.role !== "tool") {
+      laterCalls -= 1;
+      inToolStep = false;
     }
-
-    state.push(msg);
+    if (laterCalls > 0) uses.push({ message, calls: laterCalls });
+    if (isAssistantToolCallMessage(message)) inToolStep = true;
   }
 
-  return snapshots;
+  return { callCount, uses };
 }
 
 type InputCompositionChars = {
@@ -201,7 +201,7 @@ function estimateInputCompositionChars(input: {
     input.tools && typeof input.tools === "object" ? (input.tools as ToolsLike) : null
   ) satisfies ToolsLike | null;
 
-  const snapshots = buildPromptSnapshots({
+  const { callCount, uses } = countPromptUses({
     initialMessages: input.initialMessages,
     responseMessages: input.responseMessages,
   });
@@ -210,31 +210,27 @@ function estimateInputCompositionChars(input: {
   const perCallToolDefsChars = toolDefsText.length;
   const perCallSystemChars = input.system.length;
 
-  let systemChars = 0;
+  // AI SDK sends the system prompt per model call (separate from `messages`).
+  let systemChars = perCallSystemChars * callCount;
   let assistantChars = 0;
   let userChars = 0;
   let toolResultChars = 0;
 
-  for (const snapshot of snapshots) {
-    // AI SDK sends the system prompt per model call (separate from `messages`).
-    systemChars += perCallSystemChars;
-
-    for (const message of snapshot) {
-      const counts = countCharsInMessage(message);
-      systemChars += counts.systemChars;
-      assistantChars += counts.assistantChars;
-      userChars += counts.userChars;
-      toolResultChars += counts.toolResultChars;
-    }
+  for (const { message, calls } of uses) {
+    const counts = countCharsInMessage(message);
+    systemChars += counts.systemChars * calls;
+    assistantChars += counts.assistantChars * calls;
+    userChars += counts.userChars * calls;
+    toolResultChars += counts.toolResultChars * calls;
   }
 
   return {
     systemChars,
     assistantChars,
     userChars,
-    toolDefsChars: perCallToolDefsChars * snapshots.length,
+    toolDefsChars: perCallToolDefsChars * callCount,
     toolResultChars,
-    callCount: snapshots.length,
+    callCount,
   };
 }
 
