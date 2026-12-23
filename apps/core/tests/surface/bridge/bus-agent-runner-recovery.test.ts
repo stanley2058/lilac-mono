@@ -2511,6 +2511,7 @@ describe("restart after a finished answer", () => {
     sessionId?: string;
     steer?: string;
     jobs?: RunnerParams["jobs"];
+    config?: RunnerParams["config"];
   }) {
     const prompts: string[] = [];
     const finalTexts: string[] = [];
@@ -2522,6 +2523,7 @@ describe("restart after a finished answer", () => {
       startPaused: true,
       transcriptStore: transcripts,
       jobs: input.jobs,
+      ...(input.config ? { config: input.config } : {}),
       issueHeartbeatCapability: () => "heartbeat-capability",
       agentRunJournal: testJournal({
         writeCheckpoint: (handle, checkpoint) => {
@@ -2695,8 +2697,7 @@ describe("restart after a finished answer", () => {
     const resumed = await resume({ requestId, checkpoint });
 
     expect(resumed.prompts).toEqual([]);
-    expect(resumed.finalTexts).toEqual([checkpoint.finishedReply?.text ?? ""]);
-    expect(resumed.finalTexts[0]).toEndWith("\n\nFinal answer.");
+    expect(resumed.finalTexts).toEqual(["Commentary.\n\nFinal answer."]);
     expect(resumed.recoveredTexts?.slice(1)).toHaveLength(2);
   });
 
@@ -2816,6 +2817,73 @@ describe("restart after a finished answer", () => {
 
     expect(resumed.prompts).toEqual([]);
     expect(resumed.finalTexts).toEqual([""]);
+  });
+
+  describe("when the checkpoint lacks the heartbeat context", () => {
+    const withHeartbeat = scriptedModelConfig({ surface: { heartbeat: { enabled: true } } });
+
+    it("ends the run with the stored answer", async () => {
+      const requestId = "github:restarted:heartbeat";
+      const resumed = await resume({
+        requestId,
+        checkpoint: await finishedAnswer(requestId),
+        config: withHeartbeat,
+      });
+
+      expect(resumed.prompts).toEqual([]);
+      expect(resumed.finalTexts).toEqual(["first answer"]);
+      expect(resumed.saved?.messages.map(({ role }) => role)).toEqual(["assistant"]);
+    });
+
+    it("saves both answers when a message follows the stored one", async () => {
+      const requestId = "github:restarted:heartbeat-steered";
+      const resumed = await resume({
+        requestId,
+        checkpoint: await finishedAnswer(requestId),
+        config: withHeartbeat,
+        steer: "and why?",
+      });
+
+      expect(resumed.prompts).toHaveLength(1);
+      expect(resumed.prompts[0]).toContain("heartbeat");
+      expect(resumed.finalTexts).toEqual(["first answer\n\nsecond answer"]);
+      expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
+        "assistant",
+        "user",
+        "user",
+        "assistant",
+      ]);
+    });
+  });
+
+  it("recovers no text that the run took back", async () => {
+    const call = { toolCallId: "skip", toolName: "skip_reply" };
+    const resumed = await resume({
+      requestId: "github:restarted:taken-back",
+      checkpoint: finishedCheckpoint(
+        [
+          question,
+          {
+            role: "assistant",
+            content: [
+              said("Taken back."),
+              { type: "tool-call", ...call, input: { reason: "Not for me." } },
+            ],
+          },
+          {
+            role: "tool",
+            content: [
+              { type: "tool-result", ...call, output: { type: "text", value: "Reply skipped." } },
+            ],
+          },
+          { role: "user", content: "and why?" },
+          { role: "assistant", content: "an answer" },
+        ],
+        { start: 1, text: "an answer" },
+      ),
+    });
+
+    expect(resumed.recoveredTexts).toEqual(["an answer", "an answer"]);
   });
 
   it("saves the whole reply when a job ended during the restart", async () => {

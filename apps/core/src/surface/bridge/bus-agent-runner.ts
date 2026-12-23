@@ -1388,8 +1388,13 @@ function recoveredTexts({
   checkpointMessages,
 }: NonNullable<Enqueued["recovery"]>): string[] | undefined {
   if (!finishedReply) return undefined;
-  const messages = checkpointMessages.slice(finishedReply.start).flatMap(assistantTextParts);
-  return [finishedReply.text, ...messages.map(({ text }) => text)];
+  const parts = checkpointMessages.flatMap((message, index) => {
+    // A run takes back the text of a turn that skips the reply.
+    const isReply =
+      index >= finishedReply.start && !completedSkipReply(checkpointMessages, index + 2);
+    return isReply ? assistantTextParts(message) : [];
+  });
+  return [finishedReply.text, ...parts.map(({ text }) => text)];
 }
 
 function finalAnswerOf(message: ModelMessage | undefined): string | undefined {
@@ -6932,22 +6937,27 @@ export async function startBusAgentRunner(params: {
             });
             if (replaced.isErr()) return signalBusAgentRunnerHostFailure(replaced.error);
           };
-          const appendHeartbeatContextForRun = () => {
+          const appendHeartbeatContextForRun = (asksModel: boolean) => {
             if (!heartbeatContext || parsedCustomCommand) return;
             const alreadyPresent = heartbeatAgent.state.messages.some(
               (message) =>
                 generatedMessageMetadata(message)?.id === `${headers.request_id}:heartbeat-context`,
             );
             if (alreadyPresent) return refreshHeartbeatContext();
+            if (!asksModel) return;
             recordHeartbeatLineage(heartbeatContext);
             initialMessages = [...initialMessages, heartbeatContext];
             initialMessagesEndWithGeneratedContext = true;
-            responseStartIndex += 1;
+            if (settledReplyStart === undefined) responseStartIndex += 1;
           };
-          appendHeartbeatContextForRun();
 
           // Events waiting since the last run reach the model with this run's first turn.
           const startingJobEvents = (await drainJobEvents([])).append;
+          appendHeartbeatContextForRun(
+            settledReplyStart === undefined ||
+              initialMessages.length > 0 ||
+              startingJobEvents.length > 0,
+          );
           if (startingJobEvents.length > 0) {
             if (parsedCustomCommand) {
               agent.appendMessages(startingJobEvents);
