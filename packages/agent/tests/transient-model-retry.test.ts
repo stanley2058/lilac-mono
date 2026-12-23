@@ -180,6 +180,27 @@ describe("transient model fallback", () => {
     expect(advances).toBe(1);
   });
 
+  it("retries a failure outside the model call without advancing the model", async () => {
+    let advances = 0;
+    const controller = createTransientModelRetryController({
+      retry: { enabled: true, maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 },
+      logger: createTestLogger(),
+      requestId: "request-1",
+      sessionId: "session-1",
+      modelSpec: "primary/one",
+      advanceModel: async () => {
+        advances += 1;
+        return { ok: true, modelSpec: "fallback/two" };
+      },
+    });
+    const context = { ...SAFE_MODEL_CALL_CONTEXT, phase: "transform-messages" as const };
+
+    await expect(controller.handler({ statusCode: 503 }, context)).resolves.toBe("retry");
+    await expect(controller.handler({ statusCode: 503 }, context)).resolves.toBe("retry");
+    await expect(controller.handler({ statusCode: 503 }, context)).resolves.toBe("fail");
+    expect(advances).toBe(0);
+  });
+
   it("never advances non-model-call, unsafe, aborted, overflow, or fatal failures", async () => {
     let advances = 0;
     const controller = createTransientModelRetryController({

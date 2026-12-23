@@ -303,7 +303,7 @@ describe("native overload recovery", () => {
   }
 
   test.each(["before-step", "transform-messages"] as const)(
-    "does not fall back for overload text in %s failures",
+    "retries overload text in %s failures without falling back",
     async (phase) => {
       let advances = 0;
       const fail = () => {
@@ -329,7 +329,7 @@ describe("native overload recovery", () => {
         },
       });
       await expect(agent.prompt("question")).rejects.toThrow("overloaded preparation dependency");
-      expect(phases).toEqual([phase]);
+      expect(phases).toEqual([phase, phase]);
       expect(advances).toBe(0);
       expect(socket.sent).toHaveLength(0);
     },

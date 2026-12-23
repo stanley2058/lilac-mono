@@ -187,7 +187,7 @@ export function createTransientModelRetryController(params: {
         });
       };
 
-      const advanceModel = params.advanceModel;
+      const advanceModel = context.phase === "model-call" ? params.advanceModel : undefined;
       if (!advanceModel && (!params.retry.enabled || params.retry.maxRetries <= 0)) {
         logSkipped("disabled");
         return "fail";
@@ -213,10 +213,6 @@ export function createTransientModelRetryController(params: {
           error: summarizeError(error),
           ...extractAiErrorLogDetails(error),
         });
-        return "fail";
-      }
-      if (advanceModel && context.phase !== "model-call") {
-        logSkipped("not-model-call");
         return "fail";
       }
 
