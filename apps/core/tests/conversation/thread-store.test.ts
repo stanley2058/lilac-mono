@@ -1988,6 +1988,45 @@ describe("conversation thread store", () => {
     ]);
   });
 
+  it("finds Chinese, Japanese, and Korean words inside a sentence", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore } = stores;
+    const titles = {
+      zh: "部署伺服器到正式環境的 release 流程",
+      ja: "データベースの移行を確認する",
+      ko: "서버를 배포했습니다",
+      escaped: "使用率50%以上_警告",
+      similar: "使用率50個以上的警告",
+    };
+    for (const [index, [messageId, title]] of Object.entries(titles).entries()) {
+      searchStore.upsertMessages([
+        msg({ messageId, userId: "u1", text: title, ts: (index + 1) * 2 * HOUR }),
+      ]);
+      threadStore.refreshInferredThreads();
+      threadStore.upsertSummary(`discord:channel:c1:${messageId}`, messageId, {
+        title,
+        brief: "A summary",
+        topics: ["release notes"],
+      });
+    }
+
+    const service = threadService(threadStore);
+    const find = async (query: string) =>
+      (await serviceSearch(service, { query, mode: "lexical" })).results
+        .map((item) => item.title)
+        .sort();
+    expect(await find("部署")).toEqual([titles.zh]);
+    expect(await find("「正式環境」 部署？")).toEqual([titles.zh]);
+    expect(await find("移行")).toEqual([titles.ja]);
+    expect(await find("배포")).toEqual([titles.ko]);
+    expect(await find("部署 release")).toEqual([titles.zh]);
+    expect(await find("部署 rollback")).toEqual([]);
+    expect(await find("測試 release")).toEqual([]);
+    expect(await find("使用率50%以上")).toEqual([titles.escaped]);
+    expect(await find("以上_警告")).toEqual([titles.escaped]);
+    expect(await find("release")).toHaveLength(5);
+  });
+
   it("combines multiple query variants with verbose-only attribution", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;

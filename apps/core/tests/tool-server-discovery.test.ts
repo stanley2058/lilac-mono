@@ -10,7 +10,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 
-import { DiscoveryService } from "../src/discovery/discovery-service";
+import { DiscoveryService, type DiscoverySearchInput } from "../src/discovery/discovery-service";
 import { DiscordSearchStore } from "../src/surface/store/discord-search-store";
 import { Discovery } from "../src/tool-server/tools/discovery";
 import { SqliteTranscriptStore } from "../src/transcript/transcript-store";
@@ -1111,6 +1111,55 @@ describe("tool-server discovery", () => {
       running = false;
     });
   }
+
+  it("finds Chinese, Japanese, and Korean words inside a sentence", async () => {
+    const fixture = await makeFixture();
+    try {
+      const texts = [
+        "部署伺服器到正式環境的 release 流程",
+        "データベースの移行を確認する",
+        "서버를 배포했습니다",
+        "使用率50%以上_警告",
+        "使用率50個以上的警告",
+      ];
+      const [zh, ja, ko, escaped] = texts;
+      fixture.discordSearchStore.upsertMessages(
+        makeMessages(texts.length).map((message, index) => ({
+          ...message,
+          text: texts[index]!,
+          userId: index === 0 ? "u2" : "u1",
+        })),
+      );
+      saveTranscript(fixture.transcriptStore, "zh", "自動部署完成");
+      await Bun.write(path.join(fixture.dataDir, "prompts", "MEMORY.md"), "# 備忘\n\n部署前先備份");
+
+      const find = async (
+        query: string,
+        filters: Omit<DiscoverySearchInput, "query"> = { sources: ["conversation"] },
+      ) =>
+        (await fixture.discoveryService.search({ query, groupBy: "none", ...filters })).groups.map(
+          (group) => group.entries[0]?.[0]?.text,
+        );
+      expect(await find("部署", {})).toEqual(["自動部署完成", "部署前先備份", zh]);
+      expect(await find("部署", { sources: ["prompt"] })).toEqual(["部署前先備份"]);
+      expect(await find("部署", { platform: "discord", sessionId: "c-bulk" })).toEqual([zh]);
+      expect(await find("部署", { authorId: "u1" })).toEqual([]);
+      expect(await find("部署", { lookbackTime: "1h" })).toHaveLength(2);
+      expect(await find("部署", { limit: 1 })).toHaveLength(1);
+      expect(await find("「正式環境」 部署？")).toEqual([zh]);
+      expect(await find("移行")).toEqual([ja]);
+      expect(await find("배포")).toEqual([ko]);
+      expect(await find("部署 release")).toEqual([zh]);
+      expect(await find("部署 rollback")).toEqual([]);
+      expect(await find("測試 release")).toEqual([]);
+      expect(await find("使用率50%以上")).toEqual([escaped]);
+      expect(await find("以上_警告")).toEqual([escaped]);
+    } finally {
+      fixture.discoveryService.close();
+      fixture.discordSearchStore.close();
+      fixture.transcriptStore.close();
+    }
+  });
 
   it("lets other work run while the first search copies a large history", async () => {
     const fixture = await makeFixture();

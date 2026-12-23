@@ -1,5 +1,6 @@
 import { captureError } from "../shared/error-capture.js";
 import { configureSqliteConnection } from "../shared/sqlite";
+import { parseTextSearchQuery, type TextSearchQuery } from "../shared/text-search-query";
 import { Database } from "bun:sqlite";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -32,6 +33,7 @@ export const DISCOVERY_SURROUNDING_MAX = 20;
 // Indexing one page blocks Core for some tens of milliseconds.
 const SYNC_PAGE_DOCUMENTS = 250;
 const SYNC_PAGE_CHARS = 500_000;
+const TEXT_SCAN_PAGE_ROWS = 50_000;
 
 export type DiscoverySource = "conversation" | "prompt" | "heartbeat";
 export type DiscoveryOrderBy = "relevance" | "time";
@@ -185,6 +187,16 @@ type IndexedDocumentRow = {
   bm25_score?: number;
 };
 
+type DocumentSearch = {
+  query: TextSearchQuery;
+  sources: readonly DiscoverySource[];
+  limit: number;
+  platform?: AdapterPlatform;
+  sessionId?: string;
+  authorId?: string;
+  window?: TimeWindow;
+};
+
 type SearchCandidate = {
   row: IndexedDocumentRow;
   bm25: number;
@@ -287,18 +299,6 @@ const DISCOVERY_RECENCY_DECAY_MS = {
   prompt: 30 * 86_400_000,
   heartbeat: 30 * 86_400_000,
 } satisfies Record<DiscoverySource, number>;
-
-function normalizeFtsQuery(input: string): string | null {
-  const tokens = input
-    .trim()
-    .split(/\s+/u)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0)
-    .map((token) => `"${token.replaceAll('"', '""')}"`);
-
-  if (tokens.length === 0) return null;
-  return tokens.join(" ");
-}
 
 function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {
   if (!Number.isFinite(value ?? fallback)) return fallback;
@@ -1120,40 +1120,45 @@ class SqliteDiscoveryStore {
       .map((row) => row.doc_key);
   }
 
-  searchDocuments(params: {
-    ftsQuery: string;
-    sources: readonly DiscoverySource[];
-    limit: number;
-    platform?: AdapterPlatform;
-    sessionId?: string;
-    authorId?: string;
-    window?: TimeWindow;
-  }): IndexedDocumentRow[] {
-    const sourcePlaceholders = params.sources.map(() => "?").join(", ");
-    const values: Array<string | number> = [params.ftsQuery, ...params.sources];
+  lastDocumentRowid(): number {
+    const row = this.db
+      .query<{ last: number | null }, []>("SELECT MAX(rowid) AS last FROM discovery_documents")
+      .get();
+    return row?.last ?? 0;
+  }
 
-    const filterClauses: string[] = [];
-    if (params.platform) {
-      filterClauses.push("AND d.platform = ?");
-      values.push(params.platform);
+  searchDocuments(
+    params: DocumentSearch & { rowids?: { after: number; upTo: number } },
+  ): IndexedDocumentRow[] {
+    const clauses = ["d.deleted = 0", `d.source IN (${params.sources.map(() => "?").join(", ")})`];
+    const values: Array<string | number> = [...params.sources];
+    const filter = (clause: string, ...clauseValues: Array<string | number>) => {
+      clauses.push(clause);
+      values.push(...clauseValues);
+    };
+    if (params.query.ftsQuery !== null) {
+      filter("discovery_documents_fts MATCH ?", params.query.ftsQuery);
     }
-    if (params.sessionId) {
-      filterClauses.push("AND d.session_id = ?");
-      values.push(params.sessionId);
+    for (const pattern of params.query.likePatterns) {
+      filter("(d.text LIKE ? ESCAPE '\\' OR d.title LIKE ? ESCAPE '\\')", pattern, pattern);
     }
-    if (params.authorId) {
-      filterClauses.push("AND d.author_id = ?");
-      values.push(params.authorId);
+    if (params.rowids) {
+      filter("d.rowid > ? AND d.rowid <= ?", params.rowids.after, params.rowids.upTo);
     }
-
-    const filterClause =
-      filterClauses.length === 0 ? "" : `\n          ${filterClauses.join("\n          ")}`;
-    const timeClause = params.window === undefined ? "" : " AND d.ts >= ? AND d.ts <= ?";
-    if (params.window) {
-      values.push(params.window.startTs, params.window.endTs);
-    }
+    if (params.platform) filter("d.platform = ?", params.platform);
+    if (params.sessionId) filter("d.session_id = ?", params.sessionId);
+    if (params.authorId) filter("d.author_id = ?", params.authorId);
+    if (params.window)
+      filter("d.ts >= ? AND d.ts <= ?", params.window.startTs, params.window.endTs);
     values.push(params.limit);
 
+    const [score, from] =
+      params.query.ftsQuery !== null
+        ? [
+            "bm25(discovery_documents_fts)",
+            "discovery_documents_fts JOIN discovery_documents d ON d.rowid = discovery_documents_fts.rowid",
+          ]
+        : ["0", "discovery_documents d NOT INDEXED"];
     return this.db
       .query(
         `
@@ -1175,14 +1180,9 @@ class SqliteDiscoveryStore {
           d.updated_ts,
           d.start_line,
           d.end_line,
-          bm25(discovery_documents_fts) AS bm25_score
-        FROM discovery_documents_fts
-        JOIN discovery_documents d ON d.rowid = discovery_documents_fts.rowid
-        WHERE discovery_documents_fts MATCH ?
-          AND d.deleted = 0
-          AND d.source IN (${sourcePlaceholders})
-          ${filterClause}
-          ${timeClause}
+          ${score} AS bm25_score
+        FROM ${from}
+        WHERE ${clauses.join(" AND ")}
         ORDER BY bm25_score ASC, d.ts DESC, d.doc_key ASC
         LIMIT ?
         `,
@@ -2007,11 +2007,27 @@ export class DiscoveryService {
     return adaptDiscoverySearchResultToHost(await this.searchResult(input));
   }
 
+  private async searchDocuments(params: DocumentSearch): Promise<IndexedDocumentRow[]> {
+    if (params.query.ftsQuery !== null) return this.store.searchDocuments(params);
+
+    // Without a word for the index, every text is read.
+    const rows: IndexedDocumentRow[] = [];
+    const lastRowid = this.store.lastDocumentRowid();
+    for (let after = 0; after < lastRowid; after += TEXT_SCAN_PAGE_ROWS) {
+      const rowids = { after, upTo: after + TEXT_SCAN_PAGE_ROWS };
+      rows.push(...this.store.searchDocuments({ ...params, rowids }));
+      await letOtherWorkRun();
+    }
+    return rows
+      .sort((left, right) => right.ts - left.ts || compareBinaryUtf8(left.doc_key, right.doc_key))
+      .slice(0, params.limit);
+  }
+
   private async searchOperation(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {
-    const normalizedQuery = normalizeFtsQuery(input.query);
-    const ftsQuery = adaptDiscoverySearchInputResultToHost(
-      normalizedQuery
-        ? Result.ok(normalizedQuery)
+    const parsedQuery = parseTextSearchQuery(input.query);
+    const query = adaptDiscoverySearchInputResultToHost(
+      parsedQuery
+        ? Result.ok(parsedQuery)
         : Result.err(
             new DiscoverySearchInputError({
               field: "query",
@@ -2037,8 +2053,8 @@ export class DiscoveryService {
     const window = adaptDiscoverySearchInputResultToHost(resolveTimeWindow(input, nowMs));
     const cfg = await this.getConfig();
 
-    const rows = this.store.searchDocuments({
-      ftsQuery,
+    const rows = await this.searchDocuments({
+      query,
       sources,
       limit: candidateLimit,
       platform: input.platform,

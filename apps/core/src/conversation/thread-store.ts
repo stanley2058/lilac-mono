@@ -44,6 +44,7 @@ import { isDiscordSessionDividerText } from "../surface/discord/discord-session-
 import { splitByDiscordWindowOldestToNewest } from "../surface/discord/merge-window";
 import { parseLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
 import { configureSqliteConnection } from "../shared/sqlite";
+import { CJK_RE, parseTextSearchQuery, type TextSearchQuery } from "../shared/text-search-query";
 import type { DiscordSearchIndexedMessage } from "../surface/store/discord-search-store";
 import type { DiscordIndexedAttachmentMeta } from "../surface/discord/discord-attachment";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
@@ -2471,11 +2472,12 @@ export class ConversationThreadStore {
     allowlist?: ConversationThreadSearchAllowlist;
   }): ResultType<ConversationThreadSearchHit[], PersistedDataError> {
     this.refreshNativeThreads();
-    const ftsQuery = normalizeFtsQuery(input.query);
-    if (!ftsQuery) return Result.ok([]);
+    const query = parseTextSearchQuery(input.query);
+    if (!query) return Result.ok([]);
 
     const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(input.limit ?? 5)));
     const filter = buildSearchFilterClause(input.filters, input.allowlist);
+    const facetMatch = buildFacetMatchClause(query);
     const rows = this.db
       .query(
         `
@@ -2489,9 +2491,7 @@ export class ConversationThreadStore {
             f.thread_id,
             f.entry_ordinal,
             ${facetWeightSql("f")} AS facet_score
-          FROM conversation_thread_facets_fts
-          JOIN conversation_thread_facets f ON f.rowid = conversation_thread_facets_fts.rowid
-          WHERE conversation_thread_facets_fts MATCH ?
+          ${facetMatch.sql}
         ) fm
         JOIN conversation_threads t ON t.thread_id = fm.thread_id
         JOIN conversation_thread_summaries s
@@ -2504,7 +2504,7 @@ export class ConversationThreadStore {
         LIMIT ?
         `,
       )
-      .all(ftsQuery, ...filter.values, limit) as ThreadSearchRow[];
+      .all(...facetMatch.values, ...filter.values, limit) as ThreadSearchRow[];
 
     const hits: ConversationThreadSearchHit[] = [];
     for (const row of rows) {
@@ -2945,8 +2945,24 @@ function buildThreadScopeClause(filters?: {
   };
 }
 
+function buildFacetMatchClause(query: TextSearchQuery): { sql: string; values: string[] } {
+  const inText = query.likePatterns.map(() => "f.text LIKE ? ESCAPE '\\'");
+  if (query.ftsQuery === null) {
+    return {
+      sql: `FROM conversation_thread_facets f WHERE ${inText.join(" AND ")}`,
+      values: query.likePatterns,
+    };
+  }
+  return {
+    sql: `
+          FROM conversation_thread_facets_fts
+          JOIN conversation_thread_facets f ON f.rowid = conversation_thread_facets_fts.rowid
+          WHERE ${["conversation_thread_facets_fts MATCH ?", ...inText].join(" AND ")}`,
+    values: [query.ftsQuery, ...query.likePatterns],
+  };
+}
+
 const ANY_TERM_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/giu;
-const ANY_TERM_CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const ANY_TERM_MAX_TERMS = 40;
 const ANY_TERM_STOPWORDS = new Set(
   (
@@ -2962,20 +2978,8 @@ function buildAnyTermFtsQuery(input: string): string | null {
       .toLowerCase()
       .replace(ANY_TERM_URL_RE, " ")
       .match(/[\p{L}\p{N}]+/gu)
-      ?.filter((token) => token.length >= (ANY_TERM_CJK_RE.test(token) ? 2 : 3))
+      ?.filter((token) => token.length >= (CJK_RE.test(token) ? 2 : 3))
       .filter((token) => !ANY_TERM_STOPWORDS.has(token)) ?? [];
   const unique = [...new Set(tokens)].slice(0, ANY_TERM_MAX_TERMS);
   return unique.length > 0 ? unique.map((token) => `"${token}"`).join(" OR ") : null;
-}
-
-function normalizeFtsQuery(input: string): string | null {
-  const tokens = input
-    // FTS5 rejects a query with a NUL.
-    .replaceAll("\0", " ")
-    .trim()
-    .split(/\s+/u)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0)
-    .map((token) => `"${token.replaceAll('"', '""')}"`);
-  return tokens.length > 0 ? tokens.join(" ") : null;
 }
