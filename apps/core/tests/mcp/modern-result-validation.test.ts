@@ -446,6 +446,61 @@ describe("modern MCP result validation", () => {
     expect(await response.text()).toBe(body);
   });
 
+  async function passStream(chunks: readonly string[]): Promise<string> {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    const transport = enforceModernMcpResultContract({
+      type: "http",
+      url: "https://mcp.example.test",
+      fetch: mockFetch(
+        async () =>
+          new Response(body, {
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+      ),
+    });
+    if ("start" in transport || transport.type !== "http" || !transport.fetch) {
+      throw new Error("Expected validating HTTP transport config");
+    }
+    const response = await transport.fetch(transport.url, modernRequestInit());
+    return await response.text();
+  }
+
+  it("finds each HTTP SSE event wherever its chunks are cut", async () => {
+    const event = (text: string, lineEnding: string) =>
+      [
+        "event: message",
+        `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { resultType: text } })}`,
+        "",
+        "",
+      ].join(lineEnding);
+    for (const lineEnding of ["\n", "\r", "\r\n"]) {
+      const body = event("complete", lineEnding) + event("task", lineEnding);
+      const whole = await passStream([body]);
+      expect(whole).toStartWith(event("complete", lineEnding));
+      expect(whole).toContain("Unsupported modern MCP resultType");
+      for (let cut = 1; cut < body.length; cut += 1)
+        expect(await passStream([body.slice(0, cut), body.slice(cut)])).toBe(whole);
+      expect(await passStream(body.split(""))).toBe(whole);
+    }
+  });
+
+  it("reads a large HTTP SSE event of many chunks in linear time", async () => {
+    const text = "x".repeat(4 * 1024 * 1024);
+    const body = `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { resultType: "complete", text } })}\n\n`;
+    const chunks = Array.from({ length: Math.ceil(body.length / 4096) }, (_, index) =>
+      body.slice(index * 4096, (index + 1) * 4096),
+    );
+    const started = performance.now();
+    expect((await passStream(chunks)) === body).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("rejects discovery results that do not contain a mutually supported version", async () => {
     const transport = enforceModernMcpResultContract({
       type: "http",

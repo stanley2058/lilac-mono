@@ -431,21 +431,34 @@ async function fetchModernDiscovery(
   );
 }
 
+interface EventDelimiterSearch {
+  index: number;
+  lineStart: number;
+  previousLineEnding: number;
+}
+
+function startEventDelimiterSearch(): EventDelimiterSearch {
+  return { index: 0, lineStart: 0, previousLineEnding: 0 };
+}
+
+/** Goes on where the search ended, so `value` can only have grown since then. */
 function eventDelimiterIndex(
   value: string,
+  search: EventDelimiterSearch,
 ): { readonly index: number; readonly length: number } | null {
-  let lineStart = 0;
-  let previousLineEnding = 0;
-  for (let index = 0; index < value.length; index += 1) {
+  for (; search.index < value.length; search.index += 1) {
+    const { index, lineStart, previousLineEnding } = search;
     const character = value[index];
     if (character !== "\r" && character !== "\n") continue;
     const lineEndingLength = character === "\r" && value[index + 1] === "\n" ? 2 : 1;
     if (index === lineStart) {
       return { index: previousLineEnding, length: index + lineEndingLength - previousLineEnding };
     }
-    previousLineEnding = index;
-    lineStart = index + lineEndingLength;
-    index += lineEndingLength - 1;
+    // The next chunk can start with the "\n" of this line ending.
+    if (character === "\r" && index + 1 === value.length) return null;
+    search.previousLineEnding = index;
+    search.lineStart = index + lineEndingLength;
+    search.index += lineEndingLength - 1;
   }
   return null;
 }
@@ -518,17 +531,19 @@ function enforceModernSseResponse(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
+  let search = startEventDelimiterSearch();
   let responseSeen = false;
   const stream = response.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         buffer += decoder.decode(chunk, { stream: true });
         for (;;) {
-          const delimiter = eventDelimiterIndex(buffer);
+          const delimiter = eventDelimiterIndex(buffer, search);
           if (!delimiter) return;
           const eventBlock = buffer.slice(0, delimiter.index);
           const eventDelimiter = buffer.slice(delimiter.index, delimiter.index + delimiter.length);
           buffer = buffer.slice(delimiter.index + delimiter.length);
+          search = startEventDelimiterSearch();
           const enforced = enforceModernSseEvent(eventBlock, request);
           if (enforced.responseSeen) responseSeen = true;
           if (enforced.discoveryState) onDiscoveryState(enforced.discoveryState);
