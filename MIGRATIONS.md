@@ -58,6 +58,12 @@ versions do not change, and older builds can open the files. Next to each open d
 `-wal` and a `-shm` file. A backup script that copies only the `.db` file of a running Core misses recent
 commits, so stop Core first or use SQLite's own backup.
 
+### Interrupted tool calls
+
+A stored run checkpoint can now end in a tool call without a result, so that a restarted Core can tell the
+model that the call had started. An older build sends such a call to the provider as it is, and the provider
+refuses it. Before a rollback, let active runs finish.
+
 ### Tool server, login and review hardening
 
 - The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.

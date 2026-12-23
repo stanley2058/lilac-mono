@@ -27,8 +27,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "blank-dm-answer": ["BLEED", "EXIT", "POISON", "STUCK"],
   // The store accepts a name of 1,024 characters, the event schema 512. The event stays in Redis.
   "attachment-name-513": ["DEADLETTER", "POISON", "STUCK"],
-  // The model is not told which command had started, so it cannot know that it may have had an effect.
-  "crash-tool-call": ["LOSS"],
   // An event whose reader is gone waits for its 60 s lease. The next reader takes newer events first, so
   // this one lands at the end of the text.
   "lost-redis-reply": ["CORRUPT"],

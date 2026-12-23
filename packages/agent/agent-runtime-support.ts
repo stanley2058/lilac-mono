@@ -791,6 +791,7 @@ export function cloneMessages(messages: readonly ModelMessage[]): ModelMessage[]
   return messages.map(cloneMessage);
 }
 
+/** The last exchange can hold local tool calls without a result. They have started, so the model must see them. */
 export function recoveryCheckpointForMessages(
   messages: readonly ModelMessage[],
 ): RecoveryCheckpoint {
@@ -808,7 +809,10 @@ export function recoveryCheckpointForMessages(
       completedToolCallIds.add(toolCallId);
   }
   const assistantContent = assistant.content.filter(
-    (part) => part.type !== "tool-call" || completedToolCallIds.has(part.toolCallId),
+    (part) =>
+      part.type !== "tool-call" ||
+      !part.providerExecuted ||
+      completedToolCallIds.has(part.toolCallId),
   );
   const suffixMessages: ModelMessage[] = [];
   if (assistantContent.length > 0) {

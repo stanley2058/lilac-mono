@@ -1,5 +1,8 @@
 import type { ModelMessage } from "ai";
 
+export const INTERRUPTED_TOOL_CALL_ERROR =
+  "This tool call was interrupted before it returned a result. It may have taken effect. Check before you repeat it.";
+
 type ToolCallRef = {
   toolCallId: string;
   toolName: string;
@@ -31,7 +34,7 @@ function getToolResultToolCallIds(message: ModelMessage): string[] {
 
 export function buildSafeRecoveryCheckpoint(
   messages: readonly ModelMessage[],
-  interruptedToolErrorText = "server restarted",
+  interruptedToolErrorText = INTERRUPTED_TOOL_CALL_ERROR,
 ): ModelMessage[] {
   let committedIndex = -1;
   let openToolCalls: Map<string, string> | null = null;

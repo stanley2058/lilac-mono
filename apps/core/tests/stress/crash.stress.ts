@@ -1,12 +1,13 @@
 import { test } from "bun:test";
-import { withLane, type Finding, type Lane } from "./harness/audit";
-import { poll } from "./harness/core";
+import { withLane, type Finding, type Lane, type Report } from "./harness/audit";
+import { poll, type StressCore } from "./harness/core";
 import { crash, letsPieceStart, start, stop, work } from "./harness/faults";
 import { check } from "./harness/known";
 import { payload } from "./harness/payload";
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
+const UNTOLD = "the model does not see the command that had started";
 const FULL = process.env.LILAC_STRESS_TIER === "full";
 const SEED = Number(process.env.LILAC_STRESS_SEED ?? Date.now() % 1_000_000);
 
@@ -48,35 +49,73 @@ crashTest("a crash while the model has the request", "crash-model-call", async (
   return findings;
 });
 
-crashTest("a crash while a tool runs", "crash-tool-call", async (lane) => {
+/** Core ends while a command runs. The model must know then that the command had started. */
+function toolCallTest(
+  name: string,
+  id: string,
+  restart: (core: StressCore, report: Report) => Promise<void>,
+): void {
+  crashTest(name, id, async (lane) => {
+    const expected = payload("paragraphs", 64 * KIB);
+    const effects = Bun.file(`${lane.core.layout.workspace}/${id}.txt`);
+    const command = `echo ran >> ${id}.txt; sleep 30`;
+    let ended = false;
+    let told = false;
+    const { findings } = await lane.run({
+      id,
+      expected,
+      modelCalls: 2,
+      script: (request) => {
+        if (!ended) return { toolCalls: [{ name: "bash", args: { command } }] };
+        told ||= JSON.stringify(request.messages).includes(command);
+        return { text: expected.text };
+      },
+      fault: async (core, report) => {
+        await poll(() => effects.exists(), 10_000);
+        // test-wait-justification: Core stores the run beside the command, not before it
+        await Bun.sleep(1_000);
+        ended = true;
+        await restart(core, report);
+      },
+    });
+    const runs = (await effects.text()).trim().split("\n").length;
+    if (runs > 1) findings.push({ verdict: "REPEAT", detail: `the command ran ${runs} times` });
+    if (!told) findings.push({ verdict: "LOSS", detail: UNTOLD });
+    return findings;
+  });
+}
+
+toolCallTest("a crash while a tool runs", "crash-tool-call", crash);
+
+toolCallTest("a stop while a tool runs", "stop-tool-call", async (core, report) => {
+  await stop(core, report);
+  await start(core, report);
+});
+
+crashTest("a cancel while a tool runs", "cancel-tool-call", async (lane) => {
   const id = lane.name;
-  const expected = payload("paragraphs", 64 * KIB);
+  const thread = await lane.session.createThread(id);
   const effects = Bun.file(`${lane.core.layout.workspace}/${id}.txt`);
   const command = `echo ran >> ${id}.txt; sleep 30`;
-  let crashed = false;
-  let told = false;
   const { findings } = await lane.run({
     id,
-    expected,
-    modelCalls: 2,
-    script: (request) => {
-      if (!crashed) return { toolCalls: [{ name: "bash", args: { command } }] };
-      told ||= JSON.stringify(request.messages).includes(command);
-      return { text: expected.text };
-    },
-    fault: async (core, report) => {
+    thread,
+    modelCalls: 1,
+    mayFail: true,
+    script: () => ({ toolCalls: [{ name: "bash", args: { command } }] }),
+    fault: async () => {
       await poll(() => effects.exists(), 10_000);
-      crashed = true;
-      await crash(core, report);
+      const commandId = crypto.randomUUID();
+      await lane.session.rpc.runs.cancel({ threadId: thread, commandId, historyGeneration: 0 });
     },
   });
-  const runs = (await effects.text()).trim().split("\n").length;
-  if (runs > 1) findings.push({ verdict: "REPEAT", detail: `the command ran ${runs} times` });
-  if (!told)
-    findings.push({
-      verdict: "LOSS",
-      detail: "the model does not see the command that had started",
-    });
+  let told = false;
+  const next = lane.core.model.script(`${id}-next`, ({ messages }) => {
+    told = JSON.stringify(messages).includes(command);
+    return { text: "Done." };
+  });
+  await lane.ask(thread, `${next} What happened?`, 30_000);
+  if (!told) findings.push({ verdict: "LOSS", detail: UNTOLD });
   return findings;
 });
 

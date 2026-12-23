@@ -102,6 +102,7 @@ import {
   type AgentEvent,
   stripToolExecuteForModel,
 } from "./agent-runtime-support";
+import { buildSafeRecoveryCheckpoint } from "./recovery-checkpoint";
 import type {
   AgentExecutionHost,
   AgentExecutionState,
@@ -351,19 +352,25 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   /** Includes completed provider-executed tool activity. */
   getRecoverableMessages(): ModelMessage[] {
     const checkpoint = this.recoveryCheckpoint;
-    return checkpoint
-      ? [...cloneMessages(checkpoint.baseMessages), ...cloneMessages(checkpoint.suffixMessages)]
-      : cloneMessages(this.state.messages);
+    if (!checkpoint) return cloneMessages(this.state.messages);
+    return cloneMessages([
+      ...checkpoint.baseMessages,
+      ...buildSafeRecoveryCheckpoint(checkpoint.suffixMessages),
+    ]);
+  }
+
+  /** Keeps a tool call open, so that its result can follow in the next checkpoint. */
+  private checkpointMessages(): ModelMessage[] {
+    const checkpoint = this.recoveryCheckpoint;
+    if (!checkpoint) return cloneMessages(this.state.messages);
+    return cloneMessages([...checkpoint.baseMessages, ...checkpoint.suffixMessages]);
   }
 
   private async persistRecoveryCheckpoint(): Promise<void> {
     this.synchronizeCanonicalHistory();
     const canonicalInputCount = this.canonicalInputIdsSinceCheckpoint.length;
     const canonicalInputIds = this.canonicalInputIdsSinceCheckpoint.slice(0, canonicalInputCount);
-    await this.recoveryCheckpointHandler?.(
-      this.getRecoverableMessages().map(cloneMessage),
-      canonicalInputIds,
-    );
+    await this.recoveryCheckpointHandler?.(this.checkpointMessages(), canonicalInputIds);
     this.canonicalInputIdsSinceCheckpoint.splice(0, canonicalInputCount);
     const recovery = this.state.recoveryRequired;
     if (recovery) {
@@ -1029,7 +1036,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   ) {
     const truncated = truncateToLastValidBoundary(this.state.messages);
     const checkpoint = this.recoveryCheckpoint;
-    const checkpointSuffix = checkpoint === null ? [] : cloneMessages(checkpoint.suffixMessages);
+    const checkpointSuffix =
+      checkpoint === null
+        ? []
+        : cloneMessages(buildSafeRecoveryCheckpoint(checkpoint.suffixMessages));
     const retryableSuffix =
       reason === "recovery" &&
       checkpointSuffix.at(-1)?.role === "assistant" &&
@@ -2855,9 +2865,13 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         await this.persistRecoveryCheckpoint();
         this.scheduleNativeDelivery();
         return;
-      case "history-checkpoint":
+      case "history-checkpoint": {
         this.recoveryCheckpoint = recoveryCheckpointForMessages(event.messages);
+        const last = event.messages.at(-1);
+        const toolsStart = last && getUnresolvedAssistantToolCallIds(last).length > 0;
+        if (toolsStart) await this.persistRecoveryCheckpoint();
         return;
+      }
       case "usage":
         this.runTotalUsage = sumLanguageModelUsage(this.runTotalUsage, event.usage);
         return;

@@ -949,26 +949,20 @@ class OpenAIResponsesExecution implements AgentExecution {
     parent.toolsSettled = true;
     return await this.advance(parent, signal);
   }
-  private checkpointTool(parent: ParentResponse, result: AgentToolResult): void {
-    if (this.ended || this.closing || this.controller.signal.aborted) return;
-    parent.settledResults.push(result);
-    const settled = new Set(parent.settledResults.map((entry) => entry.callId));
-    const messages = parent.complete!.messages.map((message): ModelMessage => {
-      if (message.role !== "assistant" || typeof message.content === "string") return message;
-      return {
-        ...message,
-        content: message.content.filter(
-          (part) => part.type !== "tool-call" || settled.has(part.toolCallId),
-        ),
-      };
-    });
+  private checkpointTools(parent: ParentResponse): number {
     const results = parent.settledResults.map((entry) => entry.message);
-    this.emit({ type: "history-checkpoint", messages: [...this.history, ...messages, ...results] });
+    return this.emit({
+      type: "history-checkpoint",
+      messages: [...this.history, ...parent.complete!.messages, ...results],
+    });
   }
   private async executeParentTools(parent: ParentResponse, signal: AbortSignal): Promise<void> {
+    const sequence = this.checkpointTools(parent);
     const captured = resultOutcome(
-      await captureAgentPromise(() =>
-        this.context.host.executeTools({
+      await captureAgentPromise(async () => {
+        const stored = await this.context.host.awaitEvent({ attemptId: this.attemptId, sequence });
+        if (stored.isErr()) return Result.err(stored.error);
+        return this.context.host.executeTools({
           attemptId: this.attemptId,
           scopeId: parent.prepared.scopeId,
           calls: parent.complete!.calls,
@@ -986,10 +980,12 @@ class OpenAIResponsesExecution implements AgentExecution {
               this.enqueue({ type: "failure", error: loaded.error });
               return;
             }
-            this.checkpointTool(parent, loaded.value);
+            if (this.ended || this.closing || this.controller.signal.aborted) return;
+            parent.settledResults.push(loaded.value);
+            this.checkpointTools(parent);
           },
-        }),
-      ),
+        });
+      }),
     );
     if (!captured.ok) {
       this.enqueue({

@@ -9,6 +9,7 @@ import {
   type ToolModelMessage,
 } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { INTERRUPTED_TOOL_CALL_ERROR } from "../recovery-checkpoint";
 
 import {
   AiSdkPiAgent,
@@ -90,6 +91,19 @@ function providerToolResultPart(
     providerExecuted: true,
   };
   return part;
+}
+
+function interruptedResult(toolCallId: string, toolName: string): ModelMessage {
+  const output = { type: "error-text" as const, value: INTERRUPTED_TOOL_CALL_ERROR };
+  return { role: "tool", content: [{ type: "tool-result", toolCallId, toolName, output }] };
+}
+
+function interruptedCall(prompt: string, toolCallId: string, toolName: string): ModelMessage[] {
+  return [
+    { role: "user", content: prompt },
+    { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input: {} }] },
+    interruptedResult(toolCallId, toolName),
+  ];
 }
 
 function streamOf(...chunks: StreamPart[]) {
@@ -606,6 +620,29 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     expect(model.doStreamCalls).toHaveLength(2);
   });
 
+  it("checkpoints a local tool call before it runs and keeps that prefix for its result", async () => {
+    const checkpoints: ModelMessage[][] = [];
+    let beforeRun: ModelMessage[] | undefined;
+    const agent = createAgent({
+      model: mockModel([toolCallStream("deploy-1", "deploy"), textStream("answer", "done")]),
+      tools: {
+        deploy: noInputTool(() => {
+          beforeRun = checkpoints.at(-1);
+          return "deployed";
+        }),
+      },
+      recoveryCheckpointHandler: (messages) => {
+        checkpoints.push([...messages]);
+      },
+    });
+
+    await agent.prompt("deploy it");
+
+    expect(beforeRun).toEqual(interruptedCall("deploy it", "deploy-1", "deploy").slice(0, 2));
+    const withResult = checkpoints.find((messages) => messages.at(-1)?.role === "tool");
+    expect(withResult?.slice(0, -1)).toEqual(beforeRun!);
+  });
+
   it("checkpoints delivered steering and its follow-up before the next model call", async () => {
     const checkpointEntered = deferred();
     const releaseCheckpoint = deferred();
@@ -672,7 +709,7 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     expect(checkpointAttempts).toEqual([[followUpId, steeringId]]);
   });
 
-  it("checkpoints only the replay-safe tool prefix after idle recovery normalization", async () => {
+  it("closes an interrupted sibling call in the checkpoint after idle recovery normalization", async () => {
     const checkpointGate = gate();
     let normalizedCheckpoint: readonly ModelMessage[] | undefined;
     let recovery: Promise<IdleRecoveryResult> | undefined;
@@ -707,7 +744,7 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(JSON.stringify(normalizedCheckpoint)).toContain("completed");
     expect(JSON.stringify(normalizedCheckpoint)).toContain("fast result");
-    expect(JSON.stringify(normalizedCheckpoint)).not.toContain("incomplete");
+    expect(normalizedCheckpoint?.at(-1)).toEqual(interruptedResult("incomplete", "slow"));
 
     checkpointGate.release();
     await run;
@@ -1927,26 +1964,24 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     await agent.prompt("original prompt");
 
+    const interrupted = interruptedCall("original prompt", "cancelled-call", "lookup");
     expect(toolExecutions).toBe(0);
     expect(cancelResets).toEqual([
       {
-        messages: [{ role: "user", content: "original prompt" }],
+        messages: interrupted,
         droppedMessageCount: 1,
       },
     ]);
-    expect(agent.state.messages).toEqual([{ role: "user", content: "original prompt" }]);
+    expect(agent.state.messages).toEqual(interrupted);
 
     await agent.prompt("later prompt");
 
     expect(modelInputs).toEqual([
       [{ role: "user", content: "original prompt" }],
-      [
-        { role: "user", content: "original prompt" },
-        { role: "user", content: "later prompt" },
-      ],
+      [...interrupted, { role: "user", content: "later prompt" }],
     ]);
     expect(agent.state.messages).toEqual([
-      { role: "user", content: "original prompt" },
+      ...interrupted,
       { role: "user", content: "later prompt" },
       {
         role: "assistant",
@@ -2590,11 +2625,11 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     ]);
   });
 
-  it("drops a cancelled local tool while retaining preceding assistant content", async () => {
+  it("tells the model about a cancelled local tool call", async () => {
     const model = mockModel(
       streamOf(
         ...textParts("completed-text", "kept text"),
-        toolCallPart("discarded-local-call", "lookup"),
+        toolCallPart("cancelled-local-call", "lookup"),
         finish("tool-calls"),
       ),
     );
@@ -2605,7 +2640,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       },
     });
     agent.subscribe((event) => {
-      if (event.type === "tool_execution_start" && event.toolCallId === "discarded-local-call") {
+      if (event.type === "tool_execution_start" && event.toolCallId === "cancelled-local-call") {
         agent.cancel();
       }
     });
@@ -2614,7 +2649,14 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     expect(agent.state.messages).toEqual([
       { role: "user", content: "start" },
-      { role: "assistant", content: [{ type: "text", text: "kept text" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "kept text" },
+          { type: "tool-call", toolCallId: "cancelled-local-call", toolName: "lookup", input: {} },
+        ],
+      },
+      interruptedResult("cancelled-local-call", "lookup"),
     ]);
   });
 
@@ -2623,7 +2665,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       streamOf(
         providerToolCallPart("completed-inline", "provider_search", "{}"),
         providerToolResultPart("completed-inline", "provider_search", {}, "inline result"),
-        toolCallPart("discarded-local", "lookup"),
+        toolCallPart("cancelled-local", "lookup"),
         finish("tool-calls"),
       ),
     );
@@ -2634,7 +2676,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       },
     });
     agent.subscribe((event) => {
-      if (event.type === "tool_execution_start" && event.toolCallId === "discarded-local") {
+      if (event.type === "tool_execution_start" && event.toolCallId === "cancelled-local") {
         agent.cancel();
       }
     });
@@ -2643,7 +2685,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     expect(JSON.stringify(agent.state.messages)).toContain("completed-inline");
     expect(JSON.stringify(agent.state.messages)).toContain("inline result");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("discarded-local");
+    expect(agent.state.messages.at(-1)).toEqual(interruptedResult("cancelled-local", "lookup"));
   });
 
   it("normalizes an inline provider tool result and continues the completed exchange", async () => {
@@ -2793,7 +2835,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       "messages_reset:cancel",
       "agent_end",
     ]);
-    expect(agent.state.messages).toEqual([{ role: "user", content: "cancel tool at start" }]);
+    expect(agent.state.messages).toEqual(
+      interruptedCall("cancel tool at start", "cancel-at-start", "lookup"),
+    );
   });
 
   it("closes a streaming tool iterator when cancellation interrupts its output", async () => {
@@ -2819,7 +2863,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     await agent.prompt("cancel streaming tool");
 
     expect(cleanedUp).toBe(true);
-    expect(agent.state.messages).toEqual([{ role: "user", content: "cancel streaming tool" }]);
+    expect(agent.state.messages).toEqual(
+      interruptedCall("cancel streaming tool", "cancel-streaming-tool", "streaming"),
+    );
   });
 
   it("keeps completed siblings when a parallel tool batch is cancelled", async () => {
@@ -2827,7 +2873,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       streamOf(
         ...textParts("prefix", "kept prefix"),
         toolCallPart("completed", "fast"),
-        toolCallPart("discarded", "slow"),
+        toolCallPart("cancelled", "slow"),
         finish("tool-calls"),
       ),
     );
@@ -2846,7 +2892,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     expect(JSON.stringify(agent.state.messages)).toContain("kept prefix");
     expect(JSON.stringify(agent.state.messages)).toContain("fast result");
-    expect(JSON.stringify(agent.state.messages)).not.toContain('"toolCallId":"discarded"');
+    expect(agent.state.messages.at(-1)).toEqual(interruptedResult("cancelled", "slow"));
   });
 });
 
@@ -2944,8 +2990,8 @@ describe("AiSdkPiAgent idle recovery", () => {
     const replay = JSON.stringify(model.doStreamCalls[1]?.prompt);
     expect(replay).toContain("completed");
     expect(replay).toContain("fast result");
-    expect(replay).not.toContain("incomplete");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("incomplete");
+    expect(agent.state.messages.at(-2)).toEqual(interruptedResult("incomplete", "slow"));
+    expect(replay).toContain("incomplete");
   });
 
   it("rewinds before refusal and fails the run with the original error", async () => {

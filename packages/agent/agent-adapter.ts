@@ -274,7 +274,10 @@ function recordAssistantToolParts(
   return undefined;
 }
 
-function validateToolExchange(messages: readonly ModelMessage[]): string | undefined {
+function validateToolExchange(
+  messages: readonly ModelMessage[],
+  options: { readonly openEnd?: boolean } = {},
+): string | undefined {
   const pending = new Set<string>();
   const seen = new Set<string>();
   for (const message of messages) {
@@ -293,7 +296,8 @@ function validateToolExchange(messages: readonly ModelMessage[]): string | undef
     }
     if (pending.size > 0) return "Canonical history interrupts an unsettled tool exchange";
   }
-  if (pending.size > 0) return "Canonical history contains an unsettled tool exchange";
+  if (pending.size > 0 && !options.openEnd)
+    return "Canonical history contains an unsettled tool exchange";
   return undefined;
 }
 
@@ -464,7 +468,7 @@ export class AgentAttempt {
       case "history-commit":
         return this.commit(event.messages, event.inputIds);
       case "history-checkpoint": {
-        const invalid = validateToolExchange(event.messages);
+        const invalid = validateToolExchange(event.messages, { openEnd: true });
         if (invalid) return invalidState(invalid);
         return Result.ok(undefined);
       }

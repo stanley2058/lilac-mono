@@ -5185,7 +5185,9 @@ export async function startBusAgentRunner(params: {
               system: activeBinding.agentSystem,
               model: activeBinding.resolved.model,
               modelSpecifier: activeBinding.resolved.spec,
-              messages: next.recovery?.checkpointMessages ?? seededSessionMessages,
+              messages: next.recovery
+                ? buildSafeRecoveryCheckpoint(next.recovery.checkpointMessages)
+                : seededSessionMessages,
               tools: activeBinding.toolset.tools,
               deferredToolNames: () =>
                 activeBinding.toolset.catalog.map((entry) => entry.modelName),
@@ -7532,10 +7534,7 @@ export async function startBusAgentRunner(params: {
             async () => {
               const finalMessagesForPersistence =
                 runStats.finalMessages ?? activeAgent?.getRecoverableMessages() ?? [];
-              const safeFinalMessages = buildSafeRecoveryCheckpoint(
-                finalMessagesForPersistence,
-                "agent run failed",
-              );
+              const safeFinalMessages = buildSafeRecoveryCheckpoint(finalMessagesForPersistence);
               const responseMessages = safeFinalMessages.slice(responseStartIndex);
               const persistenceCandidates = (() => {
                 if (isHeartbeatSessionId(headers.session_id)) {
@@ -7547,7 +7546,6 @@ export async function startBusAgentRunner(params: {
                     ? safeFinalMessages
                     : buildSafeRecoveryCheckpoint(
                         next.recovery?.checkpointMessages ?? next.messages,
-                        "agent run failed",
                       );
                 if (next.requestClient === "native") {
                   const messages = safeFinalMessages.length > 0 ? safeFinalMessages : next.messages;
@@ -7629,7 +7627,6 @@ export async function startBusAgentRunner(params: {
                 runStats.finalMessages ?? activeAgent?.getRecoverableMessages() ?? [];
               const responseMessages = buildSafeRecoveryCheckpoint(
                 finalMessagesForPersistence,
-                "agent run failed",
               ).slice(responseStartIndex);
 
               persistHeartbeatSurfaceHandoffs({

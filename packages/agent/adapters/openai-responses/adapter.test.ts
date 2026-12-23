@@ -3,7 +3,7 @@ import type {
   ResponsesServerEvent,
 } from "openai/resources/responses/responses";
 import { describe, expect, test } from "bun:test";
-import { tool } from "ai";
+import { tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkAgentAdapter } from "../ai-sdk/adapter";
 import { createCodexWebSocketEventNormalizer } from "../codex/compatibility";
@@ -154,11 +154,13 @@ function fixture(
     },
   };
   const retained: string[] = [];
+  const checkpoints: (readonly ModelMessage[])[] = [];
   const agent = new AgentExecutor({
     system: "test",
     ...options,
     adapter,
-    recoveryCheckpointHandler(_messages, ids) {
+    recoveryCheckpointHandler(messages, ids) {
+      checkpoints.push(messages);
       retained.push(...ids);
     },
   });
@@ -170,6 +172,7 @@ function fixture(
     socket,
     agent,
     retained,
+    checkpoints,
     observed,
     allEvents,
     getExecution: () => {
@@ -1081,7 +1084,7 @@ describe("OpenAI Responses native execution", () => {
     const started = Promise.withResolvers<void>();
     const aborted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<string>();
-    const { socket, agent, observed } = fixture({
+    const { socket, agent, observed, checkpoints } = fixture({
       tools: {
         slow: tool({
           inputSchema: z.object({}),
@@ -1112,13 +1115,21 @@ describe("OpenAI Responses native execution", () => {
       { type: "function_call", id: "fc1", call_id: "call1", name: "slow", arguments: "{}" },
     ]);
     await started.promise;
+    expect(checkpoints.at(-1)?.at(-1)).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text" }, { type: "tool-call", toolCallId: "call1" }],
+    });
     agent.cancel();
     await aborted.promise;
     expect(completed).toBe(false);
     release.resolve("discarded on cancel");
     await run;
     expect(JSON.stringify(agent.state.messages)).toContain("complete block");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("call1");
+    expect(agent.state.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: [{ toolCallId: "call1", output: { type: "error-text" } }],
+    });
+    expect(JSON.stringify(agent.state.messages)).not.toContain("discarded on cancel");
     const before = JSON.stringify(agent.state.messages);
     socket.created("stale");
     socket.finished("stale", "late callback");
@@ -1165,7 +1176,11 @@ describe("OpenAI Responses native execution", () => {
     const history = JSON.stringify(agent.state.messages);
     expect(history).toContain("retained result");
     expect(history).toContain("fast-call");
-    expect(history).not.toContain("slow-call");
+    expect(history).not.toContain("discarded");
+    expect(agent.state.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: [{ toolCallId: "slow-call", output: { type: "error-text" } }],
+    });
   });
 
   test("ordinary tool continuation reuses its parent with freshly prepared settings", async () => {

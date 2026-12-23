@@ -19,7 +19,7 @@ import { jsonSchema, tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
-import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import { AiSdkPiAgent, INTERRUPTED_TOOL_CALL_ERROR } from "@stanley2058/lilac-agent";
 import {
   type ClaudeNativeAttemptObservation,
   type ClaudeNativeSessionStart,
@@ -2345,6 +2345,45 @@ describe("native output runner durability", () => {
 });
 
 describe("native output WAL recovery frontier", () => {
+  it("tells the model about a tool call that a restart interrupted", async () => {
+    let prompt: Parameters<MockLanguageModelV4["doStream"]>[0]["prompt"] | undefined;
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      doStream: async (options) => {
+        prompt = options.prompt;
+        return level1TextStep("resumed");
+      },
+    });
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "github:interrupted-call:request",
+      sessionId: "interrupted-call",
+      queue: "prompt",
+      messages: [{ role: "user", content: "deploy it" }],
+    });
+    const call = { toolCallId: "deploy-1", toolName: "bash" };
+    const head = activeRecoveryHead(accepted, 2, {
+      checkpoint: {
+        version: 1,
+        messages: [
+          { role: "user", content: "deploy it" },
+          {
+            role: "assistant",
+            content: [{ type: "tool-call", ...call, input: { command: "deploy" } }],
+          },
+        ],
+        retainedRequestDeliveries: [],
+      },
+    });
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted, head));
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+    expect(prompt?.find((message) => message.role === "assistant")?.content).toMatchObject([call]);
+    expect(prompt?.find((message) => message.role === "tool")?.content).toMatchObject([
+      { ...call, output: { type: "error-text", value: INTERRUPTED_TOOL_CALL_ERROR } },
+    ]);
+  });
+
   it("passes the recovered frontier to publication before resuming provider work", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
