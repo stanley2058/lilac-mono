@@ -14,11 +14,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "long-reasoning": ["AMPLIFY"],
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
-  // linkProjectedMessages goes through every stored turn, at each start and once a minute. For each
-  // message, it searches the whole thread.
-  "old-threads-maintenance": ["STALL"],
-  "old-turns": ["GROWTH"],
-  "old-turns-maintenance": ["STALL"],
   // Each load of the thread list goes through every thread of the user.
   "old-threads": ["GROWTH"],
   // The store accepts a name of 1,024 characters, the event schema 512. The event stays in Redis.
@@ -97,16 +92,13 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   steers: ["STALL"],
   "wide-workflows": ["BLEED"],
   "many-threads": ["STALL"],
-  // Turns and maintenance block Core, as in `turn-in-long-thread` and `old-turns-maintenance`.
+  // Turns block Core, as in `turn-in-long-thread`.
   "index-while-active": ["SHUTDOWN", "STALL"],
   // A change in any thread between two calls of the page makes it load everything again. Now and then the
   // page gets through on its first try.
   "browser-open-busy": ["AMPLIFY"],
   // Reading 1,000 MiB back from memory gives other work few turns.
   "s3-large": ["STALL"],
-  // The next cycle can come while the canary runs, or while Core stops.
-  "old-threads-maintenance": ["BLEED", "SHUTDOWN"],
-  "old-turns-maintenance": ["BLEED", "SHUTDOWN"],
 };
 
 export function check(id: string, findings: readonly Finding[]): void {

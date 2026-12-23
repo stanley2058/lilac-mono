@@ -432,9 +432,9 @@ active response. Both copy files into managed blob storage and expose native res
 the original local file can then be removed. Active-response attachments participate in output replay,
 checkpoint rollback and thread rewind. A canceled response retains attachments already published.
 
-Recent agent writes include projected responses and tool-sent messages. Startup restores missing links
-for historical responses whose native input records identify the owning request. It cannot infer the
-owner of older standalone tool messages that have no request link.
+Recent agent writes include projected responses and tool-sent messages. Core links a response to its
+request when it projects the output event, and again when that event is delivered again. Startup links
+only deferred sends, because nothing repeats their link when Core stops right after the delivery.
 
 `conversation.thread.search` and automatic recall use the same summary and embedding index for
 Discord and native conversations. Both origins search all retained native threads and allowlisted

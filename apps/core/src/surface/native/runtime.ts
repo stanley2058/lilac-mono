@@ -7,7 +7,7 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import { nativeStoreTransaction, type NativeStoreError } from "./store";
+import { nativeStoreTransaction, type NativeMessageLink, type NativeStoreError } from "./store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { NativeAttachmentOutput } from "../../tool-server/tools/attachment";
 import type { SessionSafetyMode } from "../session-policy";
@@ -516,46 +516,57 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     return allowed ? resources.scopedAccess(principal.userId) : undefined;
   };
 
-  function linkProjectedMessages(requestId?: string) {
+  function linkMessages(link: NativeMessageLink) {
     return Result.gen(function* () {
-      const links = yield* store.listProjectedMessageLinks(requestId);
-      for (const link of links) {
-        const created = link.messageIds.map((messageId) => ({
-          platform: "native" as const,
-          channelId: link.threadId,
-          messageId,
-        }));
-        const last = created.at(-1);
-        const captured = Result.try({
-          try: () => {
-            if (last)
-              options.transcript.linkSurfaceMessagesToRequest({
-                requestId: link.requestId,
-                created,
-                last,
-              });
-            return options.transcript.listSurfaceMessagesForRequest({ requestId: link.requestId });
-          },
-          catch: captureError,
-        });
-        const refs = yield* captured.mapError(({ cause }) => {
-          if (Panic.is(cause)) nativeRuntimeFailureToHost(cause);
-          return nativeFailure("sqlite", "Unable to link native output to its transcript");
-        });
-        for (const ref of refs) {
-          if (ref.platform !== "native" || ref.channelId !== link.threadId) continue;
-          const thread = yield* store.getThreadRecord(ref.channelId);
-          const message = yield* surface.readMessage(
-            thread.starterId,
-            ref.channelId,
-            ref.messageId,
-          );
-          if (message) continue;
-          yield* options.transcript
-            .unlinkSurfaceMessage(ref)
-            .mapError((error) => nativeFailure("sqlite", error.message));
-        }
+      const created = link.messageIds.map((messageId) => ({
+        platform: "native" as const,
+        channelId: link.threadId,
+        messageId,
+      }));
+      const last = created.at(-1);
+      const captured = Result.try({
+        try: () => {
+          if (last)
+            options.transcript.linkSurfaceMessagesToRequest({
+              requestId: link.requestId,
+              created,
+              last,
+            });
+          return options.transcript.listSurfaceMessagesForRequest({ requestId: link.requestId });
+        },
+        catch: captureError,
+      });
+      const refs = yield* captured.mapError(({ cause }) => {
+        if (Panic.is(cause)) nativeRuntimeFailureToHost(cause);
+        return nativeFailure("sqlite", "Unable to link native output to its transcript");
+      });
+      const present = new Set(link.messageIds);
+      for (const ref of refs) {
+        if (ref.platform !== "native" || ref.channelId !== link.threadId) continue;
+        if (present.has(ref.messageId)) continue;
+        const thread = yield* store.getThreadRecord(ref.channelId);
+        const message = yield* surface.readMessage(thread.starterId, ref.channelId, ref.messageId);
+        if (message) continue;
+        yield* options.transcript
+          .unlinkSurfaceMessage(ref)
+          .mapError((error) => nativeFailure("sqlite", error.message));
       }
+      return Result.ok(undefined);
+    });
+  }
+
+  function linkProjectedMessages(requestId: string) {
+    return Result.gen(function* () {
+      for (const link of yield* store.listProjectedMessageLinks(requestId))
+        yield* linkMessages(link);
+      return Result.ok(undefined);
+    });
+  }
+
+  /** Nothing repeats the link of a deferred send when Core stops right after its delivery. */
+  function linkDeferredSends() {
+    return Result.gen(function* () {
+      for (const link of yield* store.listDeferredSendLinks()) yield* linkMessages(link);
       return Result.ok(undefined);
     });
   }
@@ -587,7 +598,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     outputStopping = false;
     return Result.gen(async function* () {
       yield* questions.recover();
-      yield* linkProjectedMessages();
+      yield* linkDeferredSends();
       const projectOutputEvent =
         (event: NativeOutputEvent): Parameters<typeof store.projectTurn>[4] =>
         (slot, projection) =>
@@ -951,7 +962,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           );
       }
       yield* flushSurfaceSends();
-      yield* linkProjectedMessages();
       yield* resources.reconcileReferences();
       yield* surface.pruneDeleted();
       yield* store.pruneReplay();

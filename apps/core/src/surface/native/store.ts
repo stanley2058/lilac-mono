@@ -237,6 +237,9 @@ function isLinkableServiceMessage(message: ReadyTurnSlot["messages"][number]): b
   );
 }
 
+/** The messages of one request in one thread that its transcript must know. */
+export type NativeMessageLink = { requestId: string; threadId: string; messageIds: string[] };
+
 type NativeAcceptInputOptions = {
   readonly resolvedModelId?: string;
   readonly resolvedModelRequest?: DurableResolvedModelRequest;
@@ -4335,19 +4338,17 @@ export class NativeStore {
     }, this);
   }
 
-  listProjectedMessageLinks(
-    requestId?: string,
-  ): NativeStoreResult<Array<{ requestId: string; threadId: string; messageIds: string[] }>> {
+  listProjectedMessageLinks(requestId: string): NativeStoreResult<NativeMessageLink[]> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const inputs = yield* this.readRows(
           `SELECT i.* FROM native_records i JOIN native_records t ON t.kind='thread' AND t.id=i.thread_id
          WHERE i.kind='input' AND json_extract(i.data_json,'$.value.mode')!='steer'
          AND json_extract(t.data_json,'$.value.deleted')=0
-         AND (? = '' OR json_extract(i.data_json,'$.value.requestId')=?)`,
-          [requestId ?? "", requestId ?? ""],
+         AND json_extract(i.data_json,'$.value.requestId')=?`,
+          [requestId],
         );
-        const links: Array<{ requestId: string; threadId: string; messageIds: string[] }> = [];
+        const links: NativeMessageLink[] = [];
         for (const input of inputs) {
           if (input.kind !== "input" || !input.value.turnId) continue;
           const turn = yield* this.readRecord("turn", input.value.turnId);
@@ -4362,20 +4363,43 @@ export class NativeStore {
           });
         }
         const groups = yield* this.readRows(
-          "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 AND (?='' OR json_extract(data_json,'$.value.requestId')=? OR json_extract(data_json,'$.value.transcriptRequestId')=?)",
-          [requestId ?? "", requestId ?? "", requestId ?? ""],
+          "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 AND (json_extract(data_json,'$.value.requestId')=? OR json_extract(data_json,'$.value.transcriptRequestId')=?)",
+          [requestId, requestId],
         );
         for (const group of groups) {
-          if (group.kind !== "send-group") continue;
-          links.push({
-            requestId: group.value.transcriptRequestId ?? group.value.requestId,
-            threadId: group.value.threadId,
-            messageIds: group.value.messages.map((entry) => entry.message.id),
-          });
+          if (group.kind === "send-group") links.push(this.sendGroupLink(group.value));
         }
         return Result.ok(links);
       }, this),
     );
+  }
+
+  /** The links of all delivered deferred sends. */
+  listDeferredSendLinks(): NativeStoreResult<NativeMessageLink[]> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readRows(
+        "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 ORDER BY thread_id,position",
+        [],
+      ).map((groups) =>
+        groups.flatMap((group) =>
+          group.kind === "send-group" ? [this.sendGroupLink(group.value)] : [],
+        ),
+      ),
+    );
+  }
+
+  /** A group keeps the IDs of messages that were deleted or rewound after their delivery. */
+  private sendGroupLink(group: NativeSendGroup): NativeMessageLink {
+    const present = this.db.query<{ id: string }, [string, string]>(
+      "SELECT r.id FROM native_records r, json_each(r.data_json,'$.value.messages') m WHERE r.kind='turn' AND r.id=? AND json_extract(m.value,'$.id')=r.id AND r.thread_id=?",
+    );
+    return {
+      requestId: group.transcriptRequestId ?? group.requestId,
+      threadId: group.threadId,
+      messageIds: group.messages
+        .map((entry) => entry.message.id)
+        .filter((id) => present.get(id, group.threadId) !== null),
+    };
   }
 
   listCanonicalRequestIds(threadId: string): NativeStoreResult<string[]> {

@@ -78,7 +78,8 @@ describe("native store adversarial regressions", () => {
     reopened.initialize().unwrap();
     const surface = new NativeSurfaceStore(db, reopened);
     surface.initialize().unwrap();
-    const [link] = reopened.listProjectedMessageLinks().unwrap();
+    const { requestId } = reopened.getInput(receipt.inputId).unwrap();
+    const [link] = reopened.listProjectedMessageLinks(requestId).unwrap();
     expect(link?.messageIds).toEqual(["reply"]);
     const message = surface.readMessage("owner", thread.id, "reply").unwrap();
     expect(message?.message.parts).toEqual(parts);

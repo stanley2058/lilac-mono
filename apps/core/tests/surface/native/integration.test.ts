@@ -1,5 +1,3 @@
-import { Result } from "better-result";
-import { projectNativeOutput } from "../../../src/surface/native/output-projection";
 import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { readFile, rm } from "node:fs/promises";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
@@ -229,7 +227,8 @@ describe("native runtime integration", () => {
         })
       ).unwrap();
       expect(await readFile(materialized.path, "utf8")).toBe("native attachment bytes");
-      const links = fixture.store.listProjectedMessageLinks().unwrap();
+      const { requestId } = fixture.store.getInput(receipt.inputId).unwrap();
+      const links = fixture.store.listProjectedMessageLinks(requestId).unwrap();
       expect(links).toHaveLength(1);
       expect(links[0]!.messageIds).toHaveLength(2);
       expect(fixture.transcript.listRecentAgentWrites({ client: "native" })).toHaveLength(1);
@@ -301,83 +300,70 @@ describe("native runtime integration", () => {
     }
   });
 
-  test("startup restores only historical replies with known request ownership", async () => {
+  test("startup links the deferred sends that Core delivered but did not link", async () => {
     let requestId = "";
-    let projectedId = "";
     const fixture = await createNativeIntegrationFixture({
       realBus: true,
       seed: (store, transcript) => {
-        const thread = store.createThread("owner", { commandId: "legacy-thread" }).unwrap();
+        const answered = store.createThread("owner", { commandId: "answered" }).unwrap();
         const receipt = store
-          .acceptInput("owner", nativePrompt(thread.id, "Old question"))
+          .acceptInput("owner", nativePrompt(answered.id, "Old question"))
           .unwrap();
-        const input = store.getInput(receipt.inputId).unwrap();
-        requestId = input.requestId;
-        store.settleInput(input.id, "admitted").unwrap();
-        store.markInputCompleted(input.id).unwrap();
+        requestId = store.getInput(receipt.inputId).unwrap().requestId;
+        store.settleInput(receipt.inputId, "admitted").unwrap();
+        store.markInputCompleted(receipt.inputId).unwrap();
         store
-          .projectTurn(thread.id, 0, "old-event", input.turnId!, (slot, projection) => {
-            const next = projectNativeOutput(
-              slot,
-              {
-                threadId: thread.id,
-                turnId: input.turnId!,
-                generation: 0,
-                requestId,
-                attemptId: "old-attempt",
-                sequence: 1,
-                ordinal: 1,
-                eventId: "old-event",
-                occurredAt: 100,
-                payload: {
-                  type: "text",
-                  stepId: "old-step",
-                  position: 1,
-                  partId: "text",
-                  phase: "final_answer",
-                  text: "Legacy answer",
-                  incomplete: false,
-                },
-              },
-              projection,
-            );
-            const answer = next.slot.messages.at(-1)!;
-            projectedId = answer.id;
-            delete answer.metadata!.authorId;
-            return Result.ok(next);
-          })
-          .unwrap();
-        store
-          .postMessage("owner", thread.id, {
-            id: "unknown-standalone",
+          .appendMessage(answered.id, 0, receipt.turnId!, {
+            id: "answer",
             role: "assistant",
             metadata: { authorId: "lilac" },
-            parts: [{ type: "text", text: "No known request" }],
+            parts: [{ type: "text", text: "Old answer" }],
           })
           .unwrap();
-        transcript
-          .saveRequestTranscript({
-            requestId,
-            sessionId: `native:${thread.id}`,
-            requestClient: "native",
-            messages: [],
-            finalText: "Legacy answer",
-          })
-          .unwrap();
-        expect(transcript.listSurfaceMessagesForRequest({ requestId })).toEqual([]);
+        const target = store.createThread("owner", { commandId: "target" }).unwrap();
+        for (const id of ["kept", "deleted"])
+          store
+            .queueSurfaceSend(
+              "owner",
+              target.id,
+              "heartbeat",
+              {
+                id,
+                role: "assistant",
+                metadata: { authorId: "lilac" },
+                parts: [{ type: "text", text: id }],
+              },
+              true,
+            )
+            .unwrap();
+        store.settleSurfaceSends("heartbeat").unwrap();
+        store.deliverSurfaceSends().unwrap();
+        store.updateSurfaceMessage("owner", target.id, "deleted", null).unwrap();
+        for (const id of [requestId, "heartbeat"])
+          transcript
+            .saveRequestTranscript({
+              requestId: id,
+              sessionId: `native:${answered.id}`,
+              requestClient: "native",
+              messages: [],
+              finalText: "Old answer",
+            })
+            .unwrap();
       },
     });
+    const linked = (id: string) =>
+      fixture.transcript
+        .listSurfaceMessagesForRequest({ requestId: id })
+        .map(({ messageId }) => messageId);
     try {
-      await fixture.runtime.stopOutput();
-      (await fixture.runtime.startOutput()).unwrap();
-      expect(
-        fixture.transcript.listSurfaceMessagesForRequest({ requestId }).map((ref) => ref.messageId),
-      ).toEqual([projectedId]);
-      await fixture.runtime.stopOutput();
-      (await fixture.runtime.startOutput()).unwrap();
-      expect(
-        fixture.transcript.listSurfaceMessagesForRequest({ requestId }).map((ref) => ref.messageId),
-      ).toEqual([projectedId]);
+      (await fixture.runtime.maintain()).unwrap();
+      expect(linked("heartbeat")).toEqual([]);
+      for (let start = 0; start < 2; start += 1) {
+        await fixture.runtime.stopOutput();
+        (await fixture.runtime.startOutput()).unwrap();
+        expect(linked("heartbeat")).toEqual(["kept"]);
+        expect(linked(requestId)).toEqual([]);
+      }
     } finally {
       await fixture.close();
     }

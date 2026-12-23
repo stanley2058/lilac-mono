@@ -54,9 +54,9 @@ for (const state of ["resolved", "failed", "cancelled"] as const) {
       );
     try {
       (await publish("running")).unwrap();
-      expect(store.listProjectedMessageLinks().unwrap()).toEqual([]);
+      expect(store.listProjectedMessageLinks("heartbeat:test").unwrap()).toEqual([]);
       (await publish(state)).unwrap();
-      expect(store.listProjectedMessageLinks().unwrap()).toEqual([
+      expect(store.listProjectedMessageLinks("heartbeat:test").unwrap()).toEqual([
         { requestId: "heartbeat:test", threadId: thread.id, messageIds: ["one", "two"] },
       ]);
       (await publish(state)).unwrap();
@@ -120,11 +120,11 @@ test("recoverable failure keeps a tracked group open until durable settlement", 
         },
       )
     ).unwrap();
-    expect(store.listProjectedMessageLinks().unwrap()).toEqual([]);
+    expect(store.listProjectedMessageLinks("source").unwrap()).toEqual([]);
     send("after-recovery");
     state = "completed";
     flush().unwrap();
-    expect(store.listProjectedMessageLinks().unwrap()[0]?.messageIds).toEqual([
+    expect(store.listProjectedMessageLinks("source").unwrap()[0]?.messageIds).toEqual([
       "before-failure",
       "after-recovery",
     ]);
@@ -167,7 +167,7 @@ test("clearing destination activity wakes deferred delivery through native store
   try {
     store.setActiveRun(thread.id, 0, undefined).unwrap();
     await delivered.promise;
-    expect(store.listProjectedMessageLinks().unwrap()[0]?.messageIds).toEqual(["notice"]);
+    expect(store.listProjectedMessageLinks("source").unwrap()[0]?.messageIds).toEqual(["notice"]);
   } finally {
     unsubscribe();
   }
