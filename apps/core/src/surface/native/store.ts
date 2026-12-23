@@ -66,6 +66,49 @@ import { wireActivityPart, wireChange, wireMessage } from "./activity-text";
 
 export type NativeStoreError = NativeStoreFailure | PersistedDataError;
 export type NativeStoreResult<T> = ResultType<T, NativeStoreError>;
+type ProjectionCursor = { after: string; through: string };
+export type ProjectionProgress = { inputs?: ProjectionCursor; groups?: ProjectionCursor };
+export type ProjectedMessageLink = {
+  requestId: string;
+  threadId: string;
+  messageIds: string[];
+  currentTurn?: true;
+};
+const PROJECTION_PAGE_SIZE = 16;
+type ProjectionSelection =
+  | string
+  | { inputs: string[]; groups: string[] }
+  | { transcriptIds: string[] };
+
+function projectionFilters(selection?: ProjectionSelection) {
+  if (!selection) return { input: "", inputParams: [], group: "", groupParams: [] };
+  if (typeof selection === "string")
+    return {
+      input: "AND json_extract(i.data_json,'$.value.requestId')=?",
+      inputParams: [selection],
+      group:
+        "AND (json_extract(data_json,'$.value.requestId')=? OR json_extract(data_json,'$.value.transcriptRequestId')=?)",
+      groupParams: [selection, selection],
+    };
+  if ("transcriptIds" in selection) {
+    const ids = JSON.stringify(selection.transcriptIds);
+    return {
+      input:
+        "AND json_extract(i.data_json,'$.value.requestId') IN (SELECT value FROM json_each(?))",
+      inputParams: [ids],
+      group:
+        "AND COALESCE(json_extract(data_json,'$.value.transcriptRequestId'),json_extract(data_json,'$.value.requestId')) IN (SELECT value FROM json_each(?))",
+      groupParams: [ids],
+    };
+  }
+  return {
+    input: "AND i.id IN (SELECT value FROM json_each(?))",
+    inputParams: [JSON.stringify(selection.inputs)],
+    group: "AND id IN (SELECT value FROM json_each(?))",
+    groupParams: [JSON.stringify(selection.groups)],
+  };
+}
+
 const REPLAY_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const REPLAY_BYTE_CAP = 128 * 1024 * 1024;
 const WINDOW_BYTES = 224 * 1024;
@@ -82,6 +125,15 @@ type ReplayConversation = Pick<
 >;
 
 type StoredRow = NativePersistedRow & { id: string; position: number };
+type ProjectionRow = NativePersistedRow & {
+  id: string;
+  thread_id: string;
+  thread_payload_id: string;
+  turn_id: string;
+  turn_thread_id: string | null;
+  turn_version: number;
+  turn_json: string | null;
+};
 
 function nativeSqliteFailure(cause: Error): NativeStoreFailure | undefined {
   const classified = classifyBunSqliteError(cause);
@@ -4335,38 +4387,94 @@ export class NativeStore {
     }, this);
   }
 
+  private projectionPage(kind: "input" | "send-group", cursor?: ProjectionCursor) {
+    const through =
+      cursor?.through ??
+      this.db
+        .query<{ id: string }, [string]>(
+          "SELECT id FROM native_records WHERE kind=? ORDER BY id DESC LIMIT 1",
+        )
+        .get(kind)?.id ??
+      "";
+    const rows = this.db
+      .query<{ id: string }, [string, string, string, number]>(
+        "SELECT id FROM native_records WHERE kind=? AND id>? AND id<=? ORDER BY id LIMIT ?",
+      )
+      .all(kind, cursor?.after ?? "", through, PROJECTION_PAGE_SIZE + 1);
+    const ids = rows.slice(0, PROJECTION_PAGE_SIZE).map((row) => row.id);
+    const next = rows.length > PROJECTION_PAGE_SIZE ? { after: ids.at(-1)!, through } : undefined;
+    return { ids, next };
+  }
+
+  projectedMessageLinkPage(progress?: ProjectionProgress) {
+    return nativeStoreTransaction(this.db, () => {
+      const inputs =
+        !progress || progress.inputs ? this.projectionPage("input", progress?.inputs) : undefined;
+      const groups =
+        !progress || progress.groups
+          ? this.projectionPage("send-group", progress?.groups)
+          : undefined;
+      const next =
+        inputs?.next || groups?.next ? { inputs: inputs?.next, groups: groups?.next } : undefined;
+      return this.listProjectedMessageLinks({
+        inputs: inputs?.ids ?? [],
+        groups: groups?.ids ?? [],
+      }).map((links) => ({ links, next }));
+    });
+  }
+
   listProjectedMessageLinks(
-    requestId?: string,
-  ): NativeStoreResult<Array<{ requestId: string; threadId: string; messageIds: string[] }>> {
+    selection?: ProjectionSelection,
+  ): NativeStoreResult<ProjectedMessageLink[]> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const inputs = yield* this.readRows(
-          `SELECT i.* FROM native_records i JOIN native_records t ON t.kind='thread' AND t.id=i.thread_id
-         WHERE i.kind='input' AND json_extract(i.data_json,'$.value.mode')!='steer'
-         AND json_extract(t.data_json,'$.value.deleted')=0
-         AND (? = '' OR json_extract(i.data_json,'$.value.requestId')=?)`,
-          [requestId ?? "", requestId ?? ""],
+        const filters = projectionFilters(selection);
+        const links: ProjectedMessageLink[] = [];
+        using inputs = this.db.prepare<ProjectionRow, string[]>(
+          `SELECT i.id,i.thread_id,i.format_version,i.data_json,json_extract(t.data_json,'$.value.id') AS thread_payload_id,
+                  r.id AS turn_id,r.thread_id AS turn_thread_id,r.format_version AS turn_version,r.data_json AS turn_json
+           FROM native_records i JOIN native_records t ON t.kind='thread' AND t.id=i.thread_id
+           JOIN native_records r ON r.kind='turn' AND r.id=json_extract(i.data_json,'$.value.turnId')
+           WHERE i.kind='input' AND json_extract(i.data_json,'$.value.mode')!='steer'
+           AND json_extract(t.data_json,'$.value.deleted')=0 ${filters.input}`,
         );
-        const links: Array<{ requestId: string; threadId: string; messageIds: string[] }> = [];
-        for (const input of inputs) {
-          if (input.kind !== "input" || !input.value.turnId) continue;
-          const turn = yield* this.readRecord("turn", input.value.turnId);
-          if (turn?.kind !== "turn") continue;
-          const messageIds = turn.value.messages
-            .filter(isLinkableServiceMessage)
-            .map((message) => message.id);
+        for (const row of inputs.iterate(...filters.inputParams)) {
+          const { value: input } = yield* decodeNativeRecord(row);
+          const { value: turn } = yield* decodeNativeRecord({
+            format_version: row.turn_version,
+            data_json: row.turn_json,
+          });
+          if (
+            input.kind !== "input" ||
+            input.value.id !== row.id ||
+            input.value.threadId !== row.thread_id ||
+            row.thread_payload_id !== row.thread_id ||
+            row.turn_thread_id !== row.thread_id ||
+            input.value.turnId !== row.turn_id ||
+            turn.kind !== "turn" ||
+            turn.value.turnId !== row.turn_id
+          )
+            return Result.err(nativeFailure("invalid", "Native projection identity mismatch"));
           links.push({
             requestId: input.value.requestId,
             threadId: input.value.threadId,
-            messageIds,
+            messageIds: turn.value.messages
+              .filter(isLinkableServiceMessage)
+              .map((message) => message.id),
+            currentTurn: true,
           });
         }
-        const groups = yield* this.readRows(
-          "SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 AND (?='' OR json_extract(data_json,'$.value.requestId')=? OR json_extract(data_json,'$.value.transcriptRequestId')=?)",
-          [requestId ?? "", requestId ?? "", requestId ?? ""],
+        using groups = this.db.prepare<StoredRow & { thread_id: string }, string[]>(
+          `SELECT * FROM native_records WHERE kind='send-group' AND json_extract(data_json,'$.value.delivered')=1 ${filters.group}`,
         );
-        for (const group of groups) {
-          if (group.kind !== "send-group") continue;
+        for (const row of groups.iterate(...filters.groupParams)) {
+          const { value: group } = yield* decodeNativeRecord(row);
+          if (
+            group.kind !== "send-group" ||
+            group.value.id !== row.id ||
+            group.value.threadId !== row.thread_id
+          )
+            return Result.err(nativeFailure("invalid", "Native send group identity mismatch"));
           links.push({
             requestId: group.value.transcriptRequestId ?? group.value.requestId,
             threadId: group.value.threadId,

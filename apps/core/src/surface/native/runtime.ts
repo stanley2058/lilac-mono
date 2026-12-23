@@ -7,7 +7,12 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import { nativeStoreTransaction, type NativeStoreError } from "./store";
+import {
+  nativeStoreTransaction,
+  type NativeStoreError,
+  type ProjectedMessageLink,
+  type ProjectionProgress,
+} from "./store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { NativeAttachmentOutput } from "../../tool-server/tools/attachment";
 import type { SessionSafetyMode } from "../session-policy";
@@ -497,10 +502,16 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     return allowed ? resources.scopedAccess(principal.userId) : undefined;
   };
 
-  function linkProjectedMessages(requestId?: string) {
+  function linkAndFindStale(links: ProjectedMessageLink[], incremental: boolean) {
     return Result.gen(function* () {
-      const links = yield* store.listProjectedMessageLinks(requestId);
+      const unknown = new Map<string, Map<string, string>>();
       for (const link of links) {
+        if (!unknown.has(link.threadId)) {
+          const thread = yield* store.getThreadRecord(link.threadId);
+          yield* store.authorizeThread(thread.starterId, link.threadId);
+          unknown.set(link.threadId, new Map());
+        }
+        const current = new Set(link.currentTurn ? link.messageIds : []);
         const created = link.messageIds.map((messageId) => ({
           platform: "native" as const,
           channelId: link.threadId,
@@ -509,13 +520,24 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         const last = created.at(-1);
         const captured = Result.try({
           try: () => {
+            const readRefs = () =>
+              options.transcript.listSurfaceMessagesForRequest({ requestId: link.requestId });
+            if (incremental && last) {
+              const refs = readRefs();
+              const active = new Set(
+                refs
+                  .filter((ref) => ref.platform === "native" && ref.channelId === link.threadId)
+                  .map((ref) => ref.messageId),
+              );
+              if (link.messageIds.every((id) => active.has(id))) return refs;
+            }
             if (last)
               options.transcript.linkSurfaceMessagesToRequest({
                 requestId: link.requestId,
                 created,
                 last,
               });
-            return options.transcript.listSurfaceMessagesForRequest({ requestId: link.requestId });
+            return readRefs();
           },
           catch: captureError,
         });
@@ -525,18 +547,44 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         });
         for (const ref of refs) {
           if (ref.platform !== "native" || ref.channelId !== link.threadId) continue;
-          const thread = yield* store.getThreadRecord(ref.channelId);
-          const message = yield* surface.readMessage(
-            thread.starterId,
-            ref.channelId,
-            ref.messageId,
-          );
-          if (message) continue;
-          yield* options.transcript
-            .unlinkSurfaceMessage(ref)
-            .mapError((error) => nativeFailure("sqlite", error.message));
+          if (current.has(ref.messageId)) continue;
+          unknown.get(link.threadId)!.set(ref.messageId, link.requestId);
         }
       }
+      const stale: { threadId: string; messageId: string; requestId: string }[] = [];
+      for (const [threadId, owners] of unknown) {
+        if (!owners.size) continue;
+        const thread = yield* store.getThreadRecord(threadId);
+        const missing = yield* surface.missingMessageIds(thread.starterId, threadId, owners);
+        for (const messageId of missing)
+          stale.push({ threadId, messageId, requestId: owners.get(messageId)! });
+      }
+      return Result.ok(stale);
+    });
+  }
+
+  const projectionBudgetMs = 5_000;
+  let projectionProgress: ProjectionProgress | undefined;
+  let ingressStopping = false;
+  function linkProjectedMessages(requestId?: string, incremental = false) {
+    return Result.gen(function* () {
+      const { links, next } = incremental
+        ? yield* store.projectedMessageLinkPage(projectionProgress)
+        : { links: yield* store.listProjectedMessageLinks(requestId), next: undefined };
+      let stale = yield* linkAndFindStale(links, incremental);
+      if (
+        stale.length &&
+        (incremental || (requestId && stale.some((ref) => ref.requestId !== requestId)))
+      ) {
+        const transcriptIds = [...new Set(stale.map((ref) => ref.requestId))];
+        const complete = yield* store.listProjectedMessageLinks({ transcriptIds });
+        stale = yield* linkAndFindStale(complete, true);
+      }
+      for (const { threadId, messageId } of stale)
+        yield* options.transcript
+          .unlinkSurfaceMessage({ platform: "native", channelId: threadId, messageId })
+          .mapError((error) => nativeFailure("sqlite", error.message));
+      if (incremental) projectionProgress = next;
       return Result.ok(undefined);
     });
   }
@@ -881,6 +929,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
 
   async function stopIngress() {
+    ingressStopping = true;
     await titles.stop();
     stopAgentIdentity();
     stopModelCatalog?.();
@@ -919,6 +968,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
   async function maintain() {
     return Result.gen(async function* () {
+      if (ingressStopping) return Result.ok(undefined);
       const config = options.getConfig();
       const maxAge = (yield* store.getDeployment()).settings.storageRetentionMaxAgeMs;
       if (maxAge !== null) {
@@ -932,11 +982,16 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           );
       }
       yield* flushSurfaceSends();
-      yield* linkProjectedMessages();
+      const deadline = performance.now() + projectionBudgetMs;
+      do {
+        yield* linkProjectedMessages(undefined, true);
+        if (!projectionProgress) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (ingressStopping) return Result.ok(undefined);
+      } while (performance.now() < deadline);
       yield* resources.reconcileReferences();
       yield* surface.pruneDeleted();
       yield* store.pruneReplay();
-
       return Result.ok(undefined);
     });
   }
