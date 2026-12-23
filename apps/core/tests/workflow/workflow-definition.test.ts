@@ -81,6 +81,18 @@ describe("workflow definition validation", () => {
       expect(invalidArgs.error._tag).toBe("WorkflowArgumentsInvalid");
       expect(invalidArgs.error.message).toContain("expected string");
     }
+
+    const largeArgs = validateWorkflowArgsResult({
+      inputSchema: validated.value.inputSchema,
+      args: { directory: "src", task: "x".repeat(262_144) },
+      maxInputBytes: validated.value.limits.maxInputBytes,
+    });
+    expect(largeArgs).toMatchObject({
+      status: "error",
+      error: {
+        message: "Workflow arguments exceed 262144 bytes. The largest is 'task' with 262146 bytes",
+      },
+    });
   });
 
   it("normalizes static metadata and deterministically hashes canonical values", () => {

@@ -567,9 +567,13 @@ export function validateWorkflowArgsUnchecked(params: {
   }
   const bytes = Buffer.byteLength(canonicalJson(args), "utf8");
   if (bytes > params.maxInputBytes) {
+    const [largest] = Object.entries(args)
+      .map(([name, value]) => ({ name, bytes: Buffer.byteLength(canonicalJson(value), "utf8") }))
+      .toSorted((left, right) => right.bytes - left.bytes);
+    const detail = largest ? `. The largest is '${largest.name}' with ${largest.bytes} bytes` : "";
     return Result.err(
       new WorkflowArgumentsInvalid({
-        message: `Workflow arguments exceed ${params.maxInputBytes} bytes`,
+        message: `Workflow arguments exceed ${params.maxInputBytes} bytes${detail}`,
       }),
     );
   }

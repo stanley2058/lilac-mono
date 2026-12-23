@@ -292,8 +292,13 @@ test.concurrent("mentions while agents hold every connection", async () => {
 });
 
 fanoutTest("large prompts at once", "large-prompts", async (own) => {
-  // Together they are under the 16 MiB that one run may send.
   const fan = { id: "large-prompts", agents: 40, promptBytes: 300_000 };
+  return (await fanout(own, fan)).findings;
+});
+
+fanoutTest("prompts of the largest size", "largest-prompts", async (own) => {
+  // Together they are over the 16 MiB that one message of a run may have.
+  const fan = { id: "largest-prompts", agents: 20, promptBytes: 999_000 };
   return (await fanout(own, fan)).findings;
 });
 

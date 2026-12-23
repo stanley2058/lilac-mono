@@ -419,17 +419,68 @@ describe("workflow sandbox process protocol", () => {
     );
   });
 
-  it("terminates a child whose cumulative stdout exceeds the protocol limit", async () => {
-    const fake = controlledRuntime({ exitOnSigterm: true });
+  it("limits each message of a child and not all of them together", async () => {
+    const workflowSource = source(
+      `return (await pipeline(
+        Array.from({ length: 20 }, (_, index) => index),
+        async () => agent("x".repeat(1_000_000), { profile: "general" }),
+        { concurrency: 20 },
+      )).length;`,
+    );
     const sandbox = startWorkflowSandbox({
+      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      args: {},
+      onCall: async () => null,
+    });
+    expect(await sandboxResult(sandbox)).toBe(20);
+
+    const fake = controlledRuntime({ exitOnSigterm: true });
+    const oversized = startWorkflowSandbox({
       source: "unused",
       args: {},
       onCall: async () => null,
       runtimeProbes: fake.runtime,
     });
-    fake.emitStdout(new Uint8Array(16 * 1024 * 1024 + 1));
+    fake.emitStdout(new Uint8Array(16 * 1024 * 1024 + 64 * 1024 + 1).fill(0x61));
+    await expect(sandboxResult(oversized)).rejects.toThrow("stdout exceeded limit");
+  });
 
-    await expect(sandboxResult(sandbox)).rejects.toThrow("cumulative stdout exceeded limit");
+  it("carries a value of 16 MiB in both directions", async () => {
+    const value = "x".repeat(16 * 1024 * 1024 - 2);
+    const workflowSource = source(`return await agent("go", { profile: "general" });`);
+    const sandbox = startWorkflowSandbox({
+      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      args: {},
+      onCall: async () => value,
+    });
+
+    expect((await sandboxResult(sandbox)) === value).toBe(true);
+  });
+
+  it("accepts calls from 64 nested levels", async () => {
+    const phases = `
+      const nest = async (level) =>
+        level === 0 ? "deepest" : phase("level", () => nest(level - 1));
+      return await nest(64);`;
+    const pipelines = `
+      const nest = async (level) =>
+        level === 0 ? "deepest" : (await pipeline([level], () => nest(level - 1)))[0];
+      return await nest(64);`;
+    for (const body of [phases, pipelines]) {
+      const workflowSource = source(body);
+      const depths: number[] = [];
+      const sandbox = startWorkflowSandbox({
+        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        args: {},
+        onCall: async (call) => {
+          depths.push(call.depth);
+          return null;
+        },
+      });
+
+      expect(await sandboxResult(sandbox)).toBe("deepest");
+      expect(depths).toHaveLength(64);
+    }
   });
 
   it("terminates a child whose stderr exceeds its diagnostic limit", async () => {

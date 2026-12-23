@@ -2,7 +2,8 @@ import { captureError } from "../shared/error-capture.ts";
 import { Result } from "better-result";
 import { AsyncLocalStorage } from "node:async_hooks";
 
-const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024;
+// The host has the same limit. See workflow-sandbox.ts.
+const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024 + 64 * 1024;
 const MAX_ERROR_CHARS = 16_384;
 const MANIFEST_PREFIX = "/*lilac-workflow-call-sites:";
 const HOST_KINDS = new Set(["agent", "parallel", "pipeline", "phase", "waitForReply", "sleep"]);
@@ -419,17 +420,17 @@ async function observeStart(message) {
 
 for await (const chunk of bunRuntime.stdin.stream()) {
   buffered += decoder.decode(chunk, { stream: true });
-  if (buffered.length > MAX_PROTOCOL_BYTES) {
-    send({ type: "error", error: "Sandbox protocol input exceeded limit" });
-    setExitCode(1);
-    break;
-  }
   while (true) {
     const newline = stringIndexOf(buffered, "\n");
     if (newline < 0) break;
     const line = stringSlice(buffered, 0, newline);
     buffered = stringSlice(buffered, newline + 1);
     if (line) handle(decodeInputMessage(jsonParse(line)));
+  }
+  if (buffered.length > MAX_PROTOCOL_BYTES) {
+    send({ type: "error", error: "Sandbox protocol input exceeded limit" });
+    setExitCode(1);
+    break;
   }
 }
 await output.end();

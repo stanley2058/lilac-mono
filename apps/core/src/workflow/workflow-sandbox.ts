@@ -18,7 +18,10 @@ import {
   type WorkflowCallSiteManifestEntry,
 } from "./workflow-source-compiler";
 
-const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024;
+// One line. A workflow value may have 16 MiB, and the rest is for the message around it.
+const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024 + 64 * 1024;
+// Fits 64 nested levels, the most that a definition may allow. Each adds a call-site ID and its indexes.
+const MAX_OPERATION_PATH_CHARS = 8_192;
 const MAX_STDERR_BYTES = 16 * 1024;
 const TERMINATION_GRACE_MS = 100;
 const KILL_EXIT_TIMEOUT_MS = 3_000;
@@ -29,8 +32,8 @@ const sandboxCallSchema = z.strictObject({
   kind: z.enum(["agent", "parallel", "pipeline", "phase", "waitForReply", "sleep"]),
   callSiteId: z.string().min(1).max(200),
   occurrence: z.number().int().nonnegative(),
-  path: z.string().min(1).max(1_000),
-  parentPath: z.string().min(1).max(1_000).nullable(),
+  path: z.string().min(1).max(MAX_OPERATION_PATH_CHARS),
+  parentPath: z.string().min(1).max(MAX_OPERATION_PATH_CHARS).nullable(),
   phase: z.string().min(1).max(200).nullable(),
   depth: z.number().int().nonnegative(),
   input: jsonValueSchema,
@@ -458,33 +461,24 @@ export function startWorkflowSandbox(input: {
 
     const decoder = new TextDecoder();
     let buffered = "";
-    let stdoutBytes = 0;
     let resolvedResult: JsonValue | undefined;
     let receivedResult = false;
     let sandboxError: string | null = null;
 
     for await (const chunk of subprocess.stdout) {
-      stdoutBytes += chunk.byteLength;
-      if (stdoutBytes > MAX_PROTOCOL_BYTES) {
-        const failure = new WorkflowSandboxExecutionFailed({
-          message: "Workflow sandbox cumulative stdout exceeded limit",
-        });
-        await terminate(failure);
-        return Result.err(failure);
-      }
       buffered += decoder.decode(chunk, { stream: true });
-      if (Buffer.byteLength(buffered, "utf8") > MAX_PROTOCOL_BYTES) {
-        const failure = new WorkflowSandboxExecutionFailed({
-          message: "Workflow sandbox stdout exceeded limit",
-        });
-        await terminate(failure);
-        return Result.err(failure);
-      }
 
       while (true) {
         const newline = buffered.indexOf("\n");
+        const line = newline < 0 ? buffered : buffered.slice(0, newline);
+        if (Buffer.byteLength(line, "utf8") > MAX_PROTOCOL_BYTES) {
+          const failure = new WorkflowSandboxExecutionFailed({
+            message: "Workflow sandbox stdout exceeded limit",
+          });
+          await terminate(failure);
+          return Result.err(failure);
+        }
         if (newline < 0) break;
-        const line = buffered.slice(0, newline);
         buffered = buffered.slice(newline + 1);
         if (!line) continue;
         const decoded = await decodeWorkflowSandboxOutputLine(line);

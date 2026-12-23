@@ -49,7 +49,7 @@ These are the limits that disagree with a neighbor or have no guard. "None" mean
 | Input | GitHub command | 4,000 characters | GitHub accepts 65,536. The model sees a marker, the user is not told |
 | Input | Discord context | 200 burst messages, 20 reply groups | Older messages are left out |
 | Input | Delegated task | None | Workflow arguments stop at 262,144 bytes |
-| Input | Workflow agent prompt | 1,000,000 units, 10,000 agents | One run's child may write 16 MiB in total |
+| Input | Workflow agent prompt | 1,000,000 units, 10,000 agents | One message of a run's child may have 16 MiB |
 | Input | One CLI argument | 128 KiB | CLI stdin takes about 100 MiB of ASCII or 20 MiB of `<` |
 | Bus | Event payload | None in Lilac | Redis stops at 512 MB |
 | Bus | Publication claim | 30 s | Core restarts in 1 to 3 s and refuses to start while a claim lives |
