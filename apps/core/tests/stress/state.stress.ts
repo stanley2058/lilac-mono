@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
+import { nativeSessionId } from "../../src/surface/native/native-protocol";
 import { previousRelease } from "../e2e/harness/previous-release";
 import { FakeDiscord } from "../e2e/harness/fake-discord";
 import { BOUNDS, Lane, reportTo, withLane, type Finding, type StressCase } from "./harness/audit";
@@ -246,30 +247,42 @@ test("an accepted message that cannot be published", async () => {
   const findings = await withLane(id, {}, async (lane, findings) => {
     const report = reportTo(findings);
     const thread = await lane.session.createThread(id);
-    // Core takes text that starts like this for a file, so it refuses each later request of the thread.
-    const tag = lane.core.model.script(id, () => ({ text: "data: one, two" }));
+    const tag = lane.core.model.script(id, () => ({ text: "An answer." }));
+    const edit = (file: string, sql: string, ...values: string[]) => {
+      const db = new Database(path.join(lane.core.dataDir, file));
+      try {
+        db.run("PRAGMA foreign_keys = ON");
+        expect(db.query(sql).run(...values).changes).toBe(1);
+      } finally {
+        db.close();
+      }
+    };
     await lane.ask(thread, `${tag} first`, 10_000);
+    await lane.stop(report);
+    // Without the history of its thread, Core refuses each later message there.
+    edit(
+      "agent-transcripts.db",
+      "DELETE FROM request_transcripts WHERE session_id=?",
+      nativeSessionId(thread),
+    );
+    await lane.start(report);
+    if (lane.dead) return;
     await lane.ask(thread, `${tag} second`, 10_000).catch(({ message }: Error) => {
       report("STUCK", message);
     });
     await lane.stop(report);
-    const db = new Database(path.join(lane.core.dataDir, "native-surface.db"));
-    try {
-      // A Core that ended before it settled the message leaves it like this.
-      for (const [kind, state] of [
-        ["input", "admitted"],
-        ["turn", "pending"],
-      ] as const) {
-        const { changes } = db
-          .query(
-            "UPDATE native_records SET data_json=json_set(data_json,'$.value.state',?) WHERE kind=? AND thread_id=? AND position=1",
-          )
-          .run(state, kind, thread);
-        expect(changes).toBe(1);
-      }
-    } finally {
-      db.close();
-    }
+    // A Core that ended before it settled the message leaves it like this.
+    for (const [kind, state] of [
+      ["input", "admitted"],
+      ["turn", "pending"],
+    ] as const)
+      edit(
+        "native-surface.db",
+        "UPDATE native_records SET data_json=json_set(data_json,'$.value.state',?) WHERE kind=? AND thread_id=? AND position=1",
+        state,
+        kind,
+        thread,
+      );
     await lane.start(report);
     if (lane.dead) return;
     const store = lane.session.watch(thread);
@@ -278,12 +291,8 @@ test("an accepted message that cannot be published", async () => {
         const slot = store.get(slotId);
         return slot?.kind === "ready" ? slot.state : slot?.kind;
       });
-    const settled = await poll(
-      () => states().length === 2 && states().every((state) => state !== "pending"),
-      10_000,
-    );
-    if (!settled) report("STUCK", `the turns are ${states().join()} after the restart`);
-    if (states()[1] !== "complete") report("FAILED", `the second turn is ${states()[1]}`);
+    const failed = await poll(() => states().join() === "complete,failed", 10_000);
+    if (!failed) report("STUCK", `the turns are ${states().join()} after the restart`);
     await lane.checkCanary(report);
   });
   check(id, findings);

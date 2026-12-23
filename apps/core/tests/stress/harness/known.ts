@@ -12,8 +12,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "long-reasoning": ["AMPLIFY"],
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
-  // Core takes stored text that starts with "data:" and has a comma for a file, and refuses the request.
-  "refused-input": ["FAILED"],
   // The reply has no blank line, so Core holds all 16 MiB until the end and handles them as one event.
   "stop-while-busy": ["MEMORY"],
   // A write that fails for lack of space ends the process.
