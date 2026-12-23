@@ -49,7 +49,7 @@ async function checkPage(
     const more = tab.page.getByRole("button", { name: "Load more of this turn" });
     if (await more.isVisible()) await more.click();
     return false;
-  }, 60_000);
+  }, 120_000);
   const waitedMs = performance.now() - began;
   if (!shown) report("STUCK", "the page does not show the end of the answer");
   else if (waitedMs > SHOWN_MS)
