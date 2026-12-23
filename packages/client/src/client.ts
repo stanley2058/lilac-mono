@@ -28,6 +28,8 @@ import { createNativeRPC, reconnectDelay, type NativeRPC } from "./transport.ts"
 export type ClientFailure = {
   kind: "auth" | "forbidden" | "conflict" | "network" | "rejected";
   message: string;
+  /** Core answered that it cannot serve this request now, so the connection still works. */
+  unavailable?: boolean;
 };
 export type CommandOutcome =
   | { kind: "accepted"; receipt: NativeInputReceipt }
@@ -62,6 +64,7 @@ export type NativeClientOptions = {
 const OFFLINE_RETRY_LIMIT = 3;
 const HYDRATION_CONFLICT_RETRIES = 3;
 const CHECKPOINT_WAIT_MS = 10_000;
+const STREAM_FAILURES_BEFORE_NOTICE = 3;
 
 function sameRevision(a: ReplayCheckpoint, b: ReplayCheckpoint): boolean {
   return (
@@ -91,6 +94,18 @@ function checkpointAfter(
   });
 }
 
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", settle);
+      resolve();
+    };
+    const timer = setTimeout(settle, ms);
+    signal.addEventListener("abort", settle, { once: true });
+  });
+}
+
 function captureFailure(error: unknown): ClientFailure {
   if (error instanceof ORPCError) {
     switch (error.code) {
@@ -104,6 +119,8 @@ function captureFailure(error: unknown): ClientFailure {
       case "INVALID_INPUT":
       case "NOT_FOUND":
         return { kind: "rejected", message: error.message };
+      case "NOT_READY":
+        return { kind: "network", message: error.message, unavailable: true };
       default:
         return { kind: "network", message: error.message };
     }
@@ -637,14 +654,15 @@ export class NativeClient {
     threadId: string,
     controller: AbortController,
     target: DisplayStreamTarget,
+    failures = 0,
   ): Promise<void> {
+    let synced = false;
     const captured = await Result.tryPromise({
       try: async () => {
         const iterator = await rpc.streams.watch(
           { target, checkpoint: this.thread(threadId).checkpoint },
           { signal: controller.signal },
         );
-        let synced = false;
         for await (const event of iterator) {
           if (controller.signal.aborted) return;
           await this.threadEvent(threadId, event, target);
@@ -657,8 +675,15 @@ export class NativeClient {
       catch: captureFailure,
     });
     if (controller.signal.aborted) return;
-    if (this.streams.get(threadId) === controller) this.streams.delete(threadId);
     const error = captured.match({ ok: () => undefined, err: (failure) => failure });
+    if (error?.unavailable) {
+      const count = synced ? 1 : failures + 1;
+      if (count === STREAM_FAILURES_BEFORE_NOTICE) this.emit({ kind: "error", error });
+      await pause(reconnectDelay(count - 1), controller.signal);
+      if (controller.signal.aborted) return;
+      return this.consumeThread(rpc, threadId, controller, target, count);
+    }
+    if (this.streams.get(threadId) === controller) this.streams.delete(threadId);
     if (error?.kind === "forbidden" || error?.kind === "rejected") {
       this.streamFailures.set(threadId, error.message);
       await this.revoke(threadId);

@@ -58,7 +58,7 @@ function shortenRetryDelays(): number[] {
   const timer = spyOn(globalThis, "setTimeout").mockImplementation(
     Object.assign((...args: Parameters<typeof setTimeout>) => {
       const [callback, delay, ...values] = args;
-      if (delay === undefined || delay < reconnectDelay(0, () => 0) || delay > 1_000)
+      if (delay === undefined || delay < reconnectDelay(0, () => 0) || delay > 2_000)
         return originalTimeout(...args);
       delays.push(delay);
       return originalTimeout(callback, delay / 50, ...values);
@@ -952,6 +952,49 @@ test("a child shares the client store and reconnects from its checkpoint while t
   expect(child.size).toBe(0);
   expect(await h.cache.read(scope, "subagent:thread:wfrun:child")).toBeUndefined();
   unobserve();
+});
+
+test("a thread stream that Core cannot read starts again by itself", async () => {
+  const delays = shortenRetryDelays();
+  const recovered = Promise.withResolvers<void>();
+  let starts = 0;
+  const { client, events, watches, cache, socketCount } = harness({
+    threadWatch: async function* (signal) {
+      if (++starts <= 3) throw new ORPCError("NOT_READY", { message: "Try again" });
+      yield { kind: "replay", reply: { kind: "unchanged", checkpoint } };
+      recovered.resolve();
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+  });
+  await client.selectThread("thread");
+  void client.start();
+  await recovered.promise;
+  expect(watches).toHaveLength(4);
+  expect(delays).toHaveLength(3);
+  expect(socketCount()).toBe(1);
+  expect(client.connectionState).toBe("online");
+  expect(await cache.read(scope, "thread")).toBeDefined();
+  expect(events.filter((event) => event.kind === "removed")).toEqual([]);
+  expect(events.filter((event) => event.kind === "bootstrap")).toHaveLength(1);
+  expect(events.filter((event) => event.kind === "error")).toHaveLength(1);
+});
+
+test("a thread that is no longer selected does not start its stream again", async () => {
+  const failed = Promise.withResolvers<void>();
+  const { client, watches } = harness({
+    threadWatch: async function* () {
+      failed.resolve();
+      throw new ORPCError("NOT_READY");
+    },
+  });
+  await client.selectThread("thread");
+  void client.start();
+  await failed.promise;
+  await client.selectThread(undefined);
+  await client.dispose();
+  expect(watches).toHaveLength(1);
 });
 
 test("a jump to another turn replaces a pending jump into the same range", async () => {

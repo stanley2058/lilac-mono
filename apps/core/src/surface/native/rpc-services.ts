@@ -30,17 +30,39 @@ import type { NativeCatalogService } from "./catalogs";
 import type { NativeUploadRecord, NativeUser as StoredUser } from "./codec";
 import { agentIdentity, nativeUserDisplay } from "./identity";
 import type { NativeConfigService } from "./config-service";
-import { NativeStoreFailure, nativeFailure } from "./errors";
+import { nativeFailure } from "./errors";
 import type { NativeExecution } from "./execution";
 import type { NativeResourceService } from "./resources";
 import type { ThemeEntry } from "@stanley2058/lilac-client-protocol";
-import type { NativeRpcServices } from "./rpc";
+import { nativeRpcValue, type NativeRpcServices, type NativeServiceError } from "./rpc";
 import type { NativeExternalThreads } from "./search-external";
 import type { NativeStore } from "./store";
 import type { NativeTitleGeneration } from "./title-generation";
 import type { NativeVoice } from "./voice";
 import type { NativeSearchStore } from "./store-search";
 import type { NativeSurfaceStore } from "./store-surface";
+
+/** Clients delete what they lose access to, so a failed read must not look like lost access. */
+function accessEnded(error: NativeServiceError): boolean {
+  switch (error.code) {
+    case "unauthorized":
+    case "expired":
+    case "forbidden":
+    case "not-found":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Returns null when the user has lost access. Any other error ends the stream as unavailable. */
+function streamValue<T>(result: Result<T, NativeServiceError>): T | null {
+  return nativeRpcValue(
+    result.tryRecover((error) =>
+      accessEnded(error) ? Result.ok(null) : Result.err(nativeFailure("sqlite", error.message)),
+    ),
+  );
+}
 
 export type NativeRpcServiceOptions = {
   jobs?: Pick<JobService, "stopSession">;
@@ -392,10 +414,12 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     while (!signal?.aborted) {
       await wake.wait();
       if (signal?.aborted) return;
-      const reply = Result.gen(function* () {
-        yield* auth.checkSession(principal);
-        return syncStream(principal, { target: input.target, checkpoint });
-      }).match({ ok: (value) => value, err: () => null });
+      const reply = streamValue(
+        Result.gen(function* () {
+          yield* auth.checkSession(principal);
+          return syncStream(principal, { target: input.target, checkpoint });
+        }),
+      );
       if (!reply) {
         yield { kind: "revoked" };
         return;
@@ -413,14 +437,9 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     if (!input.threadId) return Result.ok({});
     return syncThreadReplay(principal, { threadId: input.threadId, checkpoint: input.checkpoint })
       .map((reply) => ({ selectedThread: reply }))
-      .tryRecover((error) => {
-        if (
-          error instanceof NativeStoreFailure &&
-          (error.code === "forbidden" || error.code === "not-found")
-        )
-          return Result.ok({ selectedThreadUnavailable: true as const });
-        return Result.err(error);
-      });
+      .tryRecover((error) =>
+        Result.ok(accessEnded(error) ? { selectedThreadUnavailable: true as const } : {}),
+      );
   }
 
   async function* watchThread(
@@ -442,18 +461,19 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     while (!signal?.aborted) {
       await wake.wait();
       if (signal?.aborted) return;
-      const accessible = Result.gen(function* () {
-        yield* auth.checkSession(principal);
-        return store.getThread(principal.userId, input.threadId);
-      }).match({ ok: (thread) => thread, err: () => null });
+      const accessible = streamValue(
+        Result.gen(function* () {
+          yield* auth.checkSession(principal);
+          return store.getThread(principal.userId, input.threadId);
+        }),
+      );
       if (accessible === null) {
         yield { kind: "revoked" };
         return;
       }
-      const reply = syncThreadReplay(principal, { threadId: input.threadId, checkpoint }).match({
-        ok: (value) => value,
-        err: () => null,
-      });
+      const reply = streamValue(
+        syncThreadReplay(principal, { threadId: input.threadId, checkpoint }),
+      );
       if (reply === null) {
         yield { kind: "revoked" };
         return;
@@ -470,10 +490,11 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       if (signal?.aborted) return;
       const signature = summarySignature(accessible);
       if (summary !== signature && !first) {
-        const current = auth
-          .checkSession(principal)
-          .andThen(() => store.getThread(principal.userId, input.threadId))
-          .match({ ok: (thread) => thread, err: () => null });
+        const current = streamValue(
+          auth
+            .checkSession(principal)
+            .andThen(() => store.getThread(principal.userId, input.threadId)),
+        );
         if (current === null) {
           yield { kind: "revoked" };
           return;
@@ -484,25 +505,27 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       first = false;
       for (const changed of changedInputs) {
         if (signal?.aborted) return;
-        const current = Result.gen(function* () {
-          yield* auth.checkSession(principal);
-          const thread = yield* store.authorizeThread(principal.userId, input.threadId);
-          if (thread.historyGeneration !== reply.checkpoint.historyGeneration)
-            return Result.ok(null);
-          const record = yield* store.getInput(changed.inputId);
-          if (record.historyGeneration !== thread.historyGeneration) return Result.ok(null);
-          return Result.ok({
-            inputId: record.id,
-            messageId: record.messageId,
-            turnId: record.turnId,
-            runId: record.runId,
-            state: record.state,
-          });
-        }).match({
-          ok: (receipt) => ({ receipt, revoked: false }),
-          err: () => ({ receipt: null, revoked: true }),
-        });
-        if (current.revoked) {
+        const current = streamValue(
+          Result.gen(function* () {
+            yield* auth.checkSession(principal);
+            const thread = yield* store.authorizeThread(principal.userId, input.threadId);
+            if (thread.historyGeneration !== reply.checkpoint.historyGeneration)
+              return Result.ok({ receipt: null });
+            const record = yield* store.getInput(changed.inputId);
+            if (record.historyGeneration !== thread.historyGeneration)
+              return Result.ok({ receipt: null });
+            return Result.ok({
+              receipt: {
+                inputId: record.id,
+                messageId: record.messageId,
+                turnId: record.turnId,
+                runId: record.runId,
+                state: record.state,
+              },
+            });
+          }),
+        );
+        if (!current) {
           yield { kind: "revoked" };
           return;
         }
@@ -605,12 +628,19 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           err: () => true,
         });
         if (!visibleToClient) continue;
-        const thread = store
+        const { thread, removed } = store
           .getThread(principal.userId, threadId)
-          .match({ ok: (value) => value, err: () => null });
-        if (thread === null) {
+          .match<{ thread?: NativeThread; removed?: boolean }>({
+            ok: (value) => ({ thread: value }),
+            err: (error) => ({ removed: accessEnded(error) }),
+          });
+        if (removed) {
           if (!visible.delete(threadId)) continue;
           yield { kind: "removed", threadId, cursor: catalogCursor };
+          continue;
+        }
+        if (!thread) {
+          yield { kind: "resync", cursor: catalogCursor };
           continue;
         }
         const signature = catalogThreadSignature(thread);
