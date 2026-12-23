@@ -1,10 +1,10 @@
 import { captureError } from "../../shared/error-capture";
 import {
+  EventDeliveryStartFailed,
   lilacEventTypes,
   outReqTopic,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
-  type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
   type LilacBus,
 } from "@stanley2058/lilac-event-bus";
@@ -142,10 +142,16 @@ class EvtRequestReplyTargetInvalid extends TaggedError("EvtRequestReplyTargetInv
   readonly message: string;
 }> {}
 
+class EvtRequestRelayStartFailed extends TaggedError("EvtRequestRelayStartFailed")<{
+  readonly cause: EventDeliveryStartFailed;
+  readonly message: string;
+}> {}
+
 type EvtRequestDeliveryError =
   | EvtRequestRequiredHeadersMissing
   | EvtRequestStopTypingFailed
   | EvtRequestReplyTargetInvalid
+  | EvtRequestRelayStartFailed
   | RelayEventCorrelationInvalid;
 
 function applyEvtRequestDeliveryPolicy(error: EvtRequestDeliveryError): DeliveryDisposition {
@@ -156,6 +162,8 @@ function applyEvtRequestDeliveryPolicy(error: EvtRequestDeliveryError): Delivery
       return "dead-letter";
     case "EvtRequestStopTypingFailed":
       return "commit";
+    case "EvtRequestRelayStartFailed":
+      return "retry";
     case "RelayEventCorrelationInvalid":
       return "dead-letter";
   }
@@ -214,6 +222,8 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
       return "dead-letter";
   }
 }
+
+const RELAY_START_RETRY_MS = 500;
 
 type ResultSubscription = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
@@ -712,7 +722,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       consumerId: consumerId(subscriptionId),
       batch: { maxWaitMs: 1000 },
     },
-    async (msg): Promise<ResultType<void, EvtRequestDeliveryError>> => {
+    async (msg, ctx): Promise<ResultType<void, EvtRequestDeliveryError>> => {
       if (
         msg.type !== lilacEventTypes.EvtRequestReply &&
         msg.type !== lilacEventTypes.EvtRequestLifecycleChanged
@@ -879,19 +889,24 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         );
       }
 
-      const relay = await startRelay({
-        adapter,
-        bus,
-        platform,
-        requestId,
-        sessionId,
-        requestStartedAtMs: msg.ts,
-        routerSessionMode,
-        requestClient,
-        idleTimeoutMs,
-        initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
-      });
+      const relayStarted = await startRelayWhenConnected(
+        {
+          adapter,
+          bus,
+          platform,
+          requestId,
+          sessionId,
+          requestStartedAtMs: msg.ts,
+          routerSessionMode,
+          requestClient,
+          idleTimeoutMs,
+          initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
+        },
+        ctx.mode === "tail" ? undefined : ctx.signal,
+      );
+      if (relayStarted.isErr()) return Result.err(relayStarted.error);
 
+      const relay = relayStarted.value;
       activeRelays.set(requestId, relay);
 
       if (terminalLifecycleByRequestId.has(requestId)) {
@@ -1475,8 +1490,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
     };
 
-    bumpTimeout();
-
     const pushOutputPart = async (
       part: SurfaceOutputPart,
     ): Promise<ResultType<SurfaceOutputPartDisposition, OutReqPushFailed>> => {
@@ -1884,6 +1897,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     );
     outputSub = adaptBusToAdapterSubscriptionStart(outputStarted);
     startupResources.subscription = outputSub;
+    if (!stopped) bumpTimeout();
     observeSubscriptionDone(outputSub, outReqTopic(requestId), logger);
 
     if (env.perf.log) {
@@ -1998,7 +2012,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
   async function startRelay(
     input: Parameters<typeof startRelayUnchecked>[0],
-  ): Promise<ActiveRelay> {
+  ): Promise<ResultType<ActiveRelay, EvtRequestRelayStartFailed>> {
     const resources: RelayStartupResources = {};
     {
       const attempt = await Result.tryPromise({
@@ -2036,10 +2050,40 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             cause,
           });
         }
+        if (EventDeliveryStartFailed.is(cause)) {
+          return Result.err(
+            new EvtRequestRelayStartFailed({
+              cause,
+              message: "The reply relay could not subscribe to its output",
+            }),
+          );
+        }
         throw cause;
       }
-      return attempt.value;
+      return Result.ok(attempt.value);
     }
+  }
+
+  /** Waits for a connection, because agents can hold all of them for longer than a delivery is retried. */
+  async function startRelayWhenConnected(
+    input: Parameters<typeof startRelay>[0],
+    signal: AbortSignal | undefined,
+  ): ReturnType<typeof startRelay> {
+    const failureOf = (result: Awaited<ReturnType<typeof startRelay>>) =>
+      result.match({ ok: () => null, err: (error) => error });
+    let started = await startRelay(input);
+    const failure = failureOf(started);
+    if (!failure || !signal) return started;
+    logger.warn("reply relay waits for a connection", {
+      requestId: input.requestId,
+      sessionId: input.sessionId,
+      ...formatTaggedErrorForLog(failure),
+    });
+    while (failureOf(started) && !signal.aborted) {
+      await Bun.sleep(RELAY_START_RETRY_MS);
+      if (!signal.aborted) started = await startRelay(input);
+    }
+    return started;
   }
 
   const handle = {

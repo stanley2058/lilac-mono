@@ -1,12 +1,12 @@
 import { captureError } from "../shared/error-capture";
 import {
+  EventDeliveryStartFailed,
   lilacEventTypes,
   outReqTopic,
   type Cursor,
   type DecodedLilacMessageForTopic,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
-  type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
   type EventFetchContractInvalid,
   type EventFetchTransportFailed,
@@ -98,8 +98,17 @@ export class WorkflowLiveParentChildActivityFailed extends TaggedError(
   readonly message: string;
 }> {}
 
+export class WorkflowLiveParentSubscriptionStartFailed extends TaggedError(
+  "WorkflowLiveParentSubscriptionStartFailed",
+)<{
+  readonly cause: EventDeliveryStartFailed;
+  readonly runId: string;
+  readonly message: string;
+}> {}
+
 export type WorkflowLiveParentDeliveryError =
   | WorkflowLiveParentRunEventFailed
+  | WorkflowLiveParentSubscriptionStartFailed
   | WorkflowLiveParentChildActivityFailed;
 
 export function applyWorkflowLiveParentDeliveryPolicy(
@@ -109,13 +118,17 @@ export function applyWorkflowLiveParentDeliveryPolicy(
     case "WorkflowLiveParentRunEventFailed":
     case "WorkflowLiveParentChildActivityFailed":
       return "park-pending";
+    case "WorkflowLiveParentSubscriptionStartFailed":
+      return "retry";
   }
 }
 
 async function captureRunEvent(
   runId: string,
   handle: () => Promise<void | ResultType<void, WorkflowLiveParentTopicError>>,
-): Promise<ResultType<void, WorkflowLiveParentRunEventFailed>> {
+): Promise<
+  ResultType<void, WorkflowLiveParentRunEventFailed | WorkflowLiveParentSubscriptionStartFailed>
+> {
   const attempt = await Result.tryPromise({
     try: async () => {
       const handled = await handle();
@@ -139,6 +152,15 @@ async function captureRunEvent(
   if (attempt.isErr()) {
     const cause = attempt.error.cause;
     preserveToolPanic(cause);
+    if (EventDeliveryStartFailed.is(cause)) {
+      return Result.err(
+        new WorkflowLiveParentSubscriptionStartFailed({
+          cause,
+          runId,
+          message: "Live-parent child output subscription failed",
+        }),
+      );
+    }
     return Result.err(
       new WorkflowLiveParentRunEventFailed({
         cause,

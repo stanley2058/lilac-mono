@@ -50,6 +50,7 @@ import {
 import {
   createLilacBus,
   lilacEventTypes,
+  outReqTopic,
   type LilacDataForType,
   type LilacEventType,
 } from "@stanley2058/lilac-event-bus";
@@ -325,16 +326,20 @@ async function startRelay(
   {
     adapter = new FakeAdapter(),
     onDelivery,
+    failStartForTopic,
     platform = "discord",
     sessionId = "chan",
     ...options
   }: Partial<Omit<Parameters<typeof bridgeBusToAdapter>[0], "adapter" | "bus">> & {
     adapter?: FakeAdapter;
     onDelivery?: (delivery: DeliveryObservation) => void;
+    failStartForTopic?: (topic: string) => boolean;
     sessionId?: string;
   } = {},
 ) {
-  const bus = createLilacBus(createInMemoryRawBus(onDelivery));
+  const bus = createLilacBus(
+    createInMemoryRawBus(onDelivery, undefined, undefined, failStartForTopic),
+  );
   const bridge = await bridgeBusToAdapter({
     adapter,
     bus,
@@ -941,6 +946,62 @@ describe("bridgeBusToAdapter", () => {
     expect(reasoningUpdates[reasoningUpdates.length - 1]?.detailText).toBe("**Chunk B**\nbeta");
 
     await bridge.stop();
+  });
+
+  it("starts a relay once a connection for its output is free", async () => {
+    const requestId = "discord:chan:msg_no_connection";
+    let refusals = 1;
+    const dispositions: string[] = [];
+    const timeouts = new Set<() => void>();
+    const { adapter, bridge, publishReply, publishFinal } = await startRelay(requestId, {
+      failStartForTopic: (topic) => topic === outReqTopic(requestId) && refusals-- > 0,
+      onDelivery: ({ topic, disposition }) => {
+        if (topic === "evt.request") dispositions.push(disposition);
+      },
+      scheduleIdleTimeout: (callback) => {
+        timeouts.add(callback);
+        return () => timeouts.delete(callback);
+      },
+    });
+
+    await publishReply();
+    expect(dispositions).toEqual(["commit"]);
+    expect(adapter.typingStarts).toHaveLength(1);
+    // A timer that a failed start leaves behind would later end the relay of the next one.
+    expect(timeouts.size).toBe(1);
+
+    await publishFinal("done");
+    expect(adapter.stream?.finished).toBe(true);
+    expect(timeouts.size).toBe(0);
+
+    await bridge.stop();
+  });
+
+  it("gives a reply that waits for a connection back when the bridge stops", async () => {
+    const requestId = "discord:chan:msg_stop_without_connection";
+    let starts = 0;
+    const refused = Promise.withResolvers<void>();
+    const dispositions: string[] = [];
+    const { adapter, bridge, publishReply } = await startRelay(requestId, {
+      failStartForTopic: (topic) => {
+        if (topic !== outReqTopic(requestId)) return false;
+        starts += 1;
+        refused.resolve();
+        return true;
+      },
+      onDelivery: ({ topic, disposition }) => {
+        if (topic === "evt.request") dispositions.push(disposition);
+      },
+    });
+
+    const delivered = publishReply();
+    await refused.promise;
+    await bridge.stop();
+    await delivered;
+
+    expect(dispositions).toEqual(["retry"]);
+    expect(starts).toBe(1);
+    expect(adapter.typingStarts).toHaveLength(0);
   });
 
   it("does not start a relay twice for duplicate reply events", async () => {

@@ -41,6 +41,7 @@ import { readWorkflowSourceArtifact } from "../../src/workflow/workflow-artifact
 import { createToolResultArtifactStore } from "../../src/artifacts/tool-result-artifact-store";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
+import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
@@ -297,6 +298,64 @@ describe("workflow subagent convergence", () => {
       expect(raw.activeSubscriptions()).toBe(0);
     } finally {
       intercepted.mockRestore();
+      await bridge.stop();
+      await bus.close();
+      store.close();
+    }
+  });
+  it("retries a run event whose child output subscription cannot start", async () => {
+    const { projectRoot, store, dispatcher } = await setup();
+    const childTopic = outReqTopic("sub:child:1");
+    let refusals = 1;
+    const dispositions: string[] = [];
+    const bus = createLilacBus(
+      createInMemoryDeliveryBus(
+        ({ topic, disposition }) => {
+          if (topic === "evt.workflow") dispositions.push(disposition);
+        },
+        undefined,
+        undefined,
+        (topic) => topic === childTopic && refusals-- > 0,
+      ),
+    );
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "child-output-start-failure",
+    });
+    let activity = 0;
+    try {
+      await bridge.start();
+      const parent = bridge.registerParent({
+        parentRequestId: "parent:1",
+        onActivity: () => (activity += 1),
+      });
+      await parent.ready;
+      const { runId } = await dispatcher.delegate(registration(projectRoot));
+      const run = workflowStoreValue(store.getRun(runId));
+      if (!run) throw new Error("generated subagent run not found");
+      requireBusOk(
+        await bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+          runId,
+          revisionId: run.revisionId,
+          state: "queued",
+          ts: 1,
+        }),
+      );
+      expect(dispositions).toEqual(["retry", "commit"]);
+
+      const before = activity;
+      requireBusOk(
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputActivity,
+          { source: "model" },
+          { headers: { request_id: "sub:child:1" } },
+        ),
+      );
+      expect(activity).toBe(before + 1);
+      await parent.close();
+    } finally {
       await bridge.stop();
       await bus.close();
       store.close();

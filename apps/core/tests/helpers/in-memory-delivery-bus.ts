@@ -27,6 +27,7 @@ type InMemoryDeliverySubscription = {
   readonly topic: string;
   readonly opts: SubscriptionOptions;
   readonly handler: RawDeliveryHandler;
+  readonly stopping: AbortController;
   readonly done: PromiseWithResolvers<ResultType<void, EventDeliveryDoneError>>;
 };
 
@@ -35,6 +36,7 @@ function createDeliveryContext(
   cursor: string,
   mode: SubscriptionOptions["mode"],
   attempt: 1 | 2 | 3 | 4 | 5,
+  signal: AbortSignal,
 ): EventDeliveryContext {
   const evidence = {
     source: {
@@ -59,7 +61,7 @@ function createDeliveryContext(
     deliveryId: "0000000000000000000000000000000000000000000000000000000000000000",
     attempt,
     leaseDeadline: Date.now() + 60_000,
-    signal: new AbortController().signal,
+    signal,
   };
 }
 
@@ -88,6 +90,7 @@ export function createInMemoryDeliveryBus(
         message.id,
         subscription.opts.mode,
         attempt,
+        subscription.stopping.signal,
       );
       const action = await subscription.handler(message, context);
       onDelivery?.({
@@ -96,6 +99,7 @@ export function createInMemoryDeliveryBus(
         disposition: action.disposition,
         contextHasCommit: Object.hasOwn(context, "commit"),
       });
+      if (subscription.stopping.signal.aborted) return action;
       if (action.disposition === "retry") {
         if (subscription.opts.mode !== "tail" && attempt < 5) continue;
         deliverySubs.delete(subscription);
@@ -215,7 +219,7 @@ export function createInMemoryDeliveryBus(
         );
       }
       const done = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
-      const subscription = { topic, opts, handler, done };
+      const subscription = { topic, opts, handler, done, stopping: new AbortController() };
       deliverySubs.add(subscription);
 
       if (opts.mode === "tail") {
@@ -238,6 +242,7 @@ export function createInMemoryDeliveryBus(
         done: done.promise,
         stop: async () => {
           deliverySubs.delete(subscription);
+          subscription.stopping.abort();
           done.resolve(Result.ok(undefined));
           if (opts.mode === "tail") await waitForTailStop?.();
           return Result.ok(undefined);

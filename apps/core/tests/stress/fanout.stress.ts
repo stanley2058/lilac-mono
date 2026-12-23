@@ -2,13 +2,14 @@ import { afterAll, beforeAll, test } from "bun:test";
 import type { ModelView } from "../e2e/harness";
 import { Lane, reportTo, withLane, type Finding, type Report } from "./harness/audit";
 import { poll } from "./harness/core";
+import { withDiscord } from "./harness/discord";
 import { crash } from "./harness/faults";
 import { check } from "./harness/known";
 import { MAX_HISTORY_GROWTH_PER_DOUBLING, growth } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
 import { Template } from "./harness/seed";
 import { agentRuns } from "./harness/tools";
-import { ended, startRuns } from "./harness/workflow";
+import { ended, readRun, startRuns } from "./harness/workflow";
 
 const KIB = 1024;
 const FULL = process.env.LILAC_STRESS_TIER === "full";
@@ -219,6 +220,69 @@ fanoutTest("three wide workflows at once", "wide-workflows", async (own) => {
   const fault = (busy: Lane, report: Report) => busy.checkCanary(report);
   const fan = { id: "wide-workflows", runs: 3, agents: 64, answerMs: 3_000, fault };
   return (await fanout(own, fan)).findings;
+});
+
+test.concurrent("mentions while agents hold every connection", async () => {
+  const id = "full-pool-mentions";
+  const channels = ["one", "two", "three", "four"];
+  const findings = await withDiscord(id, { channels }, async (own, discord, findings) => {
+    const { model } = own.core;
+    const asked = new Set<string>();
+    const release = Promise.withResolvers<void>();
+    const child = model.script(`${id}-child`, async (_request, view) => {
+      asked.add(numberIn(view));
+      await release.promise;
+      return { text: "done" };
+    });
+    const greeting = "Hello from the bot.";
+    const mention = model.script(`${id}-mention`, () => ({ text: greeting }));
+    const agents = (name: string, count: number) => ({
+      name,
+      body: `return pipeline(
+        Array.from({ length: ${count} }, (_, index) => index),
+        (index) => agent("${child} #${name}-" + args.run + "-" + index, { profile: "restricted" }),
+        { concurrency: 64 },
+      );`,
+    });
+    const outcome = await own.observe({
+      id,
+      payloadBytes: 128 * AGENT_BYTES,
+      action: async (report) => {
+        // Agents that start at once fail together and leave connections free, so the last ones come alone.
+        const runs = await startRuns(own, agents("wide", 52), 2);
+        await poll(() => asked.size === 104, 60_000);
+        const single = await startRuns(own, agents("single", 1), 24);
+        const full = () => single.some((run) => readRun(own, run).state === "failed");
+        if (!(await poll(full, 30_000))) throw new Error("The agents left connections free");
+
+        for (const name of channels)
+          discord.userMessage({
+            channelId: discord.channel(name),
+            mentionBot: true,
+            content: `${mention} Hello`,
+          });
+        // The bus gives up on a delivery after about 15 s of retries.
+        await poll(() => own.core.exitCode !== null, 20_000);
+        release.resolve();
+        const answers = (name: string) =>
+          discord
+            .botMessages(discord.channel(name))
+            .filter(({ embeds, content }) => !embeds.length && content.includes(greeting)).length;
+        await poll(
+          () => own.core.exitCode !== null || channels.every((name) => answers(name) > 0),
+          30_000,
+        );
+        await ended(own, [...runs, ...single], 30_000);
+        const missing = channels.filter((name) => answers(name) === 0);
+        if (missing.length) report("LOSS", `no answer in ${missing.join(", ")}`);
+        const repeated = channels.filter((name) => answers(name) > 1);
+        if (repeated.length) report("REPEAT", `more than one answer in ${repeated.join(", ")}`);
+        return true;
+      },
+    });
+    findings.push(...outcome.findings);
+  });
+  check(id, findings);
 });
 
 fanoutTest("large prompts at once", "large-prompts", async (own) => {

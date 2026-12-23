@@ -128,7 +128,8 @@ test("a large provider error", async () => {
 
 test("Discord refuses connections while two sessions work", async () => {
   const id = "discord-outage";
-  const findings = await withDiscord(id, {}, async (lane, discord, findings, rest) => {
+  const channels = ["main", "other"];
+  const findings = await withDiscord(id, { channels }, async (lane, discord, findings, rest) => {
     const { core } = lane;
     const answers = { main: "The command has ended.", other: `${"A word. ".repeat(200)}The end.` };
     const tag = core.model.script(id, (_request, model) => {

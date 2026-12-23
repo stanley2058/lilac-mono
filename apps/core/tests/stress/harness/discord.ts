@@ -37,10 +37,15 @@ class DiscordRest {
   }
 }
 
-/** Gives a case a Core of its own that is connected to a Discord with the channels `main` and `other`. */
+/** Gives a case a Core of its own that is connected to a Discord with these channels. */
 export async function withDiscord(
   name: string,
-  { config, env, ...options }: StressOptions,
+  {
+    config,
+    env,
+    channels = ["main"],
+    ...options
+  }: StressOptions & { readonly channels?: readonly string[] },
   use: (
     lane: Lane,
     discord: FakeDiscord,
@@ -48,7 +53,7 @@ export async function withDiscord(
     rest: Pick<DiscordRest, "refuse">,
   ) => Promise<void>,
 ): Promise<Finding[]> {
-  const discord = new FakeDiscord(["main", "other"]).start();
+  const discord = new FakeDiscord(channels).start();
   const rest = new DiscordRest(discord);
   try {
     return await withLane(
