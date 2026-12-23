@@ -2289,6 +2289,62 @@ describe("auto-compaction internals", () => {
   });
 });
 
+describe("text estimate", () => {
+  const CHINESE = "資料庫連線逾時請檢查設定檔案";
+
+  it("counts a character outside ASCII as one token and four ASCII characters as one", () => {
+    const tokens = (content: string) =>
+      __autoCompactionInternals.estimateMessageTokens({ role: "user", content });
+    expect(tokens("a".repeat(400))).toBe(100);
+    expect(tokens(CHINESE.repeat(10))).toBe(140);
+    expect(tokens("😀".repeat(10))).toBe(10);
+    expect(tokens(`${"a".repeat(8)}é`)).toBe(3);
+  });
+
+  it("shortens a Chinese summary to what fits and no further", () => {
+    const summary = CHINESE.repeat(200);
+    const shrunk = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
+      messages: [__autoCompactionInternals.buildCompactionSummaryMessage(summary)],
+      inputBudget: 1_000,
+      summary,
+    });
+    const tokens = __autoCompactionInternals.estimateMessagesTokens(shrunk.messages);
+    expect(tokens).toBeLessThanOrEqual(1_000);
+    expect(tokens).toBeGreaterThan(980);
+  });
+
+  it("keeps as much of a Chinese summary as the instructions leave room for", async () => {
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") }),
+      modelSpecifier: "test/main",
+      messages: [
+        { role: "user", content: "earlier request" },
+        { role: "assistant", content: "earlier answer" },
+      ],
+    });
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      enabled: false,
+      compactOnStart: true,
+      resolveContextLimit: async () => ({ context: 5_000, output: 1_000 }),
+      summaryModel: new MockLanguageModelV4({
+        // The line breaks take twice the room in the serialized request, so the first cut is too long.
+        doStream: async () => summaryResponse(`${CHINESE}\n`.repeat(500)),
+      }),
+    });
+    try {
+      await agent.prompt("compact");
+    } finally {
+      detach();
+    }
+    const kept = JSON.stringify(agent.state.messages).split(CHINESE).length - 1;
+    expect(kept).toBeGreaterThan(230);
+    expect(kept).toBeLessThan(290);
+  });
+});
+
 describe("tool definition estimate", () => {
   const inputSchema = z.object(
     Object.fromEntries(

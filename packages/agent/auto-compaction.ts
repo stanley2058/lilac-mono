@@ -41,17 +41,42 @@ function stringifyUnknown(value: unknown): string {
   return String(value);
 }
 
-function estimateTokensFromText(text: string): number {
-  return Math.max(0, Math.ceil(text.length / 4));
+const ASCII_CHARS_PER_TOKEN = 4;
+
+/** Outside ASCII a character takes about one token, so it weighs as much as four ASCII characters. */
+function charWeight(text: string, index: number): number {
+  const unit = text.charCodeAt(index);
+  if (unit < 0x80) return 1;
+  const isSecondHalfOfPair = unit >= 0xdc00 && unit <= 0xdfff;
+  return isSecondHalfOfPair ? 0 : ASCII_CHARS_PER_TOKEN;
 }
 
-function truncateText(text: string, maxChars: number): string {
-  if (maxChars <= 0 || text.length <= maxChars) return text;
+function textWeight(text: string): number {
+  let weight = 0;
+  for (let index = 0; index < text.length; index += 1) weight += charWeight(text, index);
+  return weight;
+}
+
+function sliceToWeight(text: string, maxWeight: number): string {
+  let weight = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    weight += charWeight(text, index);
+    if (weight > maxWeight) return text.slice(0, index);
+  }
+  return text;
+}
+
+function estimateTokensFromText(text: string): number {
+  return Math.ceil(textWeight(text) / ASCII_CHARS_PER_TOKEN);
+}
+
+function truncateText(text: string, maxWeight: number): string {
+  if (maxWeight <= 0 || textWeight(text) <= maxWeight) return text;
   const suffix = "\n...[truncated for compaction]";
   // The marker must never push the result past the limit: when the budget is
   // tighter than the marker itself, an unmarked cut is the only honest option.
-  if (maxChars <= suffix.length) return text.slice(0, maxChars);
-  return `${text.slice(0, maxChars - suffix.length)}${suffix}`;
+  if (maxWeight <= suffix.length) return sliceToWeight(text, maxWeight);
+  return `${sliceToWeight(text, maxWeight - suffix.length)}${suffix}`;
 }
 
 export class AutoCompactionFailed extends TaggedError("AutoCompactionFailed")<{
@@ -543,7 +568,7 @@ function shrinkCompactedMessagesToBudgetResult(params: {
   const wrapperOverhead = buildCompactionSummaryMessage("").content.length;
   const shrunkSummary = truncateText(
     params.summary,
-    Math.max(1, availableSummaryTokens * 4 - wrapperOverhead),
+    Math.max(1, availableSummaryTokens * ASCII_CHARS_PER_TOKEN - wrapperOverhead),
   );
   const compacted = [buildCompactionSummaryMessage(shrunkSummary), ...retainedSuffix];
   const compactedTokens = estimateMessagesTokens(compacted);
@@ -1410,9 +1435,9 @@ async function compactRepairedMessages(
       (options.summaryContextLimit - summaryPromptReserve) * DEFAULT_SUMMARY_CHUNK_FRACTION,
     ),
   );
-  const summaryMaxChars = Math.max(
+  const summaryMaxWeight = Math.max(
     DEFAULT_SUMMARY_MAX_CHARS_FLOOR,
-    Math.floor(options.budget.inputBudget * 4),
+    Math.floor(options.budget.inputBudget * ASCII_CHARS_PER_TOKEN),
   );
 
   const summarizedResult = await summarizeMessagesHierarchicalResult({
@@ -1460,7 +1485,7 @@ async function compactRepairedMessages(
     );
   }
 
-  finalSummary = truncateText(finalSummary, summaryMaxChars);
+  finalSummary = truncateText(finalSummary, summaryMaxWeight);
   const compactedCandidate = [buildCompactionSummaryMessage(finalSummary)];
   const serverCompactionMessages = historyMessages;
 
@@ -1818,7 +1843,10 @@ async function compactCanonicalMessages(options: {
     while (estimate > options.budget.inputBudget && summary.length > 1) {
       summary = truncateText(
         summary,
-        Math.max(1, summary.length - (estimate - options.budget.inputBudget) * 4),
+        Math.max(
+          1,
+          textWeight(summary) - (estimate - options.budget.inputBudget) * ASCII_CHARS_PER_TOKEN,
+        ),
       );
       summaryMessage = buildCompactionSummaryMessage(summary);
       preparedMessages = [summaryMessage, ...transformedSuffix];
