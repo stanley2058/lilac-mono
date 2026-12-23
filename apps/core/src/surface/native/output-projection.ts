@@ -174,6 +174,11 @@ function textSliceEnd(text: string, available: number): number {
   return character >= 0xd800 && character <= 0xdbff ? end - 1 : end;
 }
 
+/** Clients refuse a longer name, and a stored message that has one cannot be read again. */
+export function cutResourceName(filename: string): string {
+  return filename.slice(0, textSliceEnd(filename, RESOURCE_NAME_LIMIT));
+}
+
 function appendableTextEnd(message: DisplayMessage, remaining: string): number {
   const lastPart = message.parts.at(-1);
   if (lastPart?.type !== "text" || lastPart.text.length >= TEXT_PART_LIMIT) return 0;
@@ -334,7 +339,7 @@ function projectEvent(slot: ReadyTurnSlot, event: NativeOutputEvent): ProjectedT
         id: payload.resourceId,
         data: {
           resourceId: payload.resourceId,
-          name: payload.filename.slice(0, textSliceEnd(payload.filename, RESOURCE_NAME_LIMIT)),
+          name: cutResourceName(payload.filename),
           mediaType: payload.mediaType,
           size: payload.size,
           state: "ready",

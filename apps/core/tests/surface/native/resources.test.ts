@@ -198,6 +198,27 @@ describe("native resources", () => {
     });
   }
 
+  test("a deferred attachment with a long name can be read again", async () => {
+    const f = await fixture();
+    const ready = value(
+      await f.service.ingest("alice", f.thread.id, {
+        filename: "n".repeat(1_024),
+        mediaType: "text/plain",
+        bytes: f.bytes,
+      }),
+    );
+    const { id, filename: name, mediaType, size } = ready;
+    const part = {
+      type: "data-resource" as const,
+      id,
+      data: { resourceId: id, name, mediaType, size, state: "ready" as const },
+    };
+    const message = { id: "deferred-file", role: "assistant" as const, parts: [part] };
+    value(f.native.queueSurfaceSend("alice", f.thread.id, "request", message, false));
+    value(f.native.settleSurfaceSends("request"));
+    expect(value(f.native.deliverSurfaceSends()).requestIds).toEqual(["request"]);
+  });
+
   test("physical thread cleanup releases orphaned native resource ownership", async () => {
     const f = await fixture();
     const ready = value(await f.service.upload("alice", f.reserve().id, f.source()));

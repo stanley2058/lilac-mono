@@ -29,6 +29,7 @@ import {
 import type { ResourceStore } from "../../resource/store";
 import type { NativeThreadRecord, NativeUploadRecord, NativeUser } from "./codec";
 import { nativeFailure, type NativeStoreFailure, type NativeStoreFailureCode } from "./errors";
+import { cutResourceName } from "./output-projection";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
 import {
   DISPLAY_SOURCE_MAX_BYTES,
@@ -174,6 +175,7 @@ export class NativeResourceService {
       return Result.err(nativeFailure("invalid", "Invalid media type"));
     return this.dependencies.native.reserveUpload(actorId, {
       ...input,
+      filename: cutResourceName(input.filename),
       mediaType:
         input.mediaType.split(";", 1)[0]?.trim().toLowerCase() || "application/octet-stream",
     });
