@@ -103,6 +103,7 @@ export function composeBuiltinSurfaceRuntimes(input: ComposeBuiltinSurfaceRuntim
                       policy,
                       subscriptionId: id,
                       transcriptStore: input.getTranscriptStore(),
+                      reportFatalError: input.reportFatalError,
                     });
                     input.logger.debug("bridgeBusToAdapter started", {
                       subscriptionId: id,
@@ -145,6 +146,7 @@ export function composeBuiltinSurfaceRuntimes(input: ComposeBuiltinSurfaceRuntim
                 policy,
                 subscriptionId: id,
                 transcriptStore: input.getTranscriptStore(),
+                reportFatalError: input.reportFatalError,
               });
               input.logger.debug("GitHub output relay started", {
                 subscriptionId: id,

@@ -2336,6 +2336,7 @@ export async function createCoreRuntime(
             store: activeDurableWorkflowStore,
             subscriptionId: subId(subscriptionPrefix, "workflow-actions"),
             surfaceProtocolResolver: registry.protocolResolver(),
+            reportFatalError,
           });
 
           // Subscribe durably before adapter.connect() so replies around startup replay.
@@ -2398,7 +2399,7 @@ export async function createCoreRuntime(
             store: activeDurableWorkflowStore,
             ports: workflowProgressPorts,
             subscriptionId: subId(subscriptionPrefix, "workflow-progress"),
-            reportFatalPanic: reportFatalError,
+            reportFatalError,
           });
           await workflowProgressProjector.start();
 
@@ -3047,6 +3048,7 @@ export async function createCoreRuntime(
             bus: durableBus,
             subscriptionId: subId(subscriptionPrefix, "heartbeat"),
             initialExternalState: initialHeartbeatExternalState,
+            reportFatalError,
           });
           if (heartbeatStarted.isErr()) {
             return {

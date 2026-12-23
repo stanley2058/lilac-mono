@@ -302,11 +302,20 @@ class FakeAdapter extends SurfaceAdapterTestBase {
 }
 
 async function bridgeBusToAdapter(
-  params: Omit<Parameters<typeof bridgeBusToAdapterImpl>[0], "policy" | "blobStore"> & {
+  input: Omit<
+    Parameters<typeof bridgeBusToAdapterImpl>[0],
+    "policy" | "blobStore" | "reportFatalError"
+  > & {
     readonly blobStore?: BlobStore;
   },
 ) {
-  const blobStore = params.blobStore ?? (await defaultBlobStore());
+  const blobStore = input.blobStore ?? (await defaultBlobStore());
+  const params = {
+    ...input,
+    reportFatalError: (error: Error) => {
+      throw error;
+    },
+  };
   if (params.platform === "discord") {
     return bridgeBusToAdapterImpl({
       ...params,
@@ -2081,6 +2090,9 @@ describe("bridgeBusToAdapter", () => {
       policy,
       subscriptionId: `github-ack-failure-${crypto.randomUUID()}`,
       idleTimeoutMs: 10_000,
+      reportFatalError: (error) => {
+        throw error;
+      },
     });
 
     try {

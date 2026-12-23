@@ -93,6 +93,9 @@ it("drains a loaded session in order while another session and a slow output con
     platform: "discord",
     policy: createDiscordRelayPolicy(adapter),
     subscriptionId: "slow-load-relay",
+    reportFatalError: (error) => {
+      throw error;
+    },
   });
   const runner = await startBusAgentRunner({
     bus: f.bus,

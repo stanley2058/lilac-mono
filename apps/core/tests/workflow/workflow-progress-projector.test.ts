@@ -68,9 +68,12 @@ const TEST_SURFACE_PROTOCOL_RESOLVER: SurfaceProtocolResolver = {
 };
 
 function startWorkflowActionResolver(
-  input: Parameters<typeof startWorkflowActionResolverProduction>[0],
+  input: Omit<Parameters<typeof startWorkflowActionResolverProduction>[0], "reportFatalError">,
 ) {
   return startWorkflowActionResolverProduction({
+    reportFatalError: (error) => {
+      throw error;
+    },
     ...input,
     surfaceProtocolResolver: input.surfaceProtocolResolver ?? TEST_SURFACE_PROTOCOL_RESOLVER,
   });
@@ -78,14 +81,14 @@ function startWorkflowActionResolver(
 
 type WorkflowProgressProjectorTestInput = Omit<
   ConstructorParameters<typeof WorkflowProgressProjector>[0],
-  "reportFatalPanic"
+  "reportFatalError"
 > &
-  Partial<Pick<ConstructorParameters<typeof WorkflowProgressProjector>[0], "reportFatalPanic">>;
+  Partial<Pick<ConstructorParameters<typeof WorkflowProgressProjector>[0], "reportFatalError">>;
 
 function createWorkflowProgressProjectorForTest(input: WorkflowProgressProjectorTestInput) {
   return new WorkflowProgressProjector({
-    reportFatalPanic: (panic) => {
-      throw panic;
+    reportFatalError: (error) => {
+      throw error;
     },
     ...input,
   });

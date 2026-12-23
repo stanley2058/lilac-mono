@@ -407,12 +407,14 @@ function observeSubscriptionDone(
   subscription: ResultSubscription,
   topic: string,
   logger: Logger,
+  onFailure?: (error: Error) => void,
 ): void {
   void subscription.done.then((done) => {
     done.match({
       ok: () => undefined,
       err: (error) => {
         logger.error("event subscription stopped", formatBridgeTaggedErrorForLog(error, { topic }));
+        onFailure?.(error);
       },
     });
   });
@@ -487,6 +489,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   idleTimeoutMs?: number;
   scheduleIdleTimeout?: (callback: () => void, delayMs: number) => () => void;
   transcriptStore?: TranscriptStore;
+  reportFatalError: (error: Error) => void;
 }) {
   const logger = createLogger({
     module: "bridge:bus-to-adapter",
@@ -521,6 +524,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   };
   let ingressStopped = false;
+  const failIngress = (error: Error) => {
+    if (!ingressStopped) params.reportFatalError(error);
+  };
   const correlationError = (messageType: string) =>
     Result.err(
       new RelayEventCorrelationInvalid({
@@ -612,7 +618,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     applyCmdRequestDeliveryPolicy,
   );
   const cmdRequestSub = adaptBusToAdapterSubscriptionStart(cmdRequestStarted);
-  observeSubscriptionDone(cmdRequestSub, "cmd.request", logger);
+  observeSubscriptionDone(cmdRequestSub, "cmd.request", logger, failIngress);
 
   const cmdSurfaceStarted = await bus.subscribeTopic(
     "cmd.surface",
@@ -714,7 +720,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     });
   }
   const cmdSurfaceSub = adaptBusToAdapterSubscriptionStart(cmdSurfaceStarted);
-  observeSubscriptionDone(cmdSurfaceSub, "cmd.surface", logger);
+  observeSubscriptionDone(cmdSurfaceSub, "cmd.surface", logger, failIngress);
 
   const subStarted = await bus.subscribeTopic(
     "evt.request",
@@ -951,7 +957,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     ]);
   }
   const sub = adaptBusToAdapterSubscriptionStart(subStarted);
-  observeSubscriptionDone(sub, "evt.request", logger);
+  observeSubscriptionDone(sub, "evt.request", logger, failIngress);
 
   const stopIngress = async () => {
     if (ingressStopped) return;

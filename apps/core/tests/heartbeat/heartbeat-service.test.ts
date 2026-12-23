@@ -23,8 +23,15 @@ import {
 import { getHeartbeatQuietState } from "../../src/heartbeat/common";
 import { startResultForTest, stopResultForTest } from "../helpers/result-raw-bus";
 
-async function startHeartbeatService(params: Parameters<typeof startHeartbeatServiceResult>[0]) {
-  const started = await startHeartbeatServiceResult(params);
+async function startHeartbeatService(
+  params: Omit<Parameters<typeof startHeartbeatServiceResult>[0], "reportFatalError">,
+) {
+  const started = await startHeartbeatServiceResult({
+    reportFatalError: (error) => {
+      throw error;
+    },
+    ...params,
+  });
   if (started.status === "error") {
     if (started.error._tag === "EventDeliveryStartFailed") {
       throw new Error(`Heartbeat lifecycle subscription start failed: ${started.error.message}`, {

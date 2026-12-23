@@ -163,6 +163,7 @@ export async function startHeartbeatServiceResult(params: {
   };
   now?: () => number;
   timers?: HeartbeatTimers;
+  reportFatalError: (error: Error) => void;
 }): Promise<ResultType<HeartbeatService, HeartbeatServiceStartError>> {
   const logger = createLogger({ module: "heartbeat-service" });
   const now = params.now ?? (() => Date.now());
@@ -483,6 +484,19 @@ export async function startHeartbeatServiceResult(params: {
     );
   }
   const activeLifecycleSub = lifecycleSub;
+  void activeLifecycleSub.done.then((done) => {
+    if (stopped) return;
+    done.match({
+      ok: () => undefined,
+      err: (error) => {
+        logger.error(
+          "Heartbeat lifecycle subscription terminated unexpectedly",
+          formatTaggedErrorForLog(error),
+        );
+        params.reportFatalError(error);
+      },
+    });
+  });
 
   async function stopHeartbeatLifecycleResult(): Promise<
     ResultType<void, EventDeliveryStopFailed | EventDeliveryDoneError>

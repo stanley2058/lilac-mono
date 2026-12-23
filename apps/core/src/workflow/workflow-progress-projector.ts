@@ -269,7 +269,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       retryIntervalMs?: number;
       reconciliationBatchSize?: number;
       scheduleTimeout?: (callback: () => void, delayMs: number) => WorkflowProgressScheduledTimeout;
-      reportFatalPanic: (panic: Panic) => void;
+      reportFatalError: (error: Error) => void;
     },
   ) {}
 
@@ -280,7 +280,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       if (isPanic(settled.reason)) {
         if (this.reportedFatalPanics.has(settled.reason)) return;
         this.reportedFatalPanics.add(settled.reason);
-        this.input.reportFatalPanic(settled.reason);
+        this.input.reportFatalError(settled.reason);
         return;
       }
       const error =
@@ -353,11 +353,13 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
           this.logger.error("Workflow progress projector subscription terminated unexpectedly", {
             error: "Subscription completed without being stopped",
           }),
-        err: (error) =>
+        err: (error) => {
           this.logger.error(
             "Workflow progress projector subscription terminated unexpectedly",
             formatTaggedErrorForLog(error),
-          ),
+          );
+          this.input.reportFatalError(error);
+        },
       });
     }, "Workflow progress projector subscription observer failed");
 
@@ -495,7 +497,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         this.reconciliationRetryCount = 0;
         if (this.reportedFatalPanics.has(settled.reason)) return;
         this.reportedFatalPanics.add(settled.reason);
-        this.input.reportFatalPanic(settled.reason);
+        this.input.reportFatalError(settled.reason);
         return;
       }
       const error =

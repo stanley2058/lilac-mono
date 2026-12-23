@@ -254,6 +254,7 @@ export async function startWorkflowActionResolver(input: {
   subscriptionId: string;
   surfaceProtocolResolver?: SurfaceProtocolResolver;
   now?: () => number;
+  reportFatalError: (error: Error) => void;
 }): Promise<{ stop(): Promise<void> }> {
   const logger = createLogger({ module: "workflow-action-resolver" });
   let draining = false;
@@ -412,11 +413,13 @@ export async function startWorkflowActionResolver(input: {
         logger.error("Workflow action resolver subscription terminated unexpectedly", {
           error: "Subscription completed without being stopped",
         }),
-      err: (error) =>
+      err: (error) => {
         logger.error(
           "Workflow action resolver subscription terminated unexpectedly",
           formatTaggedErrorForLog(error),
-        ),
+        );
+        input.reportFatalError(error);
+      },
     });
   });
 

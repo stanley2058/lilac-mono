@@ -198,6 +198,9 @@ async function relay(f: Fixture, adapter: RecordingAdapter) {
     platform: "discord",
     policy: createDiscordRelayPolicy(adapter),
     subscriptionId: "relay",
+    reportFatalError: (error) => {
+      throw error;
+    },
   });
   cleanups.push(async () => {
     await bridge.stop();

@@ -283,6 +283,9 @@ const DISCORD_REFERENCE: ReferenceContract = {
       policy: createDiscordRelayPolicy(adapter),
       subscriptionId: `reference-discord-${crypto.randomUUID()}`,
       idleTimeoutMs: 10_000,
+      reportFatalError: (error) => {
+        throw error;
+      },
     }),
   observeOutputAborts: (abortReasons) => {
     const abort = DiscordOutputStream.prototype.abort;
@@ -369,6 +372,9 @@ const GITHUB_REFERENCE: ReferenceContract = {
       policy: createGithubRelayPolicy(),
       subscriptionId: `reference-github-${crypto.randomUUID()}`,
       idleTimeoutMs: 10_000,
+      reportFatalError: (error) => {
+        throw error;
+      },
     }),
   observeOutputAborts: (abortReasons) => {
     const abort = GithubOutputStream.prototype.abort;

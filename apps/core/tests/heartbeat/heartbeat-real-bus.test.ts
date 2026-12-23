@@ -39,6 +39,9 @@ describe("heartbeat through the production Redis bus", () => {
         subscriptionId: "heartbeat",
         config,
         now: () => now,
+        reportFatalError: (error) => {
+          throw error;
+        },
       }),
     );
     const lifecycle = async (

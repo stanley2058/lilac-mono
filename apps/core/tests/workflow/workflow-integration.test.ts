@@ -84,12 +84,12 @@ const TEST_SURFACE_PROTOCOL_RESOLVER: SurfaceProtocolResolver = {
 };
 
 function createWorkflowProgressProjectorForTest(
-  input: Omit<ConstructorParameters<typeof WorkflowProgressProjector>[0], "reportFatalPanic">,
+  input: Omit<ConstructorParameters<typeof WorkflowProgressProjector>[0], "reportFatalError">,
 ) {
   return new WorkflowProgressProjector({
     ...input,
-    reportFatalPanic: (panic) => {
-      throw panic;
+    reportFatalError: (error) => {
+      throw error;
     },
   });
 }
@@ -321,6 +321,9 @@ describe("unified workflow integration", () => {
       bus,
       store,
       subscriptionId: "integration-actions",
+      reportFatalError: (error) => {
+        throw error;
+      },
       surfaceProtocolResolver: TEST_SURFACE_PROTOCOL_RESOLVER,
     });
     const tool = new ProgrammaticWorkflow({

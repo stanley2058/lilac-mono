@@ -802,6 +802,9 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       platform: "discord",
       policy: createDiscordRelayPolicy(adapter),
       subscriptionId: "production-primary-auto-inject-relay",
+      reportFatalError: (error) => {
+        throw error;
+      },
       transcriptStore: store,
     });
     const runner = await startBusAgentRunner({
