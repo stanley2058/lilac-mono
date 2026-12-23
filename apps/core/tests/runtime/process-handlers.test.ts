@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { Panic, TaggedError } from "better-result";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils";
 
 import { createProcessHandlers } from "../../src/runtime/process-handlers";
@@ -19,6 +20,8 @@ function createExitCodeHooks() {
     },
   };
 }
+
+class DiskFull extends TaggedError("DiskFull")<{ readonly message: string }> {}
 
 describe("createProcessHandlers", () => {
   it("passes one absolute hard deadline to runtime shutdown", async () => {
@@ -109,6 +112,60 @@ describe("createProcessHandlers", () => {
 
     expect(stopCalls).toBe(1);
     expect(exitCalls).toEqual([1]);
+  });
+
+  it.each([
+    [
+      new Panic({
+        message: "generator body threw",
+        cause: new Error("write failed with token=abc123", {
+          cause: new DiskFull({ message: "database or disk is full" }),
+        }),
+      }),
+      "generator body threw",
+      [
+        { tag: "Error", message: "write failed with token=<redacted>" },
+        { tag: "DiskFull", message: "database or disk is full" },
+      ],
+    ],
+    [
+      [6, 5, 4, 3, 2, 1].reduce<Error | undefined>(
+        (cause, depth) => new Error(`depth ${depth}`, { cause }),
+        undefined,
+      )!,
+      "depth 1",
+      [2, 3, 4, 5, 6].map((depth) => ({ tag: "Error", message: `depth ${depth}` })),
+    ],
+    [
+      [7, 6, 5, 4, 3, 2, 1].reduce<Error | undefined>(
+        (cause, depth) => new Error(`depth ${depth}`, { cause }),
+        undefined,
+      )!,
+      "depth 1",
+      [2, 3, 4, 5, 6].map((depth) => ({ tag: "Error", message: `depth ${depth}` })),
+    ],
+  ])("logs at most five causes of a fatal error, %#", async (error, message, causes) => {
+    const exited = Promise.withResolvers<void>();
+    const logger = createLoggerStub();
+    const logged = spyOn(logger, "error").mockImplementation(() => {});
+    const handlers = createProcessHandlers({
+      logger,
+      stop: async () => {},
+      ...createExitCodeHooks(),
+      exit: (() => {
+        exited.resolve();
+        return undefined as never;
+      }) as (code: number) => never,
+    });
+
+    handlers.reportFatalError(error);
+    await exited.promise;
+
+    expect(logged).toHaveBeenCalledWith("Fatal process error", {
+      trigger: "fatalReporter",
+      error: message,
+      causes,
+    });
   });
 
   it("exits immediately on a second fatal error during shutdown", async () => {

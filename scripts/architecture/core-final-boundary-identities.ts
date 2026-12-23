@@ -433,6 +433,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["src/conversation/thread-store.ts", "ConversationThreadStore.attachSurfaceDb.catch"],
   ["src/conversation/thread-store.ts", "ConversationThreadStore.hasRequiredSurfaceTables.catch"],
   ["src/conversation/thread-store.ts", "ConversationThreadStore.loadVectorExtension.catch"],
+  ["src/runtime/error-format.ts", "formatRuntimeErrorForLog"],
   ["src/runtime/error-format.ts", "projectRuntimeError"],
   ["src/runtime/error-format.ts", "safeRuntimeErrorText"],
   [

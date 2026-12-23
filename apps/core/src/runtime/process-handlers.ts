@@ -5,6 +5,7 @@ import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import { captureError } from "../shared/error-capture.js";
 import {
   captureRuntimeError,
+  formatRuntimeErrorForLog,
   projectCapturedRuntimeError,
   safeRuntimeErrorText,
 } from "./error-format";
@@ -107,12 +108,12 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
   }
 
   async function handleFatal(trigger: string, error: Error): Promise<void> {
-    const errorMessage = safeRuntimeErrorText(error, "Opaque fatal process error");
+    const failure = formatRuntimeErrorForLog(error, "Opaque fatal process error");
     setExitCode(1);
     if (fatalShutdownStarted || shuttingDown) {
       params.logger.error("Fatal process error during shutdown; exiting immediately", {
         trigger,
-        error: errorMessage,
+        ...failure,
       });
       clearForceExitTimer();
       exit(1);
@@ -121,7 +122,7 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
     fatalShutdownStarted = true;
     params.logger.error("Fatal process error", {
       trigger,
-      error: errorMessage,
+      ...failure,
     });
     scheduleForceExit(trigger);
 

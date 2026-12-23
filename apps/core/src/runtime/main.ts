@@ -2,7 +2,12 @@ import { createLogger, modelCatalogCache } from "@stanley2058/lilac-utils";
 import { Panic, Result } from "better-result";
 
 import { createCoreRuntime, type CoreRuntime } from "./create-core-runtime";
-import { projectRuntimeError } from "./error-format";
+import {
+  captureRuntimeError,
+  formatRuntimeErrorForLog,
+  projectCapturedRuntimeError,
+  projectRuntimeError,
+} from "./error-format";
 import { createProcessHandlers } from "./process-handlers";
 
 const logger = createLogger({
@@ -33,6 +38,11 @@ function handleUnhandledRejection(reason: unknown, promise: Promise<unknown>): v
   );
 }
 
+function logStartFailure(error: Error): void {
+  const failure = formatRuntimeErrorForLog(error, "Opaque core startup failure");
+  logger.error("Failed to start core runtime", { ...failure });
+}
+
 process.on("unhandledRejection", handleUnhandledRejection);
 
 process.on("uncaughtException", (error) => {
@@ -40,7 +50,7 @@ process.on("uncaughtException", (error) => {
 });
 
 const started = await Result.tryPromise({
-  try: async (): Promise<boolean> => {
+  try: async (): Promise<Error | null> => {
     const created = await createCoreRuntime({
       reportFatalError: (error) => handlers.reportFatalError(error),
       onUnhealthy: async (snapshot) => {
@@ -50,25 +60,25 @@ const started = await Result.tryPromise({
         handlers.handleUncaughtException(new Error("runtime watchdog detected unhealthy state"));
       },
     });
-    if (created.kind === "panic") return false;
+    if (created.kind === "panic") return created.panic;
     return created.result.match({
-      err: () => async () => false,
+      err: (error) => async () => error,
       ok: (createdRuntime) => async () => {
         runtime = createdRuntime;
         const startup = await runtime.start();
-        if (startup.kind !== "result") return false;
-        return startup.result.match({ ok: () => true, err: () => false });
+        if (startup.kind !== "result") return startup.panic;
+        return startup.result.match<Error | null>({ ok: () => null, err: (error) => error });
       },
     })();
   },
-  catch: () => "Opaque core startup failure",
+  catch: captureRuntimeError,
 });
-const runtimeStarted = started.match({
-  ok: (value) => value,
-  err: () => false,
+const startFailure = started.match<Error | null>({
+  ok: (failure) => failure,
+  err: (captured) => projectCapturedRuntimeError(captured, "Opaque core startup failure"),
 });
-if (!runtimeStarted) {
-  logger.error("Failed to start core runtime");
+if (startFailure) {
+  logStartFailure(startFailure);
   process.exit(1);
 }
 

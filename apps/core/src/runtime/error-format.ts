@@ -4,6 +4,7 @@ import { Panic, Result } from "better-result";
 import { safeMcpErrorText } from "../mcp/error-format";
 
 const UNKNOWN_ERROR_TEXT = "Unknown error";
+const MAX_LOGGED_CAUSES = 5;
 
 export type RuntimeErrorCapture =
   | { readonly kind: "panic"; readonly panic: Panic }
@@ -37,6 +38,34 @@ export function projectCapturedRuntimeError(
 export function safeRuntimeErrorText(error: unknown, fallback: string): string {
   const text = safeMcpErrorText(error);
   return text === UNKNOWN_ERROR_TEXT ? fallback : text;
+}
+
+export type RuntimeErrorLogProjection = {
+  readonly error: string;
+  readonly causes: readonly { readonly tag: string; readonly message: string }[];
+};
+
+/** A wrapper such as a Panic often has a general message, and only its causes name what failed. */
+export function formatRuntimeErrorForLog(
+  error: Error,
+  fallback: string,
+): RuntimeErrorLogProjection {
+  const causes: { tag: string; message: string }[] = [];
+  Result.try({
+    try: () => {
+      let captured = captureRuntimeError(error.cause);
+      while (captured.kind !== "opaque" && causes.length < MAX_LOGGED_CAUSES) {
+        const cause = projectCapturedRuntimeError(captured, UNKNOWN_ERROR_TEXT);
+        causes.push({
+          tag: safeRuntimeErrorText(cause.name, UNKNOWN_ERROR_TEXT),
+          message: safeRuntimeErrorText(cause, UNKNOWN_ERROR_TEXT),
+        });
+        captured = captureRuntimeError(cause.cause);
+      }
+    },
+    catch: () => "Opaque error cause",
+  });
+  return { error: safeRuntimeErrorText(error, fallback), causes };
 }
 
 export function projectRuntimeError(fallback: string): (error: unknown) => Error | Panic;
