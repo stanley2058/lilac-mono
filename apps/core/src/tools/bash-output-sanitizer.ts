@@ -11,6 +11,7 @@ import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-r
 import {
   redactSecrets,
   SECRET_QUERY_NAME,
+  SECRET_QUERY_VALUE_BODY,
   SECRET_VALUE_BODY,
   SECRET_VALUE_OPENING,
 } from "./bash-safety/format";
@@ -229,6 +230,7 @@ function isKeyCode(code: number): boolean {
 
 const VALUE_OPENING = new RegExp(SECRET_VALUE_OPENING, "iy");
 const VALUE_BODY = new RegExp(SECRET_VALUE_BODY, "y");
+const QUERY_VALUE_BODY = new RegExp(SECRET_QUERY_VALUE_BODY, "y");
 
 function matchEnd(sticky: RegExp, input: string, from: number): number {
   sticky.lastIndex = from;
@@ -239,12 +241,16 @@ export class StreamingSensitiveAssignmentRedactor {
   private state: AssignmentState = "plain";
   private keyTail = "";
   private sensitiveKey = false;
+  private valueBody = VALUE_BODY;
+  /** The last character of the text before. */
+  private previous = "";
 
   // No text is held back between chunks.
   write(input: string): string {
     const scan: AssignmentScan = { input, output: "", copiedFrom: 0 };
     let index = 0;
     while (index < input.length) index = this.advance(scan, index);
+    this.previous = input.at(-1) ?? this.previous;
     if (scan.copiedFrom === 0) return input;
     return scan.output + input.slice(scan.copiedFrom);
   }
@@ -267,6 +273,8 @@ export class StreamingSensitiveAssignmentRedactor {
     while (index < input.length && !isKeyCode(input.charCodeAt(index))) index += 1;
     if (index === input.length) return index;
 
+    const before = input[index - 1] ?? this.previous;
+    this.valueBody = before === "?" || before === "&" ? QUERY_VALUE_BODY : VALUE_BODY;
     this.state = "key";
     this.keyTail = "";
     this.sensitiveKey = false;
@@ -308,7 +316,7 @@ export class StreamingSensitiveAssignmentRedactor {
   }
 
   private dropValue(scan: AssignmentScan, from: number): number {
-    const end = matchEnd(VALUE_BODY, scan.input, from);
+    const end = matchEnd(this.valueBody, scan.input, from);
     scan.copiedFrom = end;
     if (end === scan.input.length) return end;
 

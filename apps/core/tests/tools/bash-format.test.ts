@@ -356,7 +356,10 @@ describe("bash output redaction", () => {
     ["API_KEY=a.b/c+d== next", "API_KEY=<redacted> next"],
     [`{"c":"API_KEY=value","next":1}`, `{"c":"API_KEY=<redacted>","next":1}`],
     ["prompt_tokens=12&user=a", "prompt_tokens=<redacted>&user=a"],
-    ["https://x.test/#token=value#part", "https://x.test/#token=<redacted>#part"],
+    ["DB_PASSWORD=ab#cd next", "DB_PASSWORD=<redacted> next"],
+    ["DB_PASSWORD='ab#cd' next", "DB_PASSWORD=<redacted>' next"],
+    ["https://x.test/?token=value#part", "https://x.test/?token=<redacted>#part"],
+    ["https://x.test/?a=1&token=value#part", "https://x.test/?a=1&token=<redacted>#part"],
     [`API_KEY="value" next`, `API_KEY=<redacted>" next`],
     [`API_KEY='value';next`, `API_KEY=<redacted>';next`],
     [`API_KEY="""value"""`, `API_KEY=<redacted>"""`],
@@ -366,7 +369,7 @@ describe("bash output redaction", () => {
     [`if (token=="value")`, `if (token=<redacted>")`],
     [`token=["value"]`, `token=<redacted>"]`],
     [`https://x.test/?client-token="value"&a=1`, `https://x.test/?client-token=<redacted>"&a=1`],
-  ])("ends the value in %j at a quote, `&`, or `#`", (input, expected) => {
+  ])("ends the value in %j at a quote, `&`, or the fragment of a URL", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
     expect(sanitizeBashOutputText(input)).toBe(expected);
   });

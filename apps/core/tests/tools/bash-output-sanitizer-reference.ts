@@ -112,11 +112,15 @@ export class ReferenceSensitiveAssignmentRedactor {
   private canStartKey = true;
   private keyTail = "";
   private sensitiveKey = false;
+  private previous = "";
+  private isQuery = false;
 
   write(input: string): string {
     let output = "";
 
     for (const character of input) {
+      const previous = this.previous;
+      this.previous = character;
       const isKeyCharacter = /[A-Z0-9_]/iu.test(character);
 
       if (this.state === "opening") {
@@ -125,7 +129,7 @@ export class ReferenceSensitiveAssignmentRedactor {
       }
 
       if (this.state === "redacting") {
-        if (/[\s"'&#]/u.test(character)) {
+        if (/[\s"'&]/u.test(character) || (this.isQuery && character === "#")) {
           output += character;
           this.state = "plain";
           this.canStartKey = true;
@@ -156,6 +160,7 @@ export class ReferenceSensitiveAssignmentRedactor {
       output += character;
       if (this.canStartKey && isKeyCharacter) {
         this.state = "key";
+        this.isQuery = previous === "?" || previous === "&";
         this.keyTail = "";
         this.sensitiveKey = false;
         this.updateKey(character);

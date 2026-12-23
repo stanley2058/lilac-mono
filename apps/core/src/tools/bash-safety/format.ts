@@ -44,7 +44,9 @@ function excerpt(text: string, maxLen: number): string {
 
 /** What stands between `=` and a value, as in `KEY="a"`, `KEY=\"a\"`, or `key=b'a'`. */
 export const SECRET_VALUE_OPENING = String.raw`[\\$=(\[{bfru"']*`;
-export const SECRET_VALUE_BODY = String.raw`[^\s"'&#]*`;
+export const SECRET_VALUE_BODY = String.raw`[^\s"'&]*`;
+/** In a URL, `#` starts the fragment, which is not a part of the value. */
+export const SECRET_QUERY_VALUE_BODY = String.raw`[^\s"'&#]*`;
 export const SECRET_QUERY_NAME = String.raw`[?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=`;
 
 const SECRET_ASSIGNMENT = new RegExp(
@@ -54,7 +56,7 @@ const SECRET_ASSIGNMENT = new RegExp(
   "giu",
 );
 const SECRET_QUERY_PARAMETER = new RegExp(
-  `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_VALUE_BODY}`,
+  `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_QUERY_VALUE_BODY}`,
   "gi",
 );
 
