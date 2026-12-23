@@ -187,6 +187,7 @@ const RESOURCE_REGISTRATION_RESERVATION_MS = 60_000;
 const RESOURCE_ORIGIN_DOWNLOAD_ATTEMPTS = 2;
 const RESOURCE_ORIGIN_IDLE_TIMEOUT_MS = 15_000;
 const RESOURCE_ORIGIN_ATTEMPT_TIMEOUT_MS = 5 * 60_000;
+const RESOURCE_UPLOAD_STAGING_MS = 2 * RESOURCE_ORIGIN_ATTEMPT_TIMEOUT_MS;
 
 function normalizeMediaType(value: string | undefined): string | undefined {
   const normalized = value?.split(";", 1)[0]?.trim().toLowerCase();
@@ -1185,14 +1186,14 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       },
       cancel: async (reason) => sourceReader.cancel(reason),
     });
-    const started = await this.#blobStore.startUpload({
+    const started = await this.#blobStore.startStagedUpload({
       source: limitedSource,
-      retention: { kind: "durable" },
+      stagingExpiresAt: Date.now() + RESOURCE_UPLOAD_STAGING_MS,
     });
     const uploadDecision = started.match<
       | {
           readonly kind: "upload";
-          readonly upload: Awaited<ReturnType<BlobStore["startUpload"]>> extends ResultType<
+          readonly upload: Awaited<ReturnType<BlobStore["startStagedUpload"]>> extends ResultType<
             infer T,
             unknown
           >
@@ -1232,8 +1233,13 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       return { kind: "error", error: storeAccessFailure(uri, "cache upload") };
     }
     const blob = completionDecision.blob;
-    if (blob.byteLength === active.observedBytes) return { kind: "blob", blob };
-    return this.#rejectMismatchedOriginBlob(blob, uri);
+    if (blob.byteLength !== active.observedBytes)
+      return this.#rejectMismatchedOriginBlob(blob, uri);
+    const adopted = await this.#blobStore.adopt(uploadDecision.upload.handle);
+    return adopted.match<ResourceOriginDownloadAttemptDecision>({
+      ok: () => ({ kind: "blob", blob }),
+      err: () => ({ kind: "error", error: storeAccessFailure(uri, "cache upload") }),
+    });
   }
 
   #originFetchFailureDecision(

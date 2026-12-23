@@ -50,8 +50,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "bad-search": ["POISON"],
   // The first search copies all messages into its own index in one step.
   "first-discovery": ["STALL"],
-  // The cleanup treats an upload that was cut off as one that still runs.
-  "crash-download": ["LEAK"],
   // The cleanup of a cut off upload needs a directory that only a complete one creates, and fails again
   // every minute.
   "crash-artifact": ["LEAK"],

@@ -23,6 +23,9 @@ import {
 } from "./backend";
 import { BlobAdapterFailure } from "./errors";
 
+/** No upload runs this long, so a pending one of this age belongs to a process that ended. */
+const ABANDONED_UPLOAD_MS = 24 * 60 * 60_000;
+
 export type ClassifiedLocalFileCause =
   | { readonly kind: "panic"; readonly panic: Panic }
   | { readonly kind: "missing" }
@@ -652,6 +655,7 @@ export class LocalBlobBackend implements BlobBackend {
       const reservationExists = await Bun.file(reservation).exists();
       const active =
         reservationExists &&
+        Date.now() - (await fs.stat(reservation)).mtimeMs < ABANDONED_UPLOAD_MS &&
         (await fs.readFile(reservation, "utf8")).includes(
           `"generation":"${generation}","state":"pending"`,
         );

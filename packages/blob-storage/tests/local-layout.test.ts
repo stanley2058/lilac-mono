@@ -7,6 +7,7 @@ import {
   rename,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -138,6 +139,22 @@ test("local initialization removes an abandoned temporary object", async () => {
 
   await createLocalBlobStore({ root });
   expect(await Bun.file(temporary).exists()).toBe(false);
+});
+
+test("local initialization removes an upload that has been pending for more than a day", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-pending-")), "store");
+  const store = success(await createLocalBlobStore({ root }));
+  const { handle } = success(
+    await store.startUpload({ source: new ReadableStream(), retention: { kind: "durable" } }),
+  );
+  await createLocalBlobStore({ root });
+  expect(await readdir(path.join(root, "temporary"))).toHaveLength(1);
+
+  const yesterday = new Date(Date.now() - 25 * 60 * 60_000);
+  await utimes(path.join(root, "reservations", `${handle.objectId}.json`), yesterday, yesterday);
+  await createLocalBlobStore({ root });
+  expect(await readdir(path.join(root, "temporary"))).toEqual([]);
+  success(await store.close({ deadlineAtMs: Date.now() + 1_000 }));
 });
 
 test("local layout rejects unsupported markers and symlink traversal", async () => {

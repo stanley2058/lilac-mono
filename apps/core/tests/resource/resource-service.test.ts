@@ -199,7 +199,10 @@ async function fixture(input: {
       uploadCount += 1;
       return ownedBlobStore.startUpload(upload);
     },
-    startStagedUpload: (input) => ownedBlobStore.startStagedUpload(input),
+    startStagedUpload: (upload) => {
+      uploadCount += 1;
+      return ownedBlobStore.startStagedUpload(upload);
+    },
     adopt: (handle) => ownedBlobStore.adopt(handle),
     resolve: (handle, options) => ownedBlobStore.resolve(handle, options),
     open: (ref) => openOverride?.(ref) ?? ownedBlobStore.open(ref),
@@ -1072,6 +1075,45 @@ describe("CoreResourceService", () => {
     expect(abortCount).toBe(1);
     expect(resources.fetchCount()).toBe(2);
     expect(resources.uploadCount()).toBe(2);
+
+    await closeFixture(resources.service, resources.blobStore);
+  });
+
+  test("maintenance removes a download that never completes and keeps a completed one", async () => {
+    const bytes = new TextEncoder().encode("hello resource");
+    const cut = Promise.withResolvers<void>();
+    const resources = await fixture({
+      bytes,
+      filename: "note.txt",
+      declaredMediaType: "text/plain",
+      fetch: async () => {
+        if (resources.fetchCount() > 1) return new Response(bytes);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => controller.enqueue(bytes),
+            pull: () => {
+              cut.resolve();
+              return new Promise(() => {});
+            },
+          }),
+        );
+      },
+    });
+    const options = { maxBytes: 100, expected: "text" as const };
+    const maintain = async () =>
+      success(await resources.blobStore.maintain({ now: Date.now() + 11 * 60_000 }));
+
+    const stopped = resources.service.open(resources.descriptor.uri, options);
+    await cut.promise;
+    expect((await maintain()).deleted).toBe(1);
+    expect(failure(await stopped)._tag).toBe("ResourceCacheUnavailable");
+
+    for (let read = 0; read < 2; read += 1) {
+      const opened = success(await resources.service.open(resources.descriptor.uri, options));
+      expect(success(await consumeVerifiedResourceRead(opened))).toEqual(bytes);
+      expect((await maintain()).deleted).toBe(0);
+    }
+    expect(resources.fetchCount()).toBe(2);
 
     await closeFixture(resources.service, resources.blobStore);
   });

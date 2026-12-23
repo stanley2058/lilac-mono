@@ -67,13 +67,22 @@ function blobs(core: StressCore): string {
   return path.join(core.dataDir, "blobs");
 }
 
+/** The uploads that the cleanup of Core removes later, because their deadline is still to come. */
+async function awaitingDeadline(core: StressCore): Promise<ReadonlySet<string>> {
+  const directory = path.join(blobs(core), "expiry");
+  const deadlines = (await readdir(directory)).filter((deadline) => Number(deadline) > Date.now());
+  const ids = await Promise.all(deadlines.map((name) => readdir(path.join(directory, name))));
+  return new Set(ids.flat());
+}
+
 /** Files of uploads that did not end. Core has no other way to find them than its own cleanup. */
 async function checkAbandoned(core: StressCore, report: Report): Promise<void> {
   // test-wait-justification: Core runs maintenance once a minute and offers no trigger
   await Bun.sleep(MAINTENANCE_MS);
   const directory = path.join(blobs(core), "temporary");
   let bytes = 0;
-  const names = await readdir(directory);
+  const waiting = await awaitingDeadline(core);
+  const names = (await readdir(directory)).filter((name) => !waiting.has(name.split(".")[0]!));
   for (const name of names) bytes += (await stat(path.join(directory, name))).size;
   if (names.length)
     report("LEAK", `${names.length} abandoned uploads keep ${(bytes / MIB).toFixed(1)} MiB`);
