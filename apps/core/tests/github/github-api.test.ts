@@ -63,15 +63,19 @@ describe("GitHub HTTP error classification", () => {
 });
 
 describe("GitHub request retries", () => {
-  async function attemptTwice(refusal: Response) {
+  async function attemptTwice(refusal: Response, kind: "read" | "write" = "write") {
     const clock = instantClock();
     let attempts = 0;
-    const result = await retryGithubRequest(async () => {
-      attempts += 1;
-      return attempts === 1
-        ? await decodeGithubApiErrorResponse(refusal, "/repos/octo/repo/issues/1/comments")
-        : Result.ok("done");
-    }, new RetryBudget(clock));
+    const result = await retryGithubRequest(
+      kind,
+      async () => {
+        attempts += 1;
+        return attempts === 1
+          ? await decodeGithubApiErrorResponse(refusal, "/repos/octo/repo/issues/1/comments")
+          : Result.ok("done");
+      },
+      new RetryBudget(clock),
+    );
     return { result, waits: clock.waits };
   }
 
@@ -103,9 +107,21 @@ describe("GitHub request retries", () => {
   });
 
   it("does not repeat a request that GitHub refuses", async () => {
-    const { result, waits } = await attemptTwice(new Response("Locked", { status: 403 }));
+    const { result, waits } = await attemptTwice(new Response("Locked", { status: 403 }), "read");
 
     expect(result.isErr()).toBe(true);
     expect(waits).toEqual([]);
+  });
+
+  it("repeats a read after an outage, but not a write", async () => {
+    const outage = () => new Response("Bad gateway", { status: 502 });
+
+    const read = await attemptTwice(outage(), "read");
+    expect(read.result.isOk()).toBe(true);
+    expect(read.waits).toEqual([1_000]);
+
+    const write = await attemptTwice(outage(), "write");
+    expect(write.result.isErr()).toBe(true);
+    expect(write.waits).toEqual([]);
   });
 });

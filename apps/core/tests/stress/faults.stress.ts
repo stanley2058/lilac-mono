@@ -251,7 +251,16 @@ test("GitHub answers some calls with an error while it gets an answer", async ()
     const { core } = lane;
     const tag = core.model.script(id, () => ({ text: answer }));
     let comments = 0;
+    let issueReads = 0;
     github.fault = ({ method, path }, handle) => {
+      if (method === "GET" && path.endsWith("/issues/1")) {
+        issueReads += 1;
+        if (issueReads === 1)
+          return Response.json(
+            { message: "You have exceeded a secondary rate limit." },
+            { status: 403, headers: { "retry-after": "1" } },
+          );
+      }
       if (method !== "POST" || !path.endsWith("/issues/1/comments")) return handle();
       comments += 1;
       if (comments === 2)
@@ -277,6 +286,7 @@ test("GitHub answers some calls with an error while it gets an answer", async ()
           report("LOSS", `GitHub got ${posted().length} characters`);
         if (comments !== 4) report("FAILED", `Core posted ${comments} comments`);
         const left = await core.unhandled(BOUNDS.idleMs);
+        if (issueReads < 2) report("FAILED", "Core did not read the issue again");
         if (left) report("STUCK", left);
         return core.exitCode === null;
       },

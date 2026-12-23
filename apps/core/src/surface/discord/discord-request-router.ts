@@ -8,6 +8,7 @@ import type { JobWakeDelivery } from "../../jobs/job-service";
 import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
 import { captureError } from "../../shared/error-capture";
 import { consumerId } from "../../shared/event-bus-consumer";
+import { RetryBudget, retryTemporary, type RetryClock } from "../../shared/retry-temporary";
 import {
   createLogger,
   extractAiErrorLogDetails,
@@ -21,6 +22,7 @@ import {
   buildCoreLineageManifestV2,
   lilacEventTypes,
   type DeliveryDisposition,
+  type EventDeliveryContext,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
@@ -96,6 +98,7 @@ import {
   type PublishBusRequestInput,
   DiscordRequestDeliveryFailed,
   type DiscordRequestDeliveryPort,
+  DiscordRequestPublishAndCleanupFailed,
   type DiscordRequestPublishError,
   publishActiveChannelPrompt as publishActiveChannelPromptImpl,
   publishBusRequest as publishBusRequestImpl,
@@ -305,8 +308,15 @@ function requestPublishRoutingError(
   return new BusRequestRouterRoutingError({
     topic: "evt.adapter",
     cause: error,
+    unansweredRequest: { retryable: discordRequestPublishFailureIsTemporary(error) },
     message: "Bus request router failed while handling evt.adapter",
   });
+}
+
+function discordRequestPublishFailureIsTemporary(error: DiscordRequestPublishError): boolean {
+  if (error instanceof DiscordRequestDeliveryFailed) return false;
+  if (error instanceof DiscordRequestPublishAndCleanupFailed) return false;
+  return discordRequestCompositionFailurePolicy(error).retryable;
 }
 
 type ActiveSessionState = {
@@ -325,6 +335,8 @@ export class BusRequestRouterMissingHeadersError extends TaggedError(
 export class BusRequestRouterRoutingError extends TaggedError("BusRequestRouterRoutingError")<{
   readonly topic: "evt.request" | "evt.adapter";
   readonly cause: unknown;
+  /** Set when a user waits for the request that could not be published. */
+  readonly unansweredRequest?: { readonly retryable: boolean };
   readonly message: string;
 }> {}
 
@@ -483,9 +495,19 @@ function lifecycleDeliveryPolicy(
     case "BusRequestRouterMissingHeadersError":
       return "dead-letter";
     case "BusRequestRouterRoutingError":
-      return "park-pending";
+      return routingDeliveryPolicy(error);
   }
 }
+
+function routingDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDisposition {
+  return error.unansweredRequest?.retryable ? "retry" : "park-pending";
+}
+
+const LAST_DELIVERY_ATTEMPT = 5;
+const UNANSWERED_NOTICE =
+  "I could not start on this message. Please send it again in a few minutes.";
+/** About as long as the repeated deliveries of a message that is not part of a batch. */
+const BATCH_RETRY_LIMIT_MS = 30_000;
 
 function surfaceDeliveryPolicy(error: BusRequestRouterMissingHeadersError): DeliveryDisposition {
   switch (error._tag) {
@@ -497,7 +519,7 @@ function surfaceDeliveryPolicy(error: BusRequestRouterMissingHeadersError): Deli
 function adapterDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDisposition {
   switch (error._tag) {
     case "BusRequestRouterRoutingError":
-      return "park-pending";
+      return routingDeliveryPolicy(error);
   }
 }
 
@@ -893,6 +915,7 @@ export type StartDiscordRequestRouterInput = {
   routerGate?: (input: RouterGateInput) => Promise<RouterGateDecision>;
   logger?: Logger;
   relayOutputs?: DiscordRelayOutputRecorder;
+  retryClock?: RetryClock;
 };
 
 export function signalDiscordRequestRouterPlatformMismatch(
@@ -1337,7 +1360,8 @@ export async function startDiscordRequestRouter(
           );
         }
 
-        return captureRouterRouting("evt.request", async () => {
+        const waiting = pendingMentionReplyBatchBySession.get(sessionId)?.items.at(-1);
+        const routed = await captureRouterRouting("evt.request", async () => {
           if (msg.data.state === "running") {
             const current = activeBySession.get(sessionId);
             if (current?.requestId !== requestId) {
@@ -1366,6 +1390,10 @@ export async function startDiscordRequestRouter(
             }
           }
         });
+        if (routed.isErr()) {
+          await reportUnansweredMessage(routed.error, waiting?.msgRef, ctx);
+        }
+        return routed;
       },
       lifecycleDeliveryPolicy,
     ),
@@ -1462,7 +1490,7 @@ export async function startDiscordRequestRouter(
         consumerId: consumerId(`${subscriptionId}:adapter`),
         batch: { maxWaitMs: 1000 },
       },
-      async (msg) => {
+      async (msg, ctx) => {
         if (msg.type !== lilacEventTypes.EvtAdapterMessageCreated) {
           return Result.ok(undefined);
         }
@@ -1477,7 +1505,7 @@ export async function startDiscordRequestRouter(
         recordRequestLatencyStage(latencyRequestId, "adapterEventPublishedAt", msg.ts);
         recordRequestLatencyStage(latencyRequestId, "routerReceivedAt");
 
-        return captureRouterRouting("evt.adapter", async () => {
+        const routed = await captureRouterRouting("evt.adapter", async () => {
           if (env.perf.log) {
             const lagMs = Date.now() - msg.ts;
             const shouldWarn = lagMs >= env.perf.lagWarnMs;
@@ -1718,7 +1746,7 @@ export async function startDiscordRequestRouter(
               };
             })();
 
-            await publishSingleMessagePrompt({
+            const published = await publishSingleMessagePrompt({
               adapter,
               bus,
               cfg,
@@ -1732,6 +1760,7 @@ export async function startDiscordRequestRouter(
               modelOverride,
               raw,
             });
+            if (published.isErr()) return Result.err(published.error);
 
             logRouteDecision({
               decision: "forward",
@@ -1868,6 +1897,14 @@ export async function startDiscordRequestRouter(
             botMentionNames,
           });
         });
+        if (routed.isErr()) {
+          await reportUnansweredMessage(
+            routed.error,
+            parseDiscordMsgRefFromAdapterEvent(msg.data),
+            ctx,
+          );
+        }
+        return routed;
       },
       adapterDeliveryPolicy,
     ),
@@ -1880,6 +1917,36 @@ export async function startDiscordRequestRouter(
     },
   });
   if (adapterStartFailure) return adapterStartFailure;
+
+  async function reportUnansweredMessage(
+    error: BusRequestRouterRoutingError,
+    msgRef: MsgRef | undefined,
+    delivery?: EventDeliveryContext,
+  ): Promise<void> {
+    if (!msgRef || !error.unansweredRequest) return;
+    const comesAgain =
+      error.unansweredRequest.retryable &&
+      delivery !== undefined &&
+      delivery.mode !== "tail" &&
+      delivery.attempt < LAST_DELIVERY_ATTEMPT;
+    if (comesAgain) return;
+    const sent = await adapter.sendMsg(
+      { platform: "discord", channelId: msgRef.channelId },
+      { text: UNANSWERED_NOTICE, style: "plain" },
+      { replyTo: msgRef },
+    );
+    sent.match({
+      ok: () => undefined,
+      err: (sendError) =>
+        logger.warn(
+          "failed to report an unanswered message",
+          formatBridgeTaggedErrorForLog(sendError, {
+            sessionId: msgRef.channelId,
+            messageId: msgRef.messageId,
+          }),
+        ),
+    });
+  }
 
   function supersedeDebounceBuffer(sessionId: string) {
     debounceEpochs.set(sessionId, (debounceEpochs.get(sessionId) ?? 0) + 1);
@@ -2050,13 +2117,7 @@ export async function startDiscordRequestRouter(
       });
       const publishError = published.match({ ok: () => null, err: (error) => error });
       if (publishError) {
-        return Result.err(
-          new BusRequestRouterRoutingError({
-            topic: "evt.adapter",
-            cause: publishError,
-            message: "Bus request router failed while handling evt.adapter",
-          }),
-        );
+        return Result.err(publishError);
       }
       batch.items.shift();
     }
@@ -3004,8 +3065,8 @@ export async function startDiscordRequestRouter(
     const previousActive = activeBySession.get(sessionId);
     activeBySession.set(sessionId, { requestId, activeOutputMessageIds: new Set() });
 
-    const published: ResultType<void, BusRequestRouterRoutingError> =
-      await publishActiveChannelPrompt({
+    const publishBatch = (): Promise<ResultType<void, BusRequestRouterRoutingError>> =>
+      publishActiveChannelPrompt({
         adapter,
         bus,
         cfg,
@@ -3039,10 +3100,18 @@ export async function startDiscordRequestRouter(
         transformUserTextForMessageId: overrideCarrier?.messageId,
         markActive: false,
       });
-    published.match({
-      ok: () => undefined,
-      err: () => releaseDebounceClaim(sessionId, requestId, previousActive),
-    });
+    // The event of each message is acknowledged, so the bus does not deliver the batch again.
+    const published = await retryTemporary(
+      new RetryBudget(params.retryClock, BATCH_RETRY_LIMIT_MS),
+      publishBatch,
+      (error) => (error.unansweredRequest?.retryable && !superseded() ? 0 : null),
+    );
+    if (published.isErr()) {
+      releaseDebounceClaim(sessionId, requestId, previousActive);
+      if (!superseded()) {
+        await reportUnansweredMessage(published.error, newestBufferedMessage?.msgRef);
+      }
+    }
   }
 
   function releaseDebounceClaim(

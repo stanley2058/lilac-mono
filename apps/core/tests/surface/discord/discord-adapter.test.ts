@@ -1,4 +1,5 @@
-import { describe, expect, it, jest } from "bun:test";
+import { describe, expect, it, jest, spyOn } from "bun:test";
+import type { Logger } from "@stanley2058/simple-module-logger";
 import {
   ActivityType,
   ApplicationCommandOptionType,
@@ -2059,6 +2060,8 @@ describe("DiscordAdapter detached event supervision", () => {
         if (failure === panic) panicReported.resolve();
       },
     });
+    const { logger } = adapter as unknown as { logger: Logger };
+    const logged = spyOn(logger, "error").mockImplementation(() => undefined);
     await adapter.subscribe(async () => {
       throw new Error("ordinary handler failure");
     });
@@ -2076,6 +2079,11 @@ describe("DiscordAdapter detached event supervision", () => {
     await panicReported.promise;
 
     expect(reported).toEqual([panic]);
+    expect(logged).toHaveBeenCalledWith("Discord event was dropped", {
+      eventType: "adapter.request.cancel",
+      errorName: "Error",
+      errorMessage: "ordinary handler failure",
+    });
   });
 });
 

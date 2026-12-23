@@ -17,6 +17,7 @@ function fixture() {
     [];
   const pages: number[] = [];
   const deleted: number[] = [];
+  const posted: string[] = [];
   const api: typeof githubWebhookApi = {
     ...githubWebhookApi,
     getIssue: async () => ({ title: "issue", body: null, comments: 91 }),
@@ -33,6 +34,10 @@ function fixture() {
       deleted.push(reactionId);
     },
     hasGithubCollaboratorPermission: async () => true,
+    createIssueComment: async ({ body }) => {
+      posted.push(body);
+      return { id: 900 };
+    },
   };
   const bus = {
     publish: async (
@@ -70,6 +75,7 @@ function fixture() {
     api,
     pages,
     deleted,
+    posted,
     publications,
     run,
     comment,
@@ -106,5 +112,24 @@ describe("GitHub webhook dispatch", () => {
     await expect(f.run("issue_comment", f.comment)).rejects.toThrow("issue unavailable");
     expect(f.deleted).toEqual([43]);
     expect(getGithubLatestRequestForSession(f.session)).toBeUndefined();
+  });
+  it("says so when a request cannot start", async () => {
+    const f = fixture();
+    f.api.getIssue = async () => {
+      throw new Error("issue unavailable");
+    };
+    await expect(f.run("issue_comment", f.comment)).rejects.toThrow("issue unavailable");
+    expect(f.posted).toEqual([expect.stringContaining("@stanley: I could not start on this.")]);
+  });
+  it("does not call a person untrusted when GitHub cannot tell", async () => {
+    const f = fixture();
+    f.api.hasGithubCollaboratorPermission = async () => {
+      throw new Error("permission unavailable");
+    };
+    const comment = { ...f.comment.comment, author_association: "CONTRIBUTOR" };
+    await expect(f.run("issue_comment", { ...f.comment, comment })).rejects.toThrow(
+      "permission unavailable",
+    );
+    expect(f.posted).toEqual([expect.stringContaining("I could not start on this.")]);
   });
 });

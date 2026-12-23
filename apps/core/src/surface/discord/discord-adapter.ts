@@ -38,6 +38,7 @@ import {
   env,
   formatTaggedErrorForLog,
   getCoreConfig,
+  redactErrorTextForLog,
   resolveRouterSessionConfig,
   resolveModelRefResult,
   resolveDiscordDbPath,
@@ -289,6 +290,7 @@ import {
   type CustomCommandManager,
 } from "../../custom-commands/manager";
 import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { captureError } from "../../shared/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
 import type { DiscordContextReportProvider } from "./discord-context-report";
 import { THREAD_SEND_DISPOSITIONS, type ThreadSendResult } from "../thread-control";
@@ -2991,14 +2993,21 @@ export class DiscordAdapter
     for (const h of this.handlers) {
       const handled = Result.tryPromise({
         try: async () => await Promise.resolve().then(() => h(evt)),
-        catch: (cause): { kind: "panic"; panic: Panic } | { kind: "ordinary" } =>
-          Panic.is(cause) ? { kind: "panic", panic: cause } : { kind: "ordinary" },
+        catch: (cause): { kind: "panic"; panic: Panic } | { kind: "ordinary"; error: Error } =>
+          Panic.is(cause)
+            ? { kind: "panic", panic: cause }
+            : { kind: "ordinary", error: captureError(cause).cause },
       });
       void handled.then((result) =>
         result.match({
           ok: () => undefined,
           err: (captured) => {
-            if (captured.kind === "panic") this.reportDetachedPanic(captured.panic);
+            if (captured.kind === "panic") return this.reportDetachedPanic(captured.panic);
+            this.logger.error("Discord event was dropped", {
+              eventType: evt.type,
+              errorName: captured.error.name,
+              errorMessage: redactErrorTextForLog(captured.error.message),
+            });
           },
         }),
       );

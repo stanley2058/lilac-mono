@@ -677,6 +677,50 @@ export function createGithubWebhookApp(options: {
   return app;
 }
 
+async function reportFailedGithubStart(input: {
+  logger: Logger;
+  api: GithubWebhookApi;
+  repoFullName: string;
+  issueNumber: number;
+  login: string | undefined;
+}): Promise<void> {
+  const [owner, repo] = input.repoFullName.split("/");
+  if (!owner || !repo) return;
+  const mention = input.login ? `@${input.login}: ` : "";
+  const reported = await captureGithubWebhookOperation("report failed start", () =>
+    input.api.createIssueComment({
+      owner,
+      repo,
+      issueNumber: input.issueNumber,
+      body: markGithubAgentComment(
+        `${mention}I could not start on this. Please ask me again in a few minutes.`,
+      ),
+    }),
+  );
+  reported.match({
+    ok: () => undefined,
+    err: (error) =>
+      input.logger.warn("failed to report a failed start", formatTaggedErrorForLog(error)),
+  });
+}
+
+/** GitHub got its 200 already, so only a comment can show that the request did not start. */
+async function startGithubRequest(
+  asked: Omit<Parameters<typeof reportFailedGithubStart>[0], "logger" | "api">,
+  input: { logger: Logger; api: GithubWebhookApi },
+  start: () => Promise<string | null>,
+): Promise<string | null> {
+  let failed = true;
+  return await start()
+    .then((requestId) => {
+      failed = false;
+      return requestId;
+    })
+    .finally(async () => {
+      if (failed) await reportFailedGithubStart({ ...asked, ...input });
+    });
+}
+
 export async function handleEvent(input: {
   bus: LilacBus;
   logger: Logger;
@@ -693,18 +737,24 @@ export async function handleEvent(input: {
   requestId?: string;
 }> {
   const projected = input.projected;
+  const context = { logger: input.logger, api: input.api ?? githubWebhookApi };
   switch (projected.kind) {
     case "issue-comment-created": {
-      const repoFullName = projected.payload.repository.full_name;
-      const requestId = await onIssueCommentCreated({
-        bus: input.bus,
-        api: input.api ?? githubWebhookApi,
-        deliveryId: input.deliveryId,
-        logger: input.logger,
-        repoFullName,
-        payload: projected.payload,
-        botLogins: input.botLogins,
-      });
+      const { payload } = projected;
+      const repoFullName = payload.repository.full_name;
+      const requestId = await startGithubRequest(
+        { repoFullName, issueNumber: payload.issue.number, login: payload.comment.user?.login },
+        context,
+        () =>
+          onIssueCommentCreated({
+            ...context,
+            bus: input.bus,
+            deliveryId: input.deliveryId,
+            repoFullName,
+            payload,
+            botLogins: input.botLogins,
+          }),
+      );
       return {
         handled: Boolean(requestId),
         reason: requestId ? undefined : "issue_comment_not_triggered",
@@ -714,16 +764,21 @@ export async function handleEvent(input: {
       };
     }
     case "review-requested": {
-      const repoFullName = projected.payload.repository.full_name;
-      const requestId = await onReviewRequested({
-        bus: input.bus,
-        api: input.api ?? githubWebhookApi,
-        deliveryId: input.deliveryId,
-        logger: input.logger,
-        repoFullName,
-        payload: projected.payload,
-        botLogins: input.botLogins,
-      });
+      const { payload } = projected;
+      const repoFullName = payload.repository.full_name;
+      const requestId = await startGithubRequest(
+        { repoFullName, issueNumber: payload.pull_request.number, login: payload.sender?.login },
+        context,
+        () =>
+          onReviewRequested({
+            ...context,
+            bus: input.bus,
+            deliveryId: input.deliveryId,
+            repoFullName,
+            payload,
+            botLogins: input.botLogins,
+          }),
+      );
       return {
         handled: Boolean(requestId),
         reason: requestId ? undefined : "review_requested_not_for_bot",
@@ -735,10 +790,9 @@ export async function handleEvent(input: {
     case "pull-request-synchronize": {
       const repoFullName = projected.payload.repository.full_name;
       const requestId = await onPullRequestSynchronize({
+        ...context,
         bus: input.bus,
-        api: input.api ?? githubWebhookApi,
         deliveryId: input.deliveryId,
-        logger: input.logger,
         repoFullName,
         payload: projected.payload,
       });

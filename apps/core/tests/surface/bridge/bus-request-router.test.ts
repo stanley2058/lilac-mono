@@ -25,6 +25,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
+import { CustomCommandManager } from "../../../src/custom-commands/manager";
 import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
 import { resolveAuthenticatedRequestSafetyMode } from "../../../src/surface/builtin-surface-protocols";
 
@@ -76,13 +77,17 @@ import {
 import type { ModelMessage } from "ai";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
+import { instantClock } from "../../shared/instant-clock";
 import { ResourceStoreFailure, type ResourceRegistry } from "../../../src/resource";
+
+type DeliveryAttempt = Extract<EventDeliveryContext, { attempt: unknown }>["attempt"];
 
 type TestRawBus = RawBus & {
   readonly deliveryActions: Array<{ readonly topic: string; readonly action: RawDeliveryAction }>;
   readonly returnedStartFailures: EventDeliveryStartFailed[];
   readonly stoppedTopics: string[];
   activeSubscriptionCount(): number;
+  deliverAsAttempt(attempt: DeliveryAttempt): void;
   failPublicationsTo(topic: string, cause: unknown): void;
   failNextPublicationTo(topic: string, cause: unknown): void;
   failStartsFor(topic: string, cause: unknown): void;
@@ -263,6 +268,7 @@ function createInMemoryRawBus(): TestRawBus {
     done: PromiseWithResolvers<ResultType<void, EventDeliveryDoneError>>;
   }>();
 
+  let attempt: DeliveryAttempt = 1;
   const deliveryContext = (
     topic: string,
     id: string,
@@ -283,7 +289,7 @@ function createInMemoryRawBus(): TestRawBus {
       mode: opts.mode,
       evidence,
       deliveryId: "0000000000000000000000000000000000000000000000000000000000000000",
-      attempt: 1,
+      attempt,
       leaseDeadline: Date.now() + 60_000,
       signal: new AbortController().signal,
     };
@@ -294,6 +300,9 @@ function createInMemoryRawBus(): TestRawBus {
     returnedStartFailures,
     stoppedTopics,
     activeSubscriptionCount: () => deliverySubs.size,
+    deliverAsAttempt: (next) => {
+      attempt = next;
+    },
     failPublicationsTo: (topic, cause) => {
       publicationFailures.set(topic, cause);
     },
@@ -465,7 +474,13 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     });
   }
 
-  async sendMsg(_sessionRef: SessionRef, _content: ContentOpts, _opts?: SendOpts) {
+  readonly sent: Array<{ text?: string; replyTo?: string }> = [];
+  readonly #noticeSent = Promise.withResolvers<void>();
+  readonly noticeSent = this.#noticeSent.promise;
+
+  async sendMsg(_sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
+    this.sent.push({ text: content.text, replyTo: opts?.replyTo?.messageId });
+    this.#noticeSent.resolve();
     return Result.ok({ platform: "discord", channelId: "unused", messageId: "unused" } as const);
   }
 
@@ -605,6 +620,10 @@ function routingConfig(
     },
     ...(options.entity ? { entity: options.entity } : {}),
   };
+}
+
+function discordUnavailable(operation: "read-message" | "list-messages") {
+  return new SurfaceUnavailable({ platform: "discord", operation, message: "unavailable" });
 }
 
 function discordMessage(
@@ -1600,6 +1619,90 @@ describe("startBusRequestRouter", () => {
     await router.stop();
   });
 
+  it.each([
+    ["delivers a message again after a temporary failure", 1, "unavailable", "retry", false],
+    ["says so when the last delivery fails", 5, "unavailable", "retry", true],
+    ["says so at once when a repeat cannot help", 1, "forbidden", "park-pending", true],
+  ] as const)("%s", async (_name, attempt, reason, disposition, noticed) => {
+    const messages = [
+      discordMessage("chan", "m1", {
+        text: "<@bot> hello",
+        raw: { reference: { messageId: "m0", channelId: "chan" } },
+      }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    spyOn(adapter, "readMsg").mockImplementation(async () =>
+      Result.err(
+        reason === "unavailable"
+          ? discordUnavailable("read-message")
+          : new SurfacePermissionDenied({
+              platform: "discord",
+              operation: "read-message",
+              message: "forbidden",
+            }),
+      ),
+    );
+    const { raw, received, publishMessage, stop } = await startRouting({
+      messages,
+      adapter,
+      config: routingConfig({ defaultMode: "mention" }),
+    });
+    raw.deliverAsAttempt(attempt);
+
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(received).toEqual([]);
+    expect(raw.deliveryActions.at(-1)?.action.disposition).toBe(disposition);
+    expect(adapter.sent).toEqual(
+      noticed ? [{ text: expect.stringContaining("Please send it again"), replyTo: "m1" }] : [],
+    );
+    await stop();
+  });
+
+  it("starts a mention once when its second delivery succeeds", async () => {
+    const messages = [
+      discordMessage("chan", "m0", { text: "earlier" }),
+      discordMessage("chan", "m1", {
+        text: "<@bot> hello",
+        raw: { reference: { messageId: "m0", channelId: "chan" } },
+      }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    const failure = Result.err(discordUnavailable("read-message"));
+    const reads = spyOn(adapter, "readMsg").mockResolvedValue(failure);
+    const { raw, received, publishMessage, stop } = await startRouting({
+      messages,
+      adapter,
+      config: routingConfig({ defaultMode: "mention" }),
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+    reads.mockRestore();
+    raw.deliverAsAttempt(2);
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(received).toHaveLength(1);
+    expect(received[0].headers?.request_id).toBe("discord:chan:m1");
+    expect(received[0].data.queue).toBe("prompt");
+    expect(adapter.sent).toEqual([]);
+    await stop();
+  });
+
+  it("says so when a custom command cannot be published", async () => {
+    const messages = [discordMessage("chan", "m1", { text: "/deploy" })];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    const customCommands = new CustomCommandManager("unused");
+    spyOn(customCommands, "peekTextName").mockReturnValue("deploy");
+    const { raw, publishMessage, stop } = await startRouting({ messages, adapter, customCommands });
+    raw.failPublicationsTo("cmd.request", new Error("request publication failed"));
+
+    await publishMessage("m1");
+
+    expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("park-pending");
+    expect(adapter.sent).toHaveLength(1);
+    await stop();
+  });
+
   it("links a relay to the output of the request it steered or started", async () => {
     const sessionId = "relay-session";
     const relay = {
@@ -2353,10 +2456,10 @@ describe("startBusRequestRouter", () => {
       discordMessage(sessionId, "m2", { text: "<@bot> hi", ts: now + 1 }),
     ];
     const adapter = new FakeAdapter(messagesByRef(messages));
-    const listFailure = new SurfaceUnavailable({
+    const listFailure = new SurfacePermissionDenied({
       platform: "discord",
       operation: "list-messages",
-      message: "unavailable",
+      message: "forbidden",
     });
     const listMsg = adapter.listMsg.bind(adapter);
     let listCalls = 0;
@@ -2381,6 +2484,41 @@ describe("startBusRequestRouter", () => {
     expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:m2`);
     expect(received[0].data.queue).toBe("prompt");
 
+    await stop();
+  });
+
+  it.each([
+    ["starts a batch after a failure that passes", 2, 1],
+    ["says so when a batch cannot start", Number.POSITIVE_INFINITY, 0],
+  ])("%s", async (_name, failures, expectedRequests) => {
+    const messages = [discordMessage("chan", "m1", { text: "hello there" })];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    const listMsg = adapter.listMsg.bind(adapter);
+    let listCalls = 0;
+    spyOn(adapter, "listMsg").mockImplementation(async (sessionRef, opts) => {
+      listCalls += 1;
+      return listCalls <= failures
+        ? Result.err(discordUnavailable("list-messages"))
+        : await listMsg(sessionRef, opts);
+    });
+    const clock = instantClock();
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages,
+      adapter,
+      config: routingConfig({ gate: false }),
+      retryClock: clock,
+    });
+    const settled = Promise.race([waitForRequest(), adapter.noticeSent]);
+
+    await triggerRouterDebounce(() => publishMessage("m1"), settled);
+
+    expect(received).toHaveLength(expectedRequests);
+    expect(clock.waits.slice(0, 2)).toEqual([1_000, 2_000]);
+    expect(adapter.sent).toEqual(
+      expectedRequests === 0
+        ? [{ text: expect.stringContaining("Please send it again"), replyTo: "m1" }]
+        : [],
+    );
     await stop();
   });
 
@@ -3625,7 +3763,7 @@ describe("startBusRequestRouter", () => {
           .filter(({ topic }) => topic === "evt.adapter")
           .map(({ action }) => action.disposition)
           .at(-1),
-      ).toBe("park-pending");
+      ).toBe("retry");
 
       failComposition = false;
       await publishReply({
@@ -3660,7 +3798,7 @@ describe("startBusRequestRouter", () => {
           .filter(({ topic }) => topic === "evt.adapter")
           .map(({ action }) => action.disposition)
           .slice(-2),
-      ).toEqual(["park-pending", "commit"]);
+      ).toEqual(["retry", "commit"]);
 
       await publishLifecycle(bus, "resolved", requestTwo, sessionId);
 

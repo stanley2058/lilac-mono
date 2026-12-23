@@ -80,6 +80,9 @@ export class GithubApiError extends Error {
   }
 }
 
+/** GitHub answered, so another attempt would get the same response. */
+class GithubApiInvalidResponse extends GithubApiError {}
+
 function githubApiError(input: {
   status: number;
   statusText: string;
@@ -142,12 +145,22 @@ function githubRetryAfterMs(error: GithubApiError): number | null {
   return 60_000;
 }
 
-/** A rate limit refuses the request before it has an effect, so any method can be repeated. */
+function isGithubOutage(error: GithubApiError): boolean {
+  return error.status >= 500 && !(error instanceof GithubApiInvalidResponse);
+}
+
+/**
+ * A rate limit refuses a request before it has an effect, so any request can be repeated. After an
+ * outage only a read can, because the outcome of a write is not known.
+ */
 export async function retryGithubRequest<T>(
+  kind: "read" | "write",
   attempt: () => Promise<ResultType<T, GithubApiError>>,
   budget = new RetryBudget(),
 ): Promise<ResultType<T, GithubApiError>> {
-  return await retryTemporary(budget, attempt, githubRetryAfterMs);
+  return await retryTemporary(budget, attempt, (error) =>
+    kind === "read" && isGithubOutage(error) ? 0 : githubRetryAfterMs(error),
+  );
 }
 
 function headers(token: string, extra?: Record<string, string>): HeadersInit {
@@ -246,7 +259,7 @@ async function githubFetchJsonResult<T>(
   const decoded = input.schema.safeParse(value);
   if (!decoded.success) {
     return Result.err(
-      new GithubApiError(
+      new GithubApiInvalidResponse(
         502,
         input.path,
         `GitHub API returned an invalid response at ${input.path}`,
@@ -268,7 +281,10 @@ function adaptGithubApiResultToHost<T>(
 }
 
 async function githubFetchJson<T>(input: GithubJsonRequest<T>): Promise<T> {
-  return adaptGithubApiResultToHost(await retryGithubRequest(() => githubFetchJsonResult(input)));
+  const kind = (input.method ?? "GET") === "GET" ? "read" : "write";
+  return adaptGithubApiResultToHost(
+    await retryGithubRequest(kind, () => githubFetchJsonResult(input)),
+  );
 }
 
 type GithubNoBodyRequest = {
@@ -297,7 +313,9 @@ async function githubFetchNoBodyResult(
 }
 
 async function githubFetchNoBody(input: GithubNoBodyRequest): Promise<void> {
-  adaptGithubApiResultToHost(await retryGithubRequest(() => githubFetchNoBodyResult(input)));
+  adaptGithubApiResultToHost(
+    await retryGithubRequest("write", () => githubFetchNoBodyResult(input)),
+  );
 }
 
 export async function addEyesReactionToIssue(input: {
@@ -661,7 +679,7 @@ export async function hasGithubCollaboratorPermission(input: {
     (await getGithubAppAuthOrNull({ dataDir: env.dataDir })) ??
     (await getGithubUserAuthOrNull({ dataDir: env.dataDir }));
   if (!auth) return false;
-  const permission = await retryGithubRequest(() =>
+  const permission = await retryGithubRequest("read", () =>
     githubFetchJsonResult({
       apiBaseUrl: auth.apiBaseUrl,
       token: auth.token,
@@ -669,8 +687,13 @@ export async function hasGithubCollaboratorPermission(input: {
       schema: z.object({ permission: z.string() }),
     }),
   );
-  return permission.match({
-    ok: (value) => ["admin", "maintain", "write"].includes(value.permission),
-    err: () => false,
-  });
+  if (permission.isErr()) {
+    const error = permission.error;
+    // An outage says nothing about this person.
+    if (isGithubOutage(error) || error.rateLimit) {
+      return adaptGithubApiResultToHost(Result.err(error));
+    }
+    return false;
+  }
+  return ["admin", "maintain", "write"].includes(permission.value.permission);
 }
