@@ -353,6 +353,30 @@ describe("native search authority", () => {
     ).toEqual(["question", "fourth_words"]);
   });
 
+  test("lets an answer go on after a search", () => {
+    const running = thread("alice", "Running", "question");
+    const append = (word: string) =>
+      store
+        .appendMessage(
+          running.id,
+          0,
+          running.turnId,
+          { id: `msg_${word}`, role: "assistant", parts: [{ type: "text", text: word }] },
+          `evt_${word}`,
+        )
+        .unwrap();
+    const found = (query: string) =>
+      messages
+        .searchMessages("alice", { query, limit: 10 })
+        .unwrap()
+        .map((row) => row.text);
+    expect(found("question")).toEqual(["question"]);
+
+    append("second_piece");
+    append("third_piece");
+    expect(found("_piece").sort()).toEqual(["second_piece", "third_piece"]);
+  });
+
   test("preserves SQLite title case folding, rollback recovery, and malformed-thread isolation", () => {
     const unicodeThread = thread("alice", "AΣ漢字", "unrelated message body");
     const unicodeHits = messages.searchMessages("alice", { query: "Σ漢字", limit: 10 }).unwrap();

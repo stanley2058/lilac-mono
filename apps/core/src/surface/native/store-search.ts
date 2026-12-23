@@ -183,6 +183,7 @@ function createSearchIndexTriggers(db: Database): void {
     whereClause: "new.kind = 'thread' AND json_valid(new.data_json)",
   });
 
+  // An upsert of a record overrides `OR IGNORE` in its triggers, so a second change would fail there.
   db.run(`
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_messages_ai
     AFTER INSERT ON temp.native_search_messages
@@ -234,19 +235,19 @@ function createSearchIndexTriggers(db: Database): void {
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_ai
     AFTER INSERT ON main.native_records WHEN new.kind = 'turn'
     BEGIN
-      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (new.id);
+      INSERT INTO temp.native_search_changed_turns(record_id) VALUES (new.id) ON CONFLICT DO NOTHING;
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_au
     AFTER UPDATE ON main.native_records WHEN old.kind = 'turn' OR new.kind = 'turn'
     BEGIN
-      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (old.id), (new.id);
+      INSERT INTO temp.native_search_changed_turns(record_id) VALUES (old.id), (new.id) ON CONFLICT DO NOTHING;
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_ad
     AFTER DELETE ON main.native_records WHEN old.kind = 'turn'
     BEGIN
-      INSERT OR IGNORE INTO temp.native_search_changed_turns(record_id) VALUES (old.id);
+      INSERT INTO temp.native_search_changed_turns(record_id) VALUES (old.id) ON CONFLICT DO NOTHING;
     END;
   `);
 }
