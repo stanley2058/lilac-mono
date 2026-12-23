@@ -2292,12 +2292,13 @@ describe("auto-compaction internals", () => {
 describe("text estimate", () => {
   const CHINESE = "資料庫連線逾時請檢查設定檔案";
 
-  it("counts a character outside ASCII as one token and four ASCII characters as one", () => {
+  it("counts a character by what its script takes", () => {
     const tokens = (content: string) =>
       __autoCompactionInternals.estimateMessageTokens({ role: "user", content });
     expect(tokens("a".repeat(400))).toBe(100);
     expect(tokens(CHINESE.repeat(10))).toBe(140);
     expect(tokens("😀".repeat(10))).toBe(10);
+    expect(tokens("Время".repeat(10))).toBe(25);
     expect(tokens(`${"a".repeat(8)}é`)).toBe(3);
   });
 

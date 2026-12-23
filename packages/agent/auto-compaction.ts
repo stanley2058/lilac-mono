@@ -43,10 +43,14 @@ function stringifyUnknown(value: unknown): string {
 
 const ASCII_CHARS_PER_TOKEN = 4;
 
-/** Outside ASCII a character takes about one token, so it weighs as much as four ASCII characters. */
+/**
+ * Outside ASCII a character takes about one token, so it weighs as much as four ASCII characters.
+ * Greek, Cyrillic, Hebrew, and Arabic words share tokens and take about half of that.
+ */
 function charWeight(text: string, index: number): number {
   const unit = text.charCodeAt(index);
   if (unit < 0x80) return 1;
+  if (unit >= 0x370 && unit < 0x800) return ASCII_CHARS_PER_TOKEN / 2;
   const isSecondHalfOfPair = unit >= 0xdc00 && unit <= 0xdfff;
   return isSecondHalfOfPair ? 0 : ASCII_CHARS_PER_TOKEN;
 }
