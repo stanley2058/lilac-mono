@@ -297,7 +297,7 @@ Each lane is one file, and the last command runs one of them:
 | `history` | Long threads, compaction, images, and steering |
 | `fanout` | Wide workflows, many threads at once, and agents after many old requests |
 | `memory` | Search, summaries, and discovery over old threads and Discord messages |
-| `storage` | Attachments, cut-off uploads, and slow S3 |
+| `storage` | Attachments, large and cut-off uploads, and slow S3 |
 | `browser` | The web app in a headless browser: long answers, lost connections, and a full browser store |
 
 All of them take about 9 minutes with four lanes at a time, or 25 at the full sizes with two. None runs in CI. They

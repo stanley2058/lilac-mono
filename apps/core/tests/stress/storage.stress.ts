@@ -179,7 +179,33 @@ test.concurrent("a crash while Core stores a tool result", async () => {
   check(`${id}-close`, closed);
 });
 
-async function upload(lane: Lane, thread: string, file: File): Promise<string> {
+/** A body that a client sends at this speed. */
+function slowly(body: Uint8Array<ArrayBuffer>, bytesPerSecond: number): ReadableStream<Uint8Array> {
+  const began = performance.now();
+  let sent = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      const early = (sent / bytesPerSecond) * 1_000 - (performance.now() - began);
+      // test-wait-justification: the pause is the speed of the connection, which is what the case tests
+      if (early > 0) await Bun.sleep(early);
+      controller.enqueue(body.slice(sent, sent + MIB));
+      sent += MIB;
+      if (sent >= body.length) controller.close();
+    },
+  });
+}
+
+async function uploadAll(uploads: readonly Promise<string>[], report: Report): Promise<void> {
+  for (const result of await Promise.allSettled(uploads))
+    if (result.status === "rejected") report("FAILED", String(result.reason));
+}
+
+async function upload(
+  lane: Lane,
+  thread: string,
+  file: File,
+  body: BodyInit = file.body,
+): Promise<string> {
   const { session, core } = lane;
   const { id } = await session.rpc.resources.reserve({
     threadId: thread,
@@ -196,11 +222,33 @@ async function upload(lane: Lane, thread: string, file: File): Promise<string> {
       "content-type": "application/octet-stream",
       "content-length": String(file.size),
     },
-    body: file.body,
+    body,
   });
   if (status >= 300) throw new Error(`The upload of ${file.name} got ${status}`);
   return id;
 }
+
+test("large uploads over a slow connection", async () => {
+  const id = "local-slow-upload";
+  const findings = await withLane(id, {}, async (lane, findings) => {
+    const [file] = files(1, 500 * MIB);
+    const observed = await lane.observe({
+      id,
+      payloadBytes: 0,
+      action: async (report) => {
+        const thread = await lane.session.createThread(id);
+        // Core ends itself when its heap is too large for three checks, 5 s apart, so these take longer.
+        const uploads = Array.from({ length: 3 }, (_, index) =>
+          upload(lane, thread, { ...file!, name: `${index}.bin` }, slowly(file!.body, 12 * MIB)),
+        );
+        await uploadAll(uploads, report);
+        return true;
+      },
+    });
+    findings.push(...observed.findings);
+  });
+  check(id, findings);
+});
 
 test("uploads to slow S3 storage", async () => {
   const s3 = await FakeS3.start();
@@ -239,11 +287,10 @@ test("uploads to slow S3 storage", async () => {
       const slow = await lane.observe({
         id: "s3-slow-upload",
         payloadBytes: 0,
-        action: async () => {
+        action: async (report) => {
           const thread = await lane.session.createThread("s3-slow-upload");
           const uploads = files(2, 500 * MIB).map((file) => upload(lane, thread, file));
-          // They fail when Core ends, which the lane reports.
-          await Promise.allSettled(uploads);
+          await uploadAll(uploads, report);
           return true;
         },
       });

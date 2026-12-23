@@ -101,10 +101,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "crash-artifact": ["LEAK"],
   // The output that a command had written so far stays in /tmp.
   "crash-artifact-close": ["LEAK"],
-  // The S3 writer takes everything at once and holds what the connection has not sent.
-  "s3-large-upload": ["MEMORY"],
-  // The same. When that lasts for three memory checks, Core ends itself.
-  "s3-slow-upload": ["EXIT", "MEMORY"],
   // The page renders the whole answer again for each piece of it.
   "browser-stream": ["STALL"],
   // The page puts each row of a table in the document.
@@ -138,8 +134,6 @@ const POSSIBLE: Readonly<Record<string, readonly Verdict[]>> = {
   // A change in any thread between two calls of the page makes it load everything again. Now and then the
   // page gets through on its first try.
   "browser-open-busy": ["AMPLIFY"],
-  // Core already refuses connections while it ends itself.
-  "s3-slow-upload": ["BLEED"],
   // Reading 1,000 MiB back from memory gives other work few turns.
   "s3-large": ["STALL"],
   // The next cycle can come while the canary runs, or while Core stops.
