@@ -1573,7 +1573,7 @@ function maybeNormalizeResponsesSseResponse(input: {
   const reader = source.getReader();
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
-  let buffered = "";
+  const splitter = createSseFrameSplitter();
   let sawTerminalEvent = false;
   let released = false;
 
@@ -1621,12 +1621,7 @@ function maybeNormalizeResponsesSseResponse(input: {
           try: () => {
             const { value, done } = readOutcome.value;
             if (!done && value) {
-              buffered += decoder.decode(value, { stream: true });
-              while (true) {
-                const split = findSseFrameDelimiter(buffered);
-                if (!split) break;
-                const frame = buffered.slice(0, split.index);
-                buffered = buffered.slice(split.index + split.delimiterLength);
+              for (const frame of splitter.push(decoder.decode(value, { stream: true }))) {
                 flushFrame(controller, frame);
                 emittedFrame = true;
               }
@@ -1646,9 +1641,7 @@ function maybeNormalizeResponsesSseResponse(input: {
 
       const completed = Result.try({
         try: () => {
-          const tail = decoder.decode();
-          if (tail.length > 0) buffered += tail;
-          if (buffered.length > 0) flushFrame(controller, buffered);
+          flushFrame(controller, splitter.rest() + decoder.decode());
         },
         catch: (cause) => ({ restoreCause: () => cause }),
       });
@@ -1876,31 +1869,29 @@ function readNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function findSseFrameDelimiter(buffer: string): { index: number; delimiterLength: number } | null {
-  const idxCrlf = buffer.indexOf("\r\n\r\n");
-  const idxLf = buffer.indexOf("\n\n");
-  const idxCr = buffer.indexOf("\r\r");
+function createSseFrameSplitter(): { push(text: string): string[]; rest(): string } {
+  const delimiter = /\r\n\r\n|\n\n|\r\r/g;
+  const searched: string[] = [];
+  // The last characters can be the start of a delimiter that the next chunk completes.
+  let open = "";
 
-  let bestIndex = -1;
-  let bestLength = 0;
-
-  if (idxCrlf >= 0 && (bestIndex < 0 || idxCrlf < bestIndex)) {
-    bestIndex = idxCrlf;
-    bestLength = 4;
-  }
-
-  if (idxLf >= 0 && (bestIndex < 0 || idxLf < bestIndex)) {
-    bestIndex = idxLf;
-    bestLength = 2;
-  }
-
-  if (idxCr >= 0 && (bestIndex < 0 || idxCr < bestIndex)) {
-    bestIndex = idxCr;
-    bestLength = 2;
-  }
-
-  if (bestIndex < 0) return null;
-  return { index: bestIndex, delimiterLength: bestLength };
+  return {
+    push(text) {
+      const frames: string[] = [];
+      open += text;
+      let start = 0;
+      for (const match of open.matchAll(delimiter)) {
+        frames.push(searched.join("") + open.slice(start, match.index));
+        searched.length = 0;
+        start = match.index + match[0].length;
+      }
+      const end = Math.max(start, open.length - 3);
+      searched.push(open.slice(start, end));
+      open = open.slice(end);
+      return frames;
+    },
+    rest: () => searched.join("") + open,
+  };
 }
 
 function getRequestMethod(input: FetchInput, init?: FetchInit): string {

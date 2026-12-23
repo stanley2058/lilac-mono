@@ -917,6 +917,48 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     expect(text).toContain("data: [DONE]");
   });
 
+  it.each(["\n\n", "\r\r", "\r\n\r\n"])(
+    "splits SSE frames at %j wherever a chunk ends",
+    async (delimiter) => {
+      const events = [
+        { type: "response.created", response: { id: "resp_1" } },
+        { type: "response.output_text.delta", delta: "a" },
+        { type: "response.completed", response: { id: "resp_1" } },
+      ].map((event) => `data: ${JSON.stringify(event)}`);
+      const body = events.map((event) => event + delimiter).join("");
+      let chunks: readonly string[] = [];
+      globals.fetch = (async () =>
+        chunkedEventStreamResponse(chunks)) as unknown as typeof globalThis.fetch;
+      const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "sse" });
+
+      for (let size = 1; size <= body.length; size++) {
+        chunks = body.match(new RegExp(`[^]{1,${size}}`, "gu")) ?? [];
+        const response = await wsFetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          body: JSON.stringify({ stream: true, input: "hi" }),
+        });
+        expect(await response.text()).toBe(events.map((event) => `${event}\n\n`).join(""));
+      }
+      wsFetch.close();
+    },
+  );
+
+  it("reads a large SSE frame in time that grows with its size", async () => {
+    const image = JSON.stringify({ type: "response.completed", image: "a".repeat(32_000_000) });
+    const chunks = `data: ${image}\n\n`.match(/[^]{1,16384}/gu) ?? [];
+    globals.fetch = (async () =>
+      chunkedEventStreamResponse(chunks)) as unknown as typeof globalThis.fetch;
+    const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "sse" });
+
+    const response = await wsFetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify({ stream: true, input: "hi" }),
+    });
+
+    expect((await response.text()).length).toBe(image.length + "data: \n\n".length);
+    wsFetch.close();
+  }, 5_000);
+
   it("rejects SSE EOF without a terminal response event", async () => {
     globals.fetch = (async () =>
       eventStreamResponse(
