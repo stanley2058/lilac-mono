@@ -2334,6 +2334,7 @@ export async function createCoreRuntime(
           stopWorkflowActionResolver = await startWorkflowActionResolver({
             bus: durableBus,
             store: activeDurableWorkflowStore,
+            ports: workflowProgressPorts,
             subscriptionId: subId(subscriptionPrefix, "workflow-actions"),
             surfaceProtocolResolver: registry.protocolResolver(),
             reportFatalError,

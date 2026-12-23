@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  EVENT_DEAD_LETTER_MAX_ATTEMPTS,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
@@ -14,6 +15,7 @@ import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils"
 import { DurableWorkflowStore, type WorkflowActionOutboxEntry } from "./durable-workflow-store";
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { sha256 } from "./workflow-definition";
+import { findWorkflowProgressPort } from "./workflow-progress-projector";
 import type { MsgRef } from "../surface/types";
 import type {
   ResolvedSurfaceProtocol,
@@ -21,6 +23,8 @@ import type {
 } from "../surface/runtime-descriptor";
 import type { SurfaceRefInvalid } from "../surface/protocol";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+
+const ACTION_FAILED_TEXT = "Your choice could not be stored. Please choose again.";
 
 const surfaceActionEventSchema = z.strictObject({
   actionId: z.string().min(16).max(200),
@@ -251,6 +255,7 @@ function adaptWorkflowActionSubscriptionStopResultToHost(
 export async function startWorkflowActionResolver(input: {
   bus: LilacBus;
   store: DurableWorkflowStore;
+  ports?: Parameters<typeof findWorkflowProgressPort>[0];
   subscriptionId: string;
   surfaceProtocolResolver?: SurfaceProtocolResolver;
   now?: () => number;
@@ -317,6 +322,22 @@ export async function startWorkflowActionResolver(input: {
       draining = false;
     });
   };
+  async function reportFailedAction({
+    platform,
+    messageRef,
+  }: EvtAdapterActionInvokedData): Promise<void> {
+    const port = input.ports && findWorkflowProgressPort(input.ports, platform)?.port;
+    const sent = await port?.send({
+      channelId: messageRef.channelId,
+      content: { text: ACTION_FAILED_TEXT },
+      replyToMessageId: messageRef.messageId,
+    });
+    if (!sent?.isErr() || sent.error.kind !== "failed") return;
+    logger.warn("failed to tell the user about a failed workflow action", {
+      messageId: messageRef.messageId,
+      ...formatTaggedErrorForLog(sent.error.error),
+    });
+  }
   async function startWorkflowActionSubscriptionResult(): Promise<
     ResultType<WorkflowActionResolverSubscription, EventDeliveryStartFailed>
   > {
@@ -328,7 +349,7 @@ export async function startWorkflowActionResolver(input: {
         consumerId: workflowConsumerId(input.subscriptionId),
         batch: { maxWaitMs: 1_000 },
       },
-      async (message): Promise<ResultType<void, WorkflowActionResolverDeliveryError>> => {
+      async (message, ctx): Promise<ResultType<void, WorkflowActionResolverDeliveryError>> => {
         if (stopping) {
           return Result.err(
             new WorkflowActionResolverStopping({
@@ -373,7 +394,14 @@ export async function startWorkflowActionResolver(input: {
           return Result.ok({ action, event });
         });
         return handled.match<() => Promise<ResultType<void, WorkflowActionResolverDeliveryError>>>({
-          err: (error) => () => Promise.resolve(Result.err(error)),
+          err: (error) => async () => {
+            const lastAttempt =
+              ctx.mode !== "tail" && ctx.attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS;
+            if (lastAttempt && error._tag === "WorkflowActionPersistenceFailed") {
+              await reportFailedAction(message.data);
+            }
+            return Result.err(error);
+          },
           ok: (value) => () => finishAction(value),
         })();
 

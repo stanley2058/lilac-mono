@@ -20,6 +20,7 @@ import {
 } from "@stanley2058/lilac-utils";
 import {
   buildCoreLineageManifestV2,
+  EVENT_DEAD_LETTER_MAX_ATTEMPTS,
   lilacEventTypes,
   type DeliveryDisposition,
   type EventDeliveryContext,
@@ -504,7 +505,6 @@ function routingDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDis
   return error.unansweredRequest?.retryable ? "retry" : "park-pending";
 }
 
-const LAST_DELIVERY_ATTEMPT = 5;
 const UNANSWERED_NOTICE =
   "I could not start on this message. Please send it again in a few minutes.";
 /** About as long as the repeated deliveries of a message that is not part of a batch. */
@@ -1929,7 +1929,7 @@ export async function startDiscordRequestRouter(
       error.unansweredRequest.retryable &&
       delivery !== undefined &&
       delivery.mode !== "tail" &&
-      delivery.attempt < LAST_DELIVERY_ATTEMPT;
+      delivery.attempt < EVENT_DEAD_LETTER_MAX_ATTEMPTS;
     if (comesAgain) return;
     const sent = await adapter.sendMsg(
       { platform: "discord", channelId: msgRef.channelId },

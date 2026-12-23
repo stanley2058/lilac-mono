@@ -118,7 +118,7 @@ function workflowProgressSurfaceCallFailure(
   }
 }
 
-function findWorkflowProgressPort(
+export function findWorkflowProgressPort(
   ports: ReadonlyMap<RegisteredSurfacePlatform, RegisteredSurfaceWorkflowProgressRegistration>,
   platform: string,
 ): RegisteredSurfaceWorkflowProgressRegistration | undefined {

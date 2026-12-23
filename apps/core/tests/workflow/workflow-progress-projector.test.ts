@@ -1728,6 +1728,49 @@ describe("WorkflowProgressProjector", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("tells the user when a button press could not be stored", async () => {
+    const dbPath = tempDbPath("workflow-action-store-failure");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const adapter = new ProjectionAdapter();
+    const bus = createLilacBus(new CapturingRawBus());
+    const resolver = await startWorkflowActionResolverProduction({
+      bus,
+      store,
+      ports: projectionPorts(adapter),
+      subscriptionId: "action-store-failure",
+      surfaceProtocolResolver: TEST_SURFACE_PROTOCOL_RESOLVER,
+      // The test bus has no store for dead letters.
+      reportFatalError: () => undefined,
+    });
+    const applied = spyOn(store, "applySurfaceAction").mockImplementation(() =>
+      Result.err(
+        new DurableWorkflowSqliteDriverFailure({
+          operation: "apply-surface-action",
+          code: "SQLITE_BUSY",
+          message: "database is locked",
+        }),
+      ),
+    );
+    try {
+      await bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
+        actionId: "a-token-of-a-button",
+        platform: "discord",
+        userId: "user-1",
+        messageRef: { platform: "discord", channelId: "channel-1", messageId: "card-1" },
+        ts: 21,
+      });
+      expect(applied).toHaveBeenCalledTimes(5);
+      expect(adapter.contents.map(({ text }) => text)).toEqual([
+        "Your choice could not be stored. Please choose again.",
+      ]);
+    } finally {
+      applied.mockRestore();
+      await resolver.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("commits actions with mismatched refs or unregistered platforms as malformed", async () => {
     const dbPath = tempDbPath("workflow-malformed-action-commit");
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
