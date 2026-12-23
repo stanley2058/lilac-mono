@@ -1,18 +1,20 @@
 import { Result } from "better-result";
 
 import type { GithubSessionRef, MsgRef } from "../../types";
-import type {
-  SurfaceOperationResult,
-  SurfaceOutputPart,
-  SurfaceOutputPartDisposition,
-  SurfaceOutputResult,
-  SurfaceOutputStream,
+import {
+  SurfaceUnavailable,
+  type SurfaceOperationResult,
+  type SurfaceOutputPart,
+  type SurfaceOutputPartDisposition,
+  type SurfaceOutputResult,
+  type SurfaceOutputStream,
 } from "../../adapter";
 
 import { markGithubAgentComment } from "../../../github/github-comment-marker";
 import { githubReplyPrefix } from "../../../github/github-ids";
 import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
 
+export const COMMENT_LOOKUP_PAGE_SIZE = 100;
 const COMMENT_LOOKUP_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 const COMMENT_MARKER = markGithubAgentComment("");
 
@@ -79,6 +81,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
       createComment(body: string): Promise<SurfaceOperationResult<{ readonly id: number }>>;
       listCommentsSince(
         sinceMs: number,
+        page: number,
       ): Promise<
         SurfaceOperationResult<readonly { readonly id: number; readonly body?: string }[]>
       >;
@@ -141,8 +144,12 @@ export class GithubOutputStream implements SurfaceOutputStream {
     partId: string,
     sinceMs: number,
   ): Promise<SurfaceOperationResult<{ readonly id: number } | undefined>> {
-    const recent = await this.api.listCommentsSince(sinceMs);
-    return recent.map((comments) => comments.find((comment) => comment.body?.includes(partId)));
+    for (let page = 1; ; page += 1) {
+      const listed = await this.api.listCommentsSince(sinceMs, page);
+      if (listed.isErr()) return Result.err(listed.error);
+      const posted = listed.value.find((comment) => comment.body?.includes(partId));
+      if (posted || listed.value.length < COMMENT_LOOKUP_PAGE_SIZE) return Result.ok(posted);
+    }
   }
 
   /** The API retries a rate limit. After any other failure, the comment may exist already. */
@@ -160,6 +167,14 @@ export class GithubOutputStream implements SurfaceOutputStream {
           : Result.ok(undefined);
         if (posted.isErr()) return Result.err(posted.error);
         if (posted.value) return Result.ok(posted.value);
+        if (this.retries.cancelled)
+          return Result.err(
+            new SurfaceUnavailable({
+              platform: "github",
+              operation: "finish-output",
+              message: "The answer was cancelled before all of it was posted",
+            }),
+          );
         mayExist = true;
         return await this.api.createComment(`${COMMENT_MARKER}\n${partId}\n${text}`);
       },
@@ -186,7 +201,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
     return Result.ok({ created: this.created, last: this.created[this.created.length - 1]! });
   }
 
-  /** During `finish`, this ends the wait for another attempt. */
+  /** During `finish`, no other comment follows the one that is on its way. */
   async abort(_reason?: string): Promise<SurfaceOperationResult<void>> {
     this.retries.cancel();
     return Result.ok(undefined);

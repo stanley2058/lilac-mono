@@ -201,6 +201,81 @@ it("ends the retries of a comment on a cancel", async () => {
   expect((await finished).isErr()).toBe(true);
 });
 
+describe("a cancel while the answer is posted", () => {
+  const refused = () =>
+    Result.err(
+      new SurfaceUnavailable({ platform: "github", operation: "finish-output", message: "502" }),
+    );
+
+  it("posts no other part after the one that is on its way", async () => {
+    const comments: string[] = [];
+    const stream: GithubOutputStream = new GithubOutputStream(
+      { platform: "github", channelId: "owner/repo#1" },
+      createApi(comments, {
+        createComment: async (body) => {
+          comments.push(body);
+          await stream.abort("cancel");
+          return Result.ok({ id: comments.length });
+        },
+      }),
+    );
+    await stream.push({ type: "text.set", text: "x".repeat(140_000) });
+
+    expect((await stream.finish()).isErr()).toBe(true);
+    expect(comments).toHaveLength(1);
+  });
+
+  it("does not post a part again that it is looking for", async () => {
+    let calls = 0;
+    const stream: GithubOutputStream = new GithubOutputStream(
+      { platform: "github", channelId: "owner/repo#1" },
+      createApi([], {
+        createComment: async () => {
+          calls += 1;
+          return refused();
+        },
+        listCommentsSince: async () => {
+          await stream.abort("cancel");
+          return Result.ok([]);
+        },
+      }),
+      { retryClock: instantClock() },
+    );
+    await stream.push({ type: "text.set", text: "Done." });
+
+    expect((await stream.finish()).isErr()).toBe(true);
+    expect(calls).toBe(1);
+  });
+});
+
+it("finds its comment behind a full page of changed ones", async () => {
+  const comments = Array.from({ length: 100 }, (_, id) => ({ id, body: "edited" }));
+  const stream = new GithubOutputStream(
+    { platform: "github", channelId: "owner/repo#1" },
+    createApi([], {
+      createComment: async (body) => {
+        comments.push({ id: comments.length, body });
+        return Result.err(
+          new SurfaceUnavailable({
+            platform: "github",
+            operation: "finish-output",
+            message: "no response",
+          }),
+        );
+      },
+      listCommentsSince: async (_sinceMs, page) =>
+        Result.ok(comments.slice((page - 1) * 100, page * 100)),
+    }),
+    { retryClock: instantClock() },
+  );
+  await stream.push({ type: "text.set", text: "Done." });
+
+  const finished = await stream.finish();
+  if (finished.isErr()) throw finished.error;
+  expect(finished.value.last.messageId).toBe("100");
+  expect(comments).toHaveLength(101);
+});
+
 describe("a comment that GitHub does not confirm", () => {
   const failures = {
     unavailable: new SurfaceUnavailable({

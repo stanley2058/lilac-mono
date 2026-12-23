@@ -61,7 +61,7 @@ import type {
   SurfaceSessionParticipantsResult,
 } from "../types";
 import { renderGithubActionContent } from "./github-actions";
-import { GithubOutputStream } from "./output/github-output-stream";
+import { COMMENT_LOOKUP_PAGE_SIZE, GithubOutputStream } from "./output/github-output-stream";
 
 type GithubReactionContent =
   | "+1"
@@ -527,13 +527,14 @@ export class GithubAdapter implements SurfaceAdapter {
                         );
                         return created.map((value) => ({ id: value.id }));
                       },
-                      listCommentsSince: (sinceMs) =>
+                      listCommentsSince: (sinceMs, page) =>
                         captureGithubOperation("finish-output", () =>
                           this.api.listIssueComments({
                             owner: thread.owner,
                             repo: thread.repo,
                             number: thread.number,
-                            limit: 100,
+                            limit: COMMENT_LOOKUP_PAGE_SIZE,
+                            page,
                             sinceMs,
                           }),
                         ),

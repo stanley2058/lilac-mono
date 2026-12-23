@@ -717,9 +717,11 @@ describe.concurrent("preview reanchor behavior", () => {
 });
 
 describe.concurrent("output operation failures", () => {
-  const inlineOutput = (failures: Parameters<typeof createFakeDiscordClient>[0]) => {
+  const inlineOutput = (
+    failures: Parameters<typeof createFakeDiscordClient>[0],
+    retryClock = instantClock(),
+  ) => {
     const discord = createFakeDiscordClient(failures);
-    const retryClock = instantClock();
     const out = new DiscordOutputStream({
       client: discord.client,
       sessionRef: { platform: "discord", channelId: "chan" },
@@ -802,6 +804,31 @@ describe.concurrent("output operation failures", () => {
     failures.editFailure = undefined;
     expect((await out.abort("failed")).status).toBe("ok");
 
+    const shown = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
+    expect(shown.at(-1)).toBe("hello");
+  });
+
+  it("does not show the rest of an answer whose last edit was cancelled", async () => {
+    const failures: Parameters<typeof createFakeDiscordClient>[0] = {
+      editFailure: { status: 503 },
+    };
+    const waiting = Promise.withResolvers<void>();
+    const { out, operations } = inlineOutput(failures, {
+      ...instantClock(),
+      sleep: () => {
+        waiting.resolve();
+        return new Promise(() => {});
+      },
+    });
+    await out.push({ type: "text.delta", delta: "hello" });
+    await out.push({ type: "text.delta", delta: " and the rest" });
+    const finished = out.finish();
+    await waiting.promise;
+
+    failures.editFailure = undefined;
+    expect((await out.abort("cancel")).status).toBe("ok");
+
+    expect((await finished).status).toBe("error");
     const shown = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
     expect(shown.at(-1)).toBe("hello");
   });

@@ -1966,9 +1966,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.done.resolve();
     await this.displayBestEffort(async () => await (this.running ?? undefined));
     if (this.displayFailed) {
-      // A notice follows a failed answer, so the answer must not appear after all.
+      // An answer that failed, or whose last write was cancelled, must not appear after all.
+      const answerEnded = reason === "failed" || this.finishing !== null;
       await this.displayBestEffort(async () =>
-        reason === "failed" ? this.embedPusher?.freeze() : this.embedPusher?.settle(),
+        answerEnded ? this.embedPusher?.freeze() : this.embedPusher?.settle(),
       );
     }
 
