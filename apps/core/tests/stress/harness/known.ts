@@ -23,8 +23,6 @@ const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   "old-turns-maintenance": ["STALL"],
   // Each load of the thread list goes through every thread of the user.
   "old-threads": ["GROWTH"],
-  // The preview of a direct message can be empty text, which the reply schema rejects.
-  "blank-dm-answer": ["BLEED", "EXIT", "POISON", "STUCK"],
   // The store accepts a name of 1,024 characters, the event schema 512. The event stays in Redis.
   "attachment-name-513": ["DEADLETTER", "POISON", "STUCK"],
   // An event whose reader is gone waits for its 60 s lease. The next reader takes newer events first, so

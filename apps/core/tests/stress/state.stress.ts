@@ -228,7 +228,7 @@ test("a direct message answered with empty lines", async () => {
     const observed = await lane.run({
       id,
       thread,
-      expected: { text: "", records: 0 },
+      expected: { text: "\n\n", records: 0 },
       modelCalls: 1,
       budgetMs: 10_000,
       restart: true,

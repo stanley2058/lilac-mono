@@ -476,6 +476,15 @@ export class StressCore {
       .join("\n");
   }
 
+  /** Replies that Core's own schema rejected. The caller can take such an error for a lost connection. */
+  async rejectedReplies(): Promise<string[]> {
+    const names = Array.from({ length: this.launches }, (_, index) => `core-${index + 1}.log`);
+    const logs = await Promise.all(
+      names.map((name) => Bun.file(path.join(this.directory, name)).text()),
+    );
+    return logs.join("\n").match(/native reply rejected by its own schema \{[^}]*\}/gu) ?? [];
+  }
+
   async kill(): Promise<void> {
     this.sampler?.kill();
     this.counter?.child.kill();

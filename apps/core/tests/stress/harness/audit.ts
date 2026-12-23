@@ -293,6 +293,7 @@ export class Lane {
       redis: await core.redisBytes(),
       sqlite: await core.sqliteBytes(),
       deadLetters: await core.deadLetters(),
+      rejectedReplies: (await core.rejectedReplies()).length,
       work: await core.work(),
     };
 
@@ -342,6 +343,8 @@ export class Lane {
     if (core.exitCode === null) await this.checkBystander(report);
     if (core.exitCode === null && settled) await observed.aftermath?.(report);
     if (core.exitCode === null) await this.checkCanary(report);
+    const rejected = (await core.rejectedReplies()).slice(before.rejectedReplies);
+    if (rejected.length) report("FAILED", `${rejected.length} times: ${rejected[0]}`);
     if (core.exitCode !== null)
       report("EXIT", `Core exited with ${core.exitCode}: ${await core.log()}`);
     console.log(
