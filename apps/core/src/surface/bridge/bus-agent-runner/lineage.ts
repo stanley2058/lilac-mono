@@ -52,12 +52,30 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
   if (!input.sessionId) {
     return createFreshOnlyLineage("missing-lineage-scope", lineage.currentCanonicalStart);
   }
+  return verifyCorePrimaryLineageReferences({
+    lineage,
+    sessionId: input.sessionId,
+    transcriptStore: input.transcriptStore,
+  });
+}
+
+/**
+ * A message deletion or transcript retention can remove a referenced row while the run works, and the
+ * store refuses a transcript whose lineage points at a missing row.
+ */
+export function verifyCorePrimaryLineageReferences(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  sessionId: string;
+  transcriptStore?: TranscriptStore;
+}): RunCorePrimaryLineage | undefined {
+  const { lineage } = input;
+  if (lineage?.state !== "complete") return lineage;
   if (!input.transcriptStore?.validateCorePrimaryLineageReferences) {
     return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
   }
   const invalidReason = input.transcriptStore.validateCorePrimaryLineageReferences({
     manifest: lineage,
-    requestClient: input.requestClient,
+    requestClient: "discord",
     sessionId: input.sessionId,
     surfaceId: `discord:${input.sessionId}`,
   });

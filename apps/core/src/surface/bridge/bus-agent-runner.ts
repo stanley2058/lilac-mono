@@ -343,6 +343,7 @@ import {
   requireStoredMessageHash,
   resolveCorePrimaryTranscriptProviderState,
   validateCorePrimaryLineageAtRunnerIntake,
+  verifyCorePrimaryLineageReferences,
 } from "./bus-agent-runner/lineage";
 import {
   type Enqueued,
@@ -7187,6 +7188,11 @@ export async function startBusAgentRunner(params: {
                   blobStore: params.blobStore,
                   transcriptStore,
                 });
+                const terminalPrimaryLineage = verifyCorePrimaryLineageReferences({
+                  lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                  sessionId: headers.session_id,
+                  transcriptStore,
+                });
                 const targetProviderFamily = classifyHistoryProviderFamily({
                   type: activeBinding.resolved.provider,
                 });
@@ -7194,7 +7200,7 @@ export async function startBusAgentRunner(params: {
                 if (runProfile === "primary") {
                   providerState = resolveCorePrimaryTranscriptProviderState({
                     targetFamily: targetProviderFamily,
-                    lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                    lineage: terminalPrimaryLineage,
                     transcriptStore,
                   });
                 } else if (stableNamedContinuation && !isCancelled) {
@@ -7207,8 +7213,6 @@ export async function startBusAgentRunner(params: {
                     targetProviderFamily,
                   );
                 }
-                const terminalPrimaryLineage =
-                  state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage;
                 const canPublishCorePrimaryClaude =
                   corePrimaryClaudeRuntime !== null &&
                   !shouldSkipSurfaceReply &&
@@ -7685,6 +7689,11 @@ export async function startBusAgentRunner(params: {
                 blobStore: params.blobStore,
                 transcriptStore: failureTranscriptStore,
               });
+              const failurePrimaryLineage = verifyCorePrimaryLineageReferences({
+                lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                sessionId: headers.session_id,
+                transcriptStore: failureTranscriptStore,
+              });
 
               return failureTranscriptStore.saveRequestTranscript({
                 requestId: headers.request_id,
@@ -7698,15 +7707,13 @@ export async function startBusAgentRunner(params: {
                   ? {
                       providerState: resolveCorePrimaryTranscriptProviderState({
                         targetFamily: resolvedProviderFamily,
-                        lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                        lineage: failurePrimaryLineage,
                         transcriptStore: failureTranscriptStore,
                       }),
                     }
                   : {}),
                 ...(runProfile === "primary"
-                  ? persistedCompleteLineage(
-                      state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
-                    )
+                  ? persistedCompleteLineage(failurePrimaryLineage)
                   : {}),
               });
             },

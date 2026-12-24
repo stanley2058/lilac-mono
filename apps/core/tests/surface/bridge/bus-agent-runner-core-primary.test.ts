@@ -1527,6 +1527,76 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
   });
 });
 
+describe("Core-primary lineage that loses its checkpoint during the run", () => {
+  it.each([
+    { outcome: "resolved" as const, finalText: "The finished answer" },
+    { outcome: "failed" as const, finalText: "Error: provider unavailable" },
+  ])("saves the transcript of a run that $outcome", async ({ outcome, finalText }) => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "deleted-checkpoint-channel";
+    const seed = [{ role: "user", content: "seed" }] satisfies ModelMessage[];
+    transcriptResultValue(
+      store.saveRequestTranscript({
+        requestId: "discord:seed",
+        sessionId,
+        requestClient: "discord",
+        messages: [...seed, { role: "assistant", content: "seed response" }],
+        providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+        contextMeta: { type: "compaction", formatVersion: 1 },
+        corePrimaryLineage: buildCoreLineageManifestV2([
+          admitPrimarySurface(store, sessionId, "seed-input", seed),
+        ]),
+      }),
+    );
+    const reply = { platform: "discord", channelId: sessionId, messageId: "seed-output" } as const;
+    store.linkSurfaceMessagesToRequest({
+      requestId: "discord:seed",
+      created: [reply],
+      last: reply,
+    });
+    const checkpoint = getRequestTranscript(store, { requestId: "discord:seed" });
+    if (!checkpoint?.transcriptDigest) throw new Error("compaction checkpoint missing");
+    const lineage = buildCoreLineageManifestV2([
+      {
+        atoms: [
+          {
+            kind: "checkpoint",
+            requestId: "discord:seed",
+            transcriptDigest: checkpoint.transcriptDigest,
+          },
+        ],
+        canonicalMessages: checkpoint.messages,
+      },
+      admitPrimarySurface(store, sessionId, "next-input", [{ role: "user", content: "continue" }]),
+    ]);
+
+    const bus = createLilacBus(createInMemoryRawBus());
+    await using harness = await startScriptedRunner({
+      bus,
+      transcriptStore: store,
+      doStream: async () => {
+        transcriptResultValue(store.unlinkSurfaceMessage(reply));
+        if (outcome === "failed") throw new Error("provider unavailable");
+        return level1TextStep(finalText);
+      },
+    });
+    const lifecycle = await harness.observe("discord:next");
+    await harness.publish({
+      requestId: "discord:next",
+      sessionId,
+      requestClient: "discord",
+      text: "continue",
+      messages: lineage.segments.flatMap((segment) => segment.canonicalMessages),
+      corePrimaryLineage: lineage,
+    });
+
+    expect(await lifecycle.terminal).toBe(outcome);
+    expect(getRequestTranscript(store, { requestId: "discord:seed" })).toBeNull();
+    expect(getRequestTranscript(store, { requestId: "discord:next" })?.finalText).toBe(finalText);
+  });
+});
+
 describe("Core-primary local compaction replacement", () => {
   it("falls back from an owned utility-model failure without calling the throwing adapter", () => {
     const fallbackModel = new MockLanguageModelV4({ modelId: "fallback" });
