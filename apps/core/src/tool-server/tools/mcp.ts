@@ -23,10 +23,11 @@ import {
   type McpServerStatus,
 } from "@stanley2058/lilac-mcp";
 import type { ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
+import { zodObjectToCliLines } from "./zod-cli";
 
 const emptyInputSchema = z.strictObject({});
 const serverIdInputSchema = z.strictObject({
-  serverId: mcpServerIdSchema.describe("Configured MCP server ID."),
+  serverId: mcpServerIdSchema.describe("Configured MCP server ID (letters, digits, '_', or '-')."),
 });
 const optionalServerIdInputSchema = z.strictObject({
   serverId: mcpServerIdSchema
@@ -119,43 +120,55 @@ export class McpManagement implements ServerTool {
       callables: ({ callable }) => ({
         "mcp.list": callable({
           name: "MCP List",
-          description: "List configured MCP server IDs and non-sensitive transport metadata.",
+          description:
+            "List configured MCP server IDs with transport and auth type (non-sensitive metadata only).",
           inputSchema: emptyInputSchema,
           run: () => this.callList(),
         }),
         "mcp.add": callable({
           name: "MCP Add",
           description:
-            "Atomically add or replace an HTTP or stdio MCP server, then reconcile OAuth providers and reload it.",
+            "Atomically add or replace an HTTP or stdio MCP server in mcp-config.yaml, reconcile OAuth providers, and reload it. Load the mcp-management skill before changing servers. Never put literal secrets in env or headers; use {env: NAME} or {file: PATH} value sources.",
           inputSchema: mcpAddInputSchema,
           primaryPositional: "serverId",
+          cli: {
+            input: [
+              ...zodObjectToCliLines(mcpAddInputSchema),
+              'Example (http): tools mcp.add docs --transport=http --url=https://example.com/mcp --headers:json=\'{"Authorization":{"env":"DOCS_TOKEN","prefix":"Bearer "}}\'',
+              'Example (http+oauth): tools mcp.add linear --transport=http --url=https://mcp.linear.app/mcp --auth:json=\'{"type":"oauth","grant":"authorization_code","client":{"type":"dynamic"}}\'',
+              'Example (stdio): tools mcp.add fs --transport=stdio --command=npx --args:json=\'["-y","@modelcontextprotocol/server-filesystem","/data/workspace"]\'',
+            ],
+          },
           run: (input) => this.callAdd(input),
         }),
         "mcp.remove": callable({
           name: "MCP Remove",
           description:
-            "Atomically remove an MCP server and reload the registry. Persisted OAuth credentials are retained.",
+            "Atomically remove an MCP server from mcp-config.yaml and reload it. Stored OAuth credentials are retained.",
           inputSchema: serverIdInputSchema,
           primaryPositional: "serverId",
           run: (input) => this.callRemove(input),
         }),
         "mcp.status": callable({
           name: "MCP Status",
-          description: "Show safe connection status for one configured MCP server or all servers.",
+          description:
+            "Show connection status, tool count, and OAuth callback state for one configured MCP server or all servers.",
           inputSchema: optionalServerIdInputSchema,
           primaryPositional: "serverId",
           run: (input) => this.callStatus(input),
         }),
         "mcp.auth": callable({
           name: "MCP Auth",
-          description: "Start authorization-code OAuth and return its one-time authorization URL.",
+          description:
+            "Start authorization-code OAuth for an HTTP MCP server and return a one-time authorization URL for the user to open in a browser.",
           inputSchema: serverIdInputSchema,
           primaryPositional: "serverId",
           run: (input) => this.callAuth(input),
         }),
         "mcp.reload": callable({
           name: "MCP Reload",
-          description: "Reconcile providers and reload one MCP server or all configured servers.",
+          description:
+            "Reconcile OAuth providers from mcp-config.yaml and reload one MCP server or all configured servers.",
           inputSchema: optionalServerIdInputSchema,
           primaryPositional: "serverId",
           run: (input) => this.callReload(input),

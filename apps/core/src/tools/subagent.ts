@@ -66,7 +66,7 @@ type ParsedSubagentDelegateInput = z.output<typeof subagentDelegateBaseInputSche
 };
 
 export const MODEL_PROVIDER_OPTIONS_DESCRIPTION =
-  'Optional provider options for the selected model, as JSON. Examples: { "speed": "fast" } on Anthropic models, { "serviceTier": "priority" } on OpenAI models, { "settings": { "fastMode": true } } on claude-code models. Look up a model with model_catalog to see the options it accepts; check the provider\'s documentation when an option is unclear.';
+  "Provider options JSON (e.g. fast/priority mode); inspect accepted keys via model_catalog.";
 
 /**
  * Each value is checked against the selected provider's option schema; a recursive JSON schema here
@@ -122,7 +122,7 @@ function createSubagentDelegateInputSchema(params: {
 
   const permissionNames = permissionProfiles.map((profile) => profile.name);
   const permissionsDescription = [
-    `Optional permission profile for the child. When omitted, ${params.defaultPermissionProfile} applies. Only profiles within this run's own authority are listed.`,
+    `Child permissions (default ${params.defaultPermissionProfile}):`,
     ...permissionProfiles.map((profile) => describePermissionProfile(profile.name, profile)),
   ].join("\n");
 
@@ -147,12 +147,10 @@ function createSubagentDelegateInputSchema(params: {
       model: z
         .string()
         .optional()
-        .describe(
-          "Model alias or provider/model from model_catalog. Omit to use the main model. Choose a model suited to this task.",
-        ),
+        .describe("Alias or provider/model from model_catalog (omit for main model)."),
       reasoning: modelReasoningEffortSchema
         .optional()
-        .describe("Optional reasoning setting supported by the selected model."),
+        .describe("Supported reasoning effort (omit for default)."),
     });
   if (selectableModels.length === 0) return schema;
 
@@ -333,32 +331,28 @@ export function subagentTools(params: {
   const defaultPermissionProfile = delegableProfileNames.has(versionDefault)
     ? versionDefault
     : resolveSubagentPermissionProfile(params.config, params.runProfile).name;
+  const catalogSelection = params.config.configVersion === 3;
   const inputSchema = createSubagentDelegateInputSchema({
     selectableModels,
     permissionProfiles,
     defaultPermissionProfile,
-    catalogSelection: params.config.configVersion === 3,
+    catalogSelection,
   });
+  const modelSelectionHint = catalogSelection
+    ? "optional model from model_catalog"
+    : "optional configured model alias";
   const description = [
-    "Delegate a task to a subagent. Pick a model alias and, optionally, a permission profile.",
-    "The subagent does not see this conversation or the user's persona files. Write the task with the context it needs.",
-    "Use deferred mode by default.",
-    "Use sync mode only when you need the result before the next useful action.",
-    "Deferred acceptance means that the subagent started. It does not mean that the task is complete.",
-    "After a deferred launch, do all work that does not need the subagent result.",
-    "When no such work remains, call skip_reply with the reason you are waiting.",
+    `Launch a new subagent with empty context (${modelSelectionHint}, optional permissions). Include all needed context in task—it cannot see this conversation or persona files.`,
+    "- mode='deferred' (default): returns on launch. Finish independent work, then call skip_reply with your wait reason; the runtime resumes you on each subagent_result. Wait for all deferred results before replying.",
+    "- mode='sync': blocks until done; use only when blocked on the result.",
     ...(params.orchestrateAvailable
       ? [
-          "The result's workflowRunId identifies this assignment. Pass it as ref to orchestrate to send the subagent a message or interrupt it.",
-          "When new work builds on what a finished subagent already read or changed, continue that subagent with orchestrate send and its ref, so it keeps its context. This tool always starts a new subagent with empty context; use it when the work needs a fresh read, such as a review of another subagent's work.",
+          "Pass workflowRunId as ref to orchestrate to steer, follow up (preserving context), or interrupt; call subagent_delegate only when fresh context is needed.",
         ]
-      : ["Do not call tools only to wait or check the subagent status."]),
+      : ["Wait for subagent_result instead of polling."]),
     ...(params.contextAvailable
-      ? ["Pass workflowRunId as ref to context read to see the subagent's progress."]
+      ? ["Inspect progress via context(action='read', ref=workflowRunId)."]
       : []),
-    "The runtime keeps the request open. It resumes you when a subagent_result arrives.",
-    "Wait for all deferred results before you send the final response to the user.",
-    "Use all relevant subagent results in the final response.",
     params.delegatePromptOverlay?.trim(),
   ]
     .filter((part): part is string => Boolean(part))

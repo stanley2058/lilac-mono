@@ -157,32 +157,38 @@ function projectWorkflowJsonObject(value: unknown): ResultType<JsonObject, Serve
   return decodeWorkflowJsonObject(value);
 }
 
-const definitionScopeSchema = z.enum(["project", "personal", "auto"]);
+const definitionScopeSchema = z
+  .enum(["project", "personal", "auto"])
+  .describe("Scope: 'project', 'personal', or 'auto' (project-first).");
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const workflowNameParamSchema = workflowDefinitionNameSchema.describe("Kebab-case workflow name.");
+const workflowRunIdParamSchema = z.string().min(1).max(200).describe("Run ID (wfrun:…).");
+const workflowTriggerIdParamSchema = z.string().min(1).max(200);
 
 const definitionSaveInputSchema = z.strictObject({
-  scope: z.enum(["project", "personal"]).describe("Definition scope"),
-  name: workflowDefinitionNameSchema.describe("Lowercase kebab-case workflow name"),
-  source: z.string().min(1).describe("Complete JavaScript workflow source"),
-  expectedSha256: hashSchema
-    .optional()
-    .describe("Required current source SHA-256 when replacing an existing definition"),
+  scope: z.enum(["project", "personal"]).describe("'project' or 'personal'."),
+  name: workflowNameParamSchema,
+  source: z.string().min(1).describe("Complete JS workflow source."),
+  expectedSha256: hashSchema.optional().describe("Required current SHA-256 when replacing."),
 });
 
 const definitionValidateInputSchema = z.strictObject({
-  scope: definitionScopeSchema.describe("Use auto for project-first resolution"),
-  name: workflowDefinitionNameSchema,
-  args: z.record(z.string(), z.unknown()).optional().describe("Optional concrete JSON arguments"),
+  scope: definitionScopeSchema,
+  name: workflowNameParamSchema,
+  args: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("JSON args to check against inputSchema."),
 });
 
 const definitionGetInputSchema = z.strictObject({
   scope: definitionScopeSchema,
-  name: workflowDefinitionNameSchema,
-  includeSource: z.coerce.boolean().default(false).describe("Include bounded source text"),
+  name: workflowNameParamSchema,
+  includeSource: z.coerce.boolean().default(false).describe("Include bounded source text."),
 });
 
 const definitionListInputSchema = z.strictObject({
-  scope: definitionScopeSchema.default("auto").describe("Auto merges scopes project-first by name"),
+  scope: definitionScopeSchema.default("auto"),
 });
 
 const progressInputSchema = z
@@ -195,46 +201,53 @@ const progressInputSchema = z
     if ((progress.client === undefined) !== (progress.sessionId === undefined)) {
       ctx.addIssue({ code: "custom", message: "client and sessionId must be provided together" });
     }
-  });
+  })
+  .describe(
+    'Progress card target: {"requestOrigin":true} or {"client":"discord","sessionId":"..."} (defaults to caller surface if supported).',
+  );
 
 const runTriggerInputSchema = z.strictObject({
   scope: definitionScopeSchema,
-  name: workflowDefinitionNameSchema,
-  args: z.record(z.string(), z.unknown()),
+  name: workflowNameParamSchema,
+  args: z.record(z.string(), z.unknown()).describe("JSON args matching inputSchema."),
   progress: progressInputSchema.optional(),
-  idempotencyKey: z.string().min(1).max(200).optional(),
+  idempotencyKey: z.string().min(1).max(200).optional().describe("Deduplication key."),
 });
-const scheduledTriggerDefinitionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("timestamp"),
-    at: z.union([z.number().int().nonnegative(), z.string().min(1).max(100)]),
-  }),
-  z.strictObject({
-    kind: z.literal("cron"),
-    expression: z
-      .string()
-      .min(1)
-      .max(500)
-      .refine(
-        (value) => value.trim().split(/\s+/u).length === 5,
-        "expression must be a 5-field cron expression",
-      ),
-    timezone: z.string().min(1).max(200).optional(),
-    startAt: z.number().int().nonnegative().optional(),
-    skipMissed: z.boolean().default(true),
-    overlap: z.enum(["coalesce", "parallel"]).default("coalesce"),
-  }),
-]);
+const scheduledTriggerDefinitionSchema = z
+  .discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("timestamp"),
+      at: z.union([z.number().int().nonnegative(), z.string().min(1).max(100)]),
+    }),
+    z.strictObject({
+      kind: z.literal("cron"),
+      expression: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine(
+          (value) => value.trim().split(/\s+/u).length === 5,
+          "expression must be a 5-field cron expression",
+        ),
+      timezone: z.string().min(1).max(200).optional(),
+      startAt: z.number().int().nonnegative().optional(),
+      skipMissed: z.boolean().default(true),
+      overlap: z.enum(["coalesce", "parallel"]).default("coalesce"),
+    }),
+  ])
+  .describe(
+    '{"kind":"timestamp","at":<epochMs|ISO>} or {"kind":"cron","expression":"<5-field>","timezone?":...,"startAt?":<epochMs>,"skipMissed?":true,"overlap?":"coalesce"|"parallel"}.',
+  );
 const scheduledTriggerCreateInputSchema = z.strictObject({
   scope: definitionScopeSchema,
-  name: workflowDefinitionNameSchema,
-  args: z.record(z.string(), z.unknown()),
+  name: workflowNameParamSchema,
+  args: z.record(z.string(), z.unknown()).describe("JSON args matching inputSchema."),
   schedule: scheduledTriggerDefinitionSchema,
   progress: progressInputSchema.optional(),
-  idempotencyKey: z.string().min(1).max(200).optional(),
+  idempotencyKey: z.string().min(1).max(200).optional().describe("Deduplication key."),
 });
 const scheduledTriggerGetInputSchema = z.strictObject({
-  triggerId: z.string().min(1).max(200),
+  triggerId: workflowTriggerIdParamSchema,
 });
 const scheduledTriggerListInputSchema = z.strictObject({
   state: z.enum(["active", "paused", "completed", "cancelled"]).optional(),
@@ -243,20 +256,23 @@ const scheduledTriggerListInputSchema = z.strictObject({
 const scheduledTriggerCancelInputSchema = scheduledTriggerGetInputSchema;
 
 const runGetInputSchema = z.strictObject({
-  runId: z.string().min(1).max(200),
+  runId: workflowRunIdParamSchema,
   includeSource: z.coerce.boolean().default(false),
-  includeResultArtifact: z.coerce.boolean().default(false),
+  includeResultArtifact: z.coerce
+    .boolean()
+    .default(false)
+    .describe("Include stored result payload when present."),
 });
 const runListInputSchema = z.strictObject({
   state: workflowRunStateSchema.optional(),
   limit: z.coerce.number().int().positive().max(1_000).default(100),
 });
 const runCancelInputSchema = z.strictObject({
-  runId: z.string().min(1).max(200),
+  runId: workflowRunIdParamSchema,
   reason: z.string().min(1).max(16_384).optional(),
 });
-const runPauseInputSchema = z.strictObject({ runId: z.string().min(1).max(200) });
-const runResumeInputSchema = z.strictObject({ runId: z.string().min(1).max(200) });
+const runPauseInputSchema = z.strictObject({ runId: workflowRunIdParamSchema });
+const runResumeInputSchema = z.strictObject({ runId: workflowRunIdParamSchema });
 
 type WorkflowCallOptions = {
   readonly signal?: AbortSignal;
@@ -505,7 +521,7 @@ export class ProgrammaticWorkflow implements ServerTool {
         "workflow.definition.save": callable({
           name: "Workflow Definition Save",
           description:
-            "Statically validate and atomically save a project or personal JavaScript workflow.",
+            "Statically validate and atomically save a project or personal JavaScript workflow definition. Load the workflow-authoring skill before writing workflows.",
           inputSchema: definitionSaveInputSchema,
           cli: {
             input: [
@@ -518,7 +534,7 @@ export class ProgrammaticWorkflow implements ServerTool {
         "workflow.definition.validate": callable({
           name: "Workflow Definition Validate",
           description:
-            "Resolve and statically validate a workflow, optionally validating concrete arguments.",
+            "Resolve and statically validate a saved workflow definition, optionally validating concrete JSON args against its input schema.",
           inputSchema: definitionValidateInputSchema,
           cli: {
             input: [
@@ -531,21 +547,21 @@ export class ProgrammaticWorkflow implements ServerTool {
         "workflow.definition.get": callable({
           name: "Workflow Definition Get",
           description:
-            "Inspect validated definition metadata and hashes; source is opt-in and bounded.",
+            "Inspect a validated workflow definition's metadata, input schema, limits, and hashes (set includeSource=true for bounded source text).",
           inputSchema: definitionGetInputSchema,
           run: (input, opts) => this.callDefinitionGet(input, opts),
         }),
         "workflow.definition.list": callable({
           name: "Workflow Definition List",
           description:
-            "List statically validated workflow definitions without importing or executing them.",
+            "List statically validated workflow definitions in the current project and/or personal scope without importing or executing them.",
           inputSchema: definitionListInputSchema,
           run: (input, opts) => this.callDefinitionList(input, opts),
         }),
         "workflow.run.trigger": callable({
           name: "Workflow Run Trigger",
           description:
-            "Persist an immutable trusted workflow invocation for immediate durable execution.",
+            "Persist an immutable workflow revision and enqueue an immediate durable run. Progress defaults to the requesting surface when supported.",
           inputSchema: runTriggerInputSchema,
           cli: {
             input: [
@@ -558,47 +574,56 @@ export class ProgrammaticWorkflow implements ServerTool {
         "workflow.trigger.create": callable({
           name: "Workflow Trigger Create",
           description:
-            "Pin a validated immutable workflow revision to a durable timestamp or cron trigger.",
+            "Pin a validated immutable workflow revision to a durable one-shot timestamp or recurring cron trigger. Load the workflow-authoring skill for schedule details.",
           inputSchema: scheduledTriggerCreateInputSchema,
+          cli: {
+            input: [
+              ...zodObjectToCliLines(scheduledTriggerCreateInputSchema),
+              'Example (cron): tools workflow.trigger.create --scope=auto --name=audit-routes --args:json=\'{"directory":"src"}\' --schedule:json=\'{"kind":"cron","expression":"0 9 * * 1-5","timezone":"America/Los_Angeles","overlap":"coalesce"}\'',
+              'Example (timestamp; replace <FUTURE_ISO_TIMESTAMP> with a future ISO-8601 timestamp): tools workflow.trigger.create --scope=auto --name=audit-routes --args:json=\'{"directory":"src"}\' --schedule:json=\'{"kind":"timestamp","at":"<FUTURE_ISO_TIMESTAMP>"}\'',
+            ],
+          },
           run: (input, opts) => this.callTriggerCreate(input, opts),
         }),
         "workflow.trigger.get": callable({
           name: "Workflow Trigger Get",
-          description: "Inspect a durable trigger and the actual state of its most recent run.",
+          description: "Inspect a durable trigger and the state of its most recent run.",
           inputSchema: scheduledTriggerGetInputSchema,
           primaryPositional: "triggerId",
           run: (input, opts) => this.callTriggerGet(input, opts),
         }),
         "workflow.trigger.list": callable({
           name: "Workflow Trigger List",
-          description: "List durable timestamp and cron triggers.",
+          description: "List durable timestamp and cron triggers in the current project scope.",
           inputSchema: scheduledTriggerListInputSchema,
           run: (input, opts) => this.callTriggerList(input, opts),
         }),
         "workflow.trigger.cancel": callable({
           name: "Workflow Trigger Cancel",
-          description: "Cancel a durable trigger without changing runs it already created.",
+          description:
+            "Cancel a durable trigger so it stops firing; runs it already created are unaffected.",
           inputSchema: scheduledTriggerCancelInputSchema,
           primaryPositional: "triggerId",
           run: (input, opts) => this.callTriggerCancel(input, opts),
         }),
         "workflow.run.get": callable({
           name: "Workflow Run Get",
-          description: "Inspect one durable workflow run and its immutable revision.",
+          description:
+            "Inspect one durable workflow run, its redacted args, and its immutable revision.",
           inputSchema: runGetInputSchema,
           primaryPositional: "runId",
           run: (input, opts) => this.callRunGet(input, opts),
         }),
         "workflow.run.list": callable({
           name: "Workflow Run List",
-          description: "List durable workflow runs, optionally filtered by state.",
+          description:
+            "List durable workflow runs in the current project scope, optionally filtered by state.",
           inputSchema: runListInputSchema,
           run: (input, opts) => this.callRunList(input, opts),
         }),
         "workflow.run.cancel": callable({
           name: "Workflow Run Cancel",
-          description:
-            "Durably cancel a non-terminal workflow run before execution or while active.",
+          description: "Durably cancel a non-terminal workflow run.",
           inputSchema: runCancelInputSchema,
           primaryPositional: "runId",
           run: (input, opts) => this.callRunCancel(input, opts),
@@ -612,7 +637,7 @@ export class ProgrammaticWorkflow implements ServerTool {
         }),
         "workflow.run.resume": callable({
           name: "Workflow Run Resume",
-          description: "Return a paused workflow run to the durable queue.",
+          description: "Resume a paused workflow run by returning it to the durable queue.",
           inputSchema: runResumeInputSchema,
           primaryPositional: "runId",
           run: (input, opts) => this.callRunResume(input, opts),

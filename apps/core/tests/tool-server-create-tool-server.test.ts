@@ -1273,11 +1273,7 @@ describe("createToolServer", () => {
     const list = (await (await getPath(server, "/list", headers)).json()) as {
       tools: { callableId: string }[];
     };
-    expect(list.tools.map((entry) => entry.callableId).sort()).toEqual([
-      "ssh.hosts",
-      "ssh.probe",
-      "ssh.run",
-    ]);
+    expect(list.tools.map((entry) => entry.callableId).sort()).toEqual(["ssh.hosts", "ssh.probe"]);
 
     const hosts = await callTool(server, "ssh.hosts", {}, headers);
     expect(await hosts.json()).toMatchObject({ status: "ok" });
@@ -2275,17 +2271,17 @@ describe("createToolServer", () => {
     expect(await (await call("wedge.ok")).json()).toEqual({ status: "ok", value: { ok: true } });
   });
 
-  it("lets ssh.run pass the default deadline without holding back a reload", async () => {
+  it("lets ssh.probe pass the default deadline without holding back a reload", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const tool = serverTool(
       "ssh",
-      [toolEntry("ssh.run", "Run"), toolEntry("ssh.hosts", "Hosts")],
+      [toolEntry("ssh.probe", "Probe"), toolEntry("ssh.hosts", "Hosts")],
       async (callableId) => {
         if (callableId === "ssh.hosts") return Result.ok({ hosts: [] });
         started.resolve();
         await release.promise;
-        return Result.ok({ exitCode: 0 });
+        return Result.ok({ ok: true });
       },
     );
     let heldGenerations = 0;
@@ -2309,7 +2305,7 @@ describe("createToolServer", () => {
     };
     using _timers = useFakeTimers();
     await using server = await initToolServer({ pluginManager });
-    const run = callTool(server, "ssh.run");
+    const run = callTool(server, "ssh.probe");
     await started.promise;
 
     const reload = server.reload();
@@ -2327,7 +2323,7 @@ describe("createToolServer", () => {
 
     jest.advanceTimersByTime(60 * 60 * 1000);
     release.resolve();
-    expect(await (await run).json()).toEqual({ status: "ok", value: { exitCode: 0 } });
+    expect(await (await run).json()).toEqual({ status: "ok", value: { ok: true } });
   });
 
   it("logs caller-caused tool failures as warnings and tool faults as errors", async () => {

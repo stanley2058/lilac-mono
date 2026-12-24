@@ -8,12 +8,12 @@ import { parseSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/s
 
 export const SKIP_REPLY_SUCCESS = "Reply skipped.";
 const skipReplyInput = z.strictObject({
-  reason: z.string().trim().min(1).max(500).describe("Briefly state why this turn needs no reply."),
+  reason: z.string().trim().min(1).max(500).describe("Why no reply is needed."),
 });
 
 export const skipReplyTool = tool({
   description:
-    "End this turn without sending a reply. This withdraws the current reply preview. Use it as the only tool in this step. The reason is retained for later turns.",
+    "End this turn with no visible reply (withdraws preview). Call alone. Reason is retained for later turns.",
   inputSchema: skipReplyInput,
   execute: async (_, { messages, toolCallId }) => {
     const assistant = messages.findLast((message) => message.role === "assistant");

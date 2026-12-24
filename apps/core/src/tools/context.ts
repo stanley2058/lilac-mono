@@ -84,8 +84,13 @@ const contextActions = ["search", "read", "list"] as const;
 type ContextAction = (typeof contextActions)[number];
 const CONVERSATION_ACTIONS = ["search", "read"] as const satisfies readonly ContextAction[];
 
-function createContextInputSchema(actions: readonly [ContextAction, ...ContextAction[]]) {
+function createContextInputSchema(
+  actions: readonly [ContextAction, ...ContextAction[]],
+  restricted = false,
+) {
   const ref = z.string().trim().min(1).max(512).optional();
+  const describeIfTrusted = <T extends z.ZodTypeAny>(schema: T, text: string): T =>
+    restricted ? schema : schema.describe(text);
   return z.strictObject({
     action: z.enum(actions),
     query: z
@@ -94,80 +99,73 @@ function createContextInputSchema(actions: readonly [ContextAction, ...ContextAc
       .min(1)
       .max(500)
       .optional()
-      .describe(
-        "search: the few words to find in messages, such as a name or an error. Only messages with every word match.",
-      ),
+      .describe("search (required): words to match (all required)."),
     about: z
       .string()
       .trim()
       .min(1)
       .max(500)
       .optional()
-      .describe(
-        "search: one sentence on what the conversation you want was about. Name the people, projects, and things meant, since the search does not see this conversation.",
-      ),
-    in: ref.describe("search: only this native thread or Discord channel, as a ref."),
+      .describe("search: one-sentence topic naming people/projects/entities."),
+    in: ref.describe("search: limit to one native:<threadId> or discord:<channelId> ref."),
     since: z
       .string()
       .trim()
       .min(1)
       .max(64)
       .optional()
-      .describe("search: only from this time on; ISO time or a duration ago such as 7d."),
+      .describe("search: ISO time or relative duration (e.g. 7d)."),
     until: z
       .string()
       .trim()
       .min(1)
       .max(64)
       .optional()
-      .describe("search: only up to this time; ISO time or a duration ago."),
-    ref: ref.describe(
-      "read: what to open. Add #<messageId> to open around that message, as search refs do.",
-    ),
+      .describe("search: ISO time or relative duration."),
+    ref: ref.describe("read: target ref (append #<itemId> to anchor)."),
     view: z
       .enum(["messages", "activity"])
       .optional()
-      .describe("read: messages (default) shows text; activity adds tool calls and their output."),
+      .describe(
+        restricted
+          ? "read: 'messages' only in restricted mode."
+          : "read: 'messages' (default) or 'activity' (adds tool calls).",
+      ),
     before: z
       .string()
       .min(1)
       .max(256)
       .optional()
-      .describe("read, list: cursor from a previous result, to page to older items."),
-    after: z
-      .string()
-      .min(1)
-      .max(256)
-      .optional()
-      .describe("read: cursor from a previous read, to page to newer items."),
+      .describe(
+        restricted ? "read: cursor for older items." : "read/list: cursor for older items.",
+      ),
+    after: z.string().min(1).max(256).optional().describe("read: cursor for newer items."),
     textOffset: z
       .number()
       .int()
       .min(0)
       .optional()
-      .describe(
-        "read: return only the item at ref, from this character on. Pass a truncated item's nextTextOffset with ref #<its id>.",
-      ),
+      .describe("read: char offset into item at ref (use nextTextOffset)."),
     client: z
       .enum(["native", "discord"])
       .optional()
       .describe(
-        "search: only this surface, by default both. list with scope user: the surface, by default the one that started this run.",
+        restricted
+          ? "search: surface filter (must match this conversation's surface)."
+          : "search: one surface (default both). list(user): surface (default origin).",
       ),
-    scope: z
-      .enum(["conversation", "user"])
-      .optional()
-      .describe(
-        "list: conversation (default) lists the subagents in this conversation, nested ones included; user lists the user's threads or runs.",
-      ),
-    kind: z
-      .enum(["thread", "subagent", "workflow"])
-      .optional()
-      .describe("list with scope user: thread (default), subagent, or workflow."),
-    state: z
-      .enum(["active", "finished", "all"])
-      .optional()
-      .describe("list of subagents or workflows: active, finished, or all (default)."),
+    scope: describeIfTrusted(
+      z.enum(["conversation", "user"]).optional(),
+      "list: 'conversation' subagents (default) or 'user' threads/runs.",
+    ),
+    kind: describeIfTrusted(
+      z.enum(["thread", "subagent", "workflow"]).optional(),
+      "list(user): default 'thread'.",
+    ),
+    state: describeIfTrusted(
+      z.enum(["active", "finished", "all"]).optional(),
+      "list(subagent/workflow): default 'all'.",
+    ),
     limit: z
       .number()
       .int()
@@ -175,7 +173,7 @@ function createContextInputSchema(actions: readonly [ContextAction, ...ContextAc
       .max(100)
       .optional()
       .describe(
-        `read, list: items returned per page, default ${DEFAULT_LIMIT}. search: results, default ${DEFAULT_SEARCH_LIMIT}, at most ${MAX_SEARCH_LIMIT}.`,
+        `${restricted ? "read" : "read/list"}: default ${DEFAULT_LIMIT}. search: default ${DEFAULT_SEARCH_LIMIT}, max ${MAX_SEARCH_LIMIT}.`,
       ),
     maxCharsPerItem: z
       .number()
@@ -184,7 +182,7 @@ function createContextInputSchema(actions: readonly [ContextAction, ...ContextAc
       .max(20_000)
       .optional()
       .describe(
-        `read: characters kept per item, default ${DEFAULT_MAX_CHARS}. search: characters per snippet, default ${DEFAULT_SNIPPET_CHARS}.`,
+        `read: default ${DEFAULT_MAX_CHARS}. search snippet: default ${DEFAULT_SNIPPET_CHARS}.`,
       ),
   });
 }
@@ -307,7 +305,7 @@ export function createContextTool(options: ContextToolOptions) {
   const actions: readonly [ContextAction, ...ContextAction[]] = restricted
     ? CONVERSATION_ACTIONS
     : contextActions;
-  const inputSchema = createContextInputSchema(actions);
+  const inputSchema = createContextInputSchema(actions, restricted);
 
   async function currentConfig(): Promise<CoreConfig> {
     return (await directory.getConfig?.()) ?? options.config;
@@ -825,19 +823,19 @@ export function createContextTool(options: ContextToolOptions) {
   return tool({
     description: [
       restricted
-        ? "Search and read earlier messages of this conversation. Other conversations are not available to this run."
-        : "Find and read past conversations, subagents, and workflow runs. Reading never changes the target.",
-      `- search: finds the places where something was discussed${restricted ? "" : ", across native and Discord threads, or within one with in"}. Pass about with query: about finds conversations by topic, query finds messages by their words. matchedBy topic matched what a conversation was about; text matched the words of a message or a thread's title. read opens a result's ref at that place. A ref without #, such as a title match, opens at the newest items.`,
-      "- read: opens a ref. Without a #position it shows the newest items. before and after page from there. after also finds items written since.",
+        ? "Read-only search and read of this conversation only."
+        : "Read-only lookup of conversations, subagents, and workflow runs (prefer over discovery.search, conversation.thread.*, surface.*).",
+      "- search: requires query (all words match); optional about also matches conversation summaries (matchedBy: topic|text). Open hits with read.",
+      "- read: opens ref at #<itemId> or newest items; page with before/after (after checks newer items).",
       ...(restricted
         ? []
         : [
-            "- list: this conversation's subagents by default, or with scope user the user's threads or runs. controllable marks the subagents orchestrate can message or stop.",
+            "- list: this conversation's subagents by default (controllable marks orchestrate-able ones), or user threads/runs with scope='user'.",
+            "Refs: native:<threadId>, discord:<channelId|alias>, discord:<channelId>:<messageId> (reply thread), wfrun:… (#result for output); append #<itemId> to anchor.",
           ]),
-      "Refs: native:<threadId>, discord:<channelId or alias>, or discord:<channelId>:<messageId> for the Lilac thread that a reply to that message continues. wfrun:… is a subagent or workflow run; wfrun:…#result is its result. Append #<item id> to name a place in a thread or run.",
       ...(requestContext.requestClient === "discord" && !restricted
         ? [
-            "A message that native Lilac relayed here names its source in LILAC_META as relay.source.thread_id; read it as native:<that id>.",
+            "Relayed native messages list relay.source.thread_id in LILAC_META (read as native:<id>).",
           ]
         : []),
     ].join("\n"),

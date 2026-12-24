@@ -349,7 +349,6 @@ function getApplyPatchTool(context: CoreToolBuildContext) {
 
   return {
     ...guarded,
-    description: `${guarded.description} Local denylist checks are best-effort guardrails, not filesystem isolation.`,
     execute: async (...args: Parameters<typeof guardedExecute>) => {
       const [input] = args;
       if (input.dangerouslyAllow === true) return unrestrictedExecute(...args);
@@ -398,6 +397,10 @@ export const BUILTIN_LEVEL1_TOOLS = {
       const backgroundModes = context.getLevel1ToolSpecs().has("job")
         ? resolveBackgroundJobModes(context)
         : null;
+      const nativeProfile =
+        runProfile === "primary" || !runtime.config
+          ? undefined
+          : resolveSubagentPermissionProfile(runtime.config, runProfile);
       return bashToolWithCwd(cwd, {
         environmentProvider: getGithubEnvForBash,
         ...(backgroundModes && runtime.jobs
@@ -407,10 +410,8 @@ export const BUILTIN_LEVEL1_TOOLS = {
         outputConfig: runtime.config?.tools.output,
         onActivity: onActivity ? () => onActivity("tool") : undefined,
         controlCapability: typeof controlCapability === "string" ? controlCapability : undefined,
-        nativeProfile:
-          runProfile === "primary" || !runtime.config
-            ? undefined
-            : resolveSubagentPermissionProfile(runtime.config, runProfile),
+        nativeProfile,
+        restricted: requestContext?.safetyMode === "restricted",
       }).bash;
     },
   }),
@@ -477,12 +478,15 @@ export const BUILTIN_LEVEL1_TOOLS = {
     createTool: ({ runtime }) =>
       tool({
         description:
-          "Find available models for delegation. Omit filters for providers and a short list; search by provider or text. Exact model lookup accepts an alias or provider/model and returns supported reasoning, effective defaults, and agentOptions: the JSON Schema of provider options you may pass as options. The schema comes from the provider SDK types; check the provider's documentation when an option's meaning or model support is unclear. Any available model can be delegated; favorites do not restrict selection.",
+          "List or inspect models for subagent_delegate and orchestrate (page size 20; use offset when omittedModels > 0). Exact model lookup returns reasoning levels, defaults, and agentOptions schema (check provider docs if unclear). Any listed model is delegable.",
         inputSchema: z.object({
-          provider: z.string().optional(),
-          search: z.string().optional(),
-          model: z.string().optional(),
-          offset: z.number().int().min(0).default(0),
+          provider: z.string().optional().describe("Filter by provider ID."),
+          search: z.string().optional().describe("Substring match on ID/label."),
+          model: z
+            .string()
+            .optional()
+            .describe("Exact alias or provider/model; includes defaults and agentOptions."),
+          offset: z.number().int().min(0).default(0).describe("Pagination offset (page size 20)."),
         }),
         execute: async (input) => {
           const config = runtime.config;

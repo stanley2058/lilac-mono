@@ -442,6 +442,45 @@ describe.concurrent("tool-bridge CLI runtime", () => {
     }
   });
 
+  it("keeps long Example lines unbroken in tools --help output", async () => {
+    const longExample =
+      'Example: tools config.patch core --dry-run=true --operations:json=\'[{"op":"set","path":"agent.subagents.maxDepth","value":2},{"op":"unset","path":"tools.web.fetch.mode"}]\'';
+    const labeledExample =
+      'Example (cron): tools workflow.trigger.create --scope=auto --name=audit-routes --args:json=\'{"directory":"src"}\' --schedule:json=\'{"kind":"cron","expression":"0 9 * * 1-5"}\'';
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        if (new URL(req.url).pathname === "/help/config.patch") {
+          return Response.json({
+            callableId: "config.patch",
+            name: "Config Patch",
+            description: "Patch config.",
+            shortInput: ["--file=<string>"],
+            input: ["--file=<string> | Target file.", longExample, labeledExample],
+            primaryPositional: { field: "file" },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    });
+
+    try {
+      const result = await runToolBridgeCli({
+        args: ["--help", "config.patch"],
+        backendUrl: `http://127.0.0.1:${server.port}`,
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      const lines = result.stdout.split("\n").map((line) => line.trim());
+      expect(lines).toContain(longExample);
+      expect(lines).toContain(labeledExample);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   it("treats mcp.add as an opaque callable ID and flattens positional and flag input", async () => {
     const requests: Array<{ pathname: string; body?: unknown }> = [];
     const server = Bun.serve({

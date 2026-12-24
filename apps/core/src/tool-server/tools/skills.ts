@@ -41,14 +41,14 @@ const listInputSchema = z.object({
   query: z
     .string()
     .optional()
-    .describe("Search query (fuzzy-matched against name/description/source)"),
+    .describe("Optional fuzzy search query over skill name, description, and source."),
   limit: z.coerce
     .number()
     .int()
     .positive()
     .max(500)
     .optional()
-    .describe("Max results (default: 50)")
+    .describe("Maximum skills to return (default: 50, max: 500).")
     .default(50),
   sources: z
     .union([z.string().min(1), z.array(z.string().min(1))])
@@ -63,7 +63,7 @@ const listInputSchema = z.object({
 });
 
 const readInputSchema = z.object({
-  name: z.string().min(1).describe("Skill name"),
+  name: z.string().min(1).describe("Exact skill name from skills.list."),
 });
 
 function scoreAndFilter(
@@ -173,7 +173,8 @@ export class Skills implements ServerTool {
     callables: ({ callable }) => ({
       "skills.list": callable({
         name: "Skills List",
-        description: "List and search skills discovered from common directories.",
+        description:
+          "List or fuzzy-search installed skills visible to the current surface, returning name, description, source, and location.",
         inputSchema: listInputSchema,
         validation: "zod",
         primaryPositional: "query",
@@ -201,7 +202,7 @@ export class Skills implements ServerTool {
       "skills.read": callable({
         name: "Skills Read",
         description:
-          "Read a complete SKILL.md. Returns path, length in characters, metadata, and full file content.",
+          "Read a skill's complete SKILL.md by name, returning path, character length, frontmatter metadata, and full content.",
         inputSchema: readInputSchema,
         validation: "zod",
         primaryPositional: "name",

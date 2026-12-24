@@ -24,12 +24,6 @@ function rejectedStream(reason: unknown): ReadableStream<Uint8Array> {
   });
 }
 
-function rejectedPromise<T>(reason: unknown): Promise<T> {
-  const promise = Promise.reject<T>(reason);
-  void promise.catch(() => undefined);
-  return promise;
-}
-
 function mockSshProcess(input: {
   stdout?: ReadableStream<Uint8Array>;
   stderr?: ReadableStream<Uint8Array>;
@@ -110,11 +104,22 @@ Host alpha # trailing comment
     expect(parseSshHostsFromConfigText(text)).toEqual(["alpha"]);
   });
 
+  it("exposes ssh.hosts and ssh.probe without ssh.run", async () => {
+    await withConfiguredSshHost(async () => {
+      const entries = await new SSH().list();
+      expect(entries.map((entry) => entry.callableId).sort()).toEqual(["ssh.hosts", "ssh.probe"]);
+      expect(await new SSH().call("ssh.run", { host: "fakehost", cmd: "true" })).toMatchObject({
+        status: "error",
+        error: { kind: "not_found" },
+      });
+    });
+  });
+
   it("returns missing configured hosts as a semantic failure", async () => {
     const previousConfigPath = process.env.LILAC_SSH_CONFIG_PATH;
     process.env.LILAC_SSH_CONFIG_PATH = path.join(tmpdir(), `missing-ssh-${crypto.randomUUID()}`);
     try {
-      expect(await new SSH().call("ssh.run", { host: "missing", cmd: "true" })).toMatchObject({
+      expect(await new SSH().call("ssh.probe", { host: "missing" })).toMatchObject({
         status: "error",
         error: { kind: "not_found", code: "ssh_not_found", retryable: false },
       });
@@ -122,60 +127,6 @@ Host alpha # trailing comment
       if (previousConfigPath === undefined) delete process.env.LILAC_SSH_CONFIG_PATH;
       else process.env.LILAC_SSH_CONFIG_PATH = previousConfigPath;
     }
-  });
-
-  it("keeps a remote command nonzero exit as a successful report", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "lilac-level2-ssh-"));
-    const binDir = path.join(root, "bin");
-    const configPath = path.join(root, "ssh-config");
-    const sshPath = path.join(binDir, "ssh");
-    const previousPath = process.env.PATH;
-    const previousConfigPath = process.env.LILAC_SSH_CONFIG_PATH;
-    try {
-      await mkdir(binDir);
-      await writeFile(configPath, "Host fakehost\n  HostName localhost\n", "utf8");
-      await writeFile(sshPath, "#!/usr/bin/env bash\nprintf 'remote failed' >&2\nexit 7\n", "utf8");
-      await chmod(sshPath, 0o755);
-      process.env.PATH = `${binDir}:${previousPath ?? ""}`;
-      process.env.LILAC_SSH_CONFIG_PATH = configPath;
-
-      expect(await new SSH().call("ssh.run", { host: "fakehost", cmd: "exit 7" })).toMatchObject({
-        status: "ok",
-        value: { ok: false, exitCode: 7, timedOut: false, stderr: "remote failed" },
-      });
-    } finally {
-      process.env.PATH = previousPath;
-      if (previousConfigPath === undefined) delete process.env.LILAC_SSH_CONFIG_PATH;
-      else process.env.LILAC_SSH_CONFIG_PATH = previousConfigPath;
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps ordinary stream and exit failures in a successful command report", async () => {
-    await withConfiguredSshHost(async () => {
-      const child = mockSshProcess({
-        stdout: rejectedStream(new Error("stdout unavailable")),
-        exited: rejectedPromise(new Error("exit unavailable")),
-      });
-      const spawn = spyOn(Bun, "spawn").mockImplementation(
-        spawnCommandAs(child) as typeof Bun.spawn,
-      );
-      try {
-        expect(await new SSH().call("ssh.run", { host: "fakehost", cmd: "true" })).toMatchObject({
-          status: "ok",
-          value: {
-            ok: false,
-            exitCode: -1,
-            errors: {
-              stdoutRead: "stdout read failed",
-              exitRead: "exit status read failed",
-            },
-          },
-        });
-      } finally {
-        spawn.mockRestore();
-      }
-    });
   });
 
   it("keeps an ordinary probe stream failure in a successful report", async () => {
@@ -199,7 +150,7 @@ Host alpha # trailing comment
     });
   });
 
-  it("keeps an SSH transport failure as a successful report", async () => {
+  it("returns an explicit probe failure when ssh exits nonzero", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lilac-level2-ssh-"));
     const binDir = path.join(root, "bin");
     const configPath = path.join(root, "ssh-config");
@@ -218,12 +169,12 @@ Host alpha # trailing comment
       process.env.PATH = `${binDir}:${previousPath ?? ""}`;
       process.env.LILAC_SSH_CONFIG_PATH = configPath;
 
-      expect(await new SSH().call("ssh.run", { host: "fakehost", cmd: "true" })).toMatchObject({
-        status: "ok",
-        value: {
-          ok: false,
-          exitCode: 255,
-          transportError: { type: "auth", message: "Permission denied" },
+      expect(await new SSH().call("ssh.probe", { host: "fakehost" })).toMatchObject({
+        status: "error",
+        error: {
+          kind: "unavailable",
+          code: "ssh_unavailable",
+          message: expect.stringContaining("Permission denied"),
         },
       });
     } finally {
@@ -259,9 +210,8 @@ exit 143
       process.env.LILAC_SSH_CONFIG_PATH = configPath;
 
       expect(
-        await new SSH().call("ssh.run", {
+        await new SSH().call("ssh.probe", {
           host: "fakehost",
-          cmd: "true",
           timeoutMs: 10,
         }),
       ).toMatchObject({
@@ -269,8 +219,7 @@ exit 143
         error: {
           kind: "timeout",
           code: "ssh_timeout",
-          message: expect.stringContaining("may have taken effect"),
-          retryable: false,
+          message: "SSH probe timed out",
         },
       });
     } finally {

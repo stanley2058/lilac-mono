@@ -1035,26 +1035,36 @@ export function fsTool(
       ? bindTransientResourceAccess(toolResultArtifactStore, opts.requestContext.sessionId)
       : undefined;
   function readPathDescription(): string {
-    if (!opts?.readRemoteMedia || !readFileDirectMediaSupported) {
-      return "Filesystem path or resource:// URI.";
+    if (opts?.artifactOnly) {
+      if (!opts?.readRemoteMedia || !readFileDirectMediaSupported) return "resource:// URI.";
+      return `resource:// URI or public HTTP(S) URL for supported ${mediaDescription}.`;
     }
-    const media = readFileDirectAudioVideoSupported ? mediaDescription : "a supported image or PDF";
-    return `Filesystem path, resource:// URI, or HTTP(S) URL for ${media}.`;
+    if (!opts?.readRemoteMedia || !readFileDirectMediaSupported) {
+      return "File path or resource:// URI.";
+    }
+    return `File path, resource:// URI, or HTTP(S) URL for supported ${mediaDescription}.`;
   }
-  const readFileSchema = createReadFileInputSchema({
+  const baseReadFileSchema = createReadFileInputSchema({
     hashlineEnabled,
-  }).extend({
-    path: z.string().describe(readPathDescription()),
   });
+  const readFileSchema = opts?.artifactOnly
+    ? baseReadFileSchema.extend({
+        path: z.string().describe(readPathDescription()),
+        cwd: baseReadFileSchema.shape.cwd.describe("Unused in restricted mode."),
+        format: baseReadFileSchema.shape.format.describe(
+          hashlineEnabled
+            ? "Text format: default 'raw'; 'numbered' is display-only ('hashline' is rejected on retained resource://r1_... URIs; transient resource://t1_... URIs ignore format and return raw text)."
+            : "Text format: default 'raw'; 'numbered' is display-only (transient resource://t1_... URIs ignore format and return raw text).",
+        ),
+        dangerouslyAllow: baseReadFileSchema.shape.dangerouslyAllow.describe(
+          "Unused in restricted mode.",
+        ),
+      })
+    : baseReadFileSchema.extend({
+        path: z.string().describe(readPathDescription()),
+      });
   const readFileOutputSchema = buildReadFileOutputZod(hashlineEnabled);
-  const grepInputSchema = createGrepInputSchema(hashlineEnabled).extend({
-    path: z
-      .string()
-      .optional()
-      .describe(
-        "Optional filesystem path or resource:// URI to search. Defaults to the tool root.",
-      ),
-  });
+  const grepInputSchema = createGrepInputSchema(hashlineEnabled);
   const grepOutputSchema = buildGrepOutputZod(hashlineEnabled);
   const editFileSchema = createEditFileInputSchema(hashlineEnabled);
 
@@ -1613,17 +1623,34 @@ export function fsTool(
     return boundGrepOutput(resourceOutput, maxOutputBytes);
   }
 
+  function readMediaSources(): string {
+    if (opts?.artifactOnly) {
+      return opts?.readRemoteMedia ? "resource:// or public HTTP(S) URLs" : "resource://";
+    }
+    return opts?.readRemoteMedia
+      ? "paths, resource://, or direct HTTP(S) URLs"
+      : "paths or resource://";
+  }
+
   function buildReadFileDescription(): string {
-    const parts = ["Reads text from a filesystem path or resource:// URI."];
+    const sourceSentence = opts?.artifactOnly
+      ? "Read text from resource:// URIs (local paths unavailable in restricted mode)."
+      : "Read text from a local/SSH file or resource:// URI.";
+    const parts = [`${sourceSentence} Pass nextStart back unchanged to page.`];
     if (readFileDirectMediaSupported) {
+      const hint = opts?.readRemoteMedia
+        ? "(use fetch for web pages, read_video for video)"
+        : "(use read_video for video)";
+      const convert = opts?.artifactOnly
+        ? ""
+        : " Convert unsupported/oversized media with bash first.";
       parts.push(
-        opts?.readRemoteMedia
-          ? `Analyze ${mediaDescription} already attached to context directly. Use read to attach ${mediaDescription} from a filesystem path, resource:// URI, or direct HTTP(S) URL. Use fetch for web pages and text URLs. If read reports unsupported or oversized media, use shell tools to create a supported file, then read that file.`
-          : `Analyze ${mediaDescription} already attached to context directly. Use read to attach ${mediaDescription} available only through a filesystem path or resource:// URI. If read reports unsupported or oversized media, use shell tools to create a supported file, then read that file.`,
+        `Analyze ${mediaDescription} already in context directly; read attaches them from ${readMediaSources()} ${hint}.${convert}`,
       );
     }
-    parts.push("Continue a paged text read by passing a returned nextStart back unchanged.");
-    parts.push(READ_FILE_INSTRUCTION_HINT);
+    if (!opts?.artifactOnly) {
+      parts.push(READ_FILE_INSTRUCTION_HINT);
+    }
     return parts.join(" ");
   }
 
@@ -2147,7 +2174,7 @@ export function fsTool(
 
     glob: tool({
       description:
-        "Match filesystem paths using glob patterns. Hidden files are included, .git is not. A pattern for file names, such as '**/*.ts', leaves out files that ignore rules such as .gitignore exclude; a pattern for directories, such as 'build/**', lists them. Recommended mode='default' for paths only; use mode='detailed' only when you need type/size. Denylisted paths require dangerouslyAllow=true.",
+        "Match paths by glob (supports '!' negation). Includes hidden files, skips .git; file patterns respect .gitignore while directory patterns like 'build/**' list ignored trees.",
       inputSchema: globInputZod,
       outputSchema: globOutputZod,
       execute: async ({ cwd: opCwd, dangerouslyAllow, ...input }: GlobInput, options) => {
@@ -2223,8 +2250,7 @@ export function fsTool(
     ...(fsBackend === "fff"
       ? {
           fuzzy_search: tool({
-            description:
-              "Fuzzy-ranked file/path search powered by FFF with an on-demand fzf fallback. Use this when you know an approximate filename, symbol-adjacent path, or path fragment and want likely files. Use grep instead when searching file contents or exact text inside files. Supports SSH cwd targets when the remote filesystem runner can be installed. Denylisted paths require dangerouslyAllow=true.",
+            description: "Rank files by approximate name or path fragment (not contents).",
             inputSchema: fuzzySearchInputZod,
             outputSchema: fuzzySearchOutputZod,
             execute: async (
@@ -2293,9 +2319,8 @@ export function fsTool(
       : {}),
 
     grep: tool({
-      description: hashlineEnabled
-        ? "Search a local file or directory, SSH path, or resource:// URI. Hidden files are searched, .git is not, and neither are files that ignore rules such as .gitignore exclude, unless path points at them. Recommended mode='default'; use mode='hashline' only for editable UTF-8 files on the filesystem, or mode='detailed' for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true."
-        : "Search a local file or directory, SSH path, or resource:// URI. Hidden files are searched, .git is not, and neither are files that ignore rules such as .gitignore exclude, unless path points at them. Recommended mode='default'; use mode='detailed' only for column/submatches metadata. Output always stays inline and may be truncated with narrowing guidance. Denylisted filesystem paths require dangerouslyAllow=true.",
+      description:
+        "Search text in a local/SSH path or resource:// URI. Searches hidden files, skips .git, respects .gitignore unless targeted directly. Inline output truncates with narrowing guidance.",
       inputSchema: grepInputSchema,
       outputSchema: grepOutputSchema,
       execute: async ({ dangerouslyAllow, ...input }: GrepInput, options): Promise<GrepOutput> => {
@@ -2479,8 +2504,8 @@ export function fsTool(
     ...baseTools,
     edit: tool({
       description: hashlineEnabled
-        ? "Edit an existing file using hashline anchors from read(format='hashline') or grep(mode='hashline'). Batch all edits for the file into one call, then re-read before any further edits. edit also checks the file hash from your prior read so unrelated external modifications are rejected. Very long lines may prevent hashline anchoring and require bash instead. Files that are not valid UTF-8 also require bash. Denylisted paths require dangerouslyAllow=true."
-        : "Edit a file by find-and-replace. By default, oldText must be unique in the file. Set replaceAll=true to update all matches. Files that are not valid UTF-8 require bash instead. Denylisted paths require dangerouslyAllow=true.",
+        ? "Edit a UTF-8 file using hashline anchors from read(format='hashline') or grep(mode='hashline'). Batch all edits for one file into one call, then re-read before editing again. Verifies prior read hash. Use bash for non-UTF-8 or unanchorable long lines."
+        : "Edit a UTF-8 file by find-and-replace (oldText must match uniquely unless replaceAll=true or expectedMatches is set). SSH targets require prior read or expectedHash. Use bash for non-UTF-8.",
       inputSchema: editFileSchema,
       outputSchema: editFileOutputZod,
       execute: async (

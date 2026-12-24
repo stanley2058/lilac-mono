@@ -373,11 +373,28 @@ export function createReadVideoTool(options: VideoOptions) {
   const available = [options.frames && "frames", options.audio && "audio"]
     .filter(Boolean)
     .join(", ");
+  const limits = [
+    options.frames && `${MAX_FRAMES} frames (frameTimestamps order)`,
+    options.audio && `${MAX_AUDIO_SECONDS}s audio`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  const sourceScope = options.resourceOnly
+    ? "a retained resource://r1_... video"
+    : "a local or retained resource://r1_... video";
+  const inputSchema = options.resourceOnly
+    ? readVideoInputSchema.extend({
+        path: z
+          .string()
+          .min(1)
+          .describe("Retained resource://r1_... URI (no local/SSH paths or resource://t1_...)."),
+      })
+    : readVideoInputSchema;
   return tool({
-    inputSchema: readVideoInputSchema,
+    inputSchema,
     description: available
-      ? `Inspect a video by time range. Available: ${available}. Use modalities: [] for metadata. Returns up to 32 full frames in frameTimestamps order and 60 seconds of audio. Resume with start = nextStart.`
-      : "Inspect video metadata only. This model cannot receive frames or audio.",
+      ? `Inspect ${sourceScope} by time range (available: ${available}). Up to ${limits} per call; resume with start=nextStart. modalities: [] for metadata only.`
+      : `Inspect metadata of ${sourceScope} (this model cannot receive frames or audio).`,
     execute: async (input, { abortSignal }): Promise<VideoPage | VideoError> => {
       const media: Media = [];
       const result = await settlePromiseResult(() => readPage(input, options, media, abortSignal));

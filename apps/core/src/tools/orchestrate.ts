@@ -55,7 +55,6 @@ import {
 } from "@stanley2058/lilac-workflow/subagent-delegation";
 import {
   delegablePermissionProfiles,
-  MODEL_PROVIDER_OPTIONS_DESCRIPTION,
   modelProviderOptionsInputSchema,
   parseSubagentDepth,
   subagentModelSelectionIssue,
@@ -67,8 +66,25 @@ export const orchestrateActions = ["send", "interrupt", "create"] as const;
 export type OrchestrateAction = (typeof orchestrateActions)[number];
 const CONTROL_ACTIONS = ["send", "interrupt"] as const satisfies readonly OrchestrateAction[];
 
+function orchestrateModeDescription(options: {
+  readonly isPrimary: boolean;
+  readonly canRelayDiscord: boolean;
+}): string {
+  if (!options.isPrimary) {
+    return "send: 'auto' (default: steer live subagent or start idle follow-up), 'queue' (wait for active run), or 'steer' (steer live subagent; idle subagent gets follow-up).";
+  }
+  if (options.canRelayDiscord) {
+    return "send: 'auto' (default: steer live or start idle on subagents/native; normal admission on Discord, which may queue), 'queue' (wait for active run; unavailable on Discord), or 'steer' (steer live; idle subagent gets follow-up; idle native thread may start a run per deployment policy).";
+  }
+  return "send: 'auto' (default: steer live or start idle), 'queue' (wait for active run), or 'steer' (steer live; idle subagent gets follow-up; idle native thread may start a run per deployment policy).";
+}
+
 function createOrchestrateInputSchema(
   actions: readonly [OrchestrateAction, ...OrchestrateAction[]],
+  options: { readonly isPrimary: boolean; readonly canRelayDiscord: boolean } = {
+    isPrimary: true,
+    canRelayDiscord: true,
+  },
 ) {
   return z.strictObject({
     action: z.enum(actions),
@@ -78,63 +94,46 @@ function createOrchestrateInputSchema(
       .min(1)
       .max(512)
       .optional()
-      .describe(
-        "send, interrupt: the target, as context returns it. wfrun:… for a subagent or workflow run (subagent_delegate's workflowRunId), native:<threadId>, discord:<channelId>, or discord:<channelId>:<messageId>.",
-      ),
+      .describe("send/interrupt: ref from context or subagent_delegate."),
     message: z
       .string()
       .min(1)
       .max(65_536)
       .optional()
-      .describe("send: the message to deliver. create: the new thread's first message."),
+      .describe("send: body. create: first message."),
     title: z
       .string()
       .trim()
       .min(1)
       .max(200)
       .optional()
-      .describe(
-        "create: the new thread's title. Without one, Lilac titles the thread only if its first message starts a run.",
-      ),
+      .describe("create: optional title (auto-titled only if first message starts a run)."),
     mode: z
       .enum(["auto", "queue", "steer"])
       .optional()
-      .describe(
-        "send: auto (default) steers a running target and starts an idle one; queue waits for the current run to finish; steer delivers to a running target, and a subagent that is not running gets a follow-up run as with auto.",
-      ),
+      .describe(orchestrateModeDescription(options)),
     model: z
       .string()
       .min(1)
       .max(200)
       .optional()
-      .describe(
-        "send to a subagent: run the follow-up on this model alias or provider/model. Omit to keep the model it last ran with.",
-      ),
+      .describe("subagent send: alias or provider/model (omit to keep current)."),
     reasoning: z
       .enum(MODEL_REASONING_EFFORTS)
       .optional()
-      .describe(
-        "send to a subagent: reasoning for the follow-up. When omitted, the last setting carries over while the model stays the same.",
-      ),
+      .describe("subagent send: reasoning override (carries over if model unchanged)."),
     options: modelProviderOptionsInputSchema
       .optional()
       .describe(
-        `send to a subagent: provider options for the follow-up. They replace the earlier options; {} clears them. When omitted, the earlier options carry over while the provider stays the same. ${MODEL_PROVIDER_OPTIONS_DESCRIPTION}`,
+        "subagent send: provider options JSON (replaces prior; {} clears; carries over on same provider). See model_catalog.",
       ),
-    commandId: z
-      .string()
-      .min(1)
-      .max(128)
-      .optional()
-      .describe(
-        "send, create: idempotency key. Retrying with the same key does not send or create twice.",
-      ),
+    commandId: z.string().min(1).max(128).optional().describe("send/create: idempotency key."),
     runId: z
       .string()
       .min(1)
       .max(256)
       .optional()
-      .describe("interrupt, thread targets: stop only if this run is still the active one."),
+      .describe("interrupt (threads): stop only if this run is active."),
   });
 }
 
@@ -195,10 +194,13 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
   const requestContext = options.requestContext;
   const targets = createAgentTargets({ ...options, canControl: true });
   const { authorizeSubagentControl, latestAgentOperation, loadRun, requireWorkflows } = targets;
+  const isPrimary = options.runProfile === "primary";
+  const canRelayDiscord = isPrimary && requestContext.requestClient === "native";
   // Only a native primary run acts for a native user who can own a new thread.
-  const canCreate = options.runProfile === "primary" && requestContext.requestClient === "native";
+  const canCreate = canRelayDiscord;
   const inputSchema = createOrchestrateInputSchema(
     canCreate ? orchestrateActions : CONTROL_ACTIONS,
+    { isPrimary, canRelayDiscord },
   );
   const now = options.now ?? Date.now;
 
@@ -657,18 +659,19 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
 
   return tool({
     description: [
-      "Message or stop your subagents, workflow runs, and other threads, or start a thread. Find and read them with context.",
-      "- send: returns once the message is accepted, without waiting for a reply. A running target is steered; an idle subagent gets a follow-up run that reports back as a subagent_result. With model, reasoning, or options, the message waits for the subagent's current run. A native thread may only post the message (disposition posted), as the deployment decides.",
-      "- interrupt: stop the target's current run.",
-      ...(canCreate
+      isPrimary
+        ? `Message or interrupt subagents and threads, interrupt workflow runs${canCreate ? ", or create a native thread" : ""}. Find refs with context; start subagents with subagent_delegate.`
+        : "Message or interrupt this conversation's subagents. Find refs with context; start subagents with subagent_delegate.",
+      isPrimary
+        ? "- send: returns on acceptance. On subagents and native threads, steers a live target or starts a subagent follow-up (reports as subagent_result). Changing model/reasoning/options while a child is live requires mode='auto' or 'queue' and waits for that run (mode='steer' is rejected while live). Native threads may only post (disposition:'posted')."
+        : "- send: returns on acceptance. Steers a live subagent or starts an idle follow-up (reports as subagent_result). Changing model/reasoning/options while a child is live requires mode='auto' or 'queue' and waits for that run (mode='steer' is rejected while live).",
+      `- interrupt: stop active run.${isPrimary ? " Workflows accept interrupt only." : ""}`,
+      ...(canCreate ? ["- create: start a native thread with message and return its ref."] : []),
+      ...(canRelayDiscord
         ? [
-            "- create: start a native thread, send message as its first message, and return its ref.",
+            "Discord (needs linked account): send posts a mention (discord:<channelId> starts/joins; discord:<channelId>:<messageId> continues reply thread; mode='auto' uses normal Discord admission and may queue, mode='steer' steers active channel run, mode='queue' unavailable); interrupt cancels active run.",
           ]
         : []),
-      "You can act on the subagents this conversation launched. A primary run can also interrupt workflow runs, which accept no messages, and act on other threads its user can write to. To start a subagent, use subagent_delegate.",
-      "Discord threads are reachable only from native runs with a linked Discord account.",
-      "- send posts a bot mention. To discord:<channelId>, it starts a new thread in mention-mode channels, behind any running request, and joins the channel conversation in active-mode channels and DMs. To discord:<channelId>:<messageId>, it continues the Lilac thread that a reply to that message continues. While the channel runs a request, mode steer steers it whichever ref you name. mode queue is unavailable.",
-      "- interrupt stops the channel's running request, as its Cancel button does.",
     ].join("\n"),
     inputSchema,
     execute: async (input, { toolCallId }) => {

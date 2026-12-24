@@ -33,7 +33,13 @@ const searchInputSchema = z.object({
     .enum(["hybrid", "semantic", "lexical"])
     .optional()
     .describe("Search mode. Defaults to hybrid."),
-  limit: z.coerce.number().int().positive().max(50).optional().describe("Max results."),
+  limit: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(50)
+    .optional()
+    .describe("Maximum results to return (default: 5, max: 50)."),
   minScore: z.coerce
     .number()
     .nonnegative()
@@ -63,13 +69,33 @@ const searchInputSchema = z.object({
 });
 
 const readInputSchema = z.object({
-  threadId: z.string().min(1).describe("Conversation thread id."),
-  offset: z.coerce.number().int().nonnegative().optional().describe("Message offset."),
-  limit: z.coerce.number().int().positive().max(200).optional().describe("Max messages."),
+  threadId: z
+    .string()
+    .min(1)
+    .describe(
+      "Conversation thread ID from conversation.thread.search (e.g. native:<threadId> or discord:channel:<channelId>:<messageId>).",
+    ),
+  offset: z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe("0-based starting message offset (default: 0)."),
+  limit: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(200)
+    .optional()
+    .describe("Maximum messages to return (default: 50, max: 200)."),
 });
 
 const metadataInputSchema = z.object({
-  threadIds: z.array(z.string().min(1)).min(1).max(20).describe("Conversation thread ids."),
+  threadIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(20)
+    .describe("1 to 20 conversation thread IDs from conversation.thread.search."),
 });
 
 const runSummarizationInputSchema = z.object({
@@ -249,7 +275,7 @@ export class ConversationThread implements ServerTool {
         [CONVERSATION_THREAD_CALLABLE_IDS.search]: callable({
           name: "Conversation Thread Search",
           description:
-            "Search summarized Discord and native conversation threads. Every result identifies its source surface. Returns compact threadId, title, and brief by default; use verbose for metadata/diagnostics or conversation.thread.read to expand a result. A thread that covers several subjects returns one result per subject; pass a result's offset to conversation.thread.read to start at that subject. Multi-query combines variants of one intent into one merged ranking.",
+            "Search summarized Discord and native conversation threads (prefer the Level 1 context tool for normal lookup; use this for multi-query ranking or scripted retrieval). Every result identifies its source surface and returns compact threadId, title, and brief (use verbose for scores/diagnostics). Multi-subject threads emit one hit per subject with an offset for conversation.thread.read. Multi-query combines variants of one intent into one merged ranking.",
           inputSchema: searchInputSchema,
           primaryPositional: { field: "query", variadic: true },
           run: async (input, opts) => {
@@ -265,7 +291,7 @@ export class ConversationThread implements ServerTool {
         [CONVERSATION_THREAD_CALLABLE_IDS.metadata]: callable({
           name: "Conversation Thread Metadata",
           description:
-            "Read conversation thread summary metadata by ids without loading transcript messages. A thread that covers several subjects lists each under entries. Supports up to 20 threadIds for candidate comparison.",
+            "Fetch summary metadata (and per-subject entries) for up to 20 conversation thread IDs without loading full transcript messages.",
           inputSchema: metadataInputSchema,
           primaryPositional: { field: "threadIds", variadic: true },
           run: async (input, opts) => {
@@ -281,7 +307,7 @@ export class ConversationThread implements ServerTool {
         [CONVERSATION_THREAD_CALLABLE_IDS.read]: callable({
           name: "Conversation Thread Read",
           description:
-            "Read a conversation thread transcript by id with offset/limit pagination. Output messages use content for message text.",
+            "Read a conversation thread transcript by threadId with offset/limit pagination (message text is in content).",
           inputSchema: readInputSchema,
           primaryPositional: "threadId",
           run: async (input, opts) => {
@@ -296,7 +322,7 @@ export class ConversationThread implements ServerTool {
         }),
         [CONVERSATION_THREAD_CALLABLE_IDS.runSummarization]: callable({
           name: "Conversation Thread Run Summarization",
-          description: "Hidden admin runner for conversation thread refresh and summarization.",
+          description: "Admin runner to refresh and summarize eligible conversation threads.",
           inputSchema: runSummarizationInputSchema,
           hidden: true,
           run: async (input, opts) => {

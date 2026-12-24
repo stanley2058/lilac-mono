@@ -268,12 +268,32 @@ const githubUserTokenInputSchema = z.object({
 });
 
 const allInputSchema = z.object({
-  dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
-  overwriteConfig: z.boolean().optional().default(false),
-  overwritePrompts: z.boolean().optional().default(false),
-  overwriteSkills: z.boolean().optional().default(false),
-  playwrightWithDeps: z.boolean().optional().default(false),
-  restart: z.boolean().optional().default(false).describe("If true, exits the process at the end"),
+  dataDir: z.string().optional().describe("Override DATA_DIR for this call."),
+  overwriteConfig: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Overwrite existing core-config.yaml (default: false)."),
+  overwritePrompts: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Overwrite existing prompt files under DATA_DIR/prompts (default: false)."),
+  overwriteSkills: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Overwrite existing default skills under DATA_DIR/skills (default: false)."),
+  playwrightWithDeps: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Attempt to install Playwright OS dependencies (requires root; default: false)."),
+  restart: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Exit the process at the end so the supervisor restarts it (default: false)."),
 });
 
 async function pathExecutable(p: string): Promise<boolean> {
@@ -903,7 +923,7 @@ export class Onboarding implements ServerTool {
     callables: ({ callable }) => ({
       "onboarding.bootstrap": callable({
         name: "Onboarding Bootstrap",
-        description: "Bootstrap DATA_DIR (core-config.yaml + prompts/*). Hidden by default.",
+        description: "Bootstrap DATA_DIR (core-config.yaml and prompts/*).",
         inputSchema: bootstrapInputSchema,
         validation: "zod",
         hidden: true,
@@ -912,7 +932,7 @@ export class Onboarding implements ServerTool {
       "onboarding.playwright": callable({
         name: "Onboarding Playwright",
         description:
-          "Ensure Chromium is available for Playwright (prefer system chromium; fallback to Playwright install). Hidden by default.",
+          "Ensure Chromium is available for Playwright (prefers system Chromium; falls back to Playwright install).",
         inputSchema: playwrightInputSchema,
         validation: "zod",
         hidden: true,
@@ -920,7 +940,7 @@ export class Onboarding implements ServerTool {
       }),
       "onboarding.defaults": callable({
         name: "Onboarding Defaults",
-        description: "Install default CLIs + skills into DATA_DIR (persisted). Hidden by default.",
+        description: "Install default CLIs and skills into DATA_DIR (persisted).",
         inputSchema: defaultsInputSchema,
         validation: "zod",
         hidden: true,
@@ -929,7 +949,7 @@ export class Onboarding implements ServerTool {
       "onboarding.github_app": callable({
         name: "Onboarding GitHub App",
         description:
-          "Configure GitHub App credentials for the agent (installs GH_TOKEN/GITHUB_TOKEN in bash env). Hidden by default.",
+          "Configure GitHub App credentials for the agent (injects GH_TOKEN/GITHUB_TOKEN in Bash env).",
         inputSchema: githubAppInputSchema,
         validation: "zod",
         hidden: true,
@@ -938,7 +958,7 @@ export class Onboarding implements ServerTool {
       "onboarding.github_user_token": callable({
         name: "Onboarding GitHub User Token",
         description:
-          "Configure GitHub user outbound auth via PAT/fine-grained PAT (preferred for GH_TOKEN/GITHUB_TOKEN in bash env). Hidden by default.",
+          "Configure GitHub user outbound auth via PAT/fine-grained PAT (preferred for GH_TOKEN/GITHUB_TOKEN in Bash env).",
         inputSchema: githubUserTokenInputSchema,
         validation: "zod",
         hidden: true,
@@ -946,8 +966,7 @@ export class Onboarding implements ServerTool {
       }),
       "onboarding.vcs_env": callable({
         name: "Onboarding VCS Env",
-        description:
-          "Show effective GIT_CONFIG_GLOBAL and GNUPGHOME paths under DATA_DIR. Hidden by default.",
+        description: "Show effective GIT_CONFIG_GLOBAL and GNUPGHOME paths under DATA_DIR.",
         inputSchema: vcsEnvInputSchema,
         validation: "zod",
         hidden: true,
@@ -956,7 +975,7 @@ export class Onboarding implements ServerTool {
       "onboarding.git_identity": callable({
         name: "Onboarding Git Identity",
         description:
-          "Configure agent git identity (name/email) and optional GPG signing, persisted under DATA_DIR. Hidden by default.",
+          "Configure agent git identity (name/email) and optional GPG signing, persisted under DATA_DIR.",
         inputSchema: gitIdentityInputSchema,
         validation: "zod",
         hidden: true,
@@ -965,7 +984,7 @@ export class Onboarding implements ServerTool {
       "onboarding.gnupg": callable({
         name: "Onboarding GnuPG",
         description:
-          "Generate/export a no-passphrase GPG key for commit signing (stored under DATA_DIR/secret). Hidden by default.",
+          "Generate or export a no-passphrase GPG key for commit signing (stored under DATA_DIR/secret).",
         inputSchema: gnupgInputSchema,
         validation: "zod",
         hidden: true,
@@ -973,7 +992,7 @@ export class Onboarding implements ServerTool {
       }),
       "onboarding.reload_tools": callable({
         name: "Onboarding Reload Tools",
-        description: "Reload tool instances. Hidden by default.",
+        description: "Reload tool instances.",
         inputSchema: z.object({}),
         validation: "zod",
         hidden: true,
@@ -981,7 +1000,7 @@ export class Onboarding implements ServerTool {
       }),
       "onboarding.reload_config": callable({
         name: "Onboarding Reload Config",
-        description: "Reload core config cache (or restart process). Hidden by default.",
+        description: "Reload core config cache (or restart the process).",
         inputSchema: reloadConfigInputSchema,
         validation: "zod",
         hidden: true,
@@ -989,7 +1008,7 @@ export class Onboarding implements ServerTool {
       }),
       "onboarding.restart": callable({
         name: "Onboarding Restart",
-        description: "Exit the process (docker/systemd should restart it). Hidden by default.",
+        description: "Exit the process so the supervisor (Docker/systemd) restarts it.",
         inputSchema: z.object({}),
         validation: "zod",
         hidden: true,
@@ -998,7 +1017,7 @@ export class Onboarding implements ServerTool {
       "onboarding.all": callable({
         name: "Onboarding All",
         description:
-          "Run bootstrap + playwright check/install + defaults + config reload (and optional restart). Hidden by default.",
+          "Run bootstrap, Playwright check/install, defaults, and config reload (with optional restart).",
         inputSchema: allInputSchema,
         validation: "zod",
         hidden: true,

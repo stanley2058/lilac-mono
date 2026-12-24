@@ -917,6 +917,10 @@ async function versionBanner() {
   return renderBanner(buildVersionTags(localVersion, backendVersion));
 }
 
+function isExampleLine(item: string): boolean {
+  return /^Example(?:\s*\([^)]+\))?:\s/u.test(item);
+}
+
 function formatBullets(
   items: string[],
   opts?: { indent?: number; dim?: boolean; withPrefix?: boolean },
@@ -928,6 +932,10 @@ function formatBullets(
 
   const out: string[] = [];
   for (const item of items) {
+    if (isExampleLine(item)) {
+      out.push(`${" ".repeat(indent)}${bulletPrefix}${item}`);
+      continue;
+    }
     const wrapped = wrapText(item, available);
     out.push(`${" ".repeat(indent)}${bulletPrefix}${wrapped[0] ?? ""}`);
     for (const cont of wrapped.slice(1)) {

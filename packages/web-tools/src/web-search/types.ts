@@ -10,37 +10,41 @@ function clampInt(value: number, min: number, max: number): number {
 }
 
 export const webSearchInputSchema = z.object({
-  query: z.string().describe("Search query"),
-  topic: z.enum(WEB_SEARCH_TOPICS).optional().default("general"),
+  query: z.string().describe("Web search query."),
+  topic: z
+    .enum(WEB_SEARCH_TOPICS)
+    .optional()
+    .default("general")
+    .describe("Result vertical: 'general' (default), 'news', or 'finance'."),
   searchDepth: z
     .enum(WEB_SEARCH_DEPTHS)
     .optional()
     .default("auto")
     .describe(
-      'Search tier: "auto" is the balanced default, "deep" favors quality and coverage, "fast" prioritizes lower latency, and "instant" minimizes latency.',
+      "Search tier: 'auto' (balanced default), 'deep' (higher coverage), 'fast' (lower latency), or 'instant' (minimum latency).",
     ),
   maxResults: z.coerce
     .number()
     .optional()
     .default(8)
     .transform((value) => clampInt(value, 1, 100))
-    .describe("Max results (1-100)"),
+    .describe("Maximum results to return (1-100, default: 8)."),
   timeRange: z
     .enum(WEB_SEARCH_TIME_RANGES)
     .optional()
     .describe(
-      "The time range back from the current date based on publish date or last updated date.",
+      "Recency window from today by publish or update date: 'day'/'d', 'week'/'w', 'month'/'m', or 'year'/'y'.",
     ),
   startDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
-    .describe("Start date. Must be in YYYY-MM-DD format."),
+    .describe("Earliest publish/update date (YYYY-MM-DD)."),
   endDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
-    .describe("End date. Must be in YYYY-MM-DD format."),
+    .describe("Latest publish/update date (YYYY-MM-DD)."),
 });
 
 export type WebSearchInput = z.infer<typeof webSearchInputSchema>;

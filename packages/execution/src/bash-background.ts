@@ -44,54 +44,71 @@ export type BashBackgroundFields = {
   readonly label?: string;
 };
 
-export function bashBackgroundInputSchema(modes: BackgroundJobModes) {
-  return bashInputSchema.extend({
+export const restrictedBashInputSchema = bashInputSchema.extend({
+  cwd: bashInputSchema.shape.cwd.describe(
+    "Working dir within the approved workspace or session /tmp (SSH unavailable in restricted mode).",
+  ),
+  stdinMode: bashInputSchema.shape.stdinMode.describe(
+    "Compatibility field; restricted Bash starts with empty stdin (ignored for background jobs).",
+  ),
+  dangerouslyAllow: bashInputSchema.shape.dangerouslyAllow.describe("Unused in restricted mode."),
+});
+
+export function bashBackgroundInputSchema(
+  modes: BackgroundJobModes,
+  context?: { readonly restricted?: boolean },
+) {
+  const restricted = context?.restricted === true;
+  const defaults = modes.includes("service")
+    ? `${JOB_LIMITS.awaitDefaultTimeoutMs} await, ${JOB_LIMITS.serviceDefaultTimeoutMs} service`
+    : `${JOB_LIMITS.awaitDefaultTimeoutMs}`;
+  const base = restricted ? restrictedBashInputSchema : bashInputSchema;
+  return base.extend({
     timeoutMs: bashInputSchema.shape.timeoutMs.describe(
-      `Optional time limit in ms, counted from the start of the command. It also applies after the command moves to the background, where the default is ${JOB_LIMITS.awaitDefaultTimeoutMs} ms and the maximum is ${JOB_LIMITS.maxTimeoutMs} ms.`,
+      restricted
+        ? `Wall-clock limit in ms from start (foreground cap: 180000; background default: ${defaults}; background max ${JOB_LIMITS.maxTimeoutMs}).`
+        : `Wall-clock limit in ms from start (background default: ${defaults}; max ${JOB_LIMITS.maxTimeoutMs}).`,
     ),
     background: z
       .enum(modes)
       .optional()
-      .describe(
-        `Run the command as a background job instead of waiting for it. The tool description says which mode to choose. timeoutMs becomes the job's time limit, which defaults to ${JOB_LIMITS.awaitDefaultTimeoutMs} ms for await and ${JOB_LIMITS.serviceDefaultTimeoutMs} ms for service, up to ${JOB_LIMITS.maxTimeoutMs} ms. The 3-minute no-output limit does not apply.`,
-      ),
+      .describe("Start immediately as a background job (ignores 3m no-output limit)."),
     label: z
       .string()
       .min(1)
       .max(LABEL_MAX_LENGTH)
       .optional()
-      .describe("Short name shown when a background job reports back. Defaults to the command."),
+      .describe("Short job display name (defaults to command)."),
   });
 }
 
-const MODE_GUIDANCE: Readonly<Record<JobMode, string>> = {
-  await:
-    "- await: report the result in your current reply. The request stays open until the job ends. Do the work that does not need its result, then stop: call skip_reply with the reason you are waiting, or end your turn if you do not have skip_reply. The job_event resumes you in the same request, where you finish the reply. Use it for a build or test run whose result answers the request.",
-  service:
-    "- service: report in a later turn. Your reply finishes the request, and the job keeps running. When the job ends, its job_event starts a new turn. Use it for a dev server, and for any job you report on after replying, such as a watch on a PR or a site.",
-};
+function modeGuidance(mode: JobMode, isPrimary: boolean): string {
+  if (mode === "await") {
+    return "- await: keeps this request open for the current reply. Do independent work, then call skip_reply (or yield) for job_event.";
+  }
+  if (isPrimary) {
+    return "- service: finishes this reply; job_event starts a later turn. Lilac tools CLI stops working once this request ends.";
+  }
+  return "- service: runs concurrently without holding the current turn open (no later turn).";
+}
 
-export function describeBashBackground(options: BashBackgroundOptions): string {
+export function describeBashBackground(
+  options: BashBackgroundOptions,
+  context?: { readonly restricted?: boolean },
+): string {
   const { modes } = options;
+  const isPrimary = options.runProfile === "primary";
+  const restricted = context?.restricted === true;
+  const subagentGuidance = isPrimary ? [] : ["Subagent jobs stop when your run ends."];
+  const recoveryTools = restricted ? "read" : "read or grep";
   return [
-    "",
-    "",
-    `A command that still runs after ${JOB_LIMITS.detachAfterMs / 1000} seconds moves to the background as an await job and keeps running. The result then has a null exitCode, the job, and the output so far. Do not start the command again. The 3-minute limit applies only to commands that stay in the foreground: on SSH targets, in restricted Bash, or when too many jobs run.`,
-    "Set background to run the command as a job. A job_event message tells you when it ends. Use the job tool to list, read, or stop jobs.",
-    "Choose the mode by when you report the job's result:",
-    ...modes.map((mode) => MODE_GUIDANCE[mode]),
-    "To wait for a condition, start a command that exits when it is true, for example: until curl -sf localhost:3000; do sleep 1; done.",
-    "A job stops at its time limit, and it is reported lost if Core restarts, so start it again if you still need it. Background jobs cannot run on SSH targets. Restricted Bash writes a job's output only when it ends.",
-    ...(modes.includes("service")
-      ? [
-          "Commands keep their process environment, but Lilac's tools CLI stops working in a service once its request ends.",
-        ]
-      : []),
-    ...(options.runProfile === "primary"
-      ? []
-      : [
-          "As a subagent, every job you start stops when your run ends, and its events go nowhere after that. Use service only for work you need while you are still running.",
-        ]),
+    restricted
+      ? "Run restricted Bash (foreground: no streaming, 3m wall-clock cap; background captures output only on exit)."
+      : `Run Bash locally or over SSH. Foreground commands still running after ${JOB_LIMITS.detachAfterMs / 1000}s detach into an await job (exitCode: null, job, output so far); SSH or at-limit foreground calls time out after 3m without output.`,
+    "Set background for an immediate job (manage with job; completion arrives as job_event; stops at deadline or Core restart; unavailable on SSH):",
+    ...modes.map((mode) => modeGuidance(mode, isPrimary)),
+    ...subagentGuidance,
+    `When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with ${recoveryTools}.`,
   ].join("\n");
 }
 

@@ -254,7 +254,7 @@ describe("tool-server attachment", () => {
       variadic: true,
     });
     expect(addFiles?.description).toBe(
-      "Reads local files or resources and attaches them to the current reply.",
+      "Attach one or more local files or resource:// URIs to the current reply (max 8 MiB per file, 16 MiB total per call; restricted sessions may attach local files only under their private /tmp directory).",
     );
   });
 

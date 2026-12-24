@@ -1,33 +1,28 @@
-# TOOLS.md - Tool map and environment gotchas
-
-Keep a compact existence map for tools hidden behind the `tools` CLI. Add detail only for environment facts and gotchas that cannot be recovered cheaply from schemas, `--help`, configuration, or the filesystem.
+# TOOLS.md - `tools` CLI map & environment gotchas
 
 ## `tools` CLI catalog
 
-- `fetch` extracts ordinary webpages; `search` discovers pages. Use raw HTTP or browser tooling for headers, status, raw content, or interaction.
-- `generate.{image,video}` creates media.
-- `skills.{list,read}` finds and loads installed skills.
-- `ssh.{hosts,probe,run}` discovers hosts and runs remote shell work.
-- `attachment.add_files` attaches local files or `resource://` references to a reply; `resource.materialize` writes resources locally.
-- `discovery.search` finds exact phrases and raw prompt or transcript context.
-- `conversation.thread.{search,metadata,read}` finds semantic conversation threads, compares candidates, and reads transcripts when thread indexing is enabled.
-- `surface.sessions.{list,listParticipants}` inspects sessions and participants.
-- `surface.messages.{list,read,send,edit,delete}` handles surface messages.
-- `surface.reactions.{list,listDetailed,add,remove}` handles surface reactions.
-- `surface.help` explains surface identifiers; `surface.activities.recentAgentWrites` finds recent agent writes.
-- `mcp.*` manages configured MCP servers. Load the `mcp-management` skill before changing them.
-- Programmatic and scheduled workflows are documented by `workflow-authoring`; load it before using those APIs.
+- `fetch` / `search` — extract webpages / web search (use raw HTTP or browser tooling for headers, status, raw bytes, or interaction).
+- `generate.{image,video}` — create media.
+- `skills.{list,read}` — find and load skills.
+- `ssh.{hosts,probe}` — list configured SSH host aliases and probe remote hosts.
+- `attachment.add_files` / `resource.materialize` — attach local files or `resource://` URIs to the current reply / materialize resources into cwd.
+- `discovery.search`, `conversation.thread.{search,metadata,read}`, `surface.{help,activities.recentAgentWrites,sessions.{list,listParticipants},messages.{list,read,send,edit,delete},reactions.{list,listDetailed,add,remove}}` — scriptable memory/surface APIs (use `context` for normal conversation lookup; use these for participants, reactions, raw prompt/heartbeat search, or cross-channel posts).
+- `config.{describe,patch}` — inspect and edit `core-config.yaml` and `mcp-config.yaml`.
+- `mcp.*` — manage MCP servers. Load the `mcp-management` skill first.
+- `workflow.{definition,run,trigger}.*` — programmatic and scheduled workflows. Load the `workflow-authoring` skill first.
 
-To look something up in earlier conversations, use the `context` tool. `discovery.search`, `conversation.thread.*`, and `surface.*` return conversation data to scripts and cover what `context` does not, such as participants and reactions.
+## Environment conventions
 
-## Local conventions
-
-- JavaScript and TypeScript: prefer `bun` and `bunx` over `node`, `npm`, and `npx` unless the project requires otherwise.
-- Python: use `uv run` for scripts and `uvx` for packaged CLIs. Treat system Python as stdlib-only; add imports per command, for example `uv run --with pillow python script.py`.
-- `tools` CLI: flags use `--name=value`; pass structured input with `--input=@file` or `--stdin`.
-- Remote files: prefer native filesystem tools with `<host>:<path>` targets; use `ssh.run` for multi-step remote shell work.
-- `<redacted>` in command output is a display transform; the runtime value is unchanged. Never print the underlying secret.
+- JS/TS: prefer `bun` / `bunx` over `node` / `npm` / `npx`.
+- Python: use `uv run` (e.g. `uv run --with pillow python script.py`) and `uvx`; treat system Python as stdlib-only.
+- `tools` CLI: `--flag=value`, `--input=@file`, or `--stdin`.
+- Remote hosts: use native `bash`/`read`/`edit`/`glob`/`fuzzy_search`/`patch` with `cwd="<host>:<path>"` (`path="<host>:<path>"` on `grep`). For silent commands exceeding 3m, run local `ssh` in a background job when both trusted local Bash and background jobs are available.
+- `<redacted>` in output is display-only (runtime value unchanged); keep secrets out of output.
 
 ## Conversation links
 
-Open native and Discord conversation links with `context` before trying `fetch` or a browser. `/?ref=<surface>:<id>&message=<messageId>`, including absolute links on this installation, is `context` ref `<surface>:<id>#<messageId>`. `https://discord.com/channels/<guildId>/<channelId>/<messageId>` is `discord:<channelId>#<messageId>`. For GitHub and other reference links, or without `context`, load `surface.help` for the URL parsing and retrieval rules.
+Open native/Discord links with `context` before `fetch` or a browser:
+- `/?ref=<surface>:<id>&message=<messageId>` (including absolute URLs here) -> `<surface>:<id>#<messageId>`
+- `https://discord.com/channels/<guildId>/<channelId>/<messageId>` -> `discord:<channelId>#<messageId>`
+- GitHub or other links (or without `context`): load `surface.help`.

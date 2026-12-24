@@ -127,17 +127,11 @@ describe("subagent_delegate tool", () => {
     expect(schema.properties?.model?.enum).not.toContain("invalidTarget");
     expect(schema.properties?.reasoning?.enum).toContain("xhigh");
     expect(schema.properties?.sessionName).toBeUndefined();
-    expect(schema.properties?.mode?.description).toContain(
-      "acceptance confirms that the child started, not that it finished",
-    );
-    expect(schema.properties?.mode?.description).toContain(
-      "give the final answer after every deferred subagent has returned a terminal subagent_result",
-    );
+    expect(schema.properties?.mode?.description).toContain("'deferred' (parallel)");
+    expect(schema.properties?.mode?.description).toContain("'sync' (blocking)");
     expect(delegate.description).toContain("call skip_reply");
-    expect(delegate.description).toContain("Do not call tools only to wait");
-    expect(delegate.description).toContain(
-      "Wait for all deferred results before you send the final response",
-    );
+    expect(delegate.description).toContain("Wait for subagent_result instead of polling");
+    expect(delegate.description).toContain("Wait for all deferred results before replying");
     expect(delegate.description).toContain("Escalate critical reviews to a stronger model.");
     expect(JSON.stringify(asSchema(delegate.outputSchema as never).jsonSchema)).toContain(
       "workflowRunId",
@@ -672,7 +666,7 @@ describe("subagent_delegate tool", () => {
 
     const primary = schemaFor("primary");
     expect(primary.properties?.permissions?.enum).toEqual(["full", "restricted", "offline"]);
-    expect(primary.properties?.permissions?.description).toContain("When omitted, full applies.");
+    expect(primary.properties?.permissions?.description).toContain("default full");
     expect(primary.properties?.permissions?.description).toContain(
       "- restricted: no workspace writes, network, native bash, cannot delegate",
     );

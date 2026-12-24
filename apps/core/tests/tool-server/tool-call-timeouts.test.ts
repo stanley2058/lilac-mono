@@ -6,7 +6,6 @@ const MINUTE_MS = 60 * 1000;
 
 describe("builtinToolCallTimeoutMs", () => {
   it.each([
-    ["ssh.run", 24 * 60 + 1],
     ["ssh.probe", 24 * 60 + 1],
     ["generate.image", 10 + 1],
     ["resource.materialize", 32 * 2 * 5 + 1],
@@ -16,5 +15,6 @@ describe("builtinToolCallTimeoutMs", () => {
 
   it("leaves other callables at the default", () => {
     expect(builtinToolCallTimeoutMs("fetch")).toBeUndefined();
+    expect(builtinToolCallTimeoutMs("ssh.run")).toBeUndefined();
   });
 });

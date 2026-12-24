@@ -146,10 +146,8 @@ export class Codex implements ServerTool {
     callables: ({ callable }) => ({
       "codex.login": callable({
         name: "Codex Login",
-        description: [
-          "Authenticate to OpenAI Codex via ChatGPT OAuth.",
-          "Use mode=start to get a browser URL. If the localhost callback doesn't work, use mode=exchange and paste the callback URL.",
-        ].join("\n"),
+        description:
+          "Authenticate to OpenAI Codex via ChatGPT OAuth. Run mode='start' to get an authorizeUrl and pkceVerifier; if the localhost callback cannot connect, run mode='exchange' with callbackUrl (or code + state) and pkceVerifier.",
         inputSchema: loginInputSchema,
         validation: "zod",
         hidden: true,
@@ -157,7 +155,8 @@ export class Codex implements ServerTool {
       }),
       "codex.status": callable({
         name: "Codex Status",
-        description: "Show whether Codex OAuth tokens are configured.",
+        description:
+          "Check whether Codex OAuth tokens are stored and show expiry/account metadata.",
         inputSchema: statusInputSchema,
         validation: "zod",
         hidden: true,
@@ -165,7 +164,7 @@ export class Codex implements ServerTool {
       }),
       "codex.logout": callable({
         name: "Codex Logout",
-        description: "Clear stored Codex OAuth tokens.",
+        description: "Cancel any pending Codex OAuth login and clear stored tokens.",
         inputSchema: logoutInputSchema,
         validation: "zod",
         hidden: true,

@@ -92,14 +92,10 @@ describe("read attachments", () => {
       }).read,
     );
     expect(supportedDescription).toContain(
-      "Analyze supported images and PDFs already attached to context directly",
+      "Analyze supported images and PDFs already in context directly",
     );
-    expect(supportedDescription).toContain(
-      "Use read to attach supported images and PDFs available only through a filesystem path or resource:// URI",
-    );
-    expect(supportedDescription).toContain(
-      "If read reports unsupported or oversized media, use shell tools to create a supported file, then read that file",
-    );
+    expect(supportedDescription).toContain("read attaches them from paths or resource://");
+    expect(supportedDescription).toContain("Convert unsupported/oversized media with bash first");
     expect(supportedDescription).not.toContain("OCR");
     expect(supportedDescription).not.toContain("upstream provider");
 
@@ -110,8 +106,8 @@ describe("read attachments", () => {
         readRemoteMedia: async () => Result.err(new Error("unused")),
       }).read,
     );
-    expect(urlDescription).toContain("direct HTTP(S) URL");
-    expect(urlDescription).toContain("Use fetch for web pages and text URLs");
+    expect(urlDescription).toContain("direct HTTP(S) URLs");
+    expect(urlDescription).toContain("use fetch for web pages");
   });
 
   it("keeps path syntax separate from media behavior", () => {
@@ -125,11 +121,11 @@ describe("read attachments", () => {
         readFileDirectPdfSupported: true,
       }).read,
     );
-    expect(supported.path).toBe("Filesystem path or resource:// URI.");
-    expect(supported.start).toStartWith("Text files only.");
-    expect(supported.maxLines).toStartWith("Text files only.");
-    expect(supported.maxCharacters).toStartWith("Text files only.");
-    expect(supported.format).toStartWith("Text files only.");
+    expect(supported.path).toBe("File path or resource:// URI.");
+    expect(supported.start).toStartWith("Text ");
+    expect(supported.maxLines).toStartWith("Text ");
+    expect(supported.maxCharacters).toStartWith("Text ");
+    expect(supported.format).toStartWith("Text ");
 
     const imageOnlyDescription = getToolDescription(
       fsTool(baseDir, {
@@ -137,7 +133,7 @@ describe("read attachments", () => {
         readFileDirectPdfSupported: false,
       }).read,
     );
-    expect(imageOnlyDescription).toContain("Analyze supported images already attached");
+    expect(imageOnlyDescription).toContain("Analyze supported images already in context");
     expect(imageOnlyDescription).not.toContain("PDFs");
 
     const urlSupported = getInputPropertyDescriptions(
@@ -268,7 +264,7 @@ describe("read attachments", () => {
     }).read;
 
     expect(getToolDescription(readFile)).toContain(
-      "Analyze supported images, audio, and video already attached to context directly",
+      "Analyze supported images, audio, and video already in context directly",
     );
     for (const [file, mediaType] of [
       ["voice.wav", "audio/wav"],

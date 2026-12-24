@@ -150,7 +150,7 @@ export function localApplyPatchTool(
   return {
     apply_patch: tool({
       description:
-        "Apply a patch in '*** Begin Patch' format (*** Add/Update/Delete File, optional *** Move to:, @@ context blocks). No file changes unless every hunk fits. If a write fails after that, the error lists the files that have already changed. Files that are not valid UTF-8 require bash instead. Remote denylisted paths require dangerouslyAllow=true.",
+        "Apply a multi-file '*** Begin Patch' patch (Add/Update/Delete File, optional Move to:, @@ hunks). Validates all hunks before writing; mid-apply errors list changed files. Use bash for non-UTF-8.",
       inputSchema: applyPatchInputSchema,
       outputSchema,
       execute: async (

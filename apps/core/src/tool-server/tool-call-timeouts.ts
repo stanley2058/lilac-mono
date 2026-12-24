@@ -10,7 +10,6 @@ const TOOL_LIMIT_GRACE_MS = 60 * 1000;
 /** The timeout of a built-in callable that has its own, longer limit. */
 export function builtinToolCallTimeoutMs(callableId: string): number | undefined {
   switch (callableId) {
-    case "ssh.run":
     case "ssh.probe":
       return MAX_SSH_TIMEOUT_MS + TOOL_LIMIT_GRACE_MS;
     case "generate.image":

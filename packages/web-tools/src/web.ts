@@ -73,31 +73,37 @@ export {
 const getPageModeSchema = z.enum(["auto", "fetch", "browser", "extract", "provider-only"]);
 
 const getPageSchema = z.object({
-  url: z.url({ protocol: /^https?$/ }).describe("HTTP or HTTPS URL to fetch"),
+  url: z.url({ protocol: /^https?$/ }).describe("HTTP or HTTPS URL to fetch."),
   mode: getPageModeSchema
     .optional()
     .describe(
-      "Mode to use for fetching the page; `auto`: smart fallback flow; `fetch`: direct HTTP fetch; `browser`: render with a browser; `extract`: use the configured extract provider order, then browser fallback if needed; `provider-only`: go straight to the configured provider order with no simple fetch or browser fallback.",
+      "Acquisition mode: 'auto' (smart fallback, default unless configured otherwise), 'fetch' (direct HTTP), 'browser' (headless Chromium; unavailable in restricted mode), 'extract' (configured extract providers, then browser fallback in trusted mode only), or 'provider-only' (providers only).",
     ),
   format: z
     .union([z.literal("markdown"), z.literal("text"), z.literal("html")])
     .optional()
     .default("markdown")
-    .describe("Format of the output"),
+    .describe("Output format: 'markdown' (default), 'text', or 'html'."),
   preprocessor: z
     .union([z.literal("none"), z.literal("readability")])
     .optional()
     .default("none")
     .describe(
-      "Preprocessor to use for parsing the page; Only apply to `fetch` and `browser`; `readability` uses the Mozilla Readability library.",
+      "HTML parser for 'fetch' and 'browser' modes: 'none' (default) or 'readability' (Mozilla Readability).",
     ),
-  startOffset: z.coerce.number().optional(),
-  maxCharacters: z.coerce.number().optional().describe("Max characters (default: 200000)"),
+  startOffset: z.coerce
+    .number()
+    .optional()
+    .describe("0-based character offset to resume a truncated page read."),
+  maxCharacters: z.coerce
+    .number()
+    .optional()
+    .describe("Maximum characters to return (default: 200000)."),
   timeout: z.coerce
     .number()
     .optional()
     .describe(
-      "Timeout in ms. Timeout for initial connection if using browser. Defaults to 120000 (120s) for Firecrawl extraction and 10000 (10s) otherwise.",
+      "Request or initial browser connection timeout in ms (default: 120000 for Firecrawl extraction, 10000 otherwise).",
     ),
 });
 
@@ -440,7 +446,8 @@ export class Web implements ServerTool {
       callables: ({ callable }) => ({
         fetch: callable({
           name: "Fetch",
-          description: "Fetch a web page",
+          description:
+            "Fetch and extract readable content from an HTTP(S) web page (markdown, text, or html) with character pagination. Use raw HTTP or browser tooling for headers, status codes, raw bytes, or interaction; use read for direct media URLs. Restricted sessions can fetch public addresses only and cannot use mode='browser'.",
           inputSchema: getPageSchema,
           validation: "zod",
           primaryPositional: "url",
@@ -448,7 +455,8 @@ export class Web implements ServerTool {
         }),
         search: callable({
           name: "Web Search",
-          description: "Search the web",
+          description:
+            "Search the web across configured providers (with automatic retry and fallback) and return ranked results ({url, title, content, score}).",
           inputSchema: webSearchInputSchema,
           validation: "zod",
           primaryPositional: "query",

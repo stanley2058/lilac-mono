@@ -17,13 +17,17 @@ const QUESTION_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({
     return runtime.questions.supports(requestContext.requestClient);
   },
   formatArgs: formatQuestionToolArgs,
-  createTool: ({ runtime }) => {
+  createTool: ({ runtime, requestContext }) => {
     if (!runtime.questions) {
       return adaptToolResultToHost(
         Result.err(new QuestionUnavailable({ message: "question service is unavailable" })),
       );
     }
-    return createQuestionTool(runtime.questions);
+    const client = requestContext?.requestClient;
+    return createQuestionTool(
+      runtime.questions,
+      client === "native" || client === "discord" ? client : undefined,
+    );
   },
 });
 

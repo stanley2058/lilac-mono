@@ -251,7 +251,7 @@ function createSurfaceMessageRef<P extends RegisteredSurfacePlatform>(
 const surfaceClientSchema = z
   .enum(["discord", "github", "native", "whatsapp", "slack", "telegram", "web"])
   .describe(
-    "Recognized surface wire client/platform. Execution requires a registered adapter. Explicit --client selects the target surface; otherwise the request context supplies the default.",
+    "Target surface platform (e.g. 'discord', 'native', 'github'). Defaults to the current request surface; execution requires a registered adapter.",
   );
 
 type SurfaceClient = z.infer<typeof surfaceClientSchema>;
@@ -901,8 +901,8 @@ const messagesSendInputSchema = baseInputSchema.extend({
     .describe(
       "Target session/channel. If omitted, defaults to the current request session (LILAC_SESSION_ID, or inferred from requestId when available).",
     ),
-  text: z.string().min(1),
-  replyToMessageId: z.string().min(1).optional(),
+  text: z.string().min(1).describe("Message body text."),
+  replyToMessageId: z.string().min(1).optional().describe("Optional message ID to reply to."),
   triggerRun: z
     .boolean()
     .optional()
@@ -917,16 +917,16 @@ const messagesSendInputSchema = baseInputSchema.extend({
     .enum(["embed", "plain"])
     .default("plain")
     .describe(
-      "Discord message style. 'plain' (default) sends regular message content; 'embed' puts the text in an embed.",
+      "Discord message style: 'plain' (default) sends regular message content; 'embed' puts text in an embed.",
     ),
   paths: optionalNonEmptyStringListInputSchema.describe(
-    "Local file paths to attach (resolved relative to request cwd)",
+    "Local file path(s) to attach (relative to request cwd; restricted sessions are limited to their private /tmp directory; resource:// URIs are not supported here—use attachment.add_files for current-reply resources).",
   ),
   filenames: optionalNonEmptyStringListInputSchema.describe(
-    "Optional filenames for each attachment",
+    "Optional override filename(s), positionally matched to paths.",
   ),
   mimeTypes: optionalNonEmptyStringListInputSchema.describe(
-    "Optional mime types for each attachment",
+    "Optional override MIME type(s), positionally matched to paths.",
   ),
 });
 
@@ -938,8 +938,8 @@ const messagesEditInputSchema = baseInputSchema.extend({
     .describe(
       "Target session/channel. If omitted, defaults to the current request session (LILAC_SESSION_ID, or inferred from requestId when available).",
     ),
-  messageId: z.string().min(1),
-  text: z.string().min(1),
+  messageId: z.string().min(1).describe("ID of the message to edit."),
+  text: z.string().min(1).describe("Replacement message body text."),
 });
 
 const messagesDeleteInputSchema = baseInputSchema.extend({
@@ -950,7 +950,7 @@ const messagesDeleteInputSchema = baseInputSchema.extend({
     .describe(
       "Target session/channel. If omitted, defaults to the current request session (LILAC_SESSION_ID, or inferred from requestId when available).",
     ),
-  messageId: z.string().min(1),
+  messageId: z.string().min(1).describe("ID of the message to delete."),
 });
 
 const reactionsListInputSchema = baseInputSchema.extend({
@@ -1031,7 +1031,7 @@ export class Surface implements ServerTool {
         "surface.help": callable({
           name: "Surface Help",
           description:
-            "Explain conversation link parsing, cross-surface retrieval, surface terminology, and sessionId formats.",
+            "Explain surface terminology, sessionId/alias formats, conversation URL parsing, and cross-surface retrieval rules.",
           inputSchema: helpInputSchema,
           validation: "zod",
           run: (input, opts) => this.callHelp(input, opts?.context),
@@ -1039,7 +1039,7 @@ export class Surface implements ServerTool {
         "surface.activities.recentAgentWrites": callable({
           name: "Surface Activities Recent Agent Writes",
           description:
-            "List recent visible writes produced by the agent, with session ids, message ids, and thin previews.",
+            "List recent visible messages written by the agent across sessions, with session IDs, message IDs, and short previews.",
           inputSchema: activitiesRecentAgentWritesInputSchema,
           validation: "zod",
           run: (input, opts) => this.callActivitiesRecentAgentWrites(input, opts?.context),
@@ -1047,7 +1047,7 @@ export class Surface implements ServerTool {
         "surface.sessions.list": callable({
           name: "Surface Sessions List",
           description:
-            "List sessions through the selected registered adapter. The adapter may return an explicit unsupported result.",
+            "List sessions or channels through the selected surface adapter (adapters without listing return unsupported).",
           inputSchema: sessionsListInputSchema,
           validation: "zod",
           run: (input, opts) => this.callSessionsList(input, opts?.context),
@@ -1055,21 +1055,23 @@ export class Surface implements ServerTool {
         "surface.sessions.listParticipants": callable({
           name: "Surface Sessions List Participants",
           description:
-            "List current participants through the selected registered adapter. Discord uses thread members or guild members; other adapters may return unsupported.",
+            "List current participants in a session (Discord thread or guild members; other adapters may return unsupported).",
           inputSchema: sessionsListParticipantsInputSchema,
           validation: "zod",
           run: (input, opts) => this.callSessionsListParticipants(input, opts?.context),
         }),
         "surface.messages.list": callable({
           name: "Surface Messages List",
-          description: "List messages for a session.",
+          description:
+            "List messages in a session with cursor pagination and attachment hints (newest-first by default; prefer the Level 1 context tool for normal conversation lookup).",
           inputSchema: messagesListInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesList(input, opts?.context),
         }),
         "surface.messages.read": callable({
           name: "Surface Messages Read",
-          description: "Read a message by id.",
+          description:
+            "Read one message by ID, including full attachment metadata, referenced message, and skipped-reply reason if present.",
           inputSchema: messagesReadInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesRead(input, opts?.context),
@@ -1077,7 +1079,7 @@ export class Surface implements ServerTool {
         "surface.messages.send": callable({
           name: "Surface Messages Send",
           description:
-            "Send a message to a session. Native sends default to triggerRun=false and queue until the sender finishes and the destination is idle. Set triggerRun=true only when you want the destination agent to respond.",
+            "Send a message (and optional local file attachments; restricted sessions are limited to their private /tmp directory) to a surface session. Native sends default to triggerRun=false and queue until the sender finishes and destination is idle. Use orchestrate send to steer/message agent threads, or attachment.add_files to attach files to your current reply.",
           inputSchema: messagesSendInputSchema,
           validation: "zod",
           primaryPositional: "text",
@@ -1085,42 +1087,44 @@ export class Surface implements ServerTool {
         }),
         "surface.messages.edit": callable({
           name: "Surface Messages Edit",
-          description: "Edit a message.",
+          description:
+            "Edit an existing message by ID. Restricted sessions may edit only bot-authored messages.",
           inputSchema: messagesEditInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesEdit(input, opts?.context),
         }),
         "surface.messages.delete": callable({
           name: "Surface Messages Delete",
-          description: "Delete a message.",
+          description:
+            "Delete an existing message by ID. Restricted sessions may delete only bot-authored messages.",
           inputSchema: messagesDeleteInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesDelete(input, opts?.context),
         }),
         "surface.reactions.list": callable({
           name: "Surface Reactions List",
-          description: "List reactions for a message (emoji + count).",
+          description: "List reaction emoji and counts on a message.",
           inputSchema: reactionsListInputSchema,
           validation: "zod",
           run: (input, opts) => this.callReactionsList(input, opts?.context),
         }),
         "surface.reactions.listDetailed": callable({
           name: "Surface Reactions List Detailed",
-          description: "List reactions for a message with per-user details.",
+          description: "List reactions on a message with per-user details.",
           inputSchema: reactionsListDetailedInputSchema,
           validation: "zod",
           run: (input, opts) => this.callReactionsListDetailed(input, opts?.context),
         }),
         "surface.reactions.add": callable({
           name: "Surface Reactions Add",
-          description: "Add a reaction to a message.",
+          description: "Add an emoji reaction to a message.",
           inputSchema: reactionsAddInputSchema,
           validation: "zod",
           run: (input, opts) => this.callReactionsAdd(input, opts?.context),
         }),
         "surface.reactions.remove": callable({
           name: "Surface Reactions Remove",
-          description: "Remove a reaction from a message.",
+          description: "Remove an emoji reaction from a message.",
           inputSchema: reactionsRemoveInputSchema,
           validation: "zod",
           run: (input, opts) => this.callReactionsRemove(input, opts?.context),

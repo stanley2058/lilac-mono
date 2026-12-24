@@ -58,7 +58,7 @@ describe("coding tools", () => {
     const readJsonSchema = await asSchema(readSchema).jsonSchema;
     const serialized = JSON.stringify(readJsonSchema);
     expect(serialized).toContain('"hashline"');
-    expect(serialized).toContain("runtime adapter has SSH configured");
+    expect(serialized).toContain("<host>:<path>");
   });
 
   it("loads nested instructions once per read context and recognizes prior tool output", async () => {

@@ -49,20 +49,18 @@ export function formatQuestionToolArgs(input: unknown): string {
   return first ? first.header : "question";
 }
 
-export function createQuestionTool(service: QuestionService) {
+export function createQuestionTool(service: QuestionService, platform?: "native" | "discord") {
+  let deferredStep =
+    "finish independent work, then yield (on native, end your turn for a normal reply; on Discord, call skip_reply for question_result)";
+  if (platform === "native") {
+    deferredStep =
+      "finish independent work and yield so the user replies normally (including attachments)";
+  } else if (platform === "discord") {
+    deferredStep =
+      "finish independent work, then call skip_reply with your wait reason for question_result";
+  }
   return tool({
-    description: [
-      "Ask the current user one to three questions when their decision is required to continue.",
-      "Default mode is deferred: acceptance means the question was created, not answered. Continue independent work.",
-      "On native, deferred questions remain pending after your turn finishes and the user replies with a normal message, including attachments. Finish independent work and yield when ready.",
-      "On Discord, when no independent work remains, call skip_reply with the reason you are waiting. The runtime resumes you with question_result.",
-      "Use mode sync only when you need the answer before the next useful action. Never poll or call tools just to wait.",
-      "Cancellation is not consent. Sync questions may expire; deferred questions have no inactivity timeout.",
-      "Each question must have a stable ID and two or three mutually exclusive options.",
-      "Put the recommended option first and explain the effect of every option.",
-      "Do not add an Other option; the interface provides custom text input.",
-      "Do not use this for status updates, questions you can answer from available context, or permission escalation.",
-    ].join(" "),
+    description: `Ask the user 1-3 structured questions when their decision is required. mode='deferred' (default) returns on creation—${deferredStep}. Use mode='sync' only when blocked (sync may expire). Cancellation is not consent.`,
     inputSchema: questionToolInputSchema,
     outputSchema: z.discriminatedUnion("mode", [
       z.strictObject({

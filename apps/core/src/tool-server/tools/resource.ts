@@ -76,7 +76,9 @@ const resourceMaterializeInputSchema = z.object({
     .array(z.string().min(1))
     .min(1)
     .max(RESOURCE_MATERIALIZE_MAX_COUNT)
-    .describe("Resource URIs to materialize in input order"),
+    .describe(
+      `One or more resource:// URIs to materialize in order (max ${RESOURCE_MATERIALIZE_MAX_COUNT} per call; subject to per-call byte limit).`,
+    ),
 });
 
 function resourceToolFailure(
@@ -236,7 +238,7 @@ export class Resource implements ServerTool {
         "resource.materialize": callable({
           name: "Resource Materialize",
           description:
-            "Write retained or transient resources into the invoking tools CLI working directory.",
+            "Write retained (resource://r1_…) or transient (resource://t1_…) resources into the invoking tools CLI working directory (restricted sessions write only under their private /tmp directory). Never overwrites existing files; returns per-URI status in results[].",
           inputSchema: resourceMaterializeInputSchema,
           primaryPositional: {
             field: "uris",

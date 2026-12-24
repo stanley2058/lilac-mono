@@ -138,17 +138,17 @@ const attachmentAddFilesInputSchema = z
     normalizeAttachmentAddFilesInput,
     z.object({
       paths: nonEmptyStringListInputSchema.describe(
-        "Local file paths or resource:// URIs to attach (paths resolve relative to request cwd; alias: files)",
+        "Local file path(s) (relative to request cwd; restricted sessions are limited to their private /tmp directory) or resource:// URI(s) to attach (alias: files).",
       ),
       filenames: optionalNonEmptyStringListInputSchema.describe(
-        "Optional filenames for each attachment",
+        "Optional override filename(s), positionally matched to paths.",
       ),
       mimeTypes: optionalNonEmptyStringListInputSchema.describe(
-        "Optional mime types for each attachment",
+        "Optional override MIME type(s), positionally matched to paths (auto-detected if omitted).",
       ),
     }),
   )
-  .describe("Add one or more attachments from local files or resources.");
+  .describe("Attach one or more local files or resource:// URIs to the current reply.");
 
 type OutboundAttachmentSource = {
   readonly bytes: Buffer;
@@ -328,7 +328,8 @@ export class Attachment implements ServerTool {
       callables: ({ callable }) => ({
         "attachment.add_files": callable({
           name: "Attachment Add Files",
-          description: "Reads local files or resources and attaches them to the current reply.",
+          description:
+            "Attach one or more local files or resource:// URIs to the current reply (max 8 MiB per file, 16 MiB total per call; restricted sessions may attach local files only under their private /tmp directory).",
           inputSchema: attachmentAddFilesInputSchema,
           primaryPositional: {
             field: "paths",
@@ -337,9 +338,9 @@ export class Attachment implements ServerTool {
           cli: {
             shortInput: ["--paths=<string | string[]>"],
             input: [
-              "--paths=<string | string[]> | Local file paths or resource:// URIs (preferred; alias: files)",
-              "--filenames=<string | string[]> | Optional filenames (same length as paths)",
-              "--mimeTypes=<string | string[]> | Optional mime types (same length as paths)",
+              "--paths=<string | string[]> | Local file path(s) (restricted: /tmp only) or resource:// URI(s) (preferred; alias: files)",
+              "--filenames=<string | string[]> | Optional override filename(s), positionally matched to paths",
+              "--mimeTypes=<string | string[]> | Optional override MIME type(s), positionally matched to paths (auto-detected if omitted)",
             ],
           },
           run: (input, opts) => this.callAddFiles(input, opts?.context, opts?.signal),

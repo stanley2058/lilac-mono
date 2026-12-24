@@ -53,15 +53,15 @@ const discoverySearchInputSchema = z.object({
   orderBy: z
     .enum(["relevance", "time"])
     .optional()
-    .describe("Sort groups by lexical+recency relevance or by time."),
+    .describe("Sort groups by 'relevance' (default, lexical+recency) or 'time'."),
   direction: z
     .enum(["asc", "desc"])
     .optional()
-    .describe("Sort direction for the chosen order mode."),
+    .describe("Sort direction for the chosen order mode: 'desc' (default) or 'asc'."),
   groupBy: z
     .enum(["origin", "source", "none"])
     .optional()
-    .describe("Group results by session/file origin, by source, or not at all."),
+    .describe("Group results by 'origin' (default, session/file), 'source', or 'none'."),
   surrounding: z.coerce
     .number()
     .int()
@@ -111,7 +111,7 @@ export class Discovery implements ServerTool {
         "discovery.search": callable({
           name: "Discovery Search",
           description:
-            "Search unified agent memory across conversations, prompts, and heartbeat files. Output is { meta, groups }, where groups[].entries[][] contains matched message/file entries plus surrounding context windows.",
+            "BM25 full-text search across conversations, prompt files, and heartbeat files; returns {meta, groups} with surrounding context windows. Prefer the Level 1 context tool for normal conversation lookup; use this for exact phrase searches across prompt/heartbeat files or scripted retrieval. Restricted sessions search only their own conversation.",
           inputSchema: discoverySearchInputSchema,
           primaryPositional: "query",
           run: async (input, opts) => {

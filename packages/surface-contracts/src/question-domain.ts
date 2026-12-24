@@ -5,19 +5,27 @@ import type { SurfaceOperationError } from "./adapter";
 import type { MsgRefFor } from "./types";
 
 export const questionOptionSchema = z.strictObject({
-  id: z.string().min(1).max(80),
+  id: z.string().min(1).max(80).describe("Unique within question."),
   label: z.string().min(1).max(100),
-  description: z.string().min(1).max(1_000),
+  description: z.string().min(1).max(1_000).describe("Effect or trade-off."),
 });
 
 const QUESTION_PROMPT_TEXT_MAX_LENGTH = 3_900;
 
 export const questionDefinitionSchema = z
   .strictObject({
-    id: z.string().min(1).max(80),
-    header: z.string().min(1).max(80),
-    question: z.string().min(1).max(2_000),
-    options: z.array(questionOptionSchema).min(2).max(3),
+    id: z.string().min(1).max(80).describe("Unique within call."),
+    header: z.string().min(1).max(80).describe("Short card heading."),
+    question: z
+      .string()
+      .min(1)
+      .max(2_000)
+      .describe("Prompt (rendered card including formatting <= 3900 chars)."),
+    options: z
+      .array(questionOptionSchema)
+      .min(2)
+      .max(3)
+      .describe("Mutually exclusive, recommended first; omit 'Other' (UI adds custom input)."),
   })
   .superRefine((question, context) => {
     const optionTextLength = question.options.reduce(
@@ -37,7 +45,7 @@ export const questionDefinitionSchema = z
 
 export const questionInputSchema = z
   .strictObject({
-    questions: z.array(questionDefinitionSchema).min(1).max(3),
+    questions: z.array(questionDefinitionSchema).min(1).max(3).describe("Unique IDs."),
   })
   .superRefine((input, context) => {
     const questionIds = new Set<string>();
@@ -68,9 +76,7 @@ export const questionToolInputSchema = questionInputSchema.safeExtend({
   mode: z
     .enum(["deferred", "sync"])
     .optional()
-    .describe(
-      "Defaults to deferred. Use sync only when no useful work can proceed without the answer.",
-    ),
+    .describe("'deferred' (default) or 'sync' (blocking)."),
 });
 
 export type QuestionPlatform = "discord" | "native";

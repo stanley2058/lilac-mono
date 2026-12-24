@@ -149,7 +149,6 @@ const EXPECTED_STABLE_LEVEL2_CALLABLE_IDS = [
   "skills.list",
   "ssh.hosts",
   "ssh.probe",
-  "ssh.run",
   "surface.help",
   "surface.activities.recentAgentWrites",
   "surface.messages.delete",
@@ -550,7 +549,9 @@ describe("core tool plugin manager", () => {
       "read_video",
       "skip_reply",
     ]);
-    expect(getToolDescription(restrictedTools.tools, "read_video")).toContain("metadata only");
+    expect(getToolDescription(restrictedTools.tools, "read_video")).toContain(
+      "this model cannot receive frames or audio",
+    );
   });
 
   it("lets job and bash background follow bash and the surface's wake support", async () => {
@@ -739,10 +740,10 @@ describe("core tool plugin manager", () => {
     });
 
     expect(getToolDescription(toolset.tools, "read")).toContain(
-      "Analyze supported images and PDFs already attached to context directly",
+      "Analyze supported images and PDFs already in context directly",
     );
-    expect(getToolDescription(toolset.tools, "read")).toContain("direct HTTP(S) URL");
-    expect(getToolDescription(toolset.tools, "read_video")).toContain("Available: frames.");
+    expect(getToolDescription(toolset.tools, "read")).toContain("direct HTTP(S) URLs");
+    expect(getToolDescription(toolset.tools, "read_video")).toContain("available: frames");
   });
 
   it("gates URL reads with the web.fetch native-profile authority", async () => {

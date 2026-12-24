@@ -8,6 +8,7 @@ import {
   bashBackgroundInputSchema,
   createBashDetachment,
   describeBashBackground,
+  restrictedBashInputSchema,
   startBackgroundBash,
   type BashBackgroundFields,
   type BashBackgroundOptions,
@@ -97,11 +98,16 @@ type BashExecutionContext = {
   currentTurnUserId?: string;
 };
 
+const BASH_FOREGROUND_DESCRIPTION =
+  "Run Bash locally or over SSH. Foreground commands time out after 3m without output. When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read or grep.";
+
+const BASH_RESTRICTED_FOREGROUND_DESCRIPTION =
+  "Run restricted Bash (no streaming; 3m wall-clock cap). When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read.";
+
 export function bashTool(environmentProvider: BashEnvironmentProvider) {
   return {
     bash: tool({
-      description:
-        "Execute command in bash. Commands are terminated after 3 minutes without stdout or stderr; timeoutMs optionally adds an independent wall-clock deadline. Safety guardrails may block destructive commands unless dangerouslyAllow=true. When output is truncated, use read with truncation.artifactUri to inspect the complete transient result.",
+      description: BASH_FOREGROUND_DESCRIPTION,
       inputSchema: bashInputSchema,
       outputSchema: bashOutputSchema,
       execute: (input, { context, abortSignal, toolCallId }) =>
@@ -114,9 +120,6 @@ export function bashTool(environmentProvider: BashEnvironmentProvider) {
     }),
   };
 }
-
-const BASH_DESCRIPTION =
-  "Execute command in bash. Commands are terminated after 3 minutes without stdout or stderr; timeoutMs optionally adds an independent wall-clock deadline. Safety guardrails may block destructive commands unless dangerouslyAllow=true. When output is truncated, use read with truncation.artifactUri to inspect the complete transient result.";
 
 type BashRequestContext = {
   requestId?: string;
@@ -137,6 +140,7 @@ export function bashToolWithCwd(
     controlCapability?: string;
     nativeProfile?: ResolvedSubagentPermissionProfile;
     background?: BashBackgroundOptions;
+    restricted?: boolean;
   },
 ) {
   const execute = (
@@ -205,11 +209,13 @@ export function bashToolWithCwd(
     });
   };
 
+  const isRestricted = opts.restricted === true || opts.nativeProfile?.execution === "restricted";
+
   if (opts.background) {
     return {
       bash: tool({
-        description: BASH_DESCRIPTION + describeBashBackground(opts.background),
-        inputSchema: bashBackgroundInputSchema(opts.background.modes),
+        description: describeBashBackground(opts.background, { restricted: isRestricted }),
+        inputSchema: bashBackgroundInputSchema(opts.background.modes, { restricted: isRestricted }),
         outputSchema: bashOutputSchema,
         execute: (input, { context, abortSignal, toolCallId }) =>
           execute(input, {
@@ -222,8 +228,10 @@ export function bashToolWithCwd(
   }
   return {
     bash: tool({
-      description: BASH_DESCRIPTION,
-      inputSchema: bashInputSchema,
+      description: isRestricted
+        ? BASH_RESTRICTED_FOREGROUND_DESCRIPTION
+        : BASH_FOREGROUND_DESCRIPTION,
+      inputSchema: isRestricted ? restrictedBashInputSchema : bashInputSchema,
       outputSchema: bashOutputSchema,
       execute: (input, { context, abortSignal, toolCallId }) =>
         execute(input, {

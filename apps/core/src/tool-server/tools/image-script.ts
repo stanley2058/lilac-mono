@@ -35,10 +35,10 @@ export function configuredImageProviders(): ImageProviders {
 
 export function imageScriptDescription(providers = configuredImageProviders()): string {
   return (
-    "Execute JavaScript with Bun for image generation/editing in the caller's cwd and container environment. " +
+    "Run a Bun JavaScript script in the caller's cwd for image generation or editing (unavailable in restricted mode; 10-minute timeout). " +
     "Read the image-generation skill for default models, request recipes, and upstream docs. " +
     "The global providers object supplies each configured provider's baseURL and optional apiKey. " +
-    "Save images with Bun.write and print their paths. Returns stdout, stderr, exitCode, and truncated. " +
+    "Save images with Bun.write and print their paths without logging credentials or base64 bytes. Returns {stdout, stderr, exitCode, truncated}. " +
     `Configured providers: ${Object.keys(providers).join(", ") || "none"}. Configuration does not guarantee model access.`
   );
 }

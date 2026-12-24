@@ -73,34 +73,47 @@ const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
 ] as const;
 const GROK_VIDEO_ALLOWED_RESOLUTIONS = ["1280x720", "854x480", "640x480"] as const;
 const DEFAULT_VIDEO_MODEL_FALLBACK_ORDER: readonly SupportedVideoModelId[] = ["grok-imagine-video"];
+const VIDEO_GENERATE_DESCRIPTION =
+  "Generate a video with a configured provider and write it to a local file (appends extension if omitted; never overwrites existing files, adding ' (1)' suffixes; restricted sessions are limited to their private /tmp directory).";
 export const videoGenerateInputSchema = z.object({
-  path: z.string().min(1).describe("Output file path to write the generated video"),
+  path: z
+    .string()
+    .min(1)
+    .describe(
+      "Output file path relative to request cwd (restricted sessions are limited to their private /tmp directory). Extension inferred if omitted; existing files are never overwritten.",
+    ),
 
-  prompt: z.string().min(1).describe("Text prompt for video generation"),
+  prompt: z.string().min(1).describe("Text prompt describing the video to generate."),
 
   inputImage: z
     .string()
     .min(1)
     .optional()
-    .describe("Optional local input image path for image-to-video generation."),
+    .describe(
+      "Optional local image path (relative to cwd; not resource://; restricted sessions: /tmp only) for image-to-video generation.",
+    ),
 
   model: z
     .string()
     .min(1)
     .optional()
-    .describe("Video model to use. If omitted, picks first configured model in fallback order."),
+    .describe("Video model ID. Omit to pick the first configured model in fallback order."),
 
   aspectRatio: z
     .string()
     .regex(/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/)
     .optional()
-    .describe("Optional output aspect ratio (text-to-video and image-to-video)."),
+    .describe(
+      `Optional W:H aspect ratio (for grok-imagine-video: ${GROK_VIDEO_ALLOWED_ASPECT_RATIOS.join(", ")}).`,
+    ),
 
   resolution: z
     .string()
     .regex(/^\d+x\d+$/)
     .optional()
-    .describe("Optional output resolution. For grok-imagine-video: 1280x720 | 854x480 | 640x480."),
+    .describe(
+      `Optional WxH resolution (for grok-imagine-video: ${GROK_VIDEO_ALLOWED_RESOLUTIONS.join(", ")}).`,
+    ),
 
   duration: z.coerce
     .number()
@@ -108,7 +121,7 @@ export const videoGenerateInputSchema = z.object({
     .min(1)
     .max(15)
     .optional()
-    .describe("Optional duration in seconds. For grok-imagine-video: 1-15."),
+    .describe("Optional duration in seconds (for grok-imagine-video: 1-15)."),
 });
 
 type VideoGenerateInput = z.infer<typeof videoGenerateInputSchema>;
@@ -439,16 +452,14 @@ export class Generate implements ServerTool {
       }),
       "generate.video": callable({
         name: "Generate Video",
-        description: "Generate a video with a configured provider and write it to a local file.",
+        description: VIDEO_GENERATE_DESCRIPTION,
         inputSchema: videoGenerateInputSchema,
         validation: "zod",
         catalog: () => {
           const videoModels = getAvailableVideoModels().ids;
           if (videoModels.length === 0) return false;
           return {
-            description:
-              "Generate a video with a configured provider and write it to a local file. " +
-              `Available models: ${videoModels.join(", ")}`,
+            description: `${VIDEO_GENERATE_DESCRIPTION} Available models: ${videoModels.join(", ")}.`,
           };
         },
         run: (input, opts) => this.callGenerateVideo(input, opts),
