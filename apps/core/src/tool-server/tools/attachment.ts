@@ -37,7 +37,7 @@ import {
   type ResourceAccessError,
   type ScopedTransientResourceAccess,
 } from "@stanley2058/lilac-transcript/resource";
-import type { NativeAttachmentOutput } from "../../surface/native/tool-port";
+import type { NativeAttachmentOutput } from "@stanley2058/lilac-surface-native/tool-port";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
 

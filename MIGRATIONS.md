@@ -127,7 +127,7 @@ it when the user writes another one there. It also trims the drafts that it can 
 
 ### Installed web themes
 
-Core now serves web color themes and styles from `apps/core/builtin-themes/` and
+Core now serves web color themes and styles from `packages/surface-native/builtin-themes/` and
 `DATA_DIR/themes/` through the new `appearance.themes` procedure, so deploy Core and web together.
 A newer web client on an older Core shows only the bundled Lilac theme. Saved theme selections keep
 their ids (`catppuccin`, `github`, `kumo`, `geist`); an id Core does not serve renders as Lilac. The

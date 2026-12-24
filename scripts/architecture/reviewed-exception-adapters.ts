@@ -3,7 +3,7 @@ import type { ExceptionAdapter } from "./manifest.ts";
 export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
-      module: "apps/core/src/surface/native/gateway.ts",
+      module: "packages/surface-native/src/gateway.ts",
       exportName: "rethrowNativeGatewayFailure",
     },
     category: "defect-supervisor",
@@ -14,7 +14,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/native/runtime.ts",
+      module: "packages/surface-native/src/runtime.ts",
       exportName: "nativeRuntimeFailureToHost",
     },
     category: "result-to-framework",
@@ -28,7 +28,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/native/search.ts",
+      module: "packages/surface-native/src/search.ts",
       exportName: "nativeSearchFailureToHost",
     },
     category: "result-to-framework",
@@ -42,7 +42,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/native/resources.ts",
+      module: "packages/surface-native/src/resources.ts",
       exportName: "signalNativeResourceStreamFailure",
     },
     category: "result-to-framework",
@@ -52,7 +52,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
       "Signals verified upload size failures and revoked resource access to the stream host so it stops transferring bytes.",
   },
   {
-    identity: { module: "apps/core/src/surface/native/rpc.ts", exportName: "nativeRpcFailure" },
+    identity: { module: "packages/surface-native/src/rpc.ts", exportName: "nativeRpcFailure" },
     category: "result-to-framework",
     externalApi: { package: "@orpc/server", exportName: "ORPCError" },
     direction: "signal-host",

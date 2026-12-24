@@ -22,18 +22,14 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@orpc/client": "1.15.1",
     "@orpc/contract": "1.15.1",
-    "@types/bun": "^1.5.0",
-    "@types/mdast": "^4.0.4",
-    "@types/web-push": "^3.6.4"
+    "@types/bun": "^1.5.0"
   },
   "peerDependencies": {
     "typescript": "^7.1.2"
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.83",
-    "@clerk/backend": "3.18.1",
     "@ff-labs/fff-node": "^0.9.4",
-    "@orpc/server": "1.15.1",
     "@stanley2058/lilac-agent": "workspace:*",
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-claude-code-bridge": "workspace:*",
@@ -51,6 +47,7 @@
     "@stanley2058/lilac-surface-contracts": "workspace:*",
     "@stanley2058/lilac-surface-discord": "workspace:*",
     "@stanley2058/lilac-surface-github": "workspace:*",
+    "@stanley2058/lilac-surface-native": "workspace:*",
     "@stanley2058/lilac-tool-results": "workspace:*",
     "@stanley2058/lilac-transcript": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",
@@ -65,18 +62,8 @@
     "file-type": "^22.0.0",
     "fzf": "^0.5.2",
     "ioredis": "^5.10.1",
-    "jose": "6.2.12",
-    "mdast": "^3.0.0",
-    "mdast-util-from-markdown": "^2.0.3",
-    "metascraper": "^5.58.1",
-    "metascraper-description": "^5.56.2",
-    "metascraper-image": "^5.56.2",
-    "metascraper-logo": "^5.56.2",
-    "metascraper-title": "^5.56.2",
-    "micromark-extension-gfm": "^3.0.0",
     "playwright": "^1.59.1",
     "superjson": "^2.2.6",
-    "web-push": "^3.6.7",
     "zod": "^4.3.6"
   }
 }

@@ -39,7 +39,10 @@ import type {
   AuthenticatedSurfaceOrigin,
   MsgRef,
 } from "@stanley2058/lilac-surface-contracts/types";
-import type { NativeOutputPublisher, NativeOutputPublication } from "../../native/output";
+import type {
+  NativeOutputPublisher,
+  NativeOutputPublication,
+} from "@stanley2058/lilac-surface-native/output";
 import { degradeCorePrimaryLineageForMutation } from "./lineage";
 
 export type AgentRunnerRetainedRequestDelivery = {

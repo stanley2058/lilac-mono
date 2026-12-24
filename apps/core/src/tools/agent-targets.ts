@@ -5,7 +5,7 @@ import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-ru
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
-import type { NativeSearchService } from "../surface/native/search";
+import type { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   SurfaceThreadControlPort,

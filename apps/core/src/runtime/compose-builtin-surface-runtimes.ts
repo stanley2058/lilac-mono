@@ -22,7 +22,7 @@ import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
-import { subagentMessages } from "../surface/native/subagents";
+import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type SurfaceRuntimeHealthPort,

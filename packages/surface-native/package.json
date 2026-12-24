@@ -1,0 +1,64 @@
+{
+  "name": "@stanley2058/lilac-surface-native",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./installation": "./src/installation.ts",
+    "./output": "./src/output.ts",
+    "./output-projection": "./src/output-projection.ts",
+    "./runner-port": "./src/runner-port.ts",
+    "./runtime": "./src/runtime.ts",
+    "./search": "./src/search.ts",
+    "./subagents": "./src/subagents.ts",
+    "./themes": "./src/themes.ts",
+    "./tool-port": "./src/tool-port.ts",
+    "./turn-transcript": "./src/turn-transcript.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@orpc/client": "1.15.1",
+    "@orpc/contract": "1.15.1",
+    "@stanley2058/simple-module-logger": "^0.0.4",
+    "@types/bun": "^1.5.0",
+    "@types/mdast": "^4.0.4",
+    "@types/web-push": "^3.6.4"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@clerk/backend": "3.18.1",
+    "@orpc/server": "1.15.1",
+    "@stanley2058/lilac-agent": "workspace:*",
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-client-protocol": "workspace:*",
+    "@stanley2058/lilac-conversation-memory": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-execution": "workspace:*",
+    "@stanley2058/lilac-fs": "workspace:*",
+    "@stanley2058/lilac-mcp": "workspace:*",
+    "@stanley2058/lilac-native-store": "workspace:*",
+    "@stanley2058/lilac-plugin-runtime": "workspace:*",
+    "@stanley2058/lilac-request-delivery": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "@stanley2058/lilac-workflow": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "jose": "6.2.12",
+    "mdast": "^3.0.0",
+    "mdast-util-from-markdown": "^2.0.3",
+    "metascraper": "^5.58.1",
+    "metascraper-description": "^5.56.2",
+    "metascraper-image": "^5.56.2",
+    "metascraper-logo": "^5.56.2",
+    "metascraper-title": "^5.56.2",
+    "web-push": "^3.6.7",
+    "zod": "^4.3.6"
+  }
+}

@@ -32,7 +32,7 @@ import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
-import { subagentMessages } from "../../src/surface/native/subagents";
+import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type SurfaceRelayHandle,

@@ -10,7 +10,7 @@ import {
   shouldAllowDiscordChannel,
 } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
-import type { NativeSearchService } from "../surface/native/search";
+import type { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";

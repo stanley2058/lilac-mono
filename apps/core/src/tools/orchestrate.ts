@@ -23,7 +23,7 @@ import {
   type ThreadRef,
 } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
-import type { SubagentReader } from "../surface/native/subagents";
+import type { SubagentReader } from "@stanley2058/lilac-surface-native/subagents";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { followUpRunSettings } from "@stanley2058/lilac-workflow/subagent-follow-up";
 import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";

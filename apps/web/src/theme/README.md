@@ -30,8 +30,8 @@ object.
 ## Installed themes
 
 Lilac is the only bundled theme (`catalog.ts`). Every other theme is installed: Core reads theme
-directories from `apps/core/builtin-themes/` and `DATA_DIR/themes/`, validates them in
-`apps/core/src/surface/native/themes.ts`, and serves them through `appearance.themes`. The wire format
+directories from `packages/surface-native/builtin-themes/` and `DATA_DIR/themes/`, validates them in
+`packages/surface-native/src/themes.ts`, and serves them through `appearance.themes`. The wire format
 is in `packages/client-protocol/src/appearance.ts`: hex colors, sanitized token colors, and bounded
 styles. `ThemeSync` loads the list after connecting and registers the Reload themes action.
 

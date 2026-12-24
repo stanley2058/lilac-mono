@@ -5,7 +5,7 @@ import {
   NativeSearchStore,
   type NativeSearchInput,
 } from "@stanley2058/lilac-native-store/store-search";
-import { NativeSearchService } from "../../../src/surface/native/search";
+import { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import { nativeSearchTool } from "../../../src/tool-server/tools/native-search-tools";
 import { Discovery } from "../../../src/tool-server/tools/discovery";
 import type { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";

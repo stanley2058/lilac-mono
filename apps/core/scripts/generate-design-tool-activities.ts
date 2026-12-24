@@ -14,8 +14,8 @@ import {
   nativeToolActivityResult,
 } from "@stanley2058/lilac-execution/native-activity-result";
 import { summarizeToolFailure } from "@stanley2058/lilac-execution/tool-failure-logging";
-import { activityPartData } from "../src/surface/native/output-projection";
-import { subagentMessages } from "../src/surface/native/subagents";
+import { activityPartData } from "@stanley2058/lilac-surface-native/output-projection";
+import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
   renderSubagentDisplay,
   type ChildToolState,

@@ -17,7 +17,7 @@ import {
   parseDiscordMessageTarget,
 } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import { subagentMessages, type SubagentReader } from "../surface/native/subagents";
+import { subagentMessages, type SubagentReader } from "@stanley2058/lilac-surface-native/subagents";
 import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   boundTimelineText,

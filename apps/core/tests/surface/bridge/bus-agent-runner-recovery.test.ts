@@ -7,7 +7,7 @@ import {
   createNativeOutputPublisher,
   NativeOutputPublishFailed,
   type NativeOutputEvent,
-} from "../../../src/surface/native/output";
+} from "@stanley2058/lilac-surface-native/output";
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";

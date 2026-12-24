@@ -1,7 +1,7 @@
 # Themes
 
 Lilac's web app lists installed themes under Settings → Appearance. Core reads them from two roots and
-serves them to every browser: the built-in themes in `apps/core/builtin-themes/` and operator themes in
+serves them to every browser: the built-in themes in `packages/surface-native/builtin-themes/` and operator themes in
 `DATA_DIR/themes/`. A `DATA_DIR` theme replaces a built-in one with the same directory name. Lilac
 itself is bundled with the web app, so `lilac` is reserved. Each browser keeps its own selection.
 

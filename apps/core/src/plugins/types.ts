@@ -1,4 +1,4 @@
-import type { NativeAttachmentOutput } from "../surface/native/tool-port";
+import type { NativeAttachmentOutput } from "@stanley2058/lilac-surface-native/tool-port";
 import type {
   SurfaceAdapter,
   SurfaceOperationResult,
@@ -17,8 +17,8 @@ import type {
   SurfaceAdapterResolver,
   SurfaceThreadControlResolver,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import type { SubagentReader } from "../surface/native/subagents";
-import type { NativeSearchService } from "../surface/native/search";
+import type { SubagentReader } from "@stanley2058/lilac-surface-native/subagents";
+import type { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import type { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";

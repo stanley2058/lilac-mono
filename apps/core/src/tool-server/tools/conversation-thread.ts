@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { NativeSearchService } from "../../surface/native/search";
+import type { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import { nativeSearchTool, isNativeSearchContext } from "./native-search-tools";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import {

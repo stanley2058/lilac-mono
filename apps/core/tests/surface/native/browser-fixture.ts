@@ -1,4 +1,4 @@
-import type { NativeRuntimeOptions } from "../../../src/surface/native/runtime";
+import type { NativeRuntimeOptions } from "@stanley2058/lilac-surface-native/runtime";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Result } from "better-result";

@@ -286,9 +286,12 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
-import type { NativeOutputPublisher } from "../native/output";
-import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../native/runner-port";
-import { selectNativeRunMessages } from "../native/turn-transcript";
+import type { NativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
+import type {
+  NativeRunnerLifecycle,
+  NativeRunnerRequest,
+} from "@stanley2058/lilac-surface-native/runner-port";
+import { selectNativeRunMessages } from "@stanley2058/lilac-surface-native/turn-transcript";
 import type {
   CustomCommandExecutionError,
   CustomCommandManager,

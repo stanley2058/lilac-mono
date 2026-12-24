@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { createNativeLocalAuthenticator } from "../../core/src/surface/native/auth-local";
+import { createNativeLocalAuthenticator } from "../../../packages/surface-native/src/auth-local";
 import { configureNative } from "../src/native";
 import {
   createConfigDocument,

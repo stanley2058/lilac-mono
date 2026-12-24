@@ -76,6 +76,7 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "packages/surface-contracts": 2,
   "packages/surface-discord": 2,
   "packages/surface-github": 2,
+  "packages/surface-native": 2,
   "packages/transcript": 2,
   "packages/utils": 2,
   "packages/web-tools": 2,

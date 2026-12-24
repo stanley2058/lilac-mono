@@ -1,7 +1,7 @@
 import { Result } from "better-result";
 import type { NativeOutputEvent } from "@stanley2058/lilac-event-bus";
-import { createNativeBusOutputSink } from "../../../src/surface/native/output";
-import { projectNativeOutput } from "../../../src/surface/native/output-projection";
+import { createNativeBusOutputSink } from "@stanley2058/lilac-surface-native/output";
+import { projectNativeOutput } from "@stanley2058/lilac-surface-native/output-projection";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { readFile, rm } from "node:fs/promises";

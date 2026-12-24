@@ -410,6 +410,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/web-tools", "@stanley2058/lilac-web-tools"],
   ["packages/surface-github", "@stanley2058/lilac-surface-github"],
   ["packages/surface-discord", "@stanley2058/lilac-surface-discord"],
+  ["packages/surface-native", "@stanley2058/lilac-surface-native"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -441,7 +442,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
     "packages/request-delivery/src/prepare-bus-messages.ts",
     "packages/transcript/src/resource/service.ts",
     "packages/transcript/src/resource/image-preview.ts",
-    "apps/core/src/surface/native/resources.ts",
+    "packages/surface-native/src/resources.ts",
     "apps/core/src/tool-server/tools/attachment.ts",
     "packages/workflow/src/workflow-artifact-store.ts",
     "packages/tool-results/src/blob-tool-result-artifact-store.ts",
@@ -955,7 +956,7 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "decodeThemeVariant",
     "decodeThemeDirectoryName",
   ].map((exportName) => ({
-    identity: { module: "apps/core/src/surface/native/themes.ts", exportName },
+    identity: { module: "packages/surface-native/src/themes.ts", exportName },
     category: "plugin" as const,
   })),
   {
@@ -3333,7 +3334,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
 const CORE_EVENT_DELIVERY_CONSUMERS = [
   {
     identity: {
-      module: "apps/core/src/surface/native/deferred-sends.ts",
+      module: "packages/surface-native/src/deferred-sends.ts",
       exportName: "subscribeNativeDeferredSends",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3341,7 +3342,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/native/runtime.ts",
+      module: "packages/surface-native/src/runtime.ts",
       exportName: "createNativeRuntime.startOutput",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3691,14 +3692,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/computer.ts",
+            module: "packages/surface-native/src/computer.ts",
             exportName: "decodeComputerViewer",
           },
           category: "wire" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/computer.ts",
+            module: "packages/surface-native/src/computer.ts",
             exportName: "decodeNativeViewerRequest",
           },
           category: "request" as const,
@@ -3890,7 +3891,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "isSentAttachmentCommand",
         ].map((exportName) => ({
           identity: {
-            module: "apps/core/src/surface/native/external-attachment-codec.ts",
+            module: "packages/surface-native/src/external-attachment-codec.ts",
             exportName,
           },
           category: "projection" as const,
@@ -3901,13 +3902,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         })),
         {
           identity: {
-            module: "apps/core/src/surface/native/link-oembed.ts",
+            module: "packages/surface-native/src/link-oembed.ts",
             exportName: "decodeOembedReply",
           },
           category: "wire" as const,
         },
         ...["parseNativeTitle", "parseNativeTitle.andThen.<callback@1>"].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/title-generation.ts", exportName },
+          identity: { module: "packages/surface-native/src/title-generation.ts", exportName },
           category: "wire" as const,
         })),
         ...[
@@ -3924,26 +3925,26 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           category: "projection" as const,
         })),
         ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/metrics.ts", exportName },
+          identity: { module: "packages/surface-native/src/metrics.ts", exportName },
           category: "wire" as const,
         })),
         {
           identity: {
-            module: "apps/core/src/surface/native/gateway.ts",
+            module: "packages/surface-native/src/gateway.ts",
             exportName: "bootstrapInput",
           },
           category: "request" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/gateway.ts",
+            module: "packages/surface-native/src/gateway.ts",
             exportName: "bootstrapResponse",
           },
           category: "wire" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/gateway.ts",
+            module: "packages/surface-native/src/gateway.ts",
             exportName: "isLogoutReceipt",
           },
           category: "wire" as const,
@@ -3954,33 +3955,33 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "observeNativeGatewayFailure",
           "createNativeGateway.onError.<callback@1>",
         ].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/gateway.ts", exportName },
+          identity: { module: "packages/surface-native/src/gateway.ts", exportName },
           category: "wire" as const,
         })),
         {
           identity: {
-            module: "apps/core/src/surface/native/config-service.ts",
+            module: "packages/surface-native/src/config-service.ts",
             exportName: "streamingDocument.gen.<callback@1>",
           },
           category: "persistence" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/adapter.ts",
+            module: "packages/surface-native/src/adapter.ts",
             exportName: "isValidNativeDisplayMessage",
           },
           category: "projection" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/subagents.ts",
+            module: "packages/surface-native/src/subagents.ts",
             exportName: "transcriptActivity",
           },
           category: "projection" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/native/auth-clerk.ts",
+            module: "packages/surface-native/src/auth-clerk.ts",
             exportName: "decodeNativeClerkClaims.gen.<callback@1>",
           },
           category: "wire" as const,
@@ -4580,7 +4581,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "packages/native-store/src/conversation-source.ts",
           exportName,
         })),
-        { module: "apps/core/src/surface/native/gateway.ts", exportName: "validateNativeFrame" },
+        { module: "packages/surface-native/src/gateway.ts", exportName: "validateNativeFrame" },
         { module: "packages/native-store/src/store.ts", exportName: "nullableAuthority" },
         ...[
           "createNativeRuntime",
@@ -4589,7 +4590,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "createNativeRuntime.recover",
           "createNativeRuntime.maintain",
           "createNativeRuntime.listDirectSessionIds",
-        ].map((exportName) => ({ module: "apps/core/src/surface/native/runtime.ts", exportName })),
+        ].map((exportName) => ({ module: "packages/surface-native/src/runtime.ts", exportName })),
         {
           module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
           exportName: "startBusAgentRunner.rejectNativeDelivery",
@@ -4606,7 +4607,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "createNativeRpcServices.personalizeReplay",
           "createNativeRpcServices.syncThreadReplay",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/rpc-services.ts",
+          module: "packages/surface-native/src/rpc-services.ts",
           exportName,
         })),
         ...[
@@ -4627,16 +4628,16 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "deleteThread",
           "recoverMutations",
         ].map((method) => ({
-          module: "apps/core/src/surface/native/execution.ts",
+          module: "packages/surface-native/src/execution.ts",
           exportName: `createNativeExecution.${method}`,
         })),
         ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS.map(({ identity }) => identity),
         {
-          module: "apps/core/src/surface/native/resources-live.ts",
+          module: "packages/surface-native/src/resources-live.ts",
           exportName: "NativeLiveFileService.read",
         },
         {
-          module: "apps/core/src/surface/native/resources-live.ts",
+          module: "packages/surface-native/src/resources-live.ts",
           exportName: "rewriteNativePublishedFileLinks",
         },
         ...[
@@ -4677,7 +4678,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "scopedAccess.materialize",
           "scopedAccess.verify",
         ].map((method) => ({
-          module: "apps/core/src/surface/native/resources.ts",
+          module: "packages/surface-native/src/resources.ts",
           exportName: `NativeResourceService.${method}`,
         })),
         ...["retainNativeResource", "releaseNativeResource", "listNativeResourceReferences"].map(
@@ -4697,7 +4698,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeSearchService.principal",
           "NativeSearchService.discovery",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/search.ts",
+          module: "packages/surface-native/src/search.ts",
           exportName,
         })),
         ...[
@@ -4706,7 +4707,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeExternalThreads.list",
           "NativeExternalThreads.read",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/search-external.ts",
+          module: "packages/surface-native/src/search-external.ts",
           exportName,
         })),
         ...[
@@ -4718,7 +4719,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "canonicalAuthenticator.reauthenticate",
           "canonicalAuthenticator.logout",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/installation.ts",
+          module: "packages/surface-native/src/installation.ts",
           exportName,
         })),
         ...[
@@ -4835,7 +4836,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "createNativeOutputPublisher.captureBarrier",
           "createNativeBusOutputSink.<callback>",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/output.ts",
+          module: "packages/surface-native/src/output.ts",
           exportName,
         })),
         ...[
@@ -4844,7 +4845,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeConfigService.reloadMcp",
           "NativeConfigService.mcpStatus",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/config-service.ts",
+          module: "packages/surface-native/src/config-service.ts",
           exportName,
         })),
         ...[
@@ -4868,7 +4869,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName,
         })),
         ...["checkNativeRequestOrigin", "sameNativePrincipal"].map((exportName) => ({
-          module: "apps/core/src/surface/native/auth.ts",
+          module: "packages/surface-native/src/auth.ts",
           exportName,
         })),
         ...[
@@ -4881,7 +4882,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "reauthenticate",
           "logout",
         ].map((method) => ({
-          module: "apps/core/src/surface/native/auth-local.ts",
+          module: "packages/surface-native/src/auth-local.ts",
           exportName: `createNativeLocalAuthenticator.${method}`,
         })),
         ...[
@@ -4903,7 +4904,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "endUserSessions",
           ].map((method) => `createNativeClerkAuthenticator.gen.<callback@1>.${method}`),
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/auth-clerk.ts",
+          module: "packages/surface-native/src/auth-clerk.ts",
           exportName,
         })),
         ...[
@@ -4929,7 +4930,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "logoutDevice",
           "logoutAll",
         ].map((method) => ({
-          module: "apps/core/src/surface/native/auth-session.ts",
+          module: "packages/surface-native/src/auth-session.ts",
           exportName: `createNativeSessionAuthenticator.${method}`,
         })),
         {
@@ -5425,7 +5426,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "0a68e3c1c9e1f14c3d6b0a78f67cc1cd12287ceb91406459146660d02a8ca143";
+  "7f64a9b655f24c8a15ceb04998721ab499bcc575e3a83fc24366800430b9dc9b";
 
 export const architectureManifest = {
   version: 1,

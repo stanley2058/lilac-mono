@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
 import { ConfigFiles } from "../../../src/runtime/config-files";
-import { NativeConfigService } from "../../../src/surface/native/config-service";
+import { NativeConfigService } from "../../../../../packages/surface-native/src/config-service";
 import { McpOAuthControlError, type McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
 
 const dirs: string[] = [];

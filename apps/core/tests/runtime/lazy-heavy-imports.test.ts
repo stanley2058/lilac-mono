@@ -11,7 +11,7 @@ const RUNTIME_ENTRY = path.join(CORE_ROOT, "src/runtime/create-core-runtime.ts")
 const LAZY_PACKAGES = [
   ["jsdom", "packages/web-tools"],
   ["playwright", "packages/web-tools"],
-  ["metascraper", "apps/core"],
+  ["metascraper", "packages/surface-native"],
   ["@tavily/core", "packages/web-tools"],
 ].map(([name, owner]) => [name, path.resolve(CORE_ROOT, "../..", owner!)]);
 

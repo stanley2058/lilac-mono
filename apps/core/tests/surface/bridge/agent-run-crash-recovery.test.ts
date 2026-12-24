@@ -33,7 +33,7 @@ import {
   type AgentRunJournal,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { startBusAgentRunner } from "../../../src/surface/bridge/bus-agent-runner";
-import type { NativeRunnerLifecycle } from "../../../src/surface/native/runner-port";
+import type { NativeRunnerLifecycle } from "@stanley2058/lilac-surface-native/runner-port";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,

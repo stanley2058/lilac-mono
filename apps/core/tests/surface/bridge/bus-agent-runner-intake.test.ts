@@ -1,5 +1,5 @@
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-import { createNativeOutputPublisher } from "../../../src/surface/native/output";
+import { createNativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";

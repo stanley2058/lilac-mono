@@ -1,7 +1,7 @@
 // Usage: bun apps/core/scripts/check-themes.ts [DATA_DIR]
 import path from "node:path";
 import { findWorkspaceRoot } from "@stanley2058/lilac-utils";
-import { discoverThemes, resolveThemesDirectory } from "../src/surface/native/themes";
+import { discoverThemes, resolveThemesDirectory } from "@stanley2058/lilac-surface-native/themes";
 
 const dataDir =
   process.argv[2] ?? process.env.DATA_DIR ?? path.resolve(findWorkspaceRoot(), "data");

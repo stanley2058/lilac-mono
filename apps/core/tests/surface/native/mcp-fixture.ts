@@ -6,7 +6,7 @@ import { McpOAuthControlError } from "@stanley2058/lilac-mcp/oauth-control";
 import { mcpOAuthCallbackResponse } from "@stanley2058/lilac-mcp/oauth-callback";
 import { resolveMcpOAuthCallbackUrl } from "@stanley2058/lilac-mcp/oauth-provider";
 import type { McpServerStatus } from "@stanley2058/lilac-mcp/registry-types";
-import type { NativeRuntimeOptions } from "../../../src/surface/native/runtime";
+import type { NativeRuntimeOptions } from "@stanley2058/lilac-surface-native/runtime";
 
 /**
  * Servers whose URL host contains `unreachable` fail; OAuth servers need sign-in, which the fixture

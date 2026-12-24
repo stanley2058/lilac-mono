@@ -1,5 +1,5 @@
 import { spyOn } from "bun:test";
-import * as nativeRuntime from "../../../src/surface/native/runtime";
+import * as nativeRuntime from "@stanley2058/lilac-surface-native/runtime";
 
 let holdIngressStop = false;
 const continueStop = Promise.withResolvers<void>();

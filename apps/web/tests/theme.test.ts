@@ -15,7 +15,7 @@ import { resolveEntryTheme } from "../src/theme/catalog";
 import { decodeStyleSelection, decodeThemeCache, decodeThemeSelection } from "../src/theme/theme";
 import { resolveStyle } from "../src/theme/styles";
 
-const builtinRoot = join(import.meta.dir, "../../core/builtin-themes");
+const builtinRoot = join(import.meta.dir, "../../../packages/surface-native/builtin-themes");
 function builtinEntries(): ThemeEntry[] {
   return readdirSync(builtinRoot)
     .sort()

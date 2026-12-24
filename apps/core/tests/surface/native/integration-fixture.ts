@@ -45,7 +45,7 @@ import {
 import {
   createNativeLocalAuthenticator,
   type NativeLoginClient,
-} from "../../../src/surface/native/auth-local";
+} from "../../../../../packages/surface-native/src/auth-local";
 import {
   authFailure,
   sameNativePrincipal,
@@ -53,15 +53,15 @@ import {
   type NativeAuthContext,
   type NativeLogin,
   type NativeAuthError,
-} from "../../../src/surface/native/auth";
+} from "../../../../../packages/surface-native/src/auth";
 import {
   openNativeInstallation,
   type NativeInstallationSecrets,
-} from "../../../src/surface/native/installation";
+} from "@stanley2058/lilac-surface-native/installation";
 import {
   createNativeRuntime,
   type NativeRuntimeOptions,
-} from "../../../src/surface/native/runtime";
+} from "@stanley2058/lilac-surface-native/runtime";
 import type { CoreToolPluginManager, BuiltLevel1Toolset } from "../../../src/plugins";
 import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";

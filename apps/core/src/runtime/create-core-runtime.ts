@@ -4,12 +4,15 @@ import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ConversationThreadSearchPool } from "@stanley2058/lilac-conversation-memory/thread-search-pool";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
-import { openNativeInstallation, type NativeInstallation } from "../surface/native/installation";
+import {
+  openNativeInstallation,
+  type NativeInstallation,
+} from "@stanley2058/lilac-surface-native/installation";
 import {
   createNativeRuntime,
   nativeRuntimeResultToHost,
   type NativeRuntime,
-} from "../surface/native/runtime";
+} from "@stanley2058/lilac-surface-native/runtime";
 import { maintainWorkflowArtifactPublications } from "@stanley2058/lilac-workflow/workflow-artifact-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { LogLevel } from "@stanley2058/simple-module-logger";

@@ -92,7 +92,7 @@ operator_output=$(docker exec \
 docker exec --user lilac "$container_name" /usr/local/bin/bun --version >/dev/null ||
   fail "Bun smoke failed"
 docker exec --user lilac "$container_name" /usr/local/bin/bun -e \
-  'await import("./apps/core/src/surface/native/runtime.ts")' >/dev/null || \
+  'await import("./packages/surface-native/src/runtime.ts")' >/dev/null || \
   fail "native runtime dependencies are incomplete"
 docker exec --user lilac "$container_name" /usr/local/bin/bun -e \
   'const { parseWorkflowDefinition } = await import("./packages/workflow/src/workflow-parser.ts"); if (parseWorkflowDefinition("").status !== "ok") process.exit(1)' >/dev/null || \
@@ -120,7 +120,7 @@ for path in \
   /app/packages/utils/builtin-skills/customize-lilac/references/core-config.md \
   /app/packages/utils/builtin-skills/customize-lilac/references/data-layout.md \
   /app/packages/utils/builtin-skills/customize-lilac/references/themes.md \
-  /app/apps/core/builtin-themes/kumo/theme.json \
+  /app/packages/surface-native/builtin-themes/kumo/theme.json \
   /app/apps/core/scripts/check-themes.ts \
   /app/packages/utils/config-templates/core-config.example.yaml \
   /app/packages/utils/core-config.ts; do

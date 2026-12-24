@@ -37,7 +37,7 @@ import {
   createGithubWorkflowProgressPort,
   GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
-import { subagentMessages } from "../../src/surface/native/subagents";
+import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
   type RegisteredSurfacePlatform,
   type SurfaceAdapterIngress,

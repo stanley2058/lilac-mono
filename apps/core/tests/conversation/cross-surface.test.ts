@@ -9,7 +9,7 @@ import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import * as nativeSource from "@stanley2058/lilac-native-store/conversation-source";
 import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
-import { NativeSearchService } from "../../src/surface/native/search";
+import { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
 import {
