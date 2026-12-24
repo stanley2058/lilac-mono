@@ -23,16 +23,16 @@ import {
   type ClaudeNativeSessionStart,
   type MaterializedClaudeCodeRun,
 } from "@stanley2058/lilac-claude-code-bridge";
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   degradeCorePrimaryLineageForMutation,
   resolveCoreClaudeCompactionSummaryModel,
   mapCorePrimaryCompactionCurrentCanonicalStart,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import { resolveCorePrimaryLoadedCatalogIds } from "../../../src/surface/bridge/bus-agent-runner/lineage-tool-authority";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
-import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
-import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
   startDiscordRequestRouter,
@@ -42,8 +42,8 @@ import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
-import { createTestResourceRegistry } from "../../helpers/resource-registry";
-import type { ResourceAccess } from "../../../src/resource/service";
+import { createTestResourceRegistry } from "../../../../../packages/transcript/tests/helpers/resource-registry";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import {
   type ModelScript,

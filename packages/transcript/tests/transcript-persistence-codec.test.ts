@@ -32,8 +32,8 @@ import {
   transcriptRowCodecCases,
   transcriptStoreRowFixtures,
   type StoredMessageV1,
-} from "../../src/transcript/transcript-persistence-codec";
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+} from "../src/transcript-persistence-codec";
+import { SqliteTranscriptStore } from "../src/transcript-store";
 import {
   createTranscriptSchemaMigrationFixture,
   SUPPORTED_TRANSCRIPT_SCHEMA_STARTS,

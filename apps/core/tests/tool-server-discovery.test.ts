@@ -13,7 +13,7 @@ import {
 import { DiscoveryService, type DiscoverySearchInput } from "../src/discovery/discovery-service";
 import { DiscordSearchStore } from "../src/surface/store/discord-search-store";
 import { Discovery } from "../src/tool-server/tools/discovery";
-import { SqliteTranscriptStore } from "../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
 function testConfig(input: unknown): CoreConfig {
   const cfg = parseCoreConfigV1ToUniversal(input);

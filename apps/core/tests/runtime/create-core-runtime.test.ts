@@ -49,7 +49,7 @@ import {
   type CorePreparedRequestEnvelope,
   type CoreRequestOutputMetadata,
 } from "../../src/surface/bridge/request-delivery";
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
   ResidualDiscordRequestRouterStopFailed,
   type ResidualDiscordRequestRouter,

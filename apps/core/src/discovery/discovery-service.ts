@@ -26,7 +26,10 @@ import {
   type DiscordDiscoveryTotals,
   type DiscordSearchStore,
 } from "../surface/store/discord-search-store";
-import type { TranscriptDiscoveryRecord, TranscriptStore } from "../transcript/transcript-store";
+import type {
+  TranscriptDiscoveryRecord,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { bestEffortAliasForDiscordChannelId } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 

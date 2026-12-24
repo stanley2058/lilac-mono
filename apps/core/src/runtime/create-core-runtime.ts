@@ -106,8 +106,11 @@ import {
 
 import { readGithubAppSecretResult } from "../github/github-app";
 
-import { SqliteTranscriptStore } from "../transcript/transcript-store";
-import { CoreResourceService, ResourceOriginAdapterRegistry } from "../resource";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import {
+  CoreResourceService,
+  ResourceOriginAdapterRegistry,
+} from "@stanley2058/lilac-transcript/resource";
 import { startHeartbeatServiceResult, type HeartbeatService } from "../heartbeat/heartbeat-service";
 
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";

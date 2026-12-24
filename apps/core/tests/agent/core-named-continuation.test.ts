@@ -18,13 +18,13 @@ import {
   hashCoreNamedExecutionScope,
   prepareCoreNamedHistoryView,
 } from "../../src/agent/core-named-continuation";
-import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
-} from "../../src/transcript/transcript-store";
-import { projectStoredMessagesV1 } from "../../src/transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 const directories: string[] = [];
 

@@ -18,13 +18,13 @@ import {
   ResourceTooLarge,
   type ResourceAccess,
   type ResourceClassification,
-} from "../../src/resource";
+} from "../src/resource";
 import {
   createStoredMessageIdentityProjectionV1,
   materializeStoredMessagesV1,
   projectStoredMessagesV1,
   StoredMessageProjectionError,
-} from "../../src/transcript/stored-message-materialization";
+} from "../src/stored-message-materialization";
 
 function resultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;

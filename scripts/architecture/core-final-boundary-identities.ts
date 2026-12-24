@@ -180,7 +180,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["apps/core/src/tools/apply-patch/local-apply-patch-tool.ts", "decodeOptionalToolContext"],
   ["apps/core/src/tools/apply-patch/local-apply-patch-tool.ts", "localApplyPatchTool.execute"],
   ["apps/core/src/tools/batch-error-message.ts", "decodeBatchParameters"],
-  ["apps/core/src/resource/media-probe.ts", "probeMedia"],
+  ["packages/transcript/src/resource/media-probe.ts", "probeMedia"],
   ["apps/core/src/tools/fs/read-video.ts", "mpegDuration"],
   ["apps/core/src/tools/fs/read-video.ts", "videoFailure"],
   ["apps/core/src/tools/tool-env.ts", "decodeToolEnvEntry"],
@@ -254,8 +254,8 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["packages/workflow/src/workflow-definition-store.ts", "WorkflowDefinitionStore.getUnchecked"],
   ["packages/workflow/src/workflow-definition-store.ts", "WorkflowDefinitionStore.saveUnchecked"],
   ["packages/workflow/src/workflow-definition-store.ts", "WorkflowDefinitionStore.listUnchecked"],
-  ["apps/core/src/transcript/heartbeat-handoff.ts", "extractHeartbeatSurfaceSendHandoffs"],
-  ["apps/core/src/transcript/heartbeat-handoff.ts", "projectHeartbeatToolInput"],
+  ["packages/transcript/src/heartbeat-handoff.ts", "extractHeartbeatSurfaceSendHandoffs"],
+  ["packages/transcript/src/heartbeat-handoff.ts", "projectHeartbeatToolInput"],
   ["apps/core/src/plugins/tool-catalog.ts", "catalogCandidateExecutable"],
   ["apps/core/src/plugins/tool-catalog.ts", "createPortableToolSearch"],
   ["apps/core/src/plugins/manager.ts", "resolveOpaquePluginConfig"],
@@ -520,7 +520,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "readSanitizedStreamTextCappedResult.writeOverflowChunk",
   ],
   [
-    "apps/core/src/transcript/heartbeat-handoff.ts",
+    "packages/transcript/src/heartbeat-handoff.ts",
     "compactHeartbeatHandoffMessages.map.<callback@1>.map.<callback@1>",
   ],
   [
@@ -559,7 +559,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "createAgentOutputActivityPublisher.<callback>.catch.<callback@1>",
   ],
   ["apps/core/src/tools/bash-impl.ts", "formatBashStreamFailureForLog"],
-  ["apps/core/src/transcript/heartbeat-handoff.ts", "safeStringify.catch"],
+  ["packages/transcript/src/heartbeat-handoff.ts", "safeStringify.catch"],
   ["packages/workflow/src/workflow-sandbox.ts", "startWorkflowSandbox.then.<callback@2>"],
 ] as const;
 export const CORE_FINAL_CAPABILITY_IDENTITIES = [

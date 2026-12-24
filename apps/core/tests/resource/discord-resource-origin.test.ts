@@ -2,8 +2,11 @@ import { describe, expect, it } from "bun:test";
 
 import { Result, type Result as ResultType } from "better-result";
 
-import type { DiscordResourceOriginV1, ResourceRecordV1 } from "../../src/resource/contracts";
-import { ResourceOriginUnavailable } from "../../src/resource/errors";
+import type {
+  DiscordResourceOriginV1,
+  ResourceRecordV1,
+} from "@stanley2058/lilac-transcript/resource/contracts";
+import { ResourceOriginUnavailable } from "@stanley2058/lilac-transcript/resource/errors";
 import {
   SurfaceUnavailable,
   type SurfaceAdapter,

@@ -32,9 +32,9 @@ import {
   type CoreClaudeAttemptMutationError,
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
-} from "../../../src/transcript/transcript-store";
-import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
-import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
@@ -62,7 +62,7 @@ import type {
   SurfaceSelf,
   SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   subscribeForTest,

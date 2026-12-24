@@ -5,7 +5,7 @@ import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
 import { selectNativeRunMessages } from "./turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";
-import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
+import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 describe("native turn transcripts", () => {
   type Mode = "full" | "turn" | "mixed";

@@ -4,9 +4,12 @@ import {
   formatResourceUri,
   type DiscordResourceOriginV1,
   type ResourceRecordV1,
-} from "../../resource/contracts";
-import { ResourceOriginUnavailable } from "../../resource/errors";
-import type { ResolvedResourceOrigin, ResourceOriginAdapter } from "../../resource/origin";
+} from "@stanley2058/lilac-transcript/resource/contracts";
+import { ResourceOriginUnavailable } from "@stanley2058/lilac-transcript/resource/errors";
+import type {
+  ResolvedResourceOrigin,
+  ResourceOriginAdapter,
+} from "@stanley2058/lilac-transcript/resource/origin";
 import type {
   SurfaceAdapter,
   SurfaceOperationError,

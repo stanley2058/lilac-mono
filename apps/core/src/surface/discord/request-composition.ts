@@ -1,6 +1,6 @@
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
-import { mergeProjectedSurfaceMessages } from "../../transcript/surface-projection-messages";
+import { mergeProjectedSurfaceMessages } from "@stanley2058/lilac-transcript/surface-projection-messages";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
@@ -31,7 +31,7 @@ import {
   type ResourceDescriptor,
   type ResourceRegistrationError,
   type ResourceRegistry,
-} from "../../resource";
+} from "@stanley2058/lilac-transcript/resource";
 
 import {
   isDiscordSessionDividerSurfaceMessageAnyAuthor,
@@ -47,11 +47,11 @@ import {
   type CoreSurfaceProjection,
   type TranscriptSnapshot,
   type TranscriptStore,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import {
   hashCanonicalStoredMessagesV2,
   StoredMessageValidationError,
-} from "../../transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
   createDiscordAttachmentState,
   type DiscordAttachmentPreparationFailed,
@@ -98,7 +98,7 @@ import {
   deleteRequestBlobHandles,
   type DiscordRequestBlobCleanupFailed,
 } from "../bridge/request-delivery/request-blob-handles";
-import { normalizeAssistantContextText } from "../../transcript/assistant-text-history";
+import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 export type {
   ComposeRecentChannelMessagesOpts,

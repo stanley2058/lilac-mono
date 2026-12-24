@@ -3,7 +3,7 @@ import { jsonSchema, tool, type ModelMessage } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { storedMessagesV1Schema } from "@stanley2058/lilac-event-bus";
-import { projectStoredMessagesV1 } from "../../src/transcript/stored-message-materialization";
+import { projectStoredMessagesV1 } from "../src/stored-message-materialization";
 
 it.each([undefined, "provider-tool-1"])(
   "persists finalized Opus caller metadata with toolId %s and its recovery checkpoints",

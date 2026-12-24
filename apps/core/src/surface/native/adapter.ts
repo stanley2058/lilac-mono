@@ -1,4 +1,4 @@
-import { heartbeatDeferredHandoffRequestId } from "../../transcript/heartbeat-handoff";
+import { heartbeatDeferredHandoffRequestId } from "@stanley2058/lilac-transcript/heartbeat-handoff";
 import { isNativeServiceMessage } from "./message-ownership";
 import { randomUUID } from "node:crypto";
 import {

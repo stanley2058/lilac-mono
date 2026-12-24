@@ -4,11 +4,11 @@ import {
   type ConversationThreadAttachmentHydrator,
   type ConversationThreadSummaryAttachment,
 } from "../../conversation/thread-service";
-import { consumeVerifiedResourceRead } from "../../resource/service";
+import { consumeVerifiedResourceRead } from "@stanley2058/lilac-transcript/resource/service";
 import type { NativeStore } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 import type { NativeResourceService } from "./resources";
-import { canInlineConversationAttachment } from "../../resource/inline-attachment";
+import { canInlineConversationAttachment } from "@stanley2058/lilac-transcript/resource/inline-attachment";
 
 export function hydrateNativeConversationAttachments(
   dependencies: {

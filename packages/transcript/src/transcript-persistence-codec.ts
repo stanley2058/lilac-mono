@@ -39,7 +39,7 @@ import {
   resourceRecordV1Schema,
   type ResourceCacheV1,
   type ResourceRecordV1,
-} from "../resource/contracts";
+} from "./resource/contracts";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export const TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION = 15 as const;

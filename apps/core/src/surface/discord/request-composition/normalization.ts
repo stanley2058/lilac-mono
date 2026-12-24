@@ -1,9 +1,9 @@
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
-import type { TranscriptSnapshot } from "../../../transcript/transcript-store";
+import type { TranscriptSnapshot } from "@stanley2058/lilac-transcript/transcript-store";
 import { discordRelayMetadata, type DiscordRelayRaw } from "../discord-relay";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
-import { normalizeAssistantContextText } from "../../../transcript/assistant-text-history";
+import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 export function normalizeText(text: string, _ctx: {}): string {
   return text;

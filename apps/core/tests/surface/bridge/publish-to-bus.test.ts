@@ -32,7 +32,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
-import type { TranscriptStore } from "../../../src/transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
   subscribeForTest,
   type TestRawMessageHandler,

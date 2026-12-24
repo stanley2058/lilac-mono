@@ -9,7 +9,7 @@ import { DiscoveryService } from "../../src/discovery/discovery-service";
 import { NativeStore } from "../../src/surface/native/store";
 import { DiscordSearchStore } from "../../src/surface/store/discord-search-store";
 import { DiscordSurfaceStore } from "../../src/surface/store/discord-surface-store";
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 
 let directory: string;

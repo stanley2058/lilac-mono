@@ -9,7 +9,7 @@ import {
   type DiscordRouterView,
 } from "../../../src/surface/discord/discord-relay";
 import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
-import type { TranscriptStore } from "../../../src/transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { createDiscordThreadControl } from "../../../src/surface/discord/discord-thread-control";
 import { subagentMessages } from "../../../src/surface/native/subagents";
 import type {

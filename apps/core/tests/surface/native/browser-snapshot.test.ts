@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULT_DM_CONTEXT_GAP_MS, replayReplySchema } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "../../../src/surface/native/store";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { browserSnapshotSourceHash, restoreNativeBrowserSnapshot } from "./browser-snapshot";
 
 const seedOptions = { historyTurns: 12, sidebarThreads: 2, longTurns: 4, dmWindows: 6 };

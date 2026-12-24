@@ -2,7 +2,7 @@ import { Result } from "better-result";
 import type { NativeOutputEvent } from "@stanley2058/lilac-event-bus";
 import { createNativeBusOutputSink } from "../../../src/surface/native/output";
 import { projectNativeOutput } from "../../../src/surface/native/output-projection";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { readFile, rm } from "node:fs/promises";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";

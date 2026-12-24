@@ -2,7 +2,7 @@ import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 
-import type { TranscriptStore } from "../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type {
   SurfaceAdapter,
   SurfaceAdapterEventSource,

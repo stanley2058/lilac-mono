@@ -2,8 +2,8 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
-import { migratedDbTemplate } from "../../../../packages/utils/tests/helpers/migrated-db-template";
+import { SqliteTranscriptStore } from "../../src/transcript-store";
+import { migratedDbTemplate } from "../../../utils/tests/helpers/migrated-db-template";
 
 export const migratedTranscriptDb = migratedDbTemplate((path) =>
   new SqliteTranscriptStore(path).close(),

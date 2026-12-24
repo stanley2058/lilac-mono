@@ -8,11 +8,11 @@ import type { Result } from "better-result";
 import {
   materializeStoredMessagesV1,
   projectStoredMessagesV1,
-} from "../../src/transcript/stored-message-materialization";
+} from "../src/stored-message-materialization";
 import {
   decodeTranscriptMessages,
   TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
-} from "../../src/transcript/transcript-persistence-codec";
+} from "../src/transcript-persistence-codec";
 
 function value<T, E>(result: Result<T, E>): T {
   if (result.status === "error") throw result.error;

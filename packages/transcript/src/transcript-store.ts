@@ -45,14 +45,14 @@ import {
   type ResourceId,
   type ResourceOriginV1,
   type ResourceRecordV1,
-} from "../resource/contracts";
-import { ResourceStoreFailure } from "../resource/errors";
+} from "./resource/contracts";
+import { ResourceStoreFailure } from "./resource/errors";
 import type {
   ResourceCacheAttachDecision,
   ResourceRegisterDecision,
   ResourceStore,
   ResourceUnretainedFinalization,
-} from "../resource/store";
+} from "./resource/store";
 import { mergeProjectedSurfaceMessages } from "./surface-projection-messages";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import { projectBuiltinSurfaceMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";

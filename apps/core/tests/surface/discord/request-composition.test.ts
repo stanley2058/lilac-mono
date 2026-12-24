@@ -23,7 +23,7 @@ import type {
   AdmitCoreSurfaceProjection,
   TranscriptSnapshot,
   TranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import type {
   LimitOpts,
   MsgRef,
@@ -34,8 +34,11 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
-import type { RegisterResourceInput, ResourceDescriptor } from "../../../src/resource/contracts";
-import { ResourceStoreFailure } from "../../../src/resource/errors";
+import type {
+  RegisterResourceInput,
+  ResourceDescriptor,
+} from "@stanley2058/lilac-transcript/resource/contracts";
+import { ResourceStoreFailure } from "@stanley2058/lilac-transcript/resource/errors";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 
 async function composeRecentChannelMessages(

@@ -20,7 +20,7 @@ import {
   outReqTopic,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
+import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { scriptedModelConfig } from "./bus-agent-runner-test-support";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
@@ -46,7 +46,7 @@ import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../../src/plu
 import {
   createStoredMessageIdentityProjectionV1,
   projectStoredMessagesV1,
-} from "../../../src/transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   joinAgentRunRecoveryHeads,
   removeFullyReconciledAgentRunTerminalHeads,
@@ -56,7 +56,7 @@ import {
 import {
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 
 import { McpImageCheckpointRegistry } from "../../../src/surface/bridge/request-delivery/image-checkpoint";
 import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";

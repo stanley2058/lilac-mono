@@ -1,6 +1,6 @@
 import { type ModelMessage } from "ai";
 import { openAIMessagePhase } from "@stanley2058/lilac-utils";
-import { withBlankLineBetweenTextParts } from "../../../transcript/assistant-text-history";
+import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
 import { clampReasoningDetail } from "../relay-output-reducer";
 import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-contracts/reply-directive";
 import { REASONING_DETAIL_MAX_CHARS } from "./output-publisher";

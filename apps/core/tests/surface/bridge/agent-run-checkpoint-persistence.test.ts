@@ -9,7 +9,7 @@ import { createMemoryBlobStore, type BlobRefV1 } from "@stanley2058/lilac-blob-s
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";
 import {
   agentRunCheckpointV1Schema,
@@ -20,11 +20,11 @@ import {
 import {
   createStoredMessageIdentityProjectionV1,
   materializeStoredMessagesV1,
-} from "../../../src/transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   CoreOwnedBlobIntegrityError,
   SqliteTranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 
 import { createMcpBinaryResultMaterializer } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import {

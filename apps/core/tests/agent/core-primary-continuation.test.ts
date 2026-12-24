@@ -25,16 +25,16 @@ import {
   selectCorePrimaryClaudePrefix,
   shouldReplayCorePrimaryHistory,
 } from "../../src/agent/core-primary-continuation";
-import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
   type CorePrimaryClaudeSessionBinding,
-} from "../../src/transcript/transcript-store";
-import { projectStoredMessagesV1 } from "../../src/transcript/stored-message-materialization";
-import { hashCanonicalStoredMessagesV2 } from "../../src/transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 
 const directories: string[] = [];
 

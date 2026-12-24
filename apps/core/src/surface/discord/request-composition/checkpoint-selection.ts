@@ -1,7 +1,10 @@
 import { createLogger } from "@stanley2058/lilac-utils";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
-import type { TranscriptSnapshot, TranscriptStore } from "../../../transcript/transcript-store";
+import type {
+  TranscriptSnapshot,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,

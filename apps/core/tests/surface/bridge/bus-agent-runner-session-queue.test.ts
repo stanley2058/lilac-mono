@@ -13,8 +13,8 @@ import {
   unconsumedControlDisposition,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import type { JobService } from "../../../src/jobs/job-service";
-import { ResourceNotFound } from "../../../src/resource/errors";
-import type { ResourceAccess } from "../../../src/resource/service";
+import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import {
   panicCommand,
   temporaryDirectory,

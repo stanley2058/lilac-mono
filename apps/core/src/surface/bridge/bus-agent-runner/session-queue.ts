@@ -20,7 +20,7 @@ import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-pri
 import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
-import { type StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
+import { type StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 import {
   type AgentRunCheckpointV1,

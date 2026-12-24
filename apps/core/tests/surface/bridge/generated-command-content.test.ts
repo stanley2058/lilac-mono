@@ -2,7 +2,7 @@ import { latestUserInput } from "../../../src/surface/bridge/bus-agent-runner/te
 import { expect, test } from "bun:test";
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
 import { customCommandUserContent } from "../../../src/surface/bridge/bus-agent-runner/generated-command-content";
-import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 test("command outputs retain media, references, filenames and provider options", () => {
   const parts = customCommandUserContent(

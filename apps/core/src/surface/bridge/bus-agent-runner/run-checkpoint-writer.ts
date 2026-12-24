@@ -9,7 +9,7 @@ import {
   materializeMcpImageCheckpoint,
 } from "../request-delivery/image-checkpoint";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import type { StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
+import type { StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   AgentRunCheckpointOwnershipRollbackFailed,
   AgentRunCheckpointPreparationFailed,

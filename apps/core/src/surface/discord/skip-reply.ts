@@ -2,7 +2,7 @@ import { isGeneratedMessage } from "@stanley2058/lilac-agent";
 import { tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { TranscriptStore } from "../../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { parseSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 

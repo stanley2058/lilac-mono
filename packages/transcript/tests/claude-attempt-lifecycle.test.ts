@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "../src/transcript-store";
 
 function attemptInput(requestId: string, attemptIndex = 0, sessionId = "lifecycle-owner") {
   return {

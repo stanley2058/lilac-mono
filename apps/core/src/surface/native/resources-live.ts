@@ -7,7 +7,7 @@ import { basename, posix } from "node:path";
 import type { FileSystem } from "@stanley2058/lilac-fs";
 import type { PersistedDataError } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
-import { RESOURCE_MAX_BYTES } from "../../resource/contracts";
+import { RESOURCE_MAX_BYTES } from "@stanley2058/lilac-transcript/resource/contracts";
 import {
   inferMimeTypeFromFilename,
   isPathInside,

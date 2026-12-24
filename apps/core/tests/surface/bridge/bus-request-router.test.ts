@@ -1,4 +1,4 @@
-import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
+import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -73,12 +73,15 @@ import type {
 import {
   CoreOwnedBlobIntegrityError,
   type TranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import type { ModelMessage } from "ai";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
-import { createTestResourceRegistry } from "../../helpers/resource-registry";
+import { createTestResourceRegistry } from "../../../../../packages/transcript/tests/helpers/resource-registry";
 import { instantClock } from "../../../../../packages/utils/tests/instant-clock";
-import { ResourceStoreFailure, type ResourceRegistry } from "../../../src/resource";
+import {
+  ResourceStoreFailure,
+  type ResourceRegistry,
+} from "@stanley2058/lilac-transcript/resource";
 
 type DeliveryAttempt = Extract<EventDeliveryContext, { attempt: unknown }>["attempt"];
 

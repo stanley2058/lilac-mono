@@ -13,7 +13,7 @@ import type {
   TranscriptDiscoveryRecord,
   TranscriptSnapshot,
   SqliteTranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 

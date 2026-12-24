@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 
-import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
+import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   adaptSurfaceOperationToRelay,
   bridgeBusToAdapter as bridgeBusToAdapterImpl,
@@ -64,7 +64,7 @@ import {
 import {
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,
-} from "../../../src/transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   createInMemoryDeliveryBus as createInMemoryRawBus,

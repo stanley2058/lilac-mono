@@ -1,0 +1,48 @@
+{
+  "name": "@stanley2058/lilac-transcript",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./assistant-text-history": "./src/assistant-text-history.ts",
+    "./heartbeat-handoff": "./src/heartbeat-handoff.ts",
+    "./resource": "./src/resource/index.ts",
+    "./resource/contracts": "./src/resource/contracts.ts",
+    "./resource/errors": "./src/resource/errors.ts",
+    "./resource/heic": "./src/resource/heic.ts",
+    "./resource/inline-attachment": "./src/resource/inline-attachment.ts",
+    "./resource/media-probe": "./src/resource/media-probe.ts",
+    "./resource/origin": "./src/resource/origin.ts",
+    "./resource/resource-mime": "./src/resource/resource-mime.ts",
+    "./resource/service": "./src/resource/service.ts",
+    "./resource/store": "./src/resource/store.ts",
+    "./resource/transient": "./src/resource/transient.ts",
+    "./stored-message-materialization": "./src/stored-message-materialization.ts",
+    "./surface-projection-messages": "./src/surface-projection-messages.ts",
+    "./transcript-persistence-codec": "./src/transcript-persistence-codec.ts",
+    "./transcript-store": "./src/transcript-store.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-tool-results": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "file-type": "^22.0.0",
+    "superjson": "^2.2.6",
+    "zod": "^4.3.6"
+  }
+}

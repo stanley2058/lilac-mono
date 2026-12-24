@@ -1,5 +1,5 @@
 import { modelMessageSchema, type ModelMessage } from "ai";
-import { isAudioOnlyContainer } from "../resource/media-probe";
+import { isAudioOnlyContainer } from "./resource/media-probe";
 import {
   materializeBlobRead,
   type BlobRefV1,
@@ -27,7 +27,7 @@ import {
   type ResourceAccess,
   type ResourceAccessError,
   type ResourceClassification,
-} from "../resource";
+} from "./resource";
 import {
   defaultStoredBlobFilename,
   normalizeStoredMessagesV1,

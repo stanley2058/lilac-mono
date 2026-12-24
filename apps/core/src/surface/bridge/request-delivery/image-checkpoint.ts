@@ -8,7 +8,7 @@ import { Result } from "better-result";
 import { z } from "zod";
 
 import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
-import { materializeStoredMessagesV1 } from "../../../transcript/stored-message-materialization";
+import { materializeStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 export const mcpImageCheckpointReferenceSchema = z.strictObject({
   toolCallId: z.string().min(1),

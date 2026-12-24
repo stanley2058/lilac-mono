@@ -10,7 +10,7 @@ import { z } from "zod";
 import {
   providerTargetSupportsMediaType,
   type StoredResourceProviderTarget,
-} from "../transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 const REJECTED_INPUT_STATUS_CODES = new Set([400, 413, 415, 422]);
 const MAX_REASON_LENGTH = 300;

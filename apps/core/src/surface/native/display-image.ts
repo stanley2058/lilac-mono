@@ -1,6 +1,6 @@
 import { Result } from "better-result";
 
-import { decodeHeic, isHeic, MAX_IMAGE_PIXELS } from "../../resource/heic";
+import { decodeHeic, isHeic, MAX_IMAGE_PIXELS } from "@stanley2058/lilac-transcript/resource/heic";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Semaphore } from "@stanley2058/lilac-workflow/workflow-semaphore";
 

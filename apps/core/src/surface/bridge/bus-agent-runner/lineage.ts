@@ -18,9 +18,9 @@ import { type HistoryProviderState } from "@stanley2058/lilac-agent";
 import {
   REGROUPED_SURFACE_LINEAGE,
   type TranscriptStore,
-} from "../../../transcript/transcript-store";
-import { projectStoredMessagesV1 } from "../../../transcript/stored-message-materialization";
-import { hashCanonicalStoredMessagesV2 } from "../../../transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import { type AgentRunProfile } from "./raw";
 import { signalBusAgentRunnerHostFailure } from "./errors";
 import { resolveCorePrimaryLoadedCatalogIds } from "./lineage-tool-authority";

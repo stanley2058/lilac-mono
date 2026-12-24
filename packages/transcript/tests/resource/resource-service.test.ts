@@ -1376,7 +1376,7 @@ describe("model image previews", () => {
     "replays a cached %s preview and preserves the original resource",
     async (mediaType, filename, note) => {
       const { materializeStoredMessagesV1, createStoredMessageIdentityProjectionV1 } =
-        await import("../../src/transcript/stored-message-materialization");
+        await import("../../src/stored-message-materialization");
       const bytes = mediaType === "image/heic" ? heic : previewBitmap();
       const f = await fixture({ bytes, filename, declaredMediaType: mediaType });
       const messages = [
@@ -1426,7 +1426,7 @@ describe("model image previews", () => {
 
   test("returns resize guidance when oversized image decoding fails", async () => {
     const { materializeStoredMessagesV1 } =
-      await import("../../src/transcript/stored-message-materialization");
+      await import("../../src/stored-message-materialization");
     const invalid = new Uint8Array(1024 * 1024 + 1);
     invalid.set([137, 80, 78, 71, 13, 10, 26, 10]);
     const f = await fixture({

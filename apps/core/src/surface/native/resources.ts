@@ -2,8 +2,8 @@ import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeAuthError } from "./auth";
 import { agentIdentity, nativeUserDisplay } from "./identity";
 import { readPreviewPrefix, textPreview } from "./resource-preview";
-import { isHeic } from "../../resource/heic";
-import { classifyResourcePrefix } from "../../resource/resource-mime";
+import { isHeic } from "@stanley2058/lilac-transcript/resource/heic";
+import { classifyResourcePrefix } from "@stanley2058/lilac-transcript/resource/resource-mime";
 import type { PersistedDataError } from "@stanley2058/lilac-utils";
 import { materializeBlobRead, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { ExternalFile } from "./search-external";
@@ -17,16 +17,19 @@ import {
   RESOURCE_MODEL_INLINE_MAX_BYTES,
   type ResourceId,
   type ResourceRecordV1,
-} from "../../resource/contracts";
-import { ResourceNotFound, type ResourceStoreFailure } from "../../resource/errors";
+} from "@stanley2058/lilac-transcript/resource/contracts";
+import {
+  ResourceNotFound,
+  type ResourceStoreFailure,
+} from "@stanley2058/lilac-transcript/resource/errors";
 import {
   consumeVerifiedResourceRead,
   type ResourceAccess,
   type ResourceMaterializeOptions,
   type ResourceOpenOptions,
   type VerifiedResourceRead,
-} from "../../resource/service";
-import type { ResourceStore } from "../../resource/store";
+} from "@stanley2058/lilac-transcript/resource/service";
+import type { ResourceStore } from "@stanley2058/lilac-transcript/resource/store";
 import type { NativeThreadRecord, NativeUploadRecord, NativeUser } from "./codec";
 import { nativeFailure, type NativeStoreFailure, type NativeStoreFailureCode } from "./errors";
 import { cutResourceName } from "./output-projection";

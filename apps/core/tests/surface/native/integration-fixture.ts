@@ -16,12 +16,15 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { migratedNativeDb } from "../../helpers/migrated-native-dbs";
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { createRealCoreBusFixture } from "../../helpers/real-core-bus";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
+import {
+  CoreResourceService,
+  ResourceOriginAdapterRegistry,
+} from "@stanley2058/lilac-transcript/resource";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { SqliteAgentRunJournal } from "../../../src/surface/bridge/agent-run-journal";
 import {
   startBusAgentRunner,

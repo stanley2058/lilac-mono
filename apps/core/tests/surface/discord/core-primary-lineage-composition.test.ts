@@ -11,7 +11,7 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
@@ -35,11 +35,14 @@ import type {
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
-} from "../../../src/transcript/transcript-store";
-import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
-import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
+import {
+  CoreResourceService,
+  ResourceOriginAdapterRegistry,
+} from "@stanley2058/lilac-transcript/resource";
 
 const tempDirs: string[] = [];
 const originalFetch = globalThis.fetch;

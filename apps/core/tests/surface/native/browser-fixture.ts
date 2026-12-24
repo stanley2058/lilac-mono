@@ -10,7 +10,7 @@ import type { NativeStore } from "../../../src/surface/native/store";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { seedNativeWorkflowRun } from "../../../../../packages/workflow/tests/workflow-fixture";
 import { seedNativeSubagent } from "./subagent-fixture";
-import type { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
+import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createHash } from "node:crypto";
 import { createFixtureMcp } from "./mcp-fixture";

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { Result } from "better-result";
 import { readVideoInputSchema, type ReadVideoInput } from "@stanley2058/lilac-coding-tools/schemas";
-import { RESOURCE_MAX_BYTES, type ResourceAccess } from "../../src/resource";
+import { RESOURCE_MAX_BYTES, type ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import { fsTool } from "../../src/tools/fs/fs";
 
 // These tests share the CPUs with one another and each starts several ffmpeg processes.

@@ -24,8 +24,8 @@ import {
 } from "@stanley2058/lilac-blob-storage";
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
-import type { ResourceId } from "../../src/resource/contracts";
-import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
+import type { ResourceId } from "../src/resource/contracts";
+import { migratedTranscriptDb } from "./helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   computeCorePrimaryClaudeTerminalHead as computeCorePrimaryClaudeTerminalHeadResult,
@@ -35,11 +35,11 @@ import {
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
-} from "../../src/transcript/transcript-store";
+} from "../src/transcript-store";
 import {
   hashCanonicalStoredMessagesV2 as hashCanonicalStoredMessagesResultV2,
   normalizeStoredMessagesV1,
-} from "../../src/transcript/transcript-persistence-codec";
+} from "../src/transcript-persistence-codec";
 
 function resultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;

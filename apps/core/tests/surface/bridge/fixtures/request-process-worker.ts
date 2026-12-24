@@ -17,7 +17,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../../../src/plugins";
-import { SqliteTranscriptStore } from "../../../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { SqliteAgentRunJournal } from "../../../../src/surface/bridge/agent-run-journal";
 import { startBusAgentRunner } from "../../../../src/surface/bridge/bus-agent-runner";
 import {

@@ -13,8 +13,8 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
-import type { TranscriptStore } from "../../../transcript/transcript-store";
-import type { ResourceRegistry } from "../../../resource";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import type { DiscordAttachmentCacheAccess } from "../discord-attachment";
 import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";

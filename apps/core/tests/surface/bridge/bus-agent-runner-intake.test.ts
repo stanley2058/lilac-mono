@@ -23,7 +23,7 @@ import { Result } from "better-result";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { CoreToolPluginManager } from "../../../src/plugins";
-import type { ResourceAccess } from "../../../src/resource/service";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import {
   startResultForTest,

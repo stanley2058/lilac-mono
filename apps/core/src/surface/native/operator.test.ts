@@ -5,7 +5,7 @@ import { Result } from "better-result";
 import { NativeStore } from "./store";
 import { createNativeOperator, OPERATOR_GRACE_MS } from "./operator";
 import { createNativeExecution } from "./execution";
-import { SqliteTranscriptStore } from "../../transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { NativeSearchStore } from "./store-search";
 
 const cleanups: (() => void)[] = [];

@@ -27,11 +27,11 @@ import {
   type CorePrimaryClaudeSessionBinding,
   type TranscriptSnapshot,
   type TranscriptStore,
-} from "../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import {
   projectStoredMessagesV1,
   type StoredMessageProjectionError,
-} from "../transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 
 const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;

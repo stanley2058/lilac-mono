@@ -25,7 +25,7 @@ import {
   type ResourceAccess,
   type ResourceDescriptor,
   type VerifiedResourceRead,
-} from "../src/resource";
+} from "@stanley2058/lilac-transcript/resource";
 import {
   createToolResultArtifactStore,
   type ToolResultArtifactStore,

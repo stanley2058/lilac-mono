@@ -13,7 +13,7 @@ import {
   type ResourceAccessError,
   type ResourceMaterializeOptions,
   type ScopedTransientResourceAccess,
-} from "../../resource";
+} from "@stanley2058/lilac-transcript/resource";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";

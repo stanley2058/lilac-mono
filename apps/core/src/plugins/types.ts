@@ -21,7 +21,7 @@ import type { SubagentReader } from "../surface/native/subagents";
 import type { NativeSearchService } from "../surface/native/search";
 import type { DiscoveryService } from "../discovery/discovery-service";
 import type { ConversationThreadToolService } from "../conversation/thread-service";
-import type { TranscriptStore } from "../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowProgressCardService } from "@stanley2058/lilac-workflow/workflow-progress-projector";
@@ -30,7 +30,7 @@ import type { McpOAuthProviderService } from "@stanley2058/lilac-mcp/oauth-provi
 import type { McpOAuthCallbackControl } from "@stanley2058/lilac-mcp/oauth-callback";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { AttachmentOutputLifecycle } from "../tools/attachment-output-lifecycle";
-import type { ResourceAccess } from "../resource";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import type { JobService } from "../jobs/job-service";
 import type { QuestionService } from "../question/question-service";
 

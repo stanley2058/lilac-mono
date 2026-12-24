@@ -26,7 +26,10 @@ import {
   DiscordSearchStore,
 } from "../src/surface/store/discord-search-store";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
-import { SqliteTranscriptStore, type TranscriptStore } from "../src/transcript/transcript-store";
+import {
+  SqliteTranscriptStore,
+  type TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

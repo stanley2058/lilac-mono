@@ -163,12 +163,12 @@ import {
   heartbeatDeferredHandoffRequestId,
   extractHeartbeatSurfaceSendHandoffs,
   HEARTBEAT_HANDOFF_SESSION_ID,
-} from "../../transcript/heartbeat-handoff";
+} from "@stanley2058/lilac-transcript/heartbeat-handoff";
 import {
   COMPACTION_CHECKPOINT_FORMAT_VERSION,
   type TranscriptSnapshot,
   type TranscriptStore,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { type ConversationThreadToolService } from "../../conversation/thread-service";
 import {
   createStoredMessageIdentityProjectionV1,
@@ -176,9 +176,9 @@ import {
   projectStoredMessagesV1,
   StoredMessageProjectionError,
   type StoredMessageIdentityProjectionV1,
-} from "../../transcript/stored-message-materialization";
-import type { ResourceAccess } from "../../resource";
-import { defaultStoredBlobFilename } from "../../transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
+import { defaultStoredBlobFilename } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import type {
   CoreAcceptedRequestWork,
   CorePreparedRequestEnvelope,
@@ -358,7 +358,7 @@ import {
   userInputText,
 } from "./bus-agent-runner/controls";
 import { subagentFollowUpRegistration } from "@stanley2058/lilac-workflow/subagent-follow-up";
-import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
+import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 export { mergeToSingleUserMessage } from "./bus-agent-runner/controls";
 export {
   type AgentRunnerRetainedRequestDelivery,

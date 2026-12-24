@@ -69,6 +69,7 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "packages/fs": 2,
   "packages/mcp": 2,
   "packages/surface-contracts": 2,
+  "packages/transcript": 2,
   "packages/utils": 2,
   "packages/workflow": 2,
 };

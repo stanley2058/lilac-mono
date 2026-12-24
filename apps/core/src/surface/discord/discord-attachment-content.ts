@@ -28,12 +28,12 @@ import {
   isPdfMimeType,
   isTextExtractableMimeType,
   normalizeMimeType,
-} from "../../resource/inline-attachment";
+} from "@stanley2058/lilac-transcript/resource/inline-attachment";
 import { inferMimeTypeFromFilename } from "@stanley2058/lilac-fs/attachment-utils";
 import type {
   CoreOwnedBlobIntegrityError,
   CoreOwnedBlobReference,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 
 import type {
   DiscordAttachmentCacheAccess,

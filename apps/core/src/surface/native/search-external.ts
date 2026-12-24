@@ -29,7 +29,7 @@ import {
   type SqliteTranscriptStore,
   type TranscriptDiscoveryRecord,
   type TranscriptSnapshot,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { SurfaceSession } from "@stanley2058/lilac-surface-contracts/types";

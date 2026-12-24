@@ -14,7 +14,7 @@ import type {
   SubagentFollowUp,
 } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
-import type { TranscriptStore } from "../../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { NativeStore } from "./store";
 import type { NativeAgentStreamRecord } from "./codec";
 import { activityPartData } from "./output-projection";

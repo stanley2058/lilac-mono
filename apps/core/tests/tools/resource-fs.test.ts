@@ -10,20 +10,20 @@ import {
   RESOURCE_MAX_BYTES,
   type MaterializedResource,
   type ResourceDescriptor,
-} from "../../src/resource/contracts";
+} from "@stanley2058/lilac-transcript/resource/contracts";
 import {
   ResourceCacheUnavailable,
   ResourceCancelled,
   ResourceIntegrityFailure,
   ResourceTooLarge,
   type ResourceAccessError,
-} from "../../src/resource/errors";
+} from "@stanley2058/lilac-transcript/resource/errors";
 import type {
   ResourceAccess,
   ResourceOpenOptions,
   VerifiedResourceRead,
-} from "../../src/resource/service";
-import type { ResourceClassification } from "../../src/resource/resource-mime";
+} from "@stanley2058/lilac-transcript/resource/service";
+import type { ResourceClassification } from "@stanley2058/lilac-transcript/resource/resource-mime";
 import { fsTool } from "../../src/tools/fs/fs";
 
 const URI = "resource://r1_00000000000000000000000000000000";

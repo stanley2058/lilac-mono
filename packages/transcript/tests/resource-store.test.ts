@@ -7,11 +7,11 @@ import path from "node:path";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { Result as ResultType } from "better-result";
 
-import type { ResourceCacheV1, ResourceId } from "../../src/resource/contracts";
+import type { ResourceCacheV1, ResourceId } from "../src/resource/contracts";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
-} from "../../src/transcript/transcript-store";
+} from "../src/transcript-store";
 
 function value<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;

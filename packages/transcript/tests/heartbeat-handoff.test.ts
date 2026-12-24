@@ -6,7 +6,7 @@ import {
   extractHeartbeatSurfaceSendHandoffs,
   HEARTBEAT_HANDOFF_TOOL_RESULT_PLACEHOLDER,
   isHeartbeatSessionId,
-} from "../../src/transcript/heartbeat-handoff";
+} from "../src/heartbeat-handoff";
 
 describe("heartbeat handoff transcripts", () => {
   it("extracts a proactive send handoff and compacts tool results", () => {

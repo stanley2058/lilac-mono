@@ -41,7 +41,7 @@ import {
 } from "./discord-relay";
 import { buildDiscordUserAliasById } from "./discord-request-router/common";
 import { composeDiscordThreadSegments } from "./request-composition";
-import type { TranscriptStore } from "../../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
 const discordTargets: SurfaceToolTargetRouting<"discord"> = discordToolTargetRouting;
 

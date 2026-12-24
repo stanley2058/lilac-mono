@@ -1,7 +1,7 @@
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { HEARTBEAT_LEVEL2_CALLABLES } from "../../tool-server/request-control-authority";
 import { createToolServer } from "../../tool-server/create-tool-server";
-import { SqliteTranscriptStore } from "../../transcript/transcript-store";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { projectNativeOutput } from "./output-projection";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";

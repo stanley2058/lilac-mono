@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import type { TranscriptSnapshot, TranscriptStore } from "../../../src/transcript/transcript-store";
+import type {
+  TranscriptSnapshot,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { selectNewestReachableCheckpoint } from "../../../src/surface/discord/request-composition/checkpoint-selection";
 
 type ChainItem = { messageId: string; authorId: string };

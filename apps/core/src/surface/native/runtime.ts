@@ -43,8 +43,8 @@ import {
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import type { ConversationThreadToolService } from "../../conversation/thread-service";
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
-import type { CoreResourceService } from "../../resource";
-import type { SqliteTranscriptStore } from "../../transcript/transcript-store";
+import type { CoreResourceService } from "@stanley2058/lilac-transcript/resource";
+import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";

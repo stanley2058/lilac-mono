@@ -27,7 +27,7 @@ import { Result, type Result as ResultType } from "better-result";
 import SuperJSON from "superjson";
 import { z } from "zod";
 
-import { verifyStoredBlobReferencesV1 } from "../../../transcript/stored-message-materialization";
+import { verifyStoredBlobReferencesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { RequestDeliveryCodecs } from "./sqlite-store";
 import { SqliteRequestDeliveryStore } from "./sqlite-store";
 import { RequestDeliveryCoordinator } from "./coordinator";

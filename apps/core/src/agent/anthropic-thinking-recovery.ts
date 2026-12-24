@@ -1,4 +1,4 @@
-import { projectAssistantTextHistory } from "../transcript/assistant-text-history";
+import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 import type { ModelMessage } from "ai";
 import type { AiErrorLogDetails } from "@stanley2058/lilac-utils/ai-error";
 

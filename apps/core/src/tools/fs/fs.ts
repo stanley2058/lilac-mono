@@ -1,5 +1,5 @@
 import { DEFAULT_FS_DENY_PATHS } from "./deny-paths";
-import { isAudioOnlyContainer } from "../../resource/media-probe";
+import { isAudioOnlyContainer } from "@stanley2058/lilac-transcript/resource/media-probe";
 import { createReadVideoTool } from "./read-video";
 import { RemoteMediaTooLarge } from "./remote-media-download";
 import { tool } from "ai";
@@ -56,15 +56,21 @@ import {
   RESOURCE_MEDIA_INLINE_MAX_BYTES,
   RESOURCE_MODEL_INLINE_MAX_BYTES,
   type ResourceDescriptor,
-} from "../../resource/contracts";
-import type { ResourceAccessError } from "../../resource/errors";
+} from "@stanley2058/lilac-transcript/resource/contracts";
+import type { ResourceAccessError } from "@stanley2058/lilac-transcript/resource/errors";
 import {
   inlineMediaType,
   isResourceTextMediaType,
   type InlineMediaKind,
-} from "../../resource/resource-mime";
-import type { ResourceAccess, VerifiedResourceRead } from "../../resource/service";
-import { bindTransientResourceAccess, isCoreToolResultResourceUri } from "../../resource/transient";
+} from "@stanley2058/lilac-transcript/resource/resource-mime";
+import type {
+  ResourceAccess,
+  VerifiedResourceRead,
+} from "@stanley2058/lilac-transcript/resource/service";
+import {
+  bindTransientResourceAccess,
+  isCoreToolResultResourceUri,
+} from "@stanley2058/lilac-transcript/resource/transient";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import {

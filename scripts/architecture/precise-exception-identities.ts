@@ -126,7 +126,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/tool-server/tools/web/provider-page-extraction.ts", "withAbortSignal", "signal"],
   ["packages/utils/tool-result-adapters.ts", "adaptToolResultToHost.err.<callback>", "signal"],
   [
-    "apps/core/src/transcript/transcript-migrations.ts",
+    "packages/transcript/src/transcript-migrations.ts",
     "migrateTranscriptSchema.transaction.<callback@1>",
     "signal",
   ],

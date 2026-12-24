@@ -1,4 +1,4 @@
-import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
+import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { discordSkippedReply, skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import {
   AgentRunJournalSqliteFailure,
@@ -27,8 +27,8 @@ import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { projectTranscriptMessagesForPersistence } from "../../../src/surface/bridge/bus-agent-runner";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { createCoreToolPluginManager } from "../../../src/plugins";
-import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
-import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
+import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import { createStoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   fictionalModelConfig,
   originCapability,
@@ -51,7 +51,7 @@ import {
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
-import { projectAssistantTextHistory } from "../../../src/transcript/assistant-text-history";
+import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 useTestBlobStore();
 

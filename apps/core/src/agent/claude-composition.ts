@@ -22,7 +22,10 @@ import {
 import type { AdapterPlatform, CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import type { BuiltLevel1Toolset } from "../plugins";
 import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
-import type { TranscriptStore, TranscriptSnapshot } from "../transcript/transcript-store";
+import type {
+  TranscriptStore,
+  TranscriptSnapshot,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
 import type { AgentRunProfile } from "../surface/bridge/bus-agent-runner/raw";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";

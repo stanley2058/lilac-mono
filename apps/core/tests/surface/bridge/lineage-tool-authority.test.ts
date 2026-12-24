@@ -11,7 +11,10 @@ import {
   historicalToolSnapshotRequestIds,
   resolveCorePrimaryLoadedCatalogIds,
 } from "../../../src/surface/bridge/bus-agent-runner/lineage-tool-authority";
-import type { TranscriptSnapshot, TranscriptStore } from "../../../src/transcript/transcript-store";
+import type {
+  TranscriptSnapshot,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 
 function manifest(
   segments: readonly CoreLineageSegmentInputV2[],

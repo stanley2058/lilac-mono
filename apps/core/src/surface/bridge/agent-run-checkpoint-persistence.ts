@@ -13,12 +13,12 @@ import type {
 import {
   StoredMessageProjectionError,
   type StoredMessageIdentityProjectionV1,
-} from "../../transcript/stored-message-materialization";
-import { defaultStoredBlobFilename } from "../../transcript/transcript-persistence-codec";
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
+import { defaultStoredBlobFilename } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
   type AgentRunCheckpointBlobReferenceError,
   type TranscriptStore,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import type { RequestDeliveryTerminalOutcome } from "./request-delivery";
 import {
   createAgentRunCheckpoint,

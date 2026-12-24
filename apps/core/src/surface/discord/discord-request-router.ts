@@ -53,7 +53,7 @@ import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   CoreOwnedBlobIntegrityError,
   type TranscriptStore,
-} from "../../transcript/transcript-store";
+} from "@stanley2058/lilac-transcript/transcript-store";
 import {
   composeRequestMessages,
   composeRecentChannelMessages,
@@ -124,7 +124,7 @@ import {
   ResourceIdCollisionExhausted,
   ResourceStoreFailure,
   type ResourceRegistry,
-} from "../../resource";
+} from "@stanley2058/lilac-transcript/resource";
 import {
   resolvePreviousBatchMessageText as resolvePreviousBatchMessageTextImpl,
   resolvePreviousMessageText as resolvePreviousMessageTextImpl,

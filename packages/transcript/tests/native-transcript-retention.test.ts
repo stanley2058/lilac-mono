@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Result } from "better-result";
-import { SqliteTranscriptStore } from "../../src/transcript/transcript-store";
+import { SqliteTranscriptStore } from "../src/transcript-store";
 
 function value<T, E>(result: Result<T, E>): T {
   return result.match({

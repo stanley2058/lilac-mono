@@ -7,8 +7,8 @@ import type { DiscordAttachmentCacheAccess, DiscordAttachmentMeta } from "../dis
 import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
 import type { DiscordRelayRaw } from "../discord-relay";
 
-import type { TranscriptStore } from "../../../transcript/transcript-store";
-import type { ResourceRegistry } from "../../../resource";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
 
 export type RequestCompositionResult = {
   messages: BusMessageV2[];

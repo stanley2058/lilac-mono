@@ -401,6 +401,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/mcp", "@stanley2058/lilac-mcp"],
   ["packages/surface-contracts", "@stanley2058/lilac-surface-contracts"],
   ["packages/workflow", "@stanley2058/lilac-workflow"],
+  ["packages/transcript", "@stanley2058/lilac-transcript"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -430,13 +431,13 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
     "apps/core/src/surface/bridge/generated-output-materialization.ts",
     "apps/core/src/surface/discord/discord-attachment-content.ts",
     "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
-    "apps/core/src/resource/service.ts",
-    "apps/core/src/resource/image-preview.ts",
+    "packages/transcript/src/resource/service.ts",
+    "packages/transcript/src/resource/image-preview.ts",
     "apps/core/src/surface/native/resources.ts",
     "apps/core/src/tool-server/tools/attachment.ts",
     "packages/workflow/src/workflow-artifact-store.ts",
     "packages/tool-results/src/blob-tool-result-artifact-store.ts",
-    "apps/core/src/transcript/stored-message-materialization.ts",
+    "packages/transcript/src/stored-message-materialization.ts",
     "apps/core/scripts/blob-benchmark-target.ts",
     "apps/core/scripts/bench-blob-storage.ts",
   ].map(locateModule),
@@ -1476,27 +1477,27 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "request",
       },
       ...[
-        ["apps/core/src/transcript/transcript-persistence-codec.ts", "normalizeStoredMessagesV1"],
+        ["packages/transcript/src/transcript-persistence-codec.ts", "normalizeStoredMessagesV1"],
         [
           "apps/core/src/surface/bridge/agent-run-journal/index.ts",
           "deserialize.andThen.<callback@1>",
         ],
-        ["apps/core/src/transcript/transcript-persistence-codec.ts", "decodeStoredBlobRefV1"],
+        ["packages/transcript/src/transcript-persistence-codec.ts", "decodeStoredBlobRefV1"],
         [
-          "apps/core/src/transcript/stored-message-materialization.ts",
+          "packages/transcript/src/stored-message-materialization.ts",
           "projectResourceReadResultsForStorage",
         ],
-        ["apps/core/src/transcript/stored-message-materialization.ts", "projectStoredMessagesV1"],
+        ["packages/transcript/src/stored-message-materialization.ts", "projectStoredMessagesV1"],
         [
-          "apps/core/src/transcript/stored-message-materialization.ts",
+          "packages/transcript/src/stored-message-materialization.ts",
           "decodeProviderMessageForPersistence",
         ],
         [
-          "apps/core/src/transcript/stored-message-materialization.ts",
+          "packages/transcript/src/stored-message-materialization.ts",
           "decodeResourceReadCallForStorage",
         ],
-        ["apps/core/src/transcript/stored-message-materialization.ts", "materializeStoredMessage"],
-        ["apps/core/src/transcript/transcript-store.ts", "parseNormalizedCanonicalMessages"],
+        ["packages/transcript/src/stored-message-materialization.ts", "materializeStoredMessage"],
+        ["packages/transcript/src/transcript-store.ts", "parseNormalizedCanonicalMessages"],
         [
           "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
           "decodeAnthropicFallbackCacheRecord",
@@ -2905,12 +2906,12 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
   ["decodeSurfaceMessageLinkRow", "surfaceMessageLinkRowCodecCases"],
 ].map(([exportName, fixtureExportName]): PersistedCodecRegistration => ({
   identity: {
-    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+    module: "packages/transcript/src/transcript-persistence-codec.ts",
     exportName,
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+    module: "packages/transcript/src/transcript-persistence-codec.ts",
     exportName: fixtureExportName,
   },
   provenance:
@@ -2923,12 +2924,12 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
 
 const CORE_RESOURCE_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+    module: "packages/transcript/src/transcript-persistence-codec.ts",
     exportName: "decodeResourceRecordRow",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+    module: "packages/transcript/src/transcript-persistence-codec.ts",
     exportName: "resourceRecordRowCodecCases",
   },
   provenance: ["current"],
@@ -2937,7 +2938,7 @@ const CORE_RESOURCE_PERSISTED_CODEC = {
 
 const CORE_RESOURCE_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/transcript/transcript-store.ts",
+    module: "packages/transcript/src/transcript-store.ts",
     exportName: "decodeResourceRecordRow",
   },
   codecs: [CORE_RESOURCE_PERSISTED_CODEC.identity],
@@ -2953,7 +2954,7 @@ const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
   ["decodeSurfaceMessageLinkRow", [7]],
 ].map(([exportName, codecIndexes]): PersistedStoreConsumerRegistration => ({
   identity: {
-    module: "apps/core/src/transcript/transcript-store.ts",
+    module: "packages/transcript/src/transcript-store.ts",
     exportName: String(exportName),
   },
   codecs: (codecIndexes as number[]).map(
@@ -2963,12 +2964,12 @@ const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
 
 const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/transcript/claude-attempt-lifecycle.ts",
+    module: "packages/transcript/src/claude-attempt-lifecycle.ts",
     exportName: "CoreClaudeAttemptLifecycle.reserve",
   },
   codecs: [
     {
-      module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+      module: "packages/transcript/src/transcript-persistence-codec.ts",
       exportName: "decodeTranscriptRow",
     },
   ],
@@ -3248,7 +3249,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     exportName: "transaction",
   },
   {
-    module: "apps/core/src/transcript/transcript-store.ts",
+    module: "packages/transcript/src/transcript-store.ts",
     exportName: "SqliteTranscriptStore.saveRequestTranscript",
   },
   ...[
@@ -3273,7 +3274,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteTranscriptStore.reconcileAgentRunCheckpointBlobs",
     "SqliteTranscriptStore.reconcileNativeTranscriptReferences",
   ].map((exportName) => ({
-    module: "apps/core/src/transcript/transcript-store.ts",
+    module: "packages/transcript/src/transcript-store.ts",
     exportName,
   })),
   {
@@ -4160,7 +4161,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeResourceRecordRow",
         ].map((exportName) => ({
           identity: {
-            module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+            module: "packages/transcript/src/transcript-persistence-codec.ts",
             exportName,
           },
           category: "persistence" as const,
@@ -4174,7 +4175,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/transcript/transcript-store.ts",
+            module: "packages/transcript/src/transcript-store.ts",
             exportName: "SqliteTranscriptStore.emitPersistenceDiagnosticsAfterTransaction",
           },
           category: "projection",
@@ -4660,7 +4661,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         })),
         ...["retainNativeResource", "releaseNativeResource", "listNativeResourceReferences"].map(
           (method) => ({
-            module: "apps/core/src/transcript/transcript-store.ts",
+            module: "packages/transcript/src/transcript-store.ts",
             exportName: `SqliteTranscriptStore.${method}`,
           }),
         ),
@@ -5015,7 +5016,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS.map(({ identity }) => identity),
         CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER.identity,
         {
-          module: "apps/core/src/transcript/claude-attempt-lifecycle.ts",
+          module: "packages/transcript/src/claude-attempt-lifecycle.ts",
           exportName: "CoreClaudeAttemptLifecycle.recordOutcome",
         },
         CORE_RESOURCE_PERSISTED_CODEC.identity,
@@ -5063,7 +5064,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "SqliteTranscriptStore.getCorePrimaryClaudeSessionBinding",
           "SqliteTranscriptStore.readCorePrimaryClaudeSessionBinding",
         ].map((exportName) => ({
-          module: "apps/core/src/transcript/transcript-store.ts",
+          module: "packages/transcript/src/transcript-store.ts",
           exportName,
         })),
         {
@@ -5403,7 +5404,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "0cf38f7b99f50d5adfbf668f7d57d4ca53fe175ae374ad9d86586545c7c28fe5";
+  "6adac0e8d74499b53232d628b9e14e53dea63b0d0a0b59138746b554a49faea6";
 
 export const architectureManifest = {
   version: 1,

@@ -17,7 +17,7 @@ import {
   ResourceTooLarge,
   type MaterializedResource,
   type ResourceAccess,
-} from "../src/resource";
+} from "@stanley2058/lilac-transcript/resource";
 import { getTestBlobStore } from "../../../packages/blob-storage/tests/helpers/blob-store";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { Resource } from "../src/tool-server/tools/resource";

@@ -47,8 +47,11 @@ import {
 } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { discordSkippedReply } from "../../surface/discord/skip-reply";
-import type { RecentAgentWriteSnapshot, TranscriptStore } from "../../transcript/transcript-store";
-import { isHeartbeatSessionId } from "../../transcript/heartbeat-handoff";
+import type {
+  RecentAgentWriteSnapshot,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-transcript/heartbeat-handoff";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";

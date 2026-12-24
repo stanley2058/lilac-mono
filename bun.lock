@@ -48,6 +48,7 @@
         "@stanley2058/lilac-remote-runner": "workspace:*",
         "@stanley2058/lilac-surface-contracts": "workspace:*",
         "@stanley2058/lilac-tool-results": "workspace:*",
+        "@stanley2058/lilac-transcript": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
         "@stanley2058/lilac-workflow": "workspace:*",
         "@stanley2058/simple-module-logger": "^0.0.4",
@@ -427,6 +428,28 @@
         "@stanley2058/lilac-utils": "workspace:*",
         "ai": "^7.0.130",
         "better-result": "catalog:",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+      },
+      "peerDependencies": {
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/transcript": {
+      "name": "@stanley2058/lilac-transcript",
+      "dependencies": {
+        "@stanley2058/lilac-agent": "workspace:*",
+        "@stanley2058/lilac-blob-storage": "workspace:*",
+        "@stanley2058/lilac-event-bus": "workspace:*",
+        "@stanley2058/lilac-surface-contracts": "workspace:*",
+        "@stanley2058/lilac-tool-results": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
+        "ai": "^7.0.130",
+        "better-result": "catalog:",
+        "file-type": "^22.0.0",
+        "superjson": "^2.2.6",
         "zod": "^4.3.6",
       },
       "devDependencies": {
@@ -1190,6 +1213,8 @@
     "@stanley2058/lilac-tool-bridge": ["@stanley2058/lilac-tool-bridge@workspace:apps/tool-bridge"],
 
     "@stanley2058/lilac-tool-results": ["@stanley2058/lilac-tool-results@workspace:packages/tool-results"],
+
+    "@stanley2058/lilac-transcript": ["@stanley2058/lilac-transcript@workspace:packages/transcript"],
 
     "@stanley2058/lilac-tui": ["@stanley2058/lilac-tui@workspace:apps/tui"],
 

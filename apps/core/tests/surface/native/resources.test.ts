@@ -1,4 +1,4 @@
-import { heic, wideHeic } from "../../resource/heic-fixture";
+import { heic, wideHeic } from "../../../../../packages/transcript/tests/resource/heic-fixture";
 import { buildThreadSummaryModelMessages } from "../../../src/conversation/thread-service";
 import { hydrateNativeConversationAttachments } from "../../../src/surface/native/conversation-attachments";
 import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
@@ -14,11 +14,14 @@ import {
   NativeResourceService,
   NativeUploadSettlementFailed,
 } from "../../../src/surface/native/resources";
-import { CoreResourceService, consumeVerifiedResourceRead } from "../../../src/resource/service";
+import {
+  CoreResourceService,
+  consumeVerifiedResourceRead,
+} from "@stanley2058/lilac-transcript/resource/service";
 import { NativeDisplayImages } from "../../../src/surface/native/display-image";
 import { Semaphore } from "@stanley2058/lilac-workflow/workflow-semaphore";
-import { ResourceOriginAdapterRegistry } from "../../../src/resource/origin";
-import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
+import { ResourceOriginAdapterRegistry } from "@stanley2058/lilac-transcript/resource/origin";
+import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 
 const opened: TemporaryTranscriptStore[] = [];
 afterEach(() => {

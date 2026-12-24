@@ -39,7 +39,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import type { SurfaceToolTargetRouting } from "@stanley2058/lilac-surface-contracts/protocol";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
-import type { TranscriptStore } from "../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowOperation, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import {

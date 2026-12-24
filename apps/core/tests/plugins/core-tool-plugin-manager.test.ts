@@ -33,7 +33,7 @@ import {
   stdioDefinition,
 } from "../../../../packages/mcp/tests/fixtures/registry-fixture";
 import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
-import type { ResourceAccess } from "../../src/resource";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import type { CoreToolPluginRuntime } from "../../src/plugins/types";
 import {
   clearGithubUserTokenSecret,

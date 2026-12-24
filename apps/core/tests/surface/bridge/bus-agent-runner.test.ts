@@ -1,4 +1,4 @@
-import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
+import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   createFreshOnlyLineage,
   type RunCorePrimaryLineage,
@@ -72,7 +72,7 @@ import {
   CustomCommandResultInvalidError,
   type CustomCommandExecutionError,
 } from "@stanley2058/lilac-utils/custom-command-manager";
-import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
+import { createStoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { createAgentOutputActivityPublisher } from "../../../src/shared/agent-output-activity";
 import {
   parseSubagentMetaFromRaw,

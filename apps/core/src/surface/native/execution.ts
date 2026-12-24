@@ -19,7 +19,10 @@ import {
 import { Result, type Result as ResultType } from "better-result";
 import { CUSTOM_COMMAND_TEXT_PREFIX } from "@stanley2058/lilac-utils/custom-commands";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import type { TranscriptSnapshot, TranscriptStore } from "../../transcript/transcript-store";
+import type {
+  TranscriptSnapshot,
+  TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
 import {
@@ -34,7 +37,7 @@ import type { NativeRunnerLifecycle, NativeRunnerRequest } from "./runner-port";
 import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
-import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
+import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 import { deleteRequestBlobHandles } from "../bridge/request-delivery/request-blob-handles";
 
 type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;

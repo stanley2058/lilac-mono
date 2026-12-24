@@ -1,4 +1,4 @@
-import type { StoredResourceProviderTarget } from "../transcript/stored-message-materialization";
+import type { StoredResourceProviderTarget } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { ResolvedModelPlan, ModelCapabilityInfo } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset } from "../plugins";
 import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
@@ -46,7 +46,10 @@ import {
 } from "@stanley2058/lilac-utils/model-provider";
 import { resolveOpenAIResponsesConnectionOptions } from "@stanley2058/lilac-utils/openai-responses-connection";
 import type { AgentRunProfile } from "../surface/bridge/bus-agent-runner/raw";
-import type { TranscriptStore, TranscriptSnapshot } from "../transcript/transcript-store";
+import type {
+  TranscriptStore,
+  TranscriptSnapshot,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import {
   prepareCoreNamedHistoryView,
   shouldReplayCoreNamedHistory,

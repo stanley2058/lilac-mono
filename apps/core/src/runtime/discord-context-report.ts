@@ -11,7 +11,7 @@ import {
 import { Result } from "better-result";
 
 import type { CoreToolPluginManager } from "../plugins";
-import type { TranscriptStore } from "../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
   DiscordContextReportFailed,
   type DiscordContextReport,

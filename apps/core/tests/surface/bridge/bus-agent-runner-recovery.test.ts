@@ -2,7 +2,7 @@ import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/
 import {
   migratedTranscriptDb,
   TemporaryTranscriptStore,
-} from "../../helpers/migrated-transcript-db";
+} from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   createNativeOutputPublisher,
   NativeOutputPublishFailed,
@@ -37,9 +37,9 @@ import { type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
-} from "../../../src/transcript/transcript-store";
-import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
-import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
 import {
   AgentRunJournalConflict,

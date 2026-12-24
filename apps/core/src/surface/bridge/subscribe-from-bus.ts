@@ -39,7 +39,7 @@ import { requireSurfaceRelayPolicyRefs } from "@stanley2058/lilac-surface-contra
 import { parseRequestControlFromRaw } from "./bus-agent-runner/raw";
 import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-contracts/reply-directive";
 
-import type { TranscriptStore } from "../../transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";

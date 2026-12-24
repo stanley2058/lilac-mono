@@ -25,9 +25,9 @@ import {
   type CoreNamedClaudeSessionBinding,
   type TranscriptSnapshot,
   type TranscriptStore,
-} from "../transcript/transcript-store";
-import { hashCanonicalStoredMessagesV2 } from "../transcript/transcript-persistence-codec";
-import { projectStoredMessagesV1 } from "../transcript/stored-message-materialization";
+} from "@stanley2058/lilac-transcript/transcript-store";
+import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
+import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 

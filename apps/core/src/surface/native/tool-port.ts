@@ -1,6 +1,6 @@
 import type { Result } from "better-result";
 import type { ServerToolFailure } from "@stanley2058/lilac-plugin-runtime";
-import type { ResourceAccess } from "../../resource";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import type {
   SurfaceAdapter,
