@@ -283,6 +283,7 @@ impl Cx<'_> {
                     && declaration_name(Some(declaration)) == Some(identity.export_name.as_str())
             }
             CompatibilitySink::Local(identity) => self.is_local_declaration(identity, declaration),
+            CompatibilitySink::Workspace(identity) => self.declares(declaration, identity),
         }
     }
 

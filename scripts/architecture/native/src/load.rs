@@ -196,6 +196,7 @@ impl CriticalImports {
             match sink {
                 CompatibilitySink::External(identity) => packages.insert(&identity.package),
                 CompatibilitySink::Local(identity) => sink_modules.insert(&identity.module),
+                CompatibilitySink::Workspace(sink) => packages.insert(&sink.package_name),
             };
         }
         for adapter in &workspace.open_protocol_adapters {

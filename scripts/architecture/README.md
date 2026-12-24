@@ -30,7 +30,8 @@ The gate fails before analysis when a discovered workspace is missing from `ACTI
 workspace no longer exists, or a root is duplicated. Adding a workspace therefore requires adding its
 architecture policy in the same change.
 
-The same step rejects a cycle between workspaces through `dependencies` or `devDependencies` and names it.
+The same step rejects a cycle between workspaces through any dependency field of `package.json` and
+names it.
 
 Every active workspace always receives every rule in `FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES` over the
 single `**` zone. Registration-owned rules remain exact: `ruleZonesOf` derives their zones from the
@@ -74,8 +75,8 @@ References inside a registration follow the file they name:
   that the analyzer resolves them by.
 - Every other reference, such as `fixtureCatalog` or `rollbackSentinel`, must stay in the workspace of the
   registration. The router fails and names both modules.
-- A sink, such as a TaggedError formatter, is `local` in its own workspace and `external` in every other. A
-  nested callable is only recognized at home.
+- A sink, such as a TaggedError formatter, is `local` in its own workspace. Every other workspace gets it as
+  `workspace`, which the analyzer matches by package, module and name.
 - An exception adapter may signal its host through an adapter of another workspace.
 
 A `panicSites` fingerprint contains its workspace and module, so a moved site needs a new fingerprint.

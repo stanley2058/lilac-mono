@@ -186,6 +186,7 @@ pub struct ExternalSymbolIdentity {
 pub enum CompatibilitySink {
     External(ExternalSymbolIdentity),
     Local(SymbolIdentity),
+    Workspace(PackageIdentity),
 }
 
 impl CompatibilitySink {
@@ -193,12 +194,13 @@ impl CompatibilitySink {
         match self {
             Self::External(identity) => &identity.export_name,
             Self::Local(identity) => &identity.export_name,
+            Self::Workspace(sink) => &sink.identity.export_name,
         }
     }
 
     pub fn local(&self) -> Option<&SymbolIdentity> {
         match self {
-            Self::External(_) => None,
+            Self::External(_) | Self::Workspace(_) => None,
             Self::Local(identity) => Some(identity),
         }
     }
@@ -363,7 +365,7 @@ pub struct EventDeliveryConsumerRegistration {
     pub operations: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageIdentity {
     pub package_name: String,

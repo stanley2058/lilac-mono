@@ -24,7 +24,7 @@ export interface RegistrationRouter {
     root: string,
     registrations: readonly T[],
   ) => readonly T[];
-  /** Another workspace recognizes the same sink by its package. */
+  /** Another workspace recognizes the same sink by its package and module. */
   readonly routeSinks: <T extends { readonly sink: CompatibilitySink }>(
     root: string,
     registrations: readonly T[],
@@ -103,24 +103,22 @@ export function createRegistrationRouter(
     });
   }
 
-  function routeSink(root: string, sink: CompatibilitySink): CompatibilitySink | undefined {
-    if (sink.kind === "external") return sink;
+  function routeSink(root: string, sink: CompatibilitySink): CompatibilitySink {
+    if (sink.kind !== "local") return sink;
     const { exportName } = sink;
     const { workspace, packageName, module } = locate(sink.module);
     if (workspace === root) return { kind: "local", module, exportName };
-    // The analyzer matches an external sink by its declared name, which a nested callable shares.
-    if (exportName.includes(".")) return undefined;
-    return { kind: "external", package: packageName, exportName };
+    return { kind: "workspace", packageName, identity: { module, exportName } };
   }
 
   function routeSinks<T extends { readonly sink: CompatibilitySink }>(
     root: string,
     registrations: readonly T[],
   ): readonly T[] {
-    return registrations.flatMap((registration) => {
-      const sink = routeSink(root, registration.sink);
-      return sink ? [{ ...registration, sink }] : [];
-    });
+    return registrations.map((registration) => ({
+      ...registration,
+      sink: routeSink(root, registration.sink),
+    }));
   }
 
   return { locate, route, routeSinks };

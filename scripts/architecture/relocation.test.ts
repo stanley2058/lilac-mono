@@ -8,9 +8,11 @@ import { buildAnalyzer } from "./build.ts";
 import {
   type ArchitectureManifest,
   type CompatibilityOutput,
+  type CompatibilitySink,
   type PersistedCodecRegistration,
   type PersistedStoreConsumerRegistration,
   ruleZonesOf,
+  type WorkspaceArchitecture,
 } from "./manifest.ts";
 import { createRegistrationRouter } from "./registration-routing.ts";
 import { checkArchitecture } from "./runner.ts";
@@ -64,12 +66,18 @@ function consumerOf(codec: PersistedCodecRegistration): PersistedStoreConsumerRe
 function manifestWith(
   codec: PersistedCodecRegistration,
   consumers: readonly PersistedStoreConsumerRegistration[],
+  sinksOf: (
+    root: string,
+  ) => Partial<
+    Pick<WorkspaceArchitecture, "structuredLoggers" | "taggedErrorFormatters">
+  > = () => ({}),
 ): ArchitectureManifest {
   return {
     version: 1,
     workspaces: WORKSPACES.map(([root, packageName]) => {
       const registrations = {
         ...NO_REGISTRATIONS,
+        ...sinksOf(root),
         name: root,
         root,
         packageName,
@@ -135,13 +143,9 @@ async function withRepository(
   }
 }
 
-/** Judges the store with its codec at the given path and everything else unchanged. */
-async function judge(
-  codecModule: string,
-  codecImport: string,
-  consumersOf: (
-    codec: PersistedCodecRegistration,
-  ) => readonly PersistedStoreConsumerRegistration[] = (codec) => [consumerOf(codec)],
+async function check(
+  sources: Readonly<Record<string, string>>,
+  manifest: ArchitectureManifest,
 ): Promise<readonly string[]> {
   const tsconfig = JSON.stringify({
     compilerOptions: {
@@ -156,8 +160,7 @@ async function judge(
     include: ["**/*.ts"],
   });
   const files = {
-    [codecModule]: CODEC_SOURCE,
-    "packages/store/src/store.ts": storeSource(codecImport),
+    ...sources,
     ...Object.fromEntries(
       WORKSPACES.flatMap(([root, name]) => [
         [`${root}/tsconfig.json`, tsconfig],
@@ -176,13 +179,55 @@ async function judge(
       path.join(modules, "better-result"),
       { recursive: true, dereference: true },
     );
-    const codec = codecAt(codecModule);
-    await checkArchitecture(repositoryRoot, manifestWith(codec, consumersOf(codec)), (line) =>
-      lines.push(line),
-    );
+    await checkArchitecture(repositoryRoot, manifest, (line) => lines.push(line));
   });
   return lines;
 }
+
+/** Judges the store with its codec at the given path and everything else unchanged. */
+async function judge(
+  codecModule: string,
+  codecImport: string,
+  consumersOf: (
+    codec: PersistedCodecRegistration,
+  ) => readonly PersistedStoreConsumerRegistration[] = (codec) => [consumerOf(codec)],
+): Promise<readonly string[]> {
+  const codec = codecAt(codecModule);
+  return check(
+    { [codecModule]: CODEC_SOURCE, "packages/store/src/store.ts": storeSource(codecImport) },
+    manifestWith(codec, consumersOf(codec)),
+  );
+}
+
+function sinkAt(module: string, exportName: string): { readonly sink: CompatibilitySink } {
+  return { sink: { kind: "local", module, exportName } };
+}
+
+const FORMATTER_SOURCE = `
+import type { StoredNameError } from "./codec";
+
+export function formatError(error: StoredNameError): string {
+  return error._tag;
+}
+`;
+
+const LOGGING_SOURCE = `
+import type { StoredNameError } from "@fixture/store-codec/src/codec";
+import { formatError } from "@fixture/store-codec/src/format";
+import { formatError as formatOther } from "@fixture/store-codec/src/other-format";
+
+export function log(fields: Readonly<Record<string, unknown>>): void {
+  void fields;
+}
+
+export function logFormatted(error: StoredNameError): void {
+  log({ error: formatError(error) });
+}
+
+export function logOther(error: StoredNameError): void {
+  log({ error: formatOther(error) });
+}
+`;
 
 describe.concurrent("path-routed registrations", () => {
   beforeAll(buildAnalyzer, 600_000);
@@ -241,9 +286,32 @@ describe.concurrent("path-routed registrations", () => {
     }
   });
 
-  test("recognizes a named sink from every workspace and a nested one only at home", () => {
+  test("does not trust a formatter of the same package and name in another module", async () => {
+    const codec = codecAt("packages/store-codec/src/codec.ts");
+    const manifest = manifestWith(codec, [], (root) => ({
+      structuredLoggers: router.routeSinks(root, [
+        { ...sinkAt("packages/store/src/store.ts", "log"), reason: "Fixture logger." },
+      ]),
+      taggedErrorFormatters: router
+        .routeSinks(root, [sinkAt("packages/store-codec/src/format.ts", "formatError")])
+        .map(({ sink }) => sink),
+    }));
+    const lines = await check(
+      {
+        "packages/store-codec/src/codec.ts": CODEC_SOURCE,
+        "packages/store-codec/src/format.ts": FORMATTER_SOURCE,
+        "packages/store-codec/src/other-format.ts": FORMATTER_SOURCE,
+        "packages/store/src/store.ts": LOGGING_SOURCE,
+      },
+      manifest,
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("identity=src%2Fstore.ts%23logOther%5B");
+  });
+
+  test("recognizes a sink from another workspace by its package and module", () => {
     const output = (exportName: string): CompatibilityOutput => ({
-      sink: { kind: "local", module: "packages/store-codec/src/wire.ts", exportName },
+      ...sinkAt("packages/store-codec/src/wire.ts", exportName),
       category: "http",
       reason: "Fixture wire contract.",
     });
@@ -253,7 +321,16 @@ describe.concurrent("path-routed registrations", () => {
         .map(({ sink }) => sink);
 
     expect(sinksOf("packages/store")).toEqual([
-      { kind: "external", package: "@fixture/store-codec", exportName: "sendReply" },
+      {
+        kind: "workspace",
+        packageName: "@fixture/store-codec",
+        identity: { module: "src/wire.ts", exportName: "sendReply" },
+      },
+      {
+        kind: "workspace",
+        packageName: "@fixture/store-codec",
+        identity: { module: "src/wire.ts", exportName: "createServer.<callback@1>" },
+      },
     ]);
     expect(sinksOf("packages/store-codec")).toEqual([
       { kind: "local", module: "src/wire.ts", exportName: "sendReply" },
@@ -279,25 +356,28 @@ describe("workspace dependency cycles", () => {
     ).toBeUndefined();
   });
 
-  test("rejects a cycle that a development dependency closes", async () => {
-    const files = {
-      "packages/store/package.json": JSON.stringify({
-        name: "@fixture/store",
-        dependencies: { "@fixture/store-codec": "workspace:*" },
-      }),
-      "packages/store-codec/package.json": JSON.stringify({
-        name: "@fixture/store-codec",
-        devDependencies: { "@fixture/store": "workspace:*" },
-      }),
-      "apps/README.md": "",
-    };
-    const codec = codecAt("packages/store/src/codec.ts");
-    await withRepository(files, async (repositoryRoot) => {
-      await expect(
-        validateWorkspaceInventory(repositoryRoot, manifestWith(codec, [])),
-      ).rejects.toThrow(
-        "Workspace dependency cycle: @fixture/store -> @fixture/store-codec -> @fixture/store.",
-      );
-    });
-  });
+  test.each(["devDependencies", "peerDependencies", "optionalDependencies"])(
+    "rejects a cycle that %s closes",
+    async (field) => {
+      const files = {
+        "packages/store/package.json": JSON.stringify({
+          name: "@fixture/store",
+          dependencies: { "@fixture/store-codec": "workspace:*" },
+        }),
+        "packages/store-codec/package.json": JSON.stringify({
+          name: "@fixture/store-codec",
+          [field]: { "@fixture/store": "workspace:*" },
+        }),
+        "apps/README.md": "",
+      };
+      const codec = codecAt("packages/store/src/codec.ts");
+      await withRepository(files, async (repositoryRoot) => {
+        await expect(
+          validateWorkspaceInventory(repositoryRoot, manifestWith(codec, [])),
+        ).rejects.toThrow(
+          "Workspace dependency cycle: @fixture/store -> @fixture/store-codec -> @fixture/store.",
+        );
+      });
+    },
+  );
 });

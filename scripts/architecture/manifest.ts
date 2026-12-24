@@ -71,9 +71,15 @@ export interface ExternalSymbolIdentity {
   readonly exportName: string;
 }
 
+/** Registrations use `external` and `local`. The router turns a `local` sink of another workspace into `workspace`. */
 export type CompatibilitySink =
   | ({ readonly kind: "external" } & ExternalSymbolIdentity)
-  | ({ readonly kind: "local" } & SymbolIdentity);
+  | ({ readonly kind: "local" } & SymbolIdentity)
+  | {
+      readonly kind: "workspace";
+      readonly packageName: string;
+      readonly identity: SymbolIdentity;
+    };
 
 export interface BoundaryDecoder {
   readonly identity: SymbolIdentity;

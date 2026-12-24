@@ -5,6 +5,12 @@ import type { ArchitectureManifest } from "./manifest.ts";
 import { architectureManifest } from "./manifest.ts";
 
 const WORKSPACE_SCOPES = ["apps", "packages"] as const;
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+] as const;
 
 export interface WorkspaceInventoryComparison {
   readonly duplicateManifestRoots: readonly string[];
@@ -108,8 +114,9 @@ export function findWorkspaceCycle(
 }
 
 async function readWorkspaceDependencies(manifestFile: string): Promise<WorkspaceDependencies> {
-  const { name, dependencies, devDependencies } = await Bun.file(manifestFile).json();
-  return { name, dependencies: Object.keys({ ...dependencies, ...devDependencies }) };
+  const manifest = await Bun.file(manifestFile).json();
+  const dependencies = DEPENDENCY_FIELDS.flatMap((field) => Object.keys(manifest[field] ?? {}));
+  return { name: manifest.name, dependencies };
 }
 
 async function assertNoWorkspaceCycle(
@@ -122,7 +129,7 @@ async function assertNoWorkspaceCycle(
   const cycle = findWorkspaceCycle(workspaces);
   if (!cycle) return;
   throw new Error(
-    `Workspace dependency cycle: ${cycle.join(" -> ")}. Remove one of these entries from dependencies or devDependencies, or move the shared code to a package that both import.`,
+    `Workspace dependency cycle: ${cycle.join(" -> ")}. Remove one of these dependencies, or move the shared code to a package that both import.`,
   );
 }
 
