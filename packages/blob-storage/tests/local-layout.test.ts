@@ -144,9 +144,14 @@ test("local initialization removes an abandoned temporary object", async () => {
 test("local initialization removes an upload that has been pending for more than a day", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-pending-")), "store");
   const store = success(await createLocalBlobStore({ root }));
-  const { handle } = success(
-    await store.startUpload({ source: new ReadableStream(), retention: { kind: "durable" } }),
+  const reading = Promise.withResolvers<void>();
+  // The store reads the source only after it has created the temporary object.
+  const source = new ReadableStream<Uint8Array>(
+    { pull: () => reading.resolve() },
+    { highWaterMark: 0 },
   );
+  const { handle } = success(await store.startUpload({ source, retention: { kind: "durable" } }));
+  await reading.promise;
   await createLocalBlobStore({ root });
   expect(await readdir(path.join(root, "temporary"))).toHaveLength(1);
 
