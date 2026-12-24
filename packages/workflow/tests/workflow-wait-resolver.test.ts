@@ -822,7 +822,7 @@ describe("WorkflowWaitResolver", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("replays an offline reply, persists its cursor, and expires router suppression after consumption", async () => {
+  it("replays an offline reply, persists its cursor, and suppresses the router for a week", async () => {
     const dbPath = join(tmpdir(), `workflow-reply-wait-${crypto.randomUUID()}.sqlite`);
     let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus();
@@ -862,7 +862,6 @@ describe("WorkflowWaitResolver", () => {
           resolvedAt: null,
         },
       });
-      expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 10 }).suppress).toBe(true);
       const resolver = new WorkflowWaitResolver({
         bus,
         store,
@@ -893,7 +892,12 @@ describe("WorkflowWaitResolver", () => {
       expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 21 }).suppress).toBe(true);
       expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 22 }).suppress).toBe(true);
       expect(
-        shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 5 * 60000 }).suppress,
+        shouldSuppressRouterForWorkflowReply({ store, event, now: 19 + 7 * 24 * 60 * 60_000 })
+          .suppress,
+      ).toBe(true);
+      expect(
+        shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 7 * 24 * 60 * 60_000 })
+          .suppress,
       ).toBe(false);
       await resolver.stop();
     } finally {

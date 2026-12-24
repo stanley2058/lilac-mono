@@ -22,7 +22,6 @@ import {
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
 import type { WorkflowWait } from "./workflow-domain";
-import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 
 const WORKFLOW_WAIT_RESOLVER_LEASE_HEARTBEAT_MS = 1_000;
 
@@ -589,35 +588,16 @@ export class WorkflowWaitResolver {
     event: EvtAdapterMessageCreatedData,
     cursor: string,
   ): Promise<ResultType<void, DurableWorkflowReadError>> {
-    const key = workflowReplyMatchKey(event.platform, event.channelId);
-    const candidates = this.input.store.listActiveWaitsByMatchKey("reply", key);
-    const activeWaits = candidates.match<
-      | { readonly kind: "ok"; readonly waits: WorkflowWait[] }
-      | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-    >({
-      ok: (waits) => ({ kind: "ok", waits }),
-      err: (error) => ({ kind: "error", error }),
+    const now = this.now();
+    if (!this.ensureLeaseOwnership(now)) return Result.ok(undefined);
+    const decided = this.input.store.decideAdapterReply({ event, cursor, now });
+    return await decided.match<Promise<ResultType<void, DurableWorkflowReadError>>>({
+      ok: async ({ resolvedWaits }) => {
+        for (const wait of resolvedWaits) await this.publishWakeupAdvisory(wait);
+        return Result.ok(undefined);
+      },
+      err: async (error) => Result.err(error),
     });
-    if (activeWaits.kind === "error") return Result.err(activeWaits.error);
-    for (const candidate of activeWaits.waits) {
-      const result = matchWorkflowReplyWait(candidate, event);
-      if (result === null) continue;
-      const now = this.now();
-      if (!this.ensureLeaseOwnership(now)) return Result.ok(undefined);
-      const resolved = this.input.store.resolveReplyWaitAndSuppress({
-        runId: candidate.runId,
-        operationId: candidate.operationId,
-        platform: event.platform,
-        channelId: event.channelId,
-        messageId: event.messageId,
-        eventTs: event.ts,
-        cursor,
-        result,
-        now,
-      });
-      if (resolved) await this.publishWakeupAdvisory(resolved);
-    }
-    return Result.ok(undefined);
   }
 
   async reconcileTimers(): Promise<void> {

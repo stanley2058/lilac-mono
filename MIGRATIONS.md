@@ -119,6 +119,14 @@ The browser now keeps drafts whose model or command ID has characters such as `/
 and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty, and replaces
 it when the user writes another one there. It also trims the drafts that it can read to the newest 24.
 
+### Replies that a workflow waits for
+
+The workflow database now records for each incoming message whether a workflow wait took it or the router got
+it, and keeps that record for 7 days in `workflow_adapter_event_suppressions`. The schema version stays 29.
+Empty run and operation IDs mean that the router got the message. An older Core reads each record as "a
+workflow took it", so after a rollback it ignores such a message if the bus delivers it again. To avoid that,
+restore the databases from before the upgrade.
+
 ### Tool server, login and review hardening
 
 - The tool server's TCP port (`LL_TOOL_SERVER_PORT`, default 8080) now listens on `127.0.0.1` only.

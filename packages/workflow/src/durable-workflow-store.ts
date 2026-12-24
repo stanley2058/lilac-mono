@@ -22,6 +22,7 @@ import {
   type PersistedDataError,
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 
 import {
   captureRuntimeError,
@@ -78,6 +79,7 @@ import {
 } from "./workflow-request-authority";
 import { canonicalJson } from "./workflow-definition";
 import { encodeWorkflowArtifactReference } from "./workflow-artifact-persistence-codec";
+import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 import { resolvedWorkflowAgentInputSchema } from "./workflow-operation-policy";
 
 function resolveWorkflowDbPath(): string {
@@ -330,6 +332,18 @@ export type OrphanedLiveParentRun = {
   run: WorkflowRun;
   previousState: WorkflowRunState;
   cancelled: boolean;
+};
+
+/** Outlasts a Core outage, because Core reads the messages it did not acknowledge again at start. */
+const ADAPTER_REPLY_DECISION_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
+
+/** Stands for the run and the operation of a message that no wait consumed. */
+const ROUTED_ADAPTER_EVENT_ID = "";
+
+export type AdapterReplyDecision = {
+  readonly consumedBy: { readonly runId: string; readonly operationId: string } | null;
+  /** The waits that this call resolved. Empty when an earlier call decided. */
+  readonly resolvedWaits: readonly WorkflowWait[];
 };
 
 export type DurableWorkflowStoreOptions = {
@@ -3357,74 +3371,84 @@ export class DurableWorkflowStore {
     return result.changes === 1;
   }
 
-  resolveReplyWaitAndSuppress(input: {
-    runId: string;
-    operationId: string;
-    platform: string;
-    channelId: string;
-    messageId: string;
-    eventTs: number;
-    cursor: string;
-    result: WorkflowWait["result"];
+  /**
+   * The router and the wait resolver each read every message. Whichever asks first decides whether it
+   * answers the waits it matches or is routed, and the other gets the same decision.
+   */
+  decideAdapterReply(input: {
+    event: EvtAdapterMessageCreatedData;
+    cursor: string | null;
     now: number;
-  }): WorkflowWait | null {
-    const resolved = runWorkflowTransactionForStoreHost(this.db, "resolve-reply-wait", () => {
-      const readWait = this.getWait(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const wait = readWait();
-      const readRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
-      if (
-        !wait ||
-        wait.match.kind !== "reply" ||
-        !run ||
-        run.state !== "running" ||
-        !["pending", "claimed"].includes(wait.state) ||
-        input.eventTs < wait.createdAt ||
-        (wait.deadlineAt !== null && input.eventTs >= wait.deadlineAt)
-      ) {
-        return null;
-      }
-      const changed = this.db
-        .query(
-          `UPDATE workflow_waits SET state = 'resolved', resolver_cursor = ?, result_json = ?,
-           resolved_by = ?, resolved_at = ?, updated_at = ?, claimed_by = NULL, claimed_at = NULL
-           WHERE run_id = ? AND operation_id = ? AND state IN ('pending', 'claimed')
-              AND created_at <= ? AND (deadline_at IS NULL OR deadline_at > ?)`,
-        )
-        .run(
-          input.cursor,
-          input.result === null ? null : JSON.stringify(input.result),
-          `${input.platform}:${input.channelId}:${input.messageId}`,
-          input.now,
-          input.now,
-          input.runId,
-          input.operationId,
-          input.eventTs,
-          input.eventTs,
+  }): ResultType<AdapterReplyDecision, DurableWorkflowReadError> {
+    const { event, now } = input;
+    const decision = runWorkflowTransaction<AdapterReplyDecision, DurableWorkflowReadError>(
+      this.db,
+      "decide-adapter-reply",
+      () => {
+        this.db.run("DELETE FROM workflow_adapter_event_suppressions WHERE expires_at <= ?", [now]);
+        const decided = this.db
+          .query<{ run_id: string; operation_id: string }, [string, string, string]>(
+            `SELECT run_id, operation_id FROM workflow_adapter_event_suppressions
+             WHERE platform = ? AND channel_id = ? AND message_id = ?`,
+          )
+          .get(event.platform, event.channelId, event.messageId);
+        if (decided) {
+          const consumedBy =
+            decided.run_id === ROUTED_ADAPTER_EVENT_ID
+              ? null
+              : { runId: decided.run_id, operationId: decided.operation_id };
+          return Result.ok({ consumedBy, resolvedWaits: [] });
+        }
+        const waits = this.listActiveWaitsByMatchKey(
+          "reply",
+          workflowReplyMatchKey(event.platform, event.channelId),
         );
-      if (changed.changes !== 1) return null;
-      this.recordAdapterEventSuppression({
-        platform: input.platform,
-        channelId: input.channelId,
-        messageId: input.messageId,
-        runId: input.runId,
-        operationId: input.operationId,
-        now: input.now,
-      });
-      const readResolvedWait = this.getWait(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      return readResolvedWait();
+        if (waits.isErr()) return Result.err(waits.error);
+        const resolvedWaits: WorkflowWait[] = [];
+        for (const wait of waits.value) {
+          const result = matchWorkflowReplyWait(wait, event);
+          if (result === null) continue;
+          this.db.run(
+            `UPDATE workflow_waits SET state = 'resolved', resolver_cursor = ?, result_json = ?,
+             resolved_by = ?, resolved_at = ?, updated_at = ?, claimed_by = NULL, claimed_at = NULL
+             WHERE run_id = ? AND operation_id = ?`,
+            [
+              input.cursor,
+              JSON.stringify(result),
+              `${event.platform}:${event.channelId}:${event.messageId}`,
+              now,
+              now,
+              wait.runId,
+              wait.operationId,
+            ],
+          );
+          resolvedWaits.push(wait);
+        }
+        const consumer = resolvedWaits[0];
+        const consumedBy = consumer
+          ? { runId: consumer.runId, operationId: consumer.operationId }
+          : null;
+        this.db.run(
+          `INSERT INTO workflow_adapter_event_suppressions (
+             platform, channel_id, message_id, run_id, operation_id, expires_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            event.platform,
+            event.channelId,
+            event.messageId,
+            consumedBy?.runId ?? ROUTED_ADAPTER_EVENT_ID,
+            consumedBy?.operationId ?? ROUTED_ADAPTER_EVENT_ID,
+            now + ADAPTER_REPLY_DECISION_RETENTION_MS,
+            now,
+          ],
+        );
+        return Result.ok({ consumedBy, resolvedWaits });
+      },
+    );
+    return decision.map((value) => {
+      if (value.resolvedWaits.length > 0) this.notifyChanges();
+      return value;
     });
-    if (resolved) this.notifyChanges();
-    return resolved;
   }
 
   tryClaimWait(input: {
@@ -3462,53 +3486,6 @@ export class DurableWorkflowStore {
       err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
     });
     return readWait();
-  }
-
-  recordAdapterEventSuppression(input: {
-    platform: string;
-    channelId: string;
-    messageId: string;
-    runId: string;
-    operationId: string;
-    now: number;
-  }): void {
-    this.db.run(
-      `INSERT INTO workflow_adapter_event_suppressions (
-        platform, channel_id, message_id, run_id, operation_id, expires_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(platform, channel_id, message_id) DO UPDATE SET
-        run_id = excluded.run_id, operation_id = excluded.operation_id,
-        expires_at = excluded.expires_at`,
-      [
-        input.platform,
-        input.channelId,
-        input.messageId,
-        input.runId,
-        input.operationId,
-        input.now + 5 * 60_000,
-        input.now,
-      ],
-    );
-  }
-
-  getAdapterEventSuppression(input: {
-    platform: string;
-    channelId: string;
-    messageId: string;
-    now: number;
-  }): { runId: string; operationId: string } | null {
-    return runWorkflowTransactionForStoreHost(this.db, "get-adapter-event-suppression", () => {
-      this.db.run("DELETE FROM workflow_adapter_event_suppressions WHERE expires_at <= ?", [
-        input.now,
-      ]);
-      const row = this.db
-        .query<{ run_id: string; operation_id: string }, [string, string, string, number]>(
-          `SELECT run_id, operation_id FROM workflow_adapter_event_suppressions
-           WHERE platform = ? AND channel_id = ? AND message_id = ? AND expires_at > ?`,
-        )
-        .get(input.platform, input.channelId, input.messageId, input.now);
-      return row ? { runId: row.run_id, operationId: row.operation_id } : null;
-    });
   }
 
   createTrigger(triggerInput: WorkflowTrigger): boolean {
