@@ -8,7 +8,7 @@ import {
   createRealCoreBusFixture,
   requireBusOk,
   withBusDeadline,
-} from "../../helpers/real-core-bus";
+} from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
   FICTIONAL_OPENAI_MODELS,
   corePrimaryTestPluginManager,

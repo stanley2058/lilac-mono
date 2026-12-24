@@ -30,7 +30,10 @@ import {
   type DiscordRequestDeliveryPort,
 } from "../../../src/surface/discord/discord-request-router/publish";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
-import { createRealCoreBusFixture, withBusDeadline as deadline } from "../../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  withBusDeadline as deadline,
+} from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

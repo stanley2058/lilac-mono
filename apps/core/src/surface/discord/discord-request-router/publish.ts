@@ -22,7 +22,7 @@ import {
   collectCoreRequestInputHandles,
   corePreparedEnvelopeFromCommand,
   type CorePreparedRequestEnvelope,
-} from "../../bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import {
   composeRecentChannelMessages,
   composeRequestMessages,
@@ -33,7 +33,7 @@ import { buildDiscordUserAliasById, previewText, type SessionMode } from "./comm
 import {
   deleteRequestBlobHandles,
   type DiscordRequestBlobCleanupFailed,
-} from "../../bridge/request-delivery/request-blob-handles";
+} from "@stanley2058/lilac-request-delivery/request-blob-handles";
 
 export type PublishBusRequestInput = {
   requestDeliveryId: string;

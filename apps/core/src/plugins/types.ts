@@ -32,7 +32,7 @@ import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contr
 import type { AttachmentOutputLifecycle } from "../tools/attachment-output-lifecycle";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import type { JobService } from "../jobs/job-service";
-import type { QuestionService } from "../question/question-service";
+import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 
 export type CoreToolPluginRuntime = {
   dataDir?: string;

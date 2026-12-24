@@ -39,7 +39,7 @@ import { isMarkedGithubAgentComment, markGithubAgentComment } from "../github-co
 import { parseGithubWorkflowActionReply } from "../../surface/github/github-actions";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import type { RequestDeliveryStoreError } from "../../surface/bridge/request-delivery/types";
+import type { RequestDeliveryStoreError } from "@stanley2058/lilac-request-delivery/types";
 
 export const githubWebhookApi = {
   addEyesReactionToIssue,

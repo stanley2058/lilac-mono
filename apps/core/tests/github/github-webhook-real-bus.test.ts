@@ -3,7 +3,11 @@ import { type LilacMessageForTopic } from "@stanley2058/lilac-event-bus";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { z } from "zod";
-import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  requireBusOk,
+  withBusDeadline,
+} from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
   decodeGithubWebhookEvent,
   githubWebhookApi,

@@ -1,4 +1,4 @@
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
+import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -22,20 +22,20 @@ import {
   stopResultForTest,
   type TestRawMessageHandler,
   type TestRawSubscription,
-} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import { requireBusOk } from "../helpers/real-core-bus";
-import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+} from "../../event-bus/tests/helpers/result-raw-bus";
+import { requireBusOk } from "../../request-delivery/tests/helpers/real-core-bus";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import {
   applyWorkflowEventDeliveryPolicy,
   WorkflowEngine,
   WorkflowOutputDeliveryFailed,
   WorkflowWakeDeliveryFailed,
   workflowAgentRequestId,
-} from "@stanley2058/lilac-workflow/workflow-engine";
-import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
-import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "@stanley2058/lilac-workflow/workflow-domain";
-import { workflowConsumerId } from "../../../../packages/workflow/src/workflow-consumer-id";
-import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
+} from "../src/workflow-engine";
+import type { WorkflowRequestPolicy } from "../src/workflow-request-authority";
+import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
+import { workflowConsumerId } from "../src/workflow-consumer-id";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 import {
   blobStore,
   HeartbeatTrackingWorkflowStore,
@@ -48,7 +48,7 @@ import {
   compileTestWorkflow,
   agentWorkflowSource,
   firstOperationId,
-} from "../../../../packages/workflow/tests/workflow-engine-fixtures";
+} from "./workflow-engine-fixtures";
 
 describe("WorkflowEngine", () => {
   it("creates boot-unique workflow consumer identities", () => {

@@ -402,6 +402,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/surface-contracts", "@stanley2058/lilac-surface-contracts"],
   ["packages/workflow", "@stanley2058/lilac-workflow"],
   ["packages/transcript", "@stanley2058/lilac-transcript"],
+  ["packages/request-delivery", "@stanley2058/lilac-request-delivery"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -430,7 +431,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
     "apps/core/src/agent/anthropic-fallback-media.ts",
     "apps/core/src/surface/bridge/generated-output-materialization.ts",
     "apps/core/src/surface/discord/discord-attachment-content.ts",
-    "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
+    "packages/request-delivery/src/prepare-bus-messages.ts",
     "packages/transcript/src/resource/service.ts",
     "packages/transcript/src/resource/image-preview.ts",
     "apps/core/src/surface/native/resources.ts",
@@ -650,11 +651,11 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "createRequestDeliveryPostCommitObserver.observe",
         "corePreparedEnvelopeFromCommand",
       ].map((exportName) => ({
-        module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
+        module: "packages/request-delivery/src/core-integration.ts",
         exportName,
       })),
       {
-        module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
+        module: "packages/request-delivery/src/durable-request-bus.ts",
         exportName: "createDurableCoreRequestBus.bus.publish",
       },
       ...[
@@ -1427,7 +1428,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       })),
       {
         identity: {
-          module: "apps/core/src/question/question-store.ts",
+          module: "packages/request-delivery/src/question-store.ts",
           exportName: "decodeQuestionCallRow",
         },
         category: "persistence",
@@ -1479,7 +1480,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       ...[
         ["packages/transcript/src/transcript-persistence-codec.ts", "normalizeStoredMessagesV1"],
         [
-          "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+          "packages/request-delivery/src/agent-run-journal/index.ts",
           "deserialize.andThen.<callback@1>",
         ],
         ["packages/transcript/src/transcript-persistence-codec.ts", "decodeStoredBlobRefV1"],
@@ -1516,7 +1517,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "createCoreRequestDeliveryAdmission.validateAndBuildWork",
       ].map((exportName) => ({
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
+          module: "packages/request-delivery/src/core-integration.ts",
           exportName,
         },
         category: "persistence" as const,
@@ -1530,7 +1531,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "decodeRequestDeliveryTerminalOutcome",
       ].map((exportName) => ({
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
+          module: "packages/request-delivery/src/sqlite-store.ts",
           exportName,
         },
         category: "persistence" as const,
@@ -1544,28 +1545,28 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       {
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
+          module: "packages/request-delivery/src/core-integration.ts",
           exportName: "refine.<callback@1>@3",
         },
         category: "request",
       },
       {
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
+          module: "packages/request-delivery/src/core-integration.ts",
           exportName: "createRequestDeliveryPostCommitObserver.observe",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
+          module: "packages/request-delivery/src/core-integration.ts",
           exportName: "corePreparedEnvelopeFromCommand",
         },
         category: "request",
       },
       {
         identity: {
-          module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
+          module: "packages/request-delivery/src/durable-request-bus.ts",
           exportName: "createDurableCoreRequestBus.bus.publish",
         },
         category: "request",
@@ -1581,16 +1582,8 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
           "decodeCachedBlobReference",
           "persistence",
         ],
-        [
-          "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
-          "preparePart",
-          "request",
-        ],
-        [
-          "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
-          "prepareMessage",
-          "request",
-        ],
+        ["packages/request-delivery/src/prepare-bus-messages.ts", "preparePart", "request"],
+        ["packages/request-delivery/src/prepare-bus-messages.ts", "prepareMessage", "request"],
         [
           "apps/core/src/surface/discord/request-composition.ts",
           "composeSelectedDiscordChain.<callback>@2",
@@ -3127,12 +3120,12 @@ const BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER = {
 
 const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "decodeAgentRunOpenedPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "agentRunOpenedPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3141,12 +3134,12 @@ const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "decodeAgentRunCheckpointPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "agentRunCheckpointPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3155,12 +3148,12 @@ const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "decodeAgentRunCheckpointDelta",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "agentRunCheckpointDeltaPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3169,12 +3162,12 @@ const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "decodeAgentRunTerminalPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "agentRunTerminalPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3183,7 +3176,7 @@ const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#decodeHead",
   },
   codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
@@ -3191,7 +3184,7 @@ const CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER = {
 
 const CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#validateHeadEvents",
   },
   codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
@@ -3199,7 +3192,7 @@ const CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER = {
 
 const CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#decodeCheckpointChain",
   },
   codecs: [
@@ -3211,14 +3204,14 @@ const CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER = {
 const CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS = [
   {
     identity: {
-      module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+      module: "packages/request-delivery/src/agent-run-journal/index.ts",
       exportName: "openedPayload",
     },
     codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
   },
   {
     identity: {
-      module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+      module: "packages/request-delivery/src/agent-run-journal/index.ts",
       exportName: "terminalPayload",
     },
     codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
@@ -3241,11 +3234,11 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     exportName: "ConversationThreadStore.upsertSummary",
   },
   {
-    module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
+    module: "packages/request-delivery/src/sqlite-store.ts",
     exportName: "transaction",
   },
   {
-    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
     exportName: "transaction",
   },
   {
@@ -3304,7 +3297,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteQuestionStore.applyAnswer",
     "SqliteQuestionStore.interruptPending",
   ].map((exportName) => ({
-    module: "apps/core/src/question/question-store.ts",
+    module: "packages/request-delivery/src/question-store.ts",
     exportName,
   })),
   ...[
@@ -3340,7 +3333,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
+      module: "packages/request-delivery/src/durable-request-bus.ts",
       exportName: "createDurableCoreRequestBus",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -4481,7 +4474,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         ...["requiredString", "requiredTimestamp"].map((exportName) => ({
           identity: {
-            module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
+            module: "packages/request-delivery/src/sqlite-store.ts",
             exportName,
           },
           reason:

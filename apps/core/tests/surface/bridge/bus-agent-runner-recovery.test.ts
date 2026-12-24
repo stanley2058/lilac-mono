@@ -46,13 +46,13 @@ import {
   AgentRunJournalSqliteFailure,
   type AgentRunCheckpointV1,
   type AgentRunRecoveryHead,
-} from "../../../src/surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,
   coreRequestDeliveryCodecs,
   createCoreRequestDeliveryAdmission,
-} from "../../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";

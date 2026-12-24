@@ -4,8 +4,8 @@ import { findCatalogModel } from "@stanley2058/lilac-utils";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { planJobEventBoundary } from "../../jobs/job-events";
 import type { JobService } from "../../jobs/job-service";
-import type { QuestionService } from "../../question/question-service";
-import { QuestionContinuation } from "../../question/question-continuation";
+import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
+import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
 import { createRunSpeedTracker } from "./bus-agent-runner/run-speed";
 import { createRunWaitTracker } from "./bus-agent-runner/run-wait";
 import { buildGeneratedMessage, generatedMessageMetadata } from "@stanley2058/lilac-agent";
@@ -16,7 +16,7 @@ import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
-} from "./request-delivery/image-checkpoint";
+} from "@stanley2058/lilac-request-delivery/image-checkpoint";
 import {
   createCoreAgentComposition,
   resolveModelViewMediaTarget,
@@ -185,9 +185,12 @@ import type {
   CoreRequestOutputMetadata,
   RequestDeliveryCoordinator,
   RequestDeliveryTerminalOutcome,
-} from "./request-delivery";
-import type { AcceptedRequestDelivery } from "./request-delivery/types";
-import { type AgentRunJournal, type AgentRunRecoveryHead } from "./agent-run-journal";
+} from "@stanley2058/lilac-request-delivery";
+import type { AcceptedRequestDelivery } from "@stanley2058/lilac-request-delivery/types";
+import {
+  type AgentRunJournal,
+  type AgentRunRecoveryHead,
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   acceptedSkipReplyOutput,
   completedSkipReply,

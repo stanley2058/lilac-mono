@@ -41,7 +41,11 @@ import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/c
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  requireBusOk,
+  withBusDeadline,
+} from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();

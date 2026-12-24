@@ -10,13 +10,13 @@ import {
 import {
   createCoreRequestDelivery,
   type CoreAcceptedRequestWork,
-} from "../surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   type AgentRunJournal,
   type AgentRunJournalSqliteFailure,
   type AgentRunRecoveryHead,
-} from "../surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 
 type AgentRunRecoveryJoinLogger = {
   warn(message: string, context: Readonly<Record<string, string | number | boolean>>): void;

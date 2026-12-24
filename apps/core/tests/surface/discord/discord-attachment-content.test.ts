@@ -24,7 +24,7 @@ import {
   type DiscordBusUserContentPart,
   type DiscordStoredUserContentPart,
 } from "../../../src/surface/discord/discord-attachment-content";
-import { prepareStoredMessagesForBus } from "../../../src/surface/bridge/request-delivery/prepare-bus-messages";
+import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import type {
   DiscordAttachmentCacheAccess,
   DiscordAttachmentCacheEntry,

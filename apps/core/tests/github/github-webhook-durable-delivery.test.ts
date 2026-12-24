@@ -19,8 +19,8 @@ import {
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
   type CorePreparedRequestEnvelope,
-} from "../../src/surface/bridge/request-delivery";
-import { corePreparedRequestEnvelopeSchema } from "../../src/surface/bridge/request-delivery/core-integration";
+} from "@stanley2058/lilac-request-delivery";
+import { corePreparedRequestEnvelopeSchema } from "@stanley2058/lilac-request-delivery/core-integration";
 
 function value<T, E extends Error>(result: Result<T, E>): T {
   return result.match({

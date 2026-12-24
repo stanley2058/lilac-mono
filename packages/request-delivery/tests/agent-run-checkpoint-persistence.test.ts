@@ -9,14 +9,14 @@ import { createMemoryBlobStore, type BlobRefV1 } from "@stanley2058/lilac-blob-s
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
-import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
-import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";
+import { migratedTranscriptDb } from "../../transcript/tests/helpers/migrated-transcript-db";
+import { persistBlobBackedAgentRunCheckpoint } from "../src/agent-run-checkpoint-persistence";
 import {
   agentRunCheckpointV1Schema,
   AgentRunJournalConflict,
   SqliteAgentRunJournal,
   type AgentRunJournalHandle,
-} from "../../../src/surface/bridge/agent-run-journal";
+} from "../src/agent-run-journal";
 import {
   createStoredMessageIdentityProjectionV1,
   materializeStoredMessagesV1,
@@ -27,10 +27,7 @@ import {
 } from "@stanley2058/lilac-transcript/transcript-store";
 
 import { createMcpBinaryResultMaterializer } from "@stanley2058/lilac-mcp/binary-result-materializer";
-import {
-  McpImageCheckpointRegistry,
-  materializeMcpImageCheckpoint,
-} from "../../../src/surface/bridge/request-delivery/image-checkpoint";
+import { McpImageCheckpointRegistry, materializeMcpImageCheckpoint } from "../src/image-checkpoint";
 
 const directories: string[] = [];
 

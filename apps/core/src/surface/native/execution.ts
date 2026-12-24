@@ -24,7 +24,7 @@ import type {
   TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
-import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
+import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   escapeSurfaceMetadataTags,
   formatSurfaceMetadataLine,
@@ -38,7 +38,7 @@ import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
-import { deleteRequestBlobHandles } from "../bridge/request-delivery/request-blob-handles";
+import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 
 type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;
 

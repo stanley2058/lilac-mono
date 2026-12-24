@@ -3,7 +3,7 @@ import { discordSkippedReply, skipReplyTool } from "../../../src/surface/discord
 import {
   AgentRunJournalSqliteFailure,
   type AgentRunCheckpointV1,
-} from "../../../src/surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
 import { createCorePrimaryLineageFreshOnlyV2 } from "@stanley2058/lilac-event-bus";
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";

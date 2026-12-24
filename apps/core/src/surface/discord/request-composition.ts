@@ -65,7 +65,7 @@ import type { DiscordMessageCacheAccess } from "../store/discord-search-store";
 import {
   prepareStoredMessagesForBus,
   type DiscordStoredBlobPreparationError,
-} from "../bridge/request-delivery/prepare-bus-messages";
+} from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import { selectNewestReachableCheckpoint } from "./request-composition/checkpoint-selection";
 import {
   buildAssistantOnlyMessageFromTranscript,
@@ -97,7 +97,7 @@ import {
 import {
   deleteRequestBlobHandles,
   type DiscordRequestBlobCleanupFailed,
-} from "../bridge/request-delivery/request-blob-handles";
+} from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 export type {

@@ -11,7 +11,7 @@ import {
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,
   type AgentRunCheckpointV1,
-} from "../../../src/surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   joinAgentRunRecoveryHeads,
   selectAgentRunAcceptedRecovery,
@@ -20,7 +20,7 @@ import {
   createRealCoreBusFixture,
   requireBusOk,
   withBusDeadline,
-} from "../../helpers/real-core-bus";
+} from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
   FICTIONAL_OPENAI_MODELS,
   corePrimaryTestPluginManager,

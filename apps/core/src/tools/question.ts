@@ -8,7 +8,7 @@ import {
   questionToolInputSchema,
   QuestionUnavailable,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
-import type { QuestionService } from "../question/question-service";
+import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const questionRequestContextSchema = z.object({

@@ -41,14 +41,14 @@ import {
 import {
   AgentRunJournalSqliteFailure,
   SqliteAgentRunJournal,
-} from "../../src/surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   coreRequestDeliveryCodecs,
   SqliteRequestDeliveryStore,
   type CoreAcceptedRequestWork,
   type CorePreparedRequestEnvelope,
   type CoreRequestOutputMetadata,
-} from "../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
   ResidualDiscordRequestRouterStopFailed,

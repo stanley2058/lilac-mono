@@ -5,7 +5,7 @@ import {
   BlobDeleteFailed,
   createMemoryBlobStore,
 } from "@stanley2058/lilac-blob-storage";
-import { corePreparedRequestEnvelopeSchema } from "../bridge/request-delivery/core-integration";
+import { corePreparedRequestEnvelopeSchema } from "@stanley2058/lilac-request-delivery/core-integration";
 import { Result } from "better-result";
 import {
   EventPublishContractInvalid,

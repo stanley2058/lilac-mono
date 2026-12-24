@@ -184,6 +184,7 @@ COPY packages/mcp/package.json packages/mcp/package.json
 COPY packages/surface-contracts/package.json packages/surface-contracts/package.json
 COPY packages/workflow/package.json packages/workflow/package.json
 COPY packages/transcript/package.json packages/transcript/package.json
+COPY packages/request-delivery/package.json packages/request-delivery/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -294,6 +295,7 @@ COPY packages/mcp packages/mcp
 COPY packages/surface-contracts packages/surface-contracts
 COPY packages/workflow packages/workflow
 COPY packages/transcript packages/transcript
+COPY packages/request-delivery packages/request-delivery
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools

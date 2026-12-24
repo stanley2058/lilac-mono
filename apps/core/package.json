@@ -48,6 +48,7 @@
     "@stanley2058/lilac-mcp": "workspace:*",
     "@stanley2058/lilac-plugin-runtime": "workspace:*",
     "@stanley2058/lilac-remote-runner": "workspace:*",
+    "@stanley2058/lilac-request-delivery": "workspace:*",
     "@stanley2058/lilac-surface-contracts": "workspace:*",
     "@stanley2058/lilac-tool-results": "workspace:*",
     "@stanley2058/lilac-transcript": "workspace:*",

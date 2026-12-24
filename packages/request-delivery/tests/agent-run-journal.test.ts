@@ -14,8 +14,8 @@ import {
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,
   type AgentRunCheckpointV1,
-} from "../../../src/surface/bridge/agent-run-journal";
-import type { CoreAcceptedRequestWork } from "../../../src/surface/bridge/request-delivery";
+} from "../src/agent-run-journal";
+import type { CoreAcceptedRequestWork } from "../src";
 
 const directories: string[] = [];
 

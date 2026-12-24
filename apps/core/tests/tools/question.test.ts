@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
 import type { QuestionInput } from "@stanley2058/lilac-surface-contracts/question-domain";
-import type { QuestionService } from "../../src/question/question-service";
+import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { createQuestionTool } from "../../src/tools/question";
 
 const questions: QuestionInput = {

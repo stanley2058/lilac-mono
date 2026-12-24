@@ -1,9 +1,6 @@
-import {
-  createAgentRunCheckpoint,
-  agentRunCheckpointV1Schema,
-} from "../../src/surface/bridge/agent-run-journal";
+import { createAgentRunCheckpoint, agentRunCheckpointV1Schema } from "../src/agent-run-journal";
 import { describe, expect, test } from "bun:test";
-import { QuestionContinuation } from "../../src/question/question-continuation";
+import { QuestionContinuation } from "../src/question-continuation";
 import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 
 const call: QuestionCall = {

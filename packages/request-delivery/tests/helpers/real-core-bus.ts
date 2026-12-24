@@ -23,7 +23,7 @@ import {
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
-} from "../../src/surface/bridge/request-delivery";
+} from "../../src";
 
 export function requireBusOk<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;

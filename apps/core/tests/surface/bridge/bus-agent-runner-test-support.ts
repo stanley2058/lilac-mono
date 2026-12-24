@@ -38,7 +38,7 @@ import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/tra
 import {
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
-} from "../../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import { normalizeDiscordRaw } from "../../../src/surface/discord/discord-raw-normalizer";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {

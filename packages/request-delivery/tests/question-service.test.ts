@@ -10,11 +10,8 @@ import {
   type QuestionInput,
   QuestionStoreFailed,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
-import {
-  QUESTION_INACTIVITY_TIMEOUT_MS,
-  QuestionService,
-} from "../../src/question/question-service";
-import { SqliteQuestionStore } from "../../src/question/question-store";
+import { QUESTION_INACTIVITY_TIMEOUT_MS, QuestionService } from "../src/question-service";
+import { SqliteQuestionStore } from "../src/question-store";
 import { SurfaceUnavailable } from "@stanley2058/lilac-surface-contracts/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {

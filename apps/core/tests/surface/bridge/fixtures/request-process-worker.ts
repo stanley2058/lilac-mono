@@ -18,7 +18,7 @@ import {
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../../../src/plugins";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { SqliteAgentRunJournal } from "../../../../src/surface/bridge/agent-run-journal";
+import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { startBusAgentRunner } from "../../../../src/surface/bridge/bus-agent-runner";
 import {
   RequestDeliveryCoordinator,
@@ -28,7 +28,7 @@ import {
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
-} from "../../../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import {
   joinAgentRunRecoveryHeads,
   removeFullyReconciledAgentRunTerminalHeads,

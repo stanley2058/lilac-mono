@@ -7,23 +7,23 @@ import type { createLogger } from "@stanley2058/lilac-utils";
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
-} from "../request-delivery/image-checkpoint";
+} from "@stanley2058/lilac-request-delivery/image-checkpoint";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   AgentRunCheckpointOwnershipRollbackFailed,
   AgentRunCheckpointPreparationFailed,
   persistBlobBackedAgentRunCheckpoint,
-} from "../agent-run-checkpoint-persistence";
+} from "@stanley2058/lilac-request-delivery/agent-run-checkpoint-persistence";
 import {
   AgentRunJournalConflict,
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
   type FinishedReply,
-} from "../agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import type { startBusAgentRunner } from "../bus-agent-runner";
-import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
+import type { RequestDeliveryTerminalOutcome } from "@stanley2058/lilac-request-delivery";
 import { projectBusAgentRunnerError } from "./errors";
 import { checkpointCorePrimaryLineage } from "./lineage";
 import { settlesBefore, type Enqueued, type SessionQueue } from "./session-queue";

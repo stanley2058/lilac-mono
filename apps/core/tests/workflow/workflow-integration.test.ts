@@ -1,4 +1,4 @@
-import { createRealCoreBusFixture } from "../helpers/real-core-bus";
+import { createRealCoreBusFixture } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it } from "bun:test";
@@ -60,8 +60,8 @@ import { createCoreToolPluginManager, type CoreToolPluginManager } from "../../s
 import { createToolServer } from "../../src/tool-server/create-tool-server";
 import { RequestControlAuthority } from "../../src/tool-server/request-control-authority";
 import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
-import { SqliteAgentRunJournal } from "../../src/surface/bridge/agent-run-journal";
-import { createCoreRequestDelivery } from "../../src/surface/bridge/request-delivery";
+import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 function serverToolValue<T>(result: ServerToolResult<T>): T {

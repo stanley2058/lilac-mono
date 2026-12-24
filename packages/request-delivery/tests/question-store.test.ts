@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { QuestionInput } from "@stanley2058/lilac-surface-contracts/question-domain";
-import { SqliteQuestionStore } from "../../src/question/question-store";
+import { SqliteQuestionStore } from "../src/question-store";
 
 const temporaryDirectories: string[] = [];
 

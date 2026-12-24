@@ -84,7 +84,7 @@ import {
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
   type CoreRequestOutputMetadata,
-} from "../surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import {
   DiscordRequestDeliveryFailed,
   type DiscordRequestDeliveryPort,
@@ -149,7 +149,7 @@ import {
   SqliteAgentRunJournal,
   type AgentRunJournalSqliteFailure,
   type AgentRunRecoveryHead,
-} from "../surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../plugins";
 import { createDiscordContextReportProvider } from "./discord-context-report";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
@@ -185,8 +185,8 @@ import { composeBuiltinSurfaceRuntimes } from "./compose-builtin-surface-runtime
 import { ConfigFiles } from "./config-files";
 import { createCoreBlobStore, type CoreBlobStoreCreateError } from "./create-core-blob-store";
 import { prewarmFffFinders } from "@stanley2058/lilac-fs";
-import { SqliteQuestionStore } from "../question/question-store";
-import { QuestionService } from "../question/question-service";
+import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
+import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import {
   adaptToolResultArtifactStoreInitToHost,
   createToolResultArtifactStore,

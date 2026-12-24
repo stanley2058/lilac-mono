@@ -11,8 +11,8 @@ import {
   type SentAttachment,
 } from "./external-attachment-codec";
 import type { BlobHandleV1 } from "@stanley2058/lilac-blob-storage";
-import type { RequestOutputLifecycle } from "../bridge/request-delivery/types";
-import type { CoreRequestOutputMetadata } from "../bridge/request-delivery/core-integration";
+import type { RequestOutputLifecycle } from "@stanley2058/lilac-request-delivery/types";
+import type { CoreRequestOutputMetadata } from "@stanley2058/lilac-request-delivery/core-integration";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { Result, type Result as ResultType } from "better-result";

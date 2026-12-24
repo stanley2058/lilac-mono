@@ -25,7 +25,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
-import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
+import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,
@@ -43,7 +43,7 @@ import {
   type CoreRequestOutputMetadata,
   type CoreAcceptedRequestWork,
   type RequestDeliveryPublisher,
-} from "../../../src/surface/bridge/request-delivery";
+} from "../src";
 
 function value<T, E extends Error>(result: ResultType<T, E>): T {
   return result.match({

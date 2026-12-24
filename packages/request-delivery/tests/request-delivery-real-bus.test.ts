@@ -9,12 +9,8 @@ import {
   createCoreRequestDeliveryAdmission,
   type CorePreparedRequestEnvelope,
   type RequestDeliveryPublisher,
-} from "../../../src/surface/bridge/request-delivery";
-import {
-  createRealCoreBusFixture,
-  requireBusOk,
-  withBusDeadline,
-} from "../../helpers/real-core-bus";
+} from "../src";
+import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "./helpers/real-core-bus";
 
 type Fixture = Awaited<ReturnType<typeof createRealCoreBusFixture>>;
 

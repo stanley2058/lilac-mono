@@ -2,7 +2,10 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { z } from "zod";
 import { TEST_REDIS_URL } from "@stanley2058/lilac-event-bus/tests/helpers/test-redis";
-import { createRealCoreBusFixture, withBusDeadline } from "../../../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  withBusDeadline,
+} from "../../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
 const worker = join(import.meta.dir, "request-process-worker.ts");
 export type CrashPhase = "prepared" | "published" | "accepted" | "output-persisted" | "completed";

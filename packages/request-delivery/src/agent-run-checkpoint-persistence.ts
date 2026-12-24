@@ -1,4 +1,4 @@
-import type { McpImageCheckpointRegistry } from "./request-delivery/image-checkpoint";
+import type { McpImageCheckpointRegistry } from "./image-checkpoint";
 import type { ModelMessage } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { isDeepStrictEqual } from "node:util";
@@ -19,7 +19,7 @@ import {
   type AgentRunCheckpointBlobReferenceError,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
-import type { RequestDeliveryTerminalOutcome } from "./request-delivery";
+import type { RequestDeliveryTerminalOutcome } from ".";
 import {
   createAgentRunCheckpoint,
   type AgentRunJournal,

@@ -11,7 +11,7 @@ import {
   type QuestionRequest,
   type QuestionServiceError,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
-import { QUESTION_INACTIVITY_TIMEOUT_MS } from "../../question/question-service";
+import { QUESTION_INACTIVITY_TIMEOUT_MS } from "@stanley2058/lilac-request-delivery/question-service";
 import type { SurfaceQuestionPort } from "@stanley2058/lilac-surface-contracts/question";
 import { nativeSurfaceError } from "./adapter";
 import { nativeFailure } from "./errors";

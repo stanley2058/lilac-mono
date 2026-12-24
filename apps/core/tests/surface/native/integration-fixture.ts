@@ -18,14 +18,14 @@ import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tes
 import { migratedNativeDb } from "../../helpers/migrated-native-dbs";
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-import { createRealCoreBusFixture } from "../../helpers/real-core-bus";
+import { createRealCoreBusFixture } from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import {
   CoreResourceService,
   ResourceOriginAdapterRegistry,
 } from "@stanley2058/lilac-transcript/resource";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { SqliteAgentRunJournal } from "../../../src/surface/bridge/agent-run-journal";
+import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   startBusAgentRunner,
   resolveAgentRunModelResult,
@@ -41,7 +41,7 @@ import {
   createDurableCoreRequestBus,
   type RequestDeliveryPublisher,
   type CorePreparedRequestEnvelope,
-} from "../../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import {
   createNativeLocalAuthenticator,
   type NativeLoginClient,
@@ -63,8 +63,8 @@ import {
   type NativeRuntimeOptions,
 } from "../../../src/surface/native/runtime";
 import type { CoreToolPluginManager, BuiltLevel1Toolset } from "../../../src/plugins";
-import { QuestionService } from "../../../src/question/question-service";
-import { SqliteQuestionStore } from "../../../src/question/question-store";
+import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
+import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
 import type { NativeStore } from "../../../src/surface/native/store";
 import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";

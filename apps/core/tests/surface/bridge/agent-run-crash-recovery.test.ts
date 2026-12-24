@@ -31,7 +31,7 @@ import {
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,
   type AgentRunJournal,
-} from "../../../src/surface/bridge/agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { startBusAgentRunner } from "../../../src/surface/bridge/bus-agent-runner";
 import type { NativeRunnerLifecycle } from "../../../src/surface/native/runner-port";
 import {
@@ -41,7 +41,7 @@ import {
   createCoreRequestDeliveryAdmission,
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
-} from "../../../src/surface/bridge/request-delivery";
+} from "@stanley2058/lilac-request-delivery";
 import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../../src/plugins";
 import {
   createStoredMessageIdentityProjectionV1,
@@ -58,8 +58,8 @@ import {
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 
-import { McpImageCheckpointRegistry } from "../../../src/surface/bridge/request-delivery/image-checkpoint";
-import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";
+import { McpImageCheckpointRegistry } from "@stanley2058/lilac-request-delivery/image-checkpoint";
+import { persistBlobBackedAgentRunCheckpoint } from "@stanley2058/lilac-request-delivery/agent-run-checkpoint-persistence";
 
 const directories: string[] = [];
 

@@ -15,12 +15,12 @@ import { z } from "zod";
 
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
-import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
+import type { RequestDeliveryTerminalOutcome } from "..";
 
 import {
   mcpImageCheckpointReferenceSchema,
   validMcpImageCheckpointReferences,
-} from "../request-delivery/image-checkpoint";
+} from "../image-checkpoint";
 
 const JOURNAL_SCHEMA_VERSION = 2 as const;
 // Schema 1 stored only full checkpoints; its events read as schema 2 snapshots.

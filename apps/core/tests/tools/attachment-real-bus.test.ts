@@ -13,7 +13,11 @@ import {
   type AttachmentOutputLifecycle,
 } from "../../src/tools/attachment-output-lifecycle";
 import { Attachment } from "../../src/tool-server/tools/attachment";
-import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  requireBusOk,
+  withBusDeadline,
+} from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

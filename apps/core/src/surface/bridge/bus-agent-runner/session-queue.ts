@@ -1,7 +1,7 @@
-import { QuestionContinuation } from "../../../question/question-continuation";
+import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
 import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
-import { McpImageCheckpointRegistry } from "../request-delivery/image-checkpoint";
+import { McpImageCheckpointRegistry } from "@stanley2058/lilac-request-delivery/image-checkpoint";
 import { type ModelMessage, type ToolSet } from "ai";
 import type { DurableResolvedModelRequest, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import {
@@ -21,12 +21,12 @@ import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workf
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { type StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
-import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
+import type { RequestDeliveryTerminalOutcome } from "@stanley2058/lilac-request-delivery";
 import {
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
   type FinishedReply,
-} from "../agent-run-journal";
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
   parseBufferedForActiveRequestIdFromRaw,

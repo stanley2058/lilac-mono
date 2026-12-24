@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import type { QuestionService } from "../../src/question/question-service";
+import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { createBuiltinQuestionPlugin } from "../../src/plugins/builtin/question";
 
 describe("built-in question plugin", () => {

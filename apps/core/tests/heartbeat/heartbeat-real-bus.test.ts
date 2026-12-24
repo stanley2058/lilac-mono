@@ -3,7 +3,11 @@ import { Result } from "better-result";
 import { lilacEventTypes, type CmdRequestMessageData } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
-import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
+import {
+  createRealCoreBusFixture,
+  requireBusOk,
+  withBusDeadline,
+} from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

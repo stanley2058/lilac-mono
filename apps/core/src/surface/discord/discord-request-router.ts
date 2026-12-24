@@ -62,7 +62,7 @@ import {
   type RequestCompositionError,
   type RequestCompositionResult,
 } from "./request-composition";
-import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
+import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   formatDiscordJobWakeRequestId,
   formatDiscordMessageRequestId,
@@ -145,7 +145,7 @@ import {
   type DiscordRelayOutputRecorder,
   type DiscordRelayRaw,
 } from "./discord-relay";
-import { deleteRequestBlobHandles } from "../bridge/request-delivery/request-blob-handles";
+import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,

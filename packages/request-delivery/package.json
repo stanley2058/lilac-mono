@@ -1,0 +1,42 @@
+{
+  "name": "@stanley2058/lilac-request-delivery",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent-run-checkpoint-persistence": "./src/agent-run-checkpoint-persistence.ts",
+    "./agent-run-journal": "./src/agent-run-journal/index.ts",
+    "./core-integration": "./src/core-integration.ts",
+    "./image-checkpoint": "./src/image-checkpoint.ts",
+    "./prepare-bus-messages": "./src/prepare-bus-messages.ts",
+    "./question-continuation": "./src/question-continuation.ts",
+    "./question-service": "./src/question-service.ts",
+    "./question-store": "./src/question-store.ts",
+    "./request-blob-handles": "./src/request-blob-handles.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "ioredis": "^5.10.1"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-mcp": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "superjson": "^2.2.6",
+    "zod": "^4.3.6"
+  }
+}

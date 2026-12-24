@@ -1,0 +1,5 @@
+[test]
+preload = [
+  "../../__tests__/test-data-dir-preload.ts",
+  "../../__tests__/freeze-committed-messages-preload.ts",
+]
