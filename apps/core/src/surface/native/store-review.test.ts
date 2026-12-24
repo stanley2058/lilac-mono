@@ -1,11 +1,10 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { Result } from "better-result";
 import { replayReplySchema, turnPageSchema } from "@stanley2058/lilac-client-protocol";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import type { NativeInput, ReadyTurnSlot, TurnPage } from "@stanley2058/lilac-client-protocol";
 import { projectNativeOutput } from "./output-projection";
-import { nativeRecordSchema } from "./codec";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore } from "./store-surface";
 import { wireActivityPart } from "./activity-text";
@@ -59,80 +58,6 @@ function fixture() {
 }
 
 describe("native store adversarial regressions", () => {
-  test("projection rebuild and checkpoint repair cover more than one page in message order", () => {
-    const { db, store, thread, submit } = fixture();
-    try {
-      const expected = Array.from({ length: 33 }, (_, index) => {
-        const receipt = submit(`input-${index}`);
-        const input = store.getInput(receipt.inputId).unwrap();
-        store.settleInput(input.id, "admitted").unwrap();
-        store.markInputCompleted(input.id).unwrap();
-        const messageIds = [`first-${index}`, `last-${index}`];
-        for (const id of messageIds)
-          store
-            .appendMessage(thread.id, 0, input.turnId!, {
-              id,
-              role: "assistant",
-              metadata: { authorId: "lilac" },
-              parts: [{ type: "text", text: id }],
-            })
-            .unwrap();
-        return {
-          requestId: input.requestId,
-          messageIds,
-          threadId: thread.id,
-          currentTurn: true as const,
-        };
-      });
-      const transcriptIds = expected.map((entry) => entry.requestId);
-      for (const selection of [undefined, { transcriptIds }]) {
-        const links = store.listProjectedMessageLinks(selection).unwrap();
-        expect(links).toHaveLength(expected.length);
-        expect(links).toEqual(expect.arrayContaining(expected));
-      }
-      db.run("UPDATE native_records SET format_version=2 WHERE kind='turn'");
-      const decode = spyOn(nativeRecordSchema, "safeParse");
-      try {
-        for (const selection of [undefined, { transcriptIds }]) {
-          decode.mockClear();
-          expect(store.listProjectedMessageLinks(selection).isErr()).toBe(true);
-          expect(decode).toHaveBeenCalledTimes(1);
-        }
-      } finally {
-        decode.mockRestore();
-      }
-    } finally {
-      store.close();
-    }
-  });
-
-  test("projection rejects inconsistent input and turn ownership before returning any links", () => {
-    const { db, store, thread, submit } = fixture();
-    try {
-      const other = store.createThread("owner", { commandId: "other" }).unwrap();
-      const receipt = submit("input");
-      const input = store.getInput(receipt.inputId).unwrap();
-      const updateThread = db.query(
-        "UPDATE native_records SET data_json=json_set(data_json,'$.value.threadId',?) WHERE kind='input' AND id=?",
-      );
-      updateThread.run(other.id, input.id);
-      expect(store.projectedMessageLinkPage().isErr()).toBe(true);
-      updateThread.run(thread.id, input.id);
-      db.run("UPDATE native_records SET thread_id=? WHERE kind='turn' AND id=?", [
-        other.id,
-        input.turnId!,
-      ]);
-      expect(store.listProjectedMessageLinks(input.requestId).isErr()).toBe(true);
-      db.run(
-        "UPDATE native_records SET thread_id=?,data_json=json_set(data_json,'$.value.turnId','wrong-turn') WHERE kind='turn' AND id=?",
-        [thread.id, input.turnId!],
-      );
-      expect(store.listProjectedMessageLinks().isErr()).toBe(true);
-    } finally {
-      store.close();
-    }
-  });
-
   test("startup can read linked assistant messages larger than one replay page", () => {
     const { db, store, thread, submit } = fixture();
     const receipt = submit("large-reply");

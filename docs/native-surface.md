@@ -506,24 +506,6 @@ uses a managed nonexpiring event topic; projection receipts make replay idempote
 checkpoints record the output frontier they cover, so restart retains the committed prefix and removes
 abandoned output. External tool effects still have the existing at-least-once recovery behavior.
 
-Core links replies and delivered sends immediately and rebuilds their transcript links at startup.
-It decodes one complete turn at a time. Startup still collects link IDs for all retained history.
-Maintenance retries missing links, including replies saved before their transcript. It skips writes
-for active links to the same request, thread and message, and never revives a deleted link.
-
-Each minute Core tries to finish one pass. It reads up to 16 inputs and 16 send groups at a time,
-finishes the page's checks and writes, then yields to the event loop. Each source stops at its own
-initial highest ID. After five seconds Core saves only the cursors in memory and resumes on the next
-tick. A failed page is retried. The next pass catches changes behind the cursors.
-
-Only a matching, authorized turn proves a reply still exists. Core checks other references against
-live messages, including sends whose delivery record outlived the message. It looks up standalone
-sends by message ID and replies by the request's input and turn, even on different pages. Only
-unresolved IDs need a shared thread scan. Before removing a stale link Core restores the affected
-transcript's links across pages and send origins so a live reply keeps its checkpoint.
-The time budget applies between pages: a large turn, a thread scan for unresolved IDs or a scan of
-send groups during checkpoint repair can take longer.
-
 See [MIGRATIONS.md](../MIGRATIONS.md) before downgrading. Older builds do not understand native refs,
 resource origins or native recovery checkpoint fields. Drain work and keep a consistent backup before
 switching binaries.
