@@ -89,6 +89,9 @@ type ReplayConversation = Pick<
   "id" | "historyGeneration" | "revision" | "updatedAt"
 >;
 
+type SendGroupOutcome = "dropped" | "waiting" | "delivered";
+const SEND_REWOUND = "The destination was rewound after the send";
+
 type StoredRow = NativePersistedRow & { id: string; position: number };
 
 function nativeSqliteFailure(cause: Error): NativeStoreFailure | undefined {
@@ -3604,12 +3607,19 @@ export class NativeStore {
         if (thread.mutationPending)
           return Result.err(nativeFailure("stale", "Thread history is changing"));
         const id = fingerprint({ kind: "send-group", threadId, requestId });
-        const existing = yield* this.readRecord("send-group", id);
-        if (existing?.kind === "send-group" && existing.value.settled)
+        const stored = yield* this.readRecord("send-group", id);
+        const existing = stored?.kind === "send-group" ? stored.value : undefined;
+        if (existing?.settled)
           return Result.err(nativeFailure("conflict", "Originating request has already settled"));
+        // A rewind while a file uploads leaves it in the discarded history.
+        for (const part of message.parts)
+          if (part.type === "data-resource")
+            yield* this.publishableUpload(actorId, part.data.resourceId);
+        const rewound = existing && existing.historyGeneration !== thread.historyGeneration;
+        if (rewound) this.dropSendGroup(existing, SEND_REWOUND);
         const value: NativeSendGroup =
-          existing?.kind === "send-group"
-            ? existing.value
+          existing && !rewound
+            ? existing
             : {
                 id,
                 requestId,
@@ -3710,10 +3720,11 @@ export class NativeStore {
           if (record.kind !== "send-group") continue;
           const group = record.value;
           if (blocked.has(group.threadId)) continue;
-          const delivered = nativeStoreTransaction(this.db, () => this.deliverSendGroup(group));
+          const attempted = nativeStoreTransaction(this.db, () => this.deliverSendGroup(group));
+          const delivered = this.dropRefusedSendGroup(group, attempted);
           const outcome = yield* this.skipUnreadable(group.id, delivered);
-          if (outcome === "dropped") continue;
-          if (outcome !== "delivered") {
+          if (outcome === undefined || outcome === "dropped") continue;
+          if (outcome === "waiting") {
             blocked.add(group.threadId);
             continue;
           }
@@ -3725,15 +3736,39 @@ export class NativeStore {
     );
   }
 
-  private deliverSendGroup(
+  /** Messages leave with their group, so a dropped send is only visible in the log. */
+  private dropSendGroup(group: NativeSendGroup, reason: string): void {
+    this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
+    logger.warn("native deferred send dropped", {
+      threadId: group.threadId,
+      requestId: group.requestId,
+      messageIds: group.messages.map((entry) => entry.message.id),
+      reason,
+    });
+  }
+
+  /**
+   * The store refuses the same group on every later attempt too, and it would hold up all other
+   * sends. A SQLite failure can pass, and an unreadable row can be repaired, so those stay errors.
+   */
+  private dropRefusedSendGroup(
     group: NativeSendGroup,
-  ): NativeStoreResult<"dropped" | "waiting" | "delivered"> {
+    attempted: NativeStoreResult<SendGroupOutcome>,
+  ): NativeStoreResult<SendGroupOutcome> {
+    return attempted.tryRecover((error) => {
+      if (error._tag !== "NativeStoreFailure" || error.code === "sqlite") return Result.err(error);
+      this.dropSendGroup(group, error.message);
+      return Result.ok("dropped" as const);
+    });
+  }
+
+  private deliverSendGroup(group: NativeSendGroup): NativeStoreResult<SendGroupOutcome> {
     return Result.gen(function* () {
       const thread = yield* nullableAuthority(
         this.authorizeThread(group.actorId, group.threadId, true),
       );
       if (!thread || thread.historyGeneration !== group.historyGeneration) {
-        this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
+        this.dropSendGroup(group, thread ? SEND_REWOUND : "The sender cannot edit the destination");
         return Result.ok("dropped" as const);
       }
       const pending = this.pendingInputOrder(thread.id);
@@ -4388,19 +4423,27 @@ export class NativeStore {
     }, this);
   }
 
+  private publishableUpload(actorId: string, id: string): NativeStoreResult<NativeUploadRecord> {
+    return Result.gen(function* () {
+      const upload = yield* this.getUpload(id);
+      const thread = yield* this.authorizeThread(actorId, upload.threadId, !upload.published);
+      if (upload.published && upload.state === "ready") return Result.ok(upload);
+      const user = yield* this.getUser(actorId);
+      if (upload.ownerId !== actorId && user.role !== "owner")
+        return Result.err(nativeFailure("forbidden", "Upload belongs to another user"));
+      if (thread.historyGeneration !== upload.historyGeneration || thread.mutationPending)
+        return Result.err(nativeFailure("stale", "Upload belongs to discarded history"));
+      if (upload.state !== "ready")
+        return Result.err(nativeFailure("invalid", "Only completed resources can be published"));
+      return Result.ok(upload);
+    }, this);
+  }
+
   publishUpload(actorId: string, id: string): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const upload = yield* this.getUpload(id);
-        const thread = yield* this.authorizeThread(actorId, upload.threadId, !upload.published);
-        if (upload.published && upload.state === "ready") return Result.ok(undefined);
-        const user = yield* this.getUser(actorId);
-        if (upload.ownerId !== actorId && user.role !== "owner")
-          return Result.err(nativeFailure("forbidden", "Upload belongs to another user"));
-        if (thread.historyGeneration !== upload.historyGeneration || thread.mutationPending)
-          return Result.err(nativeFailure("stale", "Upload belongs to discarded history"));
-        if (upload.state !== "ready")
-          return Result.err(nativeFailure("invalid", "Only completed resources can be published"));
+        const upload = yield* this.publishableUpload(actorId, id);
+        if (upload.published) return Result.ok(undefined);
         this.writeRecord(
           id,
           { kind: "upload", value: { ...upload, published: true } },

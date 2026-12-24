@@ -360,6 +360,10 @@ For deferred delivery, call `surface.messages.list` with the same target and sav
 start another agent run in the destination thread. Cross-thread agent messages trigger a run only with explicit
 `triggerRun: true` and the deployment setting enabled. Native is optional for heartbeat; see [heartbeat](heartbeat.md).
 
+A deferred send belongs to the history it was sent to. When the destination is rewound before delivery,
+Core drops the send and logs a warning. When the rewind happens while the send's files are being stored,
+the tool call fails and that message is not queued.
+
 ## Background notifications
 
 Settings → Notifications has separate event choices and a Background push toggle. Enabling background

@@ -11,6 +11,7 @@ import {
   nativeStoreTransaction,
   type NativeMessageLink,
   type NativeStoreError,
+  type NativeStoreResult,
 } from "@stanley2058/lilac-native-store/store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
@@ -575,21 +576,23 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     });
   }
 
+  /** Only a SQLite failure can pass, so any other one must not stop the sends after this one. */
+  function skipUnlinkable(id: string, linked: NativeStoreResult<void>): NativeStoreResult<void> {
+    return linked.tryRecover((error) => {
+      if (error._tag === "NativeStoreFailure" && error.code === "sqlite") return Result.err(error);
+      options.warn?.(
+        "Native deferred send was not linked to its request",
+        nativeFailure("invalid", `Deferred send ${id}: ${error.message}`),
+      );
+      return Result.ok(undefined);
+    });
+  }
+
   /** Nothing repeats the link of a deferred send when Core stops right after its delivery. */
   function linkDeferredSends() {
     return Result.gen(function* () {
-      for (const { id, link } of yield* store.listDeferredSendLinks()) {
-        const failure = link
-          .andThen(linkMessages)
-          .match<NativeStoreError | null>({ ok: () => null, err: (error) => error });
-        if (!failure) continue;
-        if (failure._tag === "NativeStoreFailure" && failure.code === "sqlite")
-          return Result.err(failure);
-        options.warn?.(
-          "Native deferred send was not linked to its request",
-          nativeFailure("invalid", `Deferred send ${id}: ${failure.message}`),
-        );
-      }
+      for (const { id, link } of yield* store.listDeferredSendLinks())
+        yield* skipUnlinkable(id, link.andThen(linkMessages));
       return Result.ok(undefined);
     });
   }
@@ -599,7 +602,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       yield* reconcileNativeDeferredSends(store, options.deliveryState);
       const delivered = yield* store.deliverSurfaceSends(threadId);
       for (const requestId of delivered.requestIds)
-        yield* store.skipUnreadable(requestId, linkProjectedMessages(requestId));
+        yield* skipUnlinkable(requestId, linkProjectedMessages(requestId));
       for (const id of delivered.notifications) push.posted(id);
       return Result.ok(undefined);
     });

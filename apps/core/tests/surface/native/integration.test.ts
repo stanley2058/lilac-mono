@@ -6,6 +6,7 @@ import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-
 import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { readFile, rm } from "node:fs/promises";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import type { Database } from "bun:sqlite";
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -488,6 +489,60 @@ describe("native runtime integration", () => {
       expect(linking).toHaveBeenCalledTimes(1);
     } finally {
       linking.mockRestore();
+      await fixture.close();
+    }
+  });
+
+  test("delivery, startup and maintenance get past deferred sends that cannot be delivered or linked", async () => {
+    let database!: Database;
+    const fixture = await createNativeIntegrationFixture({
+      realBus: true,
+      seed: (_store, _transcript, opened) => {
+        database = opened;
+      },
+    });
+    const { store, runtime } = fixture;
+    const queue = (commandId: string, starterId = "owner") => {
+      const threadId = store.createThread(starterId, { commandId }).unwrap().id;
+      for (const id of [commandId, `${commandId}-later`]) {
+        const parts = [{ type: "text" as const, text: "Report" }];
+        store
+          .queueSurfaceSend("owner", threadId, id, { id, role: "assistant", parts }, true, {
+            transcriptRequestId: `${commandId}-run`,
+          })
+          .unwrap();
+        store.settleSurfaceSends(id).unwrap();
+      }
+      return (id: string) => store.readDisplayMessage("owner", threadId, id).isOk();
+    };
+    try {
+      await runtime.stopOutput();
+      store
+        .upsertUser({
+          id: "former",
+          providerId: "former",
+          displayName: "Former",
+          role: "participant",
+          toolMode: "full",
+        })
+        .unwrap();
+      const refused = queue("refused");
+      const unlinked = queue("unlinked", "former");
+      const healthy = queue("healthy");
+      database.run("DELETE FROM native_records WHERE kind='user' AND id='former'");
+      database.run(
+        `UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0].message.parts[0]',json('{"type":"data-resource","id":"gone","data":{"resourceId":"gone","name":"a.txt","mediaType":"text/plain","size":1,"state":"ready"}}')) WHERE kind='send-group' AND json_extract(data_json,'$.value.requestId')='refused'`,
+      );
+
+      runtime.flushSurfaceSends().unwrap();
+      (await runtime.startOutput()).unwrap();
+      (await runtime.maintain()).unwrap();
+      expect(refused("refused")).toBe(false);
+      expect(refused("refused-later")).toBe(true);
+      expect(unlinked("unlinked-later")).toBe(true);
+      expect(healthy("healthy")).toBe(true);
+      expect(fixture.fatalErrors).toEqual([]);
+    } finally {
       await fixture.close();
     }
   });

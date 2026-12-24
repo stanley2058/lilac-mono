@@ -5,6 +5,8 @@ import { createLilacBus, lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { createInMemoryDeliveryBus } from "../../event-bus/tests/helpers/in-memory-delivery-bus";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "../src/deferred-sends";
+import { NativeSurfaceAdapter } from "../src/adapter";
+import { fixture, value } from "./execution-fixture";
 
 for (const state of ["resolved", "failed", "cancelled"] as const) {
   test(`lifecycle bus releases the complete group on ${state} and replay is idempotent`, async () => {
@@ -170,5 +172,69 @@ test("clearing destination activity wakes deferred delivery through native store
     expect(store.listProjectedMessageLinks("source").unwrap()[0]?.messageIds).toEqual(["notice"]);
   } finally {
     unsubscribe();
+  }
+});
+
+test("a send whose destination is rewound between two uploads fails, and the next one arrives", async () => {
+  const f = fixture();
+  try {
+    const { store, thread } = f;
+    const source = value(store.createThread("owner", { commandId: "source" }));
+    const turn = f.submit("first");
+    const rewind = () => {
+      const { historyGeneration, revision } = value(store.getThreadRecord(thread.id));
+      return f.execution.rewind("owner", {
+        threadId: thread.id,
+        commandId: "rewind",
+        turnId: turn.turnId!,
+        historyGeneration,
+        revision,
+      });
+    };
+    let uploads = 0;
+    const adapter = new NativeSurfaceAdapter({
+      store,
+      surface: f.surface,
+      shouldTriggerRun: () => false,
+      kick: () => {},
+      resources: {
+        ingest: async (actorId, threadId, { bytes, ...file }) => {
+          uploads += 1;
+          if (uploads === 2) value(await rewind());
+          const reserved = value(
+            store.reserveUpload(actorId, { ...file, threadId, size: bytes.byteLength }),
+          );
+          const { attempt, historyGeneration } = value(store.claimUpload(actorId, reserved.id));
+          return store.settleUpload(reserved.id, {
+            attempt,
+            historyGeneration,
+            state: "ready",
+            resourceUri: `resource://${uploads}`,
+          });
+        },
+      },
+    }).forRequest({ principalId: "owner", sourceThreadId: source.id, requestId: "sender" });
+    const attachment = (filename: string) => ({
+      kind: "file" as const,
+      filename,
+      mimeType: "text/plain",
+      bytes: new Uint8Array([1]),
+    });
+    const send = () =>
+      adapter.sendToolMsg(
+        { platform: "native", channelId: thread.id },
+        { text: "two files", attachments: [attachment("a.txt"), attachment("b.txt")] },
+        { suppressRun: true },
+      );
+
+    expect((await send()).match({ ok: () => undefined, err: (error) => error.message })).toBe(
+      "Upload belongs to discarded history",
+    );
+    expect(value(await send())).toEqual({ status: "queued" });
+    value(store.settleSurfaceSends("sender"));
+    expect(value(store.deliverSurfaceSends()).requestIds).toEqual(["sender"]);
+    expect(value(store.listProjectedMessageLinks("sender"))[0]?.messageIds).toHaveLength(1);
+  } finally {
+    f.close();
   }
 });
