@@ -1663,6 +1663,7 @@ export class Surface implements ServerTool {
           }).then((result) => result.mapError((failure) => surfaceExternalFailure(failure))),
         );
       }
+      const readStartedAt = Date.now();
       const messages = yield* surfaceOperationResult(
         await target.resolved.adapter.listMsg(target.sessionRef, {
           limit: input.limit ?? 50,
@@ -1709,7 +1710,7 @@ export class Surface implements ServerTool {
         }
       }
 
-      discordSearch?.observeToolMessages(target.sessionRef, filtered);
+      discordSearch?.observeToolMessages(target.sessionRef, filtered, readStartedAt);
       return Result.ok(
         buildMessagesListOutput({
           session: target.sessionRef,
@@ -1757,9 +1758,10 @@ export class Surface implements ServerTool {
           }).then((result) => result.mapError((failure) => surfaceExternalFailure(failure))),
         );
       }
+      const readStartedAt = Date.now();
       const msg = yield* surfaceOperationResult(await target.resolved.adapter.readMsg(msgRef));
       if (!msg) {
-        discordSearch?.observeToolMessages(target.sessionRef, []);
+        discordSearch?.observeToolMessages(target.sessionRef, [], readStartedAt);
         return Result.ok(
           buildMessagesReadOutput({
             session: target.sessionRef,
@@ -1789,7 +1791,7 @@ export class Surface implements ServerTool {
           );
         }
       }
-      discordSearch?.observeToolMessages(target.sessionRef, [msg]);
+      discordSearch?.observeToolMessages(target.sessionRef, [msg], readStartedAt);
       let referenced =
         target.resolved.platform === "discord" && target.cfg
           ? yield* Result.await(

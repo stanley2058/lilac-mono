@@ -498,7 +498,7 @@ export class DiscordSurfaceStore {
         is_chat=excluded.is_chat,
         reply_to_channel_id=excluded.reply_to_channel_id,
         reply_to_message_id=excluded.reply_to_message_id,
-        deleted=excluded.deleted,
+        deleted=MAX(deleted, excluded.deleted),
         updated_ts=excluded.updated_ts;
       `,
       [

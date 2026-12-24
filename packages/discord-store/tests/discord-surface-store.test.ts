@@ -101,6 +101,31 @@ describe("discord surface store message relations", () => {
 
     store.close();
   });
+
+  it("keeps a deleted relation deleted when an older read of the message is stored", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const relation = (messageId: string, authorId: string, ts: number) => ({
+      channelId: "c1",
+      messageId,
+      authorId,
+      ts,
+      isChat: true,
+      updatedTs: ts,
+    });
+    store.upsertMessageRelation(relation("100", "u1", 100));
+    store.upsertMessageRelation(relation("200", "u2", 200));
+    store.upsertMessageRelation(relation("300", "u1", 300));
+
+    store.markMessageRelationDeleted({ channelId: "c1", messageId: "200", updatedTs: 400 });
+    store.upsertMessageRelation(relation("200", "u2", 200));
+
+    expect(
+      store
+        .listMessageRelationsBeforeOrAt({ channelId: "c1", messageId: "300", limit: 10 })
+        .map((row) => row.message_id),
+    ).toEqual(["100", "300"]);
+    store.close();
+  });
 });
 
 describe("discord surface store relays", () => {

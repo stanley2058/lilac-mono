@@ -349,7 +349,11 @@ export class DiscordSearchStore {
     }
   }
 
-  upsertMessages(messages: readonly SurfaceMessage[]): number {
+  /**
+   * `readStartedAt` marks messages that were read from Discord, which a gateway event can overtake.
+   * Leave it out for a gateway event.
+   */
+  upsertMessages(messages: readonly SurfaceMessage[], readStartedAt?: number): number {
     const now = Date.now();
     let wrote = 0;
     const prunedCacheBlobs = new Map<string, BlobRefV1>();
@@ -395,14 +399,22 @@ export class DiscordSearchStore {
             deleted=excluded.deleted,
             updated_ts=excluded.updated_ts,
             attachments_hash=excluded.attachments_hash
-          WHERE discord_search_messages.guild_id IS NOT excluded.guild_id
+          WHERE discord_search_messages.deleted = 0
+            AND COALESCE(excluded.edited_ts, 0) >= COALESCE(discord_search_messages.edited_ts, 0)
+            -- An embed update keeps the edit time. discord.js can also give old text the new edit
+            -- time, because it applies a read to a copy of the cached message.
+            AND (
+              COALESCE(excluded.edited_ts, 0) > COALESCE(discord_search_messages.edited_ts, 0)
+              OR discord_search_messages.updated_ts < COALESCE(?, discord_search_messages.updated_ts + 1)
+            )
+            AND (discord_search_messages.guild_id IS NOT excluded.guild_id
              OR discord_search_messages.user_id IS NOT excluded.user_id
              OR discord_search_messages.user_name IS NOT excluded.user_name
              OR discord_search_messages.text IS NOT excluded.text
              OR discord_search_messages.ts IS NOT excluded.ts
              OR discord_search_messages.edited_ts IS NOT excluded.edited_ts
              OR discord_search_messages.deleted IS NOT excluded.deleted
-             OR discord_search_messages.attachments_hash IS NOT excluded.attachments_hash;
+             OR discord_search_messages.attachments_hash IS NOT excluded.attachments_hash);
           `,
           [
             message.session.channelId,
@@ -416,6 +428,7 @@ export class DiscordSearchStore {
             message.deleted ? 1 : 0,
             now,
             attachmentsHash,
+            readStartedAt ?? null,
           ],
         );
         if (result.changes > 0 && existingAttachmentHash !== attachmentsHash) {
@@ -478,14 +491,18 @@ export class DiscordSearchStore {
     return wrote;
   }
 
+  /** Discord never restores a message, so a message that is not indexed yet also gets a deleted row. */
   markDeleted(input: { channelId: string; messageId: string }): void {
     this.db.run(
       `
-      UPDATE discord_search_messages
-      SET deleted = 1, updated_ts = ?
-      WHERE channel_id = ? AND message_id = ?;
+      INSERT INTO discord_search_messages (
+        channel_id, message_id, user_id, text, ts, deleted, updated_ts
+      ) VALUES (?, ?, '', '', 0, 1, ?)
+      ON CONFLICT(channel_id, message_id) DO UPDATE SET
+        deleted=excluded.deleted,
+        updated_ts=excluded.updated_ts;
       `,
-      [Date.now(), input.channelId, input.messageId],
+      [input.channelId, input.messageId, Date.now()],
     );
   }
 
@@ -776,9 +793,13 @@ export class DiscordSearchService {
     return this.params.store.attachmentCacheAccess();
   }
 
-  observeToolMessages(session: SessionRef, messages: readonly SurfaceMessage[]): void {
+  observeToolMessages(
+    session: SessionRef,
+    messages: readonly SurfaceMessage[],
+    readStartedAt: number,
+  ): void {
     if (session.platform !== "discord") return;
-    this.indexMessages(session.channelId, messages);
+    this.indexMessages(session.channelId, messages, readStartedAt);
     this.params.onMessagesIndexed?.(session.channelId);
   }
 
@@ -795,6 +816,7 @@ export class DiscordSearchService {
         return;
       }
     }
+    const readStartedAt = Date.now();
     const result = await adapter.readMsg(ref);
     const message = result.match({
       ok: (value) => value,
@@ -806,7 +828,7 @@ export class DiscordSearchService {
       },
     });
     if (!message) return;
-    this.observeToolMessages(message.session, [message]);
+    this.observeToolMessages(message.session, [message], readStartedAt);
   }
 
   observeToolDeletion(ref: MsgRef): void {
@@ -853,10 +875,14 @@ export class DiscordSearchService {
   }
 
   /** A write that throws leaves the channel without a repair time, so its next message repairs it. */
-  private indexMessages(channelId: string, messages: readonly SurfaceMessage[]): number {
+  private indexMessages(
+    channelId: string,
+    messages: readonly SurfaceMessage[],
+    readStartedAt?: number,
+  ): number {
     const healedAt = this.healTimestampsByChannel.get(channelId);
     this.healTimestampsByChannel.delete(channelId);
-    const indexed = this.params.store.upsertMessages(messages);
+    const indexed = this.params.store.upsertMessages(messages, readStartedAt);
     if (healedAt !== undefined) this.healTimestampsByChannel.set(channelId, healedAt);
     return indexed;
   }
@@ -905,6 +931,7 @@ export class DiscordSearchService {
     {
       const attempt = await Result.tryPromise({
         try: async () => {
+          const readStartedAt = Date.now();
           const messages = await this.params.adapter.listMsg(input.sessionRef, {
             limit,
           });
@@ -924,7 +951,7 @@ export class DiscordSearchService {
               };
             },
             ok: (value) => () => {
-              const indexed = this.indexMessages(input.sessionRef.channelId, value);
+              const indexed = this.indexMessages(input.sessionRef.channelId, value, readStartedAt);
               if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
               return {
                 attempted: true,

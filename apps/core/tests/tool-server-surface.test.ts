@@ -1,5 +1,5 @@
 import { toReplyChainMessage } from "@stanley2058/lilac-surface-discord/request-composition/reply-chain";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
@@ -346,6 +346,57 @@ describe("tool-server surface", () => {
       expect(notifications).toHaveLength(5);
     } finally {
       store.close();
+    }
+  });
+
+  it.each([
+    ["surface.messages.list", { limit: 1 }],
+    ["surface.messages.read", { messageId: "111111111111111111" }],
+  ] as const)("does not index an old message that %s read before an update", async (tool, args) => {
+    const channelId = "123456789012345678";
+    const session = { platform: "discord" as const, channelId };
+    const message: SurfaceMessage = {
+      ref: { ...session, messageId: "111111111111111111" },
+      session,
+      userId: "bot",
+      text: "without embed",
+      ts: 1,
+    };
+    let now = 1_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const updateDuringRead = () => {
+      now += 1;
+      discordSearch.onMessageUpdated({ ...message, text: "with embed" });
+    };
+    class OvertakenAdapter extends FakeAdapter {
+      override async listMsg(...input: Parameters<FakeAdapter["listMsg"]>) {
+        updateDuringRead();
+        return super.listMsg(...input);
+      }
+      override async readMsg(ref: MsgRef) {
+        updateDuringRead();
+        return super.readMsg(ref);
+      }
+    }
+    const adapter = new OvertakenAdapter([], { [channelId]: [message] });
+    const store = new DiscordSearchStore(":memory:");
+    const discordSearch = new DiscordSearchService({ adapter, store });
+    const surface = new Surface({
+      adapter,
+      discordSearch,
+      config: testConfig({
+        surface: { discord: { botName: "lilac", allowedChannelIds: [channelId] } },
+      }),
+    });
+    try {
+      store.upsertMessages([message]);
+      await surface.call(tool, { client: "discord", sessionId: channelId, ...args });
+      expect(store.getIndexedMessage({ channelId, messageId: message.ref.messageId })?.text).toBe(
+        "with embed",
+      );
+    } finally {
+      store.close();
+      clock.mockRestore();
     }
   });
 

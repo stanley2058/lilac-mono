@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   LimitOpts,
   SessionRef,
@@ -459,7 +460,9 @@ describe("discord search store", () => {
         if (failed === "repair") failNextWriteOfMissed();
         await service.onMessageCreated(message("first", 1));
         if (failed !== "repair") {
-          store.markDeleted({ channelId: "123", messageId: "missed" });
+          const earlier = spyOn(Date, "now").mockReturnValue(Date.now() - 1);
+          store.upsertMessages([{ ...missed, text: "outdated" }]);
+          earlier.mockRestore();
           failNextWriteOfMissed();
         }
         if (failed === "message")
@@ -467,15 +470,15 @@ describe("discord search store", () => {
         if (failed === "edit")
           expect(() => service.onMessageUpdated(missed)).toThrow("database is locked");
         if (failed === "tool read")
-          expect(() => service.observeToolMessages(missed.session, [missed])).toThrow(
+          expect(() => service.observeToolMessages(missed.session, [missed], Date.now())).toThrow(
             "database is locked",
           );
         expect(adapter.listCalls).toHaveLength(1);
 
         await service.onMessageCreated(message("next", 3));
         expect(adapter.listCalls).toHaveLength(2);
-        expect(store.getIndexedMessage({ channelId: "123", messageId: "missed" })?.deleted).toBe(
-          false,
+        expect(store.getIndexedMessage({ channelId: "123", messageId: "missed" })?.text).toBe(
+          "missed",
         );
 
         await service.onMessageCreated(message("last", 4));
@@ -485,6 +488,174 @@ describe("discord search store", () => {
       }
     },
   );
+
+  describe("a gateway event during a read from Discord", () => {
+    const session = { platform: "discord" as const, channelId: "123" };
+    const message = (
+      messageId: string,
+      text: string,
+      input: { editedTs?: number; attachmentId?: string } = {},
+    ): SurfaceMessage => ({
+      ref: { ...session, messageId },
+      session,
+      userId: "u1",
+      text,
+      ts: 1,
+      editedTs: input.editedTs,
+      raw: input.attachmentId
+        ? { attachments: [{ id: input.attachmentId, url: "https://cdn.discordapp.com/a" }] }
+        : undefined,
+    });
+
+    async function readWithEvent(input: {
+      reader: "repair" | "tool refresh";
+      indexed?: SurfaceMessage;
+      page: SurfaceMessage;
+      event?: (service: DiscordSearchService) => void;
+      eventInSameMs?: boolean;
+    }) {
+      let now = 1_000;
+      const clock = spyOn(Date, "now").mockImplementation(() => now);
+      const store = new DiscordSearchStore(":memory:");
+      const adapter = {
+        async listMsg() {
+          return Result.ok([await read()]);
+        },
+        async readMsg() {
+          return Result.ok(await read());
+        },
+      };
+      const service = new DiscordSearchService({ adapter, store });
+
+      async function read() {
+        if (!input.eventInSameMs) now += 1;
+        input.event?.(service);
+        return input.page;
+      }
+
+      try {
+        if (input.indexed) store.upsertMessages([input.indexed]);
+        now += 1;
+        if (input.reader === "repair") await service.onMessageCreated(message("new", "new"));
+        else await service.refreshToolMessage(adapter as unknown as SurfaceAdapter, input.page.ref);
+        return {
+          row: store.getIndexedMessage({ channelId: "123", messageId: input.page.ref.messageId }),
+          live: store
+            .listIndexedMessagesBefore({
+              channelId: "123",
+              before: { messageId: "zz", ts: 2 },
+              limit: 10,
+            })
+            .map((entry) => entry.ref.messageId),
+        };
+      } finally {
+        store.close();
+        clock.mockRestore();
+      }
+    }
+
+    const readers = ["repair", "tool refresh"] as const;
+
+    it.each(
+      readers.flatMap((reader) => [
+        { reader, indexed: true },
+        { reader, indexed: false },
+      ]),
+    )("keeps a message deleted: $reader, already indexed=$indexed", async ({ reader, indexed }) => {
+      const page = message("m1", "removed after an edit that no event reported", { editedTs: 5 });
+      const result = await readWithEvent({
+        reader,
+        indexed: indexed ? message("m1", "original") : undefined,
+        page,
+        event: (service) => service.onMessageDeleted(page.ref),
+      });
+      expect(result.row?.deleted).toBe(true);
+      expect(result.live).not.toContain("m1");
+    });
+
+    it.each(
+      readers.flatMap((reader) => [
+        { reader, change: "an edit", pageEditedTs: undefined, eventEditedTs: 5 },
+        { reader, change: "a second edit", pageEditedTs: 5, eventEditedTs: 9 },
+        {
+          reader,
+          change: "an edit whose time the page has with the old text",
+          pageEditedTs: 5,
+          eventEditedTs: 5,
+        },
+        {
+          reader,
+          change: "an embed update of an unedited message",
+          pageEditedTs: undefined,
+          eventEditedTs: undefined,
+        },
+      ]),
+    )("keeps $change: $reader", async ({ reader, pageEditedTs, eventEditedTs }) => {
+      const { row } = await readWithEvent({
+        reader,
+        indexed: message("m1", "old", { attachmentId: "old" }),
+        page: message("m1", "old", { editedTs: pageEditedTs, attachmentId: "old" }),
+        event: (service) =>
+          service.onMessageUpdated(
+            message("m1", "new", { editedTs: eventEditedTs, attachmentId: "new" }),
+          ),
+      });
+      expect(row).toMatchObject({
+        text: "new",
+        editedTs: eventEditedTs,
+        attachments: [{ id: "new" }],
+      });
+    });
+
+    it.each(readers)(
+      "keeps an event in the millisecond in which the read began: %s",
+      async (reader) => {
+        const { row } = await readWithEvent({
+          reader,
+          indexed: message("m1", "old"),
+          page: message("m1", "old"),
+          event: (service) => service.onMessageUpdated(message("m1", "new")),
+          eventInSameMs: true,
+        });
+        expect(row).toMatchObject({ text: "new" });
+      },
+    );
+
+    it.each(
+      readers.flatMap((reader) => [
+        { reader, change: "an edit", editedTs: 5 },
+        { reader, change: "an embed update", editedTs: undefined },
+      ]),
+    )("indexes $change that no event reported: $reader", async ({ reader, editedTs }) => {
+      const { row } = await readWithEvent({
+        reader,
+        indexed: message("m1", "old"),
+        page: message("m1", "new", { editedTs }),
+      });
+      expect(row).toMatchObject({ text: "new", editedTs });
+    });
+  });
+
+  it("ignores a gateway event that is older than the indexed edit", () => {
+    const store = new DiscordSearchStore(":memory:");
+    const service = new DiscordSearchService({ adapter: new FakeSearchAdapter({}), store });
+    const original: SurfaceMessage = {
+      ref: { platform: "discord", channelId: "123", messageId: "m1" },
+      session: { platform: "discord", channelId: "123" },
+      userId: "u1",
+      text: "original",
+      ts: 1,
+    };
+    try {
+      service.onMessageUpdated({ ...original, text: "edited", editedTs: 5 });
+      expect(service.onMessageUpdated(original)).toMatchObject({
+        after: { text: "edited" },
+        changed: false,
+      });
+    } finally {
+      store.close();
+    }
+  });
 });
 
 it("stores a message when another connection starts to write at the same time", () => {
