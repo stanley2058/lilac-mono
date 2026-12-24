@@ -1,16 +1,36 @@
-import { linkPreviewUrl, readPublicResource } from "./public-resource";
+import { linkPreviewUrl, type PublicResourceFailure, readPublicResource } from "./public-resource";
 export { isPublicLinkAddress, linkPreviewUrl } from "./public-resource";
-import { Result, TaggedError } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { oembedPage, oembedSource } from "./link-oembed";
 import type { LinkPreview } from "./link-preview-parser";
 import { createLinkPreviewParser } from "./link-preview-worker-client";
 
 class LinkPreviewFailure extends TaggedError("LinkPreviewFailure")<{ message: string }> {}
 const unavailable = () => new LinkPreviewFailure({ message: "Link preview unavailable" });
 
+// Leaves time to read and parse the page itself within the preview deadline.
+const OEMBED_TIMEOUT_MS = 2500;
 const parseInWorker = createLinkPreviewParser();
 
-export async function readPublicPage(url: URL, signal: AbortSignal) {
-  return (await readPublicResource(url, signal, "page")).map((reply) => ({
+async function readOembedPage(url: URL, signal: AbortSignal, read: typeof readPublicResource) {
+  const source = oembedSource(url);
+  if (!source) return undefined;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(OEMBED_TIMEOUT_MS)]);
+  const reply = await read(source.endpoint, deadline, "json");
+  return reply.match({
+    ok: ({ bytes }) => oembedPage(source, bytes.toString("utf8")),
+    err: () => undefined,
+  });
+}
+
+export async function readPublicPage(
+  url: URL,
+  signal: AbortSignal,
+  read = readPublicResource,
+): Promise<ResultType<{ html: string; location?: string }, PublicResourceFailure>> {
+  const embedded = await readOembedPage(url, signal, read);
+  if (embedded) return Result.ok({ html: embedded });
+  return (await read(url, signal, "page")).map((reply) => ({
     html: reply.bytes.toString("utf8"),
     ...(reply.location ? { location: reply.location } : {}),
   }));

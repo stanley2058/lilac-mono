@@ -49,7 +49,7 @@ export function linkPreviewUrl(value: string, base?: string): URL | undefined {
 }
 
 export type PublicResourceReply = { bytes: Buffer; mediaType: string; location?: string };
-export type PublicResourceKind = "page" | "image";
+export type PublicResourceKind = "page" | "image" | "json";
 const imageTypes = new Set([
   "image/png",
   "image/jpeg",
@@ -62,7 +62,12 @@ const imageTypes = new Set([
   "image/bmp",
 ]);
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_PAGE_BYTES = 1_048_576;
+export const MAX_PAGE_BYTES = 1_048_576;
+const acceptedTypes: Record<PublicResourceKind, ReadonlySet<string>> = {
+  page: new Set(["text/html", "application/xhtml+xml"]),
+  image: imageTypes,
+  json: new Set(["application/json"]),
+};
 
 // Pin the checked IP so DNS cannot rebind between validation and connection.
 function pinnedRequestOptions(url: URL, address: PublicAddress, accept: string) {
@@ -75,7 +80,13 @@ function pinnedRequestOptions(url: URL, address: PublicAddress, accept: string) 
     path: `${url.pathname}${url.search}`,
     // TLS server names cannot be IP addresses; the certificate is then checked against the address.
     ...(isIP(hostname) ? {} : { servername: hostname }),
-    headers: { host: url.host, accept, "accept-encoding": "identity" },
+    headers: {
+      host: url.host,
+      accept,
+      "accept-encoding": "identity",
+      // Some public sites refuse requests without a user agent.
+      "user-agent": navigator.userAgent,
+    },
     agent: false as const,
   };
 }
@@ -93,11 +104,7 @@ export function requestPublicResource(
         const get = url.protocol === "https:" ? getHttps : getHttp;
         return get(
           {
-            ...pinnedRequestOptions(
-              url,
-              address,
-              kind === "image" ? [...imageTypes].join(", ") : "text/html, application/xhtml+xml",
-            ),
+            ...pinnedRequestOptions(url, address, [...acceptedTypes[kind]].join(", ")),
             signal,
           },
           (response) => {
@@ -120,15 +127,13 @@ export function requestPublicResource(
               status < 200 ||
               status >= 300 ||
               !contentType ||
-              !(kind === "image"
-                ? imageTypes.has(contentType)
-                : ["text/html", "application/xhtml+xml"].includes(contentType))
+              !acceptedTypes[kind].has(contentType)
             ) {
               resolve(Result.err(unavailable()));
               response.destroy();
               return;
             }
-            if (kind === "image" && Number(response.headers["content-length"]) > maxBytes) {
+            if (kind !== "page" && Number(response.headers["content-length"]) > maxBytes) {
               resolve(Result.err(unavailable()));
               response.destroy();
               return;
@@ -136,7 +141,7 @@ export function requestPublicResource(
             const chunks: Buffer[] = [];
             let bytes = 0;
             response.on("data", (chunk: Buffer) => {
-              if (kind === "image" && bytes + chunk.length > maxBytes) {
+              if (kind !== "page" && bytes + chunk.length > maxBytes) {
                 resolve(Result.err(unavailable()));
                 response.destroy();
                 return;
@@ -215,14 +220,8 @@ function requestPinnedUrl(
     const started = Result.try({
       try: () => {
         const get = url.protocol === "https:" ? getHttps : getHttp;
-        const options = pinnedRequestOptions(url, address, init.accept);
         return get(
-          {
-            ...options,
-            // Some public sites refuse requests without a user agent.
-            headers: { ...options.headers, "user-agent": navigator.userAgent },
-            signal: init.signal,
-          },
+          { ...pinnedRequestOptions(url, address, init.accept), signal: init.signal },
           (message) => {
             const encoding = message.headers["content-encoding"];
             // The request asks for an unencoded body, and nothing here decodes one.

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Result } from "better-result";
-import { MAX_IMAGE_BYTES, readPublicResource, requestPublicResource } from "./public-resource";
+import {
+  MAX_IMAGE_BYTES,
+  MAX_PAGE_BYTES,
+  readPublicResource,
+  requestPublicResource,
+} from "./public-resource";
 import { handleRemoteImage, resolveRemoteImage } from "./remote-image";
 
 const cleanup: (() => void)[] = [];
@@ -27,6 +32,7 @@ describe("remote images", () => {
       expect(request.headers.get("cookie")).toBeNull();
       expect(request.headers.get("authorization")).toBeNull();
       expect(request.headers.get("referer")).toBeNull();
+      expect(request.headers.get("user-agent")).toBe(navigator.userAgent);
       return new Response("image bytes", {
         headers: { "Content-Type": "image/png", "Cross-Origin-Resource-Policy": "same-origin" },
       });
@@ -68,6 +74,18 @@ describe("remote images", () => {
         ),
     );
     expect((await readTestServer(chunked)).isErr()).toBe(true);
+  });
+
+  test("rejects JSON over the size limit instead of cutting it off", async () => {
+    const url = upstream(
+      () =>
+        new Response(`{}${" ".repeat(MAX_PAGE_BYTES)}`, {
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const address = { address: "127.0.0.1", family: 4 };
+    const reply = await requestPublicResource(url, address, AbortSignal.timeout(1000), "json");
+    expect(reply.isErr()).toBe(true);
   });
 
   test("cancellation interrupts an unfinished body", async () => {

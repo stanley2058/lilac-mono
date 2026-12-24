@@ -3852,6 +3852,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
                 category: "persistence" as const,
               }),
             ),
+            {
+              identity: {
+                module: "src/surface/native/link-oembed.ts",
+                exportName: "decodeOembedReply",
+              },
+              category: "wire" as const,
+            },
             ...["parseNativeTitle", "parseNativeTitle.andThen.<callback@1>"].map((exportName) => ({
               identity: { module: "src/surface/native/title-generation.ts", exportName },
               category: "wire" as const,

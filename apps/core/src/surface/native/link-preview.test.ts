@@ -7,6 +7,7 @@ import {
   resolveLinkPreview,
 } from "./link-preview";
 import { parseLinkPreview } from "./link-preview-parser";
+import { PublicResourceFailure } from "./public-resource";
 import { createLinkPreviewParser } from "./link-preview-worker-client";
 
 describe("link previews", () => {
@@ -111,6 +112,100 @@ describe("link previews", () => {
     });
     expect(visited).toEqual(["https://example.com/start", "https://example.com/news/page"]);
     expect(result.icon).toBe("https://example.com/news/logo.png");
+  });
+  test("reads an X post from its oEmbed reply, also after a redirect", async () => {
+    const reads: string[] = [];
+    const preview = await resolveLinkPreview("https://short.example/a", undefined, (url, signal) =>
+      readPublicPage(url, signal, async (target, _signal, kind) => {
+        reads.push(`${kind} ${target.href}`);
+        if (kind === "page")
+          return Result.ok({
+            bytes: Buffer.alloc(0),
+            mediaType: "text/html",
+            location: "https://twitter.com/ada/status/42?s=20",
+          });
+        return Result.ok({
+          bytes: Buffer.from(
+            JSON.stringify({
+              author_name: 'Ada "A" <L>',
+              author_url: "https://x.com/ada",
+              html: '<blockquote><p lang="en">a &lt; b &amp; "c"<br><br>see <a href="https://t.co/1">@lilac</a> <a href="https://t.co/2">pic.twitter.com/Ab1</a></p>&mdash; Ada</blockquote>',
+            }),
+          ),
+          mediaType: "application/json",
+        });
+      }),
+    );
+    expect(reads).toEqual([
+      "page https://short.example/a",
+      "json https://publish.x.com/oembed?omit_script=1&url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F42",
+    ]);
+    expect(preview).toEqual({
+      title: "Ada “A” <L> (@ada) on X",
+      description: "a < b & “c” see @lilac",
+      image: undefined,
+      icon: "https://twitter.com/favicon.ico",
+    });
+  });
+  test("reads a Reddit post from its oEmbed reply", async () => {
+    let endpoint = "";
+    const preview = await resolveLinkPreview(
+      "https://old.reddit.com/comments/5q4qmg",
+      undefined,
+      (url, signal) =>
+        readPublicPage(url, signal, async (target) => {
+          endpoint = target.href;
+          return Result.ok({
+            bytes: Buffer.from('{"title":"Out with 2016, in with 2017","author_name":"spez"}'),
+            mediaType: "application/json",
+          });
+        }),
+    );
+    expect(endpoint).toBe(
+      "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fall%2Fcomments%2F5q4qmg",
+    );
+    expect(preview.title).toBe("Out with 2016, in with 2017");
+    expect(preview.description).toBe("Posted by u/spez");
+  });
+  test("reads the page when the link is not a post or its oEmbed reply is unusable", async () => {
+    const page = { bytes: Buffer.from("<title>Page</title>"), mediaType: "text/html" };
+    for (const [href, kinds] of [
+      ["https://x.com/ada", ["page"]],
+      ["https://www.reddit.com/r/programming/", ["page"]],
+      ["https://x.com.example.com/ada/status/42", ["page"]],
+      ["https://x.com/ada/status/42bad", ["page"]],
+      ["https://x.com:8443/ada/status/42", ["page"]],
+      ["https://www.reddit.com/r/a/comments/42.json", ["page"]],
+      ["https://x.com/ada/status/42", ["json", "page"]],
+      ["https://www.reddit.com/r/a/comments/42/", ["json", "page"]],
+    ] as const) {
+      for (const body of ["not json", "{}", '{"title":" ","author_name":"a","html":"<p>"}']) {
+        const reads: string[] = [];
+        const reply = await readPublicPage(
+          new URL(href),
+          new AbortController().signal,
+          async (_url, _signal, kind) => {
+            reads.push(kind);
+            return Result.ok(kind === "json" ? { ...page, bytes: Buffer.from(body) } : page);
+          },
+        );
+        expect(reads).toEqual([...kinds]);
+        expect(reply.unwrap().html).toBe("<title>Page</title>");
+      }
+    }
+  });
+  test("reads the page when the oEmbed request runs out of time", async () => {
+    using timeout = spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+    const reply = await readPublicPage(
+      new URL("https://x.com/ada/status/42"),
+      new AbortController().signal,
+      async (_url, signal) =>
+        signal.aborted
+          ? Result.err(new PublicResourceFailure({ message: "aborted" }))
+          : Result.ok({ bytes: Buffer.from("<title>Page</title>"), mediaType: "text/html" }),
+    );
+    expect(timeout).toHaveBeenCalledTimes(1);
+    expect(reply.unwrap().html).toBe("<title>Page</title>");
   });
   test("bounds redirect loops and rejects redirects to non-HTTP schemes", async () => {
     let requests = 0;
