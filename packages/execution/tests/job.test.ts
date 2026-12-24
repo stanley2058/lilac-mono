@@ -1,11 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Result } from "better-result";
 
-import type { JobRecord } from "../src/jobs/job-domain";
+import { JOB_LIMITS, type JobRecord } from "../src/jobs/job-domain";
 import { JobService } from "../src/jobs/job-service";
-import { SqliteJobStore } from "../src/jobs/job-store";
+import { JobStoreFailed, SqliteJobStore } from "../src/jobs/job-store";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { bashBackgroundInputSchema } from "../src/bash-background";
 import { bashToolWithCwd } from "../src/bash";
@@ -71,10 +80,20 @@ describe("bash background and the job tool", () => {
     });
   }
 
-  function execute(tool: ToolLike, input: Record<string, unknown>, callContext: unknown) {
+  function execute(
+    tool: ToolLike,
+    input: Record<string, unknown>,
+    callContext: unknown,
+    abortSignal?: AbortSignal,
+  ) {
     return tool.execute!(
       input as never,
-      { toolCallId: crypto.randomUUID(), messages: [], context: callContext } as never,
+      {
+        toolCallId: crypto.randomUUID(),
+        messages: [],
+        context: callContext,
+        abortSignal,
+      } as never,
     ) as Promise<Record<string, any>>;
   }
 
@@ -84,17 +103,21 @@ describe("bash background and the job tool", () => {
       context?: unknown;
       modes?: readonly ["await"] | readonly ["await", "service"];
       runProfile?: string;
+      detachAfterMs?: number;
+      env?: Record<string, string>;
+      abortSignal?: AbortSignal;
     } = {},
   ) {
     const created = bashToolWithCwd(workspace, {
-      environmentProvider: async () => ({}),
+      environmentProvider: async () => options.env ?? {},
       background: {
         service: jobs,
         modes: options.modes ?? ["await", "service"],
         runProfile: options.runProfile ?? "primary",
+        ...(options.detachAfterMs === undefined ? {} : { detachAfterMs: options.detachAfterMs }),
       },
     }).bash;
-    return execute(created, input, options.context ?? context);
+    return execute(created, input, options.context ?? context, options.abortSignal);
   }
 
   function job(input: Record<string, unknown>, callContext: unknown = context) {
@@ -107,7 +130,10 @@ describe("bash background and the job tool", () => {
       background: "service",
       label: "dev server",
     });
-    expect(started).toMatchObject({ exitCode: 0, job: { label: "dev server", mode: "service" } });
+    expect(started).toMatchObject({
+      exitCode: null,
+      job: { label: "dev server", mode: "service" },
+    });
     const { jobId } = started["job"];
     expect(started["job"].status).toBe("running");
     expect(started["stdout"]).toContain(jobId);
@@ -190,5 +216,115 @@ describe("bash background and the job tool", () => {
     expect(formatJobToolArgs({ action: "read", jobId: "job_1" })).toBe("read job_1");
     expect(formatJobToolArgs({ action: "list" })).toBe("list");
     expect(formatJobToolArgs({ action: "start", label: "build" })).toBe("job");
+  });
+
+  describe("a slow foreground command", () => {
+    const waitForGate = "until [ -e gate ]; do sleep 0.02; done";
+    const openGate = () => writeFileSync(path.join(workspace, "gate"), "");
+    const jobLog = (jobId: string) => readFileSync(path.join(dir, "logs", `${jobId}.log`), "utf8");
+
+    it("becomes an await job of the same process", async () => {
+      const slow = await bash(
+        { command: `echo $$; ${waitForGate}; echo late >&2; exit 3`, timeoutMs: 600_000 },
+        { detachAfterMs: 20 },
+      );
+      expect(slow).toMatchObject({ exitCode: null, job: { mode: "await", status: "running" } });
+      expect(slow["executionError"]).toBeUndefined();
+      const { jobId } = slow["job"];
+      expect(slow["stderr"]).toContain(jobId);
+      expect(jobs.hasActiveAwait(context.requestId)).toBe(true);
+
+      openGate();
+      const ended = await untilEnded(jobId);
+      expect(ended).toMatchObject({ status: "exited", exitCode: 3, delivery: "pending" });
+      expect(ended.deadlineAt - ended.createdAt).toBe(600_000);
+      expect(jobLog(jobId)).toBe(`${ended.pid}\nlate\n`);
+    });
+
+    it("keeps all output in order when much of it came before the move", async () => {
+      const slow = await bash(
+        { command: `seq 1 400000; ${waitForGate}; seq 400001 400010` },
+        { detachAfterMs: 20 },
+      );
+      openGate();
+      const { jobId } = slow["job"];
+      await untilEnded(jobId);
+      const lines = jobLog(jobId).trimEnd().split("\n");
+      expect(lines).toHaveLength(400_010);
+      expect(lines.every((line, index) => line === String(index + 1))).toBe(true);
+    });
+
+    it("survives an abort of the tool call after the move, and stops with its request", async () => {
+      const controller = new AbortController();
+      const slow = await bash(
+        { command: "sleep 60" },
+        { detachAfterMs: 20, abortSignal: controller.signal },
+      );
+      const { jobId } = slow["job"];
+      controller.abort();
+      const read = await job({ action: "read", jobId });
+      expect(read["job"].status).toBe("running");
+
+      await jobs.stopAwaitJobs(context.requestId, "user_stop");
+      expect(await untilEnded(jobId)).toMatchObject({ status: "stopped", stopReason: "user_stop" });
+    });
+
+    it("stays in the foreground when no more jobs can run", async () => {
+      const running = await Promise.all(
+        Array.from({ length: JOB_LIMITS.maxRunningPerSession }, () =>
+          bash({ command: "sleep 60", background: "service" }),
+        ),
+      );
+      const refused = Promise.withResolvers<void>();
+      const reserve = store.reserve.bind(store);
+      using _reserve = spyOn(store, "reserve").mockImplementation((input) => {
+        const reserved = reserve(input);
+        refused.resolve();
+        return reserved;
+      });
+      const slow = bash({ command: `${waitForGate}; echo done` }, { detachAfterMs: 20 });
+      await refused.promise;
+      openGate();
+      expect(await slow).toMatchObject({ exitCode: 0, stdout: "done\n" });
+      await Promise.all(
+        running.map((started) => job({ action: "stop", jobId: started["job"].jobId })),
+      );
+    });
+
+    it("says that output may be missing when a daemon keeps the output open", async () => {
+      const slow = await bash(
+        {
+          command: `setsid sh -c 'touch ready; sleep 5' & until [ -e ready ]; do sleep 0.02; done; ${waitForGate}`,
+        },
+        { detachAfterMs: 20 },
+      );
+      openGate();
+      const { jobId } = slow["job"];
+      expect(await untilEnded(jobId)).toMatchObject({ exitCode: 0, outputTruncated: true });
+      expect(jobLog(jobId)).toContain("output may be missing");
+    });
+
+    it("keeps one owner when the store fails during the move", async () => {
+      const refused = Promise.withResolvers<void>();
+      using _get = spyOn(store, "get").mockImplementation(() => {
+        refused.resolve();
+        return Result.err(
+          new JobStoreFailed({ operation: "get", code: "SQLITE_BUSY", message: "busy" }),
+        );
+      });
+      const slow = bash({ command: `${waitForGate}; echo done` }, { detachAfterMs: 20 });
+      await refused.promise;
+      openGate();
+      expect(await slow).toMatchObject({ exitCode: 0, stdout: "done\n" });
+      expect(jobs.hasPendingEvents(context.sessionId)).toBe(false);
+      expect(jobs.hasActiveAwait(context.requestId)).toBe(false);
+      expect(readdirSync(path.join(dir, "logs"))).toEqual([]);
+    });
+
+    it("leaves no log when it ends in time", async () => {
+      const result = await bash({ command: "seq 1 400000" });
+      expect(result).toMatchObject({ exitCode: 0 });
+      expect(readdirSync(path.join(dir, "logs"))).toEqual([]);
+    });
   });
 });

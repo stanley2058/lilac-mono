@@ -59,6 +59,8 @@ type ImageScriptOutput = {
   truncated: boolean;
 };
 
+export const IMAGE_SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
+
 function scriptFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({ kind, code: `image_script_${kind}`, message, retryable: false });
 }
@@ -84,7 +86,7 @@ export async function runImageScript(
   const literalSecrets = Object.values(providers).flatMap((provider) =>
     provider.apiKey ? [provider.apiKey] : [],
   );
-  const timeout = AbortSignal.timeout(10 * 60 * 1000);
+  const timeout = AbortSignal.timeout(IMAGE_SCRIPT_TIMEOUT_MS);
   const signal = opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const spawned = Result.try({
     try: () =>
@@ -143,8 +145,14 @@ export async function runImageScript(
   const settled = await Result.tryPromise({
     try: () =>
       Promise.all([
-        readSanitizedStreamTextCappedResult(child.stdout, 40 * 1024, { literalSecrets }),
-        readSanitizedStreamTextCappedResult(child.stderr, 40 * 1024, { literalSecrets }),
+        readSanitizedStreamTextCappedResult(child.stdout, 40 * 1024, {
+          literalSecrets,
+          stopSignal: signal,
+        }),
+        readSanitizedStreamTextCappedResult(child.stderr, 40 * 1024, {
+          literalSecrets,
+          stopSignal: signal,
+        }),
         exited,
       ]),
     catch: captureError,
@@ -170,7 +178,10 @@ export async function runImageScript(
   }
   if (timeout.aborted) {
     return Result.err(
-      scriptFailure("timeout", "Image script exceeded its 10-minute execution limit."),
+      scriptFailure(
+        "timeout",
+        "Image script exceeded its 10-minute execution limit. It may have taken effect, so check before you repeat it.",
+      ),
     );
   }
   return Result.all([stdout, stderr])

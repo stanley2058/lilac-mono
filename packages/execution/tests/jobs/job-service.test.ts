@@ -1,12 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync, readlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  readdirSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Panic, Result } from "better-result";
 
 import { JOB_LIMITS, type JobOwner, type JobRecord } from "../../src/jobs/job-domain";
-import { JobService, type JobWakeDelivery } from "../../src/jobs/job-service";
+import { JobOutputLog } from "../../src/jobs/job-output-log";
+import {
+  JobService,
+  type JobCaptureOutcome,
+  type JobWakeDelivery,
+} from "../../src/jobs/job-service";
 import { SqliteJobStore } from "../../src/jobs/job-store";
 
 const owner: JobOwner = {
@@ -47,7 +60,9 @@ describe("JobService", () => {
   let service: JobService;
   const services: JobService[] = [];
 
-  function createService(options: { now?: () => number } = {}): JobService {
+  function createService(
+    options: { now?: () => number; reportPanic?: (panic: Panic) => void } = {},
+  ): JobService {
     const created = new JobService({ store, logDir: path.join(dir, "logs"), ...options });
     services.push(created);
     return created;
@@ -118,6 +133,74 @@ describe("JobService", () => {
       "error",
     );
     expect(handles()).toBe(before);
+  });
+
+  it("deletes the pending output of commands that a crash ended", async () => {
+    const logDir = path.join(dir, "logs");
+    writeFileSync(path.join(logDir, "job_crashed.log.part"), "output");
+    const job = ok<JobRecord>(await start(service, "printf kept"));
+    await untilEnded(service, job.jobId);
+    createService().reconcileAfterRestart();
+    expect(readdirSync(logDir)).toEqual([`${job.jobId}.log`]);
+  });
+
+  describe("adoption", () => {
+    async function adopt(target: JobService, outputEnded: Promise<JobCaptureOutcome>) {
+      const candidate = target.createCandidate();
+      await candidate.output.append("stdout", "early\n");
+      await candidate.prepare();
+      const child = Bun.spawn(["true"], { detached: true });
+      return candidate.adopt({
+        owner,
+        toolCallId: crypto.randomUUID(),
+        label: "adopted",
+        redactedCommand: "true",
+        cwd: tmpdir(),
+        startedAt: Date.now(),
+        process: { pid: child.pid, exited: child.exited, outputEnded },
+      });
+    }
+
+    it("reports a Panic of the output capture and records no success", async () => {
+      const reported = Promise.withResolvers<Panic>();
+      const target = createService({ reportPanic: reported.resolve });
+      const panic = new Panic({ message: "capture invariant" });
+      const job = ok<JobRecord>(await adopt(target, Promise.resolve({ kind: "panic", panic })));
+      expect(await reported.promise).toBe(panic);
+      expect(ok<JobRecord | null>(store.get(job.jobId))?.status).toBe("running");
+    });
+
+    it("says in the log when output could not be read", async () => {
+      const job = ok<JobRecord>(await adopt(service, Promise.resolve({ kind: "incomplete" })));
+      await untilEnded(service, job.jobId);
+      expect(readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8")).toBe(
+        "early\n\n[Output capture ended early, so output may be missing]\n",
+      );
+      expect(ok<JobRecord | null>(store.get(job.jobId))?.outputTruncated).toBe(true);
+    });
+
+    it("reports a Panic that comes after the job stopped waiting for output", async () => {
+      const reported = Promise.withResolvers<Panic>();
+      const target = createService({ reportPanic: reported.resolve });
+      const capture = Promise.withResolvers<JobCaptureOutcome>();
+      const job = ok<JobRecord>(await adopt(target, capture.promise));
+      expect(await untilEnded(target, job.jobId)).toMatchObject({ outputTruncated: true });
+      const panic = new Panic({ message: "late capture invariant" });
+      capture.resolve({ kind: "panic", panic });
+      expect(await reported.promise).toBe(panic);
+    });
+  });
+
+  it("notes output that a full disk refused", async () => {
+    const log = new JobOutputLog({
+      handle: await open("/dev/full", "a"),
+      maxBytes: 1_000,
+      maxEndBytes: 1_000,
+    });
+    expect(log.hasUnwrittenOutput).toBe(false);
+    await log.append("stdout", "lost");
+    expect(log.hasUnwrittenOutput).toBe(true);
+    await log.close();
   });
 
   it("expires ended jobs during the hourly retention tick", async () => {

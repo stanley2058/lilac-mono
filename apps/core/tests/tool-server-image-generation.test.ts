@@ -199,7 +199,15 @@ describe("image script execution", () => {
     const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
     try {
       const running = runImageScript(
-        { code: "await fetch(providers.openai.baseURL); setInterval(() => {}, 1000);" },
+        {
+          // The daemon leaves the process group and keeps the output open after the kill.
+          code: `
+            Bun.spawn(["setsid", "sh", "-c", "touch ready; sleep 10"], { stdout: "inherit" });
+            while (!(await Bun.file("ready").exists())) await Bun.sleep(10);
+            await fetch(providers.openai.baseURL);
+            setInterval(() => {}, 1000);
+          `,
+        },
         { context: { cwd } },
       );
       await reached.promise;

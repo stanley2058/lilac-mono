@@ -156,6 +156,8 @@ export type ReserveJobInput = {
   readonly command: string;
   readonly cwd: string;
   readonly deadlineAt: number;
+  /** When the command started, if that was before this call. */
+  readonly createdAt?: number;
 };
 
 export type ReserveJobResult =
@@ -304,7 +306,7 @@ export class SqliteJobStore {
                   input.command,
                   input.cwd,
                   input.deadlineAt,
-                  this.#now(),
+                  input.createdAt ?? this.#now(),
                 );
             });
             const created = yield* this.requireJob(input.jobId);

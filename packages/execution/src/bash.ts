@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import {
   bashBackgroundInputSchema,
+  createBashDetachment,
   describeBashBackground,
   startBackgroundBash,
   type BashBackgroundFields,
@@ -73,7 +74,7 @@ const bashExecutionErrorSchema = z.discriminatedUnion("type", [
 export const bashOutputSchema = z.object({
   stdout: z.string(),
   stderr: z.string(),
-  exitCode: z.number().int(),
+  exitCode: z.number().int().nullable(),
   executionError: bashExecutionErrorSchema.optional(),
   job: jobSummarySchema.optional(),
   truncation: z
@@ -191,6 +192,16 @@ export function bashToolWithCwd(
       onActivity: opts.onActivity,
       controlCapability: opts.controlCapability,
       subagentProfile: opts.nativeProfile?.name,
+      ...(opts.background
+        ? {
+            detachment: createBashDetachment({
+              args: { ...payload, ...(label === undefined ? {} : { label }) },
+              options: opts.background,
+              context,
+              toolCallId,
+            }),
+          }
+        : {}),
     });
   };
 

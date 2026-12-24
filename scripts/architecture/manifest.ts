@@ -1482,6 +1482,13 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       {
         identity: {
           module: "packages/execution/src/bash-background.ts",
+          exportName: "createBashDetachment",
+        },
+        category: "request",
+      },
+      {
+        identity: {
+          module: "packages/execution/src/bash-background.ts",
           exportName: "startBackgroundBash",
         },
         category: "request",

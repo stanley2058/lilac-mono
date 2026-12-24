@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 export const JOB_LIMITS = {
+  /** A foreground command that still runs after this long becomes an await job. */
+  detachAfterMs: 60 * 1000,
+  /** How much output a foreground command can hold in memory before it writes a log. */
+  pendingOutputHeldBytes: 1024 * 1024,
   awaitDefaultTimeoutMs: 30 * 60 * 1000,
   serviceDefaultTimeoutMs: 4 * 60 * 60 * 1000,
   maxTimeoutMs: 24 * 60 * 60 * 1000,

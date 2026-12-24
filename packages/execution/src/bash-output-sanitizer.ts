@@ -557,6 +557,16 @@ export type SanitizedStreamTextResult = {
   totalBytes: number;
   capped: boolean;
   overflowFilePath?: string;
+  /** `stopSignal` ended the read before the stream did. */
+  wasStopped?: boolean;
+};
+
+/** Lets something else take over the output while the command still runs. */
+export type StreamHandoff = {
+  /** Receives all sanitized text from the start. */
+  readonly onText: (text: string) => Promise<void>;
+  /** Once this aborts, only `onText` gets the output, and the output kept here is dropped. */
+  readonly signal: AbortSignal;
 };
 
 export type StreamOutputBudget = {
@@ -692,6 +702,7 @@ export async function readSanitizedStreamTextCappedResult(
     overflowOperations?: BashOutputOverflowOperations;
     /** Ends the read early and returns the output captured so far. */
     stopSignal?: AbortSignal;
+    handoff?: StreamHandoff;
   },
 ): Promise<ResultType<SanitizedStreamTextResult, BashOutputReadError>> {
   if (!stream || typeof stream === "number") {
@@ -707,6 +718,7 @@ export async function readSanitizedStreamTextCappedResult(
   let overflowFilePath: string | undefined;
   let overflowSink: BashOverflowSink | undefined;
   let overflowFileCreated = false;
+  let wasStopped = false;
   const bufferedRawChunks: Buffer[] = [];
   let bufferedRawBytes = 0;
   const rawBufferLimit = getPreOverflowRawByteLimit(maxChars);
@@ -843,6 +855,7 @@ export async function readSanitizedStreamTextCappedResult(
     }
     const reader = acquired.value;
     const stopReading = () => {
+      wasStopped = true;
       void captureBashOutputPromise({
         operation: "cancelling the stream reader",
         run: () => reader.cancel(),
@@ -883,22 +896,41 @@ export async function readSanitizedStreamTextCappedResult(
       if (activity.isErr()) return activity.error;
       const budgetFailure = consumeOutputBudget(value.byteLength);
       if (budgetFailure) return budgetFailure;
-      await retainRawChunk(value);
-      if (deferredPanic) return "stop";
       const sanitized = captureBashOutputOperation({
         operation: "sanitizing output",
         run: () => sanitizer.write(value),
       });
       if (sanitized.isErr()) return sanitized.error;
+      // The spill of one stream must not let later output of the other stream overtake this text.
+      const shared = options?.handoff?.onText(sanitized.value);
+      await retainRawChunk(value);
+      await shared;
+      if (deferredPanic) return "stop";
       await consumeSanitizedText(sanitized.value);
       if (capped && !overflowSink) await flushBufferedRaw();
       return undefined;
     };
+    const handoffSignal = options?.handoff?.signal;
+    let isWaitingForOutput = false;
+    let dropped: Promise<void> | undefined;
+    const dropKeptOutput = () => {
+      capped = true;
+      dropped ??= failOverflow();
+    };
+    // A quiet command must not keep its spilled output on disk until it prints again.
+    const onHandoff = () => {
+      if (isWaitingForOutput) dropKeptOutput();
+    };
+    handoffSignal?.addEventListener("abort", onHandoff, { once: true });
     while (true) {
+      if (handoffSignal?.aborted) dropKeptOutput();
+      isWaitingForOutput = true;
       const read = await captureBashOutputPromise({
         operation: "reading the output stream",
         run: () => reader.read(),
       });
+      isWaitingForOutput = false;
+      await dropped;
       if (read.isErr()) {
         if (isPanic(read.error)) deferredPanic = read.error;
         else primaryError = read.error;
@@ -915,6 +947,7 @@ export async function readSanitizedStreamTextCappedResult(
       break;
     }
     options?.stopSignal?.removeEventListener("abort", stopReading);
+    handoffSignal?.removeEventListener("abort", onHandoff);
     if (!primaryError && !deferredPanic) {
       const ended = captureBashOutputOperation({
         operation: "finishing output sanitization",
@@ -923,7 +956,11 @@ export async function readSanitizedStreamTextCappedResult(
       if (ended.isErr()) {
         if (isPanic(ended.error)) deferredPanic = ended.error;
         else primaryError = ended.error;
-      } else await consumeSanitizedText(ended.value);
+      } else {
+        // The held text can be the start of a secret whose rest was still to come.
+        if (!wasStopped) await options?.handoff?.onText(ended.value);
+        await consumeSanitizedText(ended.value);
+      }
       if (!primaryError && !deferredPanic && capped && !overflowSink) await flushBufferedRaw();
       if (!primaryError && !deferredPanic && overflowSink) {
         const closed = await settleBashOutputCleanup("closing overflow output", () =>
@@ -979,7 +1016,14 @@ export async function readSanitizedStreamTextCappedResult(
     return await readSanitizedStreamTextCappedResult(response.body, maxChars, options);
   }
 
-  return Result.ok({ text, totalChars, totalBytes, capped, overflowFilePath });
+  return Result.ok({
+    text,
+    totalChars,
+    totalBytes,
+    capped,
+    overflowFilePath,
+    ...(wasStopped ? { wasStopped } : {}),
+  });
 }
 
 export async function readSanitizedStreamTextCapped(
@@ -993,6 +1037,7 @@ export async function readSanitizedStreamTextCapped(
     overflowOperations?: BashOutputOverflowOperations;
     /** Ends the read early and returns the output captured so far. */
     stopSignal?: AbortSignal;
+    handoff?: StreamHandoff;
   },
 ): Promise<SanitizedStreamTextResult> {
   return adaptToolResultToHost(

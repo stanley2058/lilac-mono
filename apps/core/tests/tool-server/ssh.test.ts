@@ -266,7 +266,12 @@ exit 143
         }),
       ).toMatchObject({
         status: "error",
-        error: { kind: "timeout", code: "ssh_timeout", retryable: true },
+        error: {
+          kind: "timeout",
+          code: "ssh_timeout",
+          message: expect.stringContaining("may have taken effect"),
+          retryable: false,
+        },
       });
     } finally {
       process.env.PATH = previousPath;

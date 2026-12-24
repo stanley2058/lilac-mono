@@ -304,6 +304,10 @@ function failHttpStop(server: TestServer, failure: Error) {
   return { [Symbol.dispose]: () => void jest.restoreAllMocks() };
 }
 
+function timeoutMessage(timeoutMs: number): string {
+  return `Tool call timed out after ${timeoutMs}ms. It may have taken effect, so check before you repeat it.`;
+}
+
 function useFakeTimers() {
   jest.useFakeTimers({ now: 0 });
   return { [Symbol.dispose]: () => void jest.useRealTimers() };
@@ -2087,9 +2091,7 @@ describe("createToolServer", () => {
 
     const callRes = await callResponse;
     expect(callRes.status).toBe(200);
-    expect(await callRes.json()).toEqual(
-      toolError("timeout", "tool_timeout", "Tool call timed out after 20ms", true),
-    );
+    expect(await callRes.json()).toEqual(toolError("timeout", "tool_timeout", timeoutMessage(20)));
 
     jest.advanceTimersByTime(11);
 
@@ -2200,7 +2202,7 @@ describe("createToolServer", () => {
     await started.promise;
     jest.advanceTimersByTime(10);
     expect(await (await response).json()).toEqual(
-      toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+      toolError("timeout", "tool_timeout", timeoutMessage(10)),
     );
     await contained.promise;
     expect(reported).toEqual([]);
@@ -2238,7 +2240,7 @@ describe("createToolServer", () => {
     await started.promise;
     jest.advanceTimersByTime(10);
     expect(await (await response).json()).toEqual(
-      toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+      toolError("timeout", "tool_timeout", timeoutMessage(10)),
     );
     await contained.promise;
     expect(reported).toEqual([]);
@@ -2271,6 +2273,61 @@ describe("createToolServer", () => {
 
     await server.reload();
     expect(await (await call("wedge.ok")).json()).toEqual({ status: "ok", value: { ok: true } });
+  });
+
+  it("lets ssh.run pass the default deadline without holding back a reload", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const tool = serverTool(
+      "ssh",
+      [toolEntry("ssh.run", "Run"), toolEntry("ssh.hosts", "Hosts")],
+      async (callableId) => {
+        if (callableId === "ssh.hosts") return Result.ok({ hosts: [] });
+        started.resolve();
+        await release.promise;
+        return Result.ok({ exitCode: 0 });
+      },
+    );
+    let heldGenerations = 0;
+    let hasReloaded = false;
+    const pluginManager = {
+      ...emptyPluginManager,
+      reload: () => {
+        hasReloaded = true;
+        return okHook();
+      },
+      getLevel2Tools: () => [tool],
+      acquireGeneration: () => {
+        heldGenerations += 1;
+        return {
+          release: async () => {
+            heldGenerations -= 1;
+            return Result.ok();
+          },
+        };
+      },
+    };
+    using _timers = useFakeTimers();
+    await using server = await initToolServer({ pluginManager });
+    const run = callTool(server, "ssh.run");
+    await started.promise;
+
+    const reload = server.reload();
+    jest.advanceTimersByTime(5 * 60 * 1000 - 1);
+    // Lets a reload that is released too early start.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(hasReloaded).toBe(false);
+    jest.advanceTimersByTime(1);
+    await reload;
+    expect(await (await callTool(server, "ssh.hosts")).json()).toEqual({
+      status: "ok",
+      value: { hosts: [] },
+    });
+    expect(heldGenerations).toBe(1);
+
+    jest.advanceTimersByTime(60 * 60 * 1000);
+    release.resolve();
+    expect(await (await run).json()).toEqual({ status: "ok", value: { exitCode: 0 } });
   });
 
   it("logs caller-caused tool failures as warnings and tool faults as errors", async () => {
@@ -2394,7 +2451,7 @@ describe("createToolServer", () => {
       await started.promise;
       jest.advanceTimersByTime(10);
       expect(await (await response).json()).toEqual(
-        toolError("timeout", "tool_timeout", "Tool call timed out after 10ms", true),
+        toolError("timeout", "tool_timeout", timeoutMessage(10)),
       );
       release.resolve();
       await settled.promise;

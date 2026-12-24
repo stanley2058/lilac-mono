@@ -153,7 +153,7 @@ export function summarizeBashFailure(result: unknown): ToolFailureSummary {
     }
   }
 
-  if (exitCode !== 0) {
+  if (exitCode !== null && exitCode !== 0) {
     return {
       ok: false,
       failureKind: "soft",

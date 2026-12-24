@@ -19,6 +19,7 @@ import {
 } from "@stanley2058/lilac-execution/ssh/ssh-config";
 
 const DEFAULT_SSH_TIMEOUT_MS = 10 * 60 * 1000;
+export const MAX_SSH_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 200_000;
 
 function sshFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
@@ -108,7 +109,7 @@ const runInputSchema = z.object({
     .number()
     .int()
     .positive()
-    .max(24 * 60 * 60 * 1000)
+    .max(MAX_SSH_TIMEOUT_MS)
     .optional()
     .describe("Timeout in ms (default: 10 minutes)."),
 });
@@ -130,7 +131,7 @@ const probeInputSchema = z.object({
     .number()
     .int()
     .positive()
-    .max(24 * 60 * 60 * 1000)
+    .max(MAX_SSH_TIMEOUT_MS)
     .optional()
     .describe("Timeout in ms (default: 10 minutes)."),
 });
@@ -239,7 +240,17 @@ export class SSH implements ServerTool {
       signal,
       maxOutputChars: MAX_OUTPUT_CHARS,
     });
-    if (result.timedOut) return Result.err(sshFailure("timeout", "SSH command timed out"));
+    if (result.timedOut) {
+      return Result.err(
+        serverToolFailure({
+          kind: "timeout",
+          code: "ssh_timeout",
+          message:
+            "SSH command timed out. It may have taken effect, so check before you repeat it.",
+          retryable: false,
+        }),
+      );
+    }
     if (result.aborted) return Result.err(sshFailure("cancelled", "SSH command was cancelled"));
     return Result.ok({
       ok:

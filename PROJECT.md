@@ -140,7 +140,7 @@ Tools aimed at an SSH host run through `apps/remote-runner`. Core uploads the ma
 
 ### Background jobs
 
-`packages/execution/src/jobs` runs Bash commands that outlive a tool call. `bash` starts them through `background`, and `job` lists, reads, and stops them. A profile that allows `bash` gets both.
+`packages/execution/src/jobs` runs Bash commands that outlive a tool call. `bash` starts them through `background` or hands over a slow foreground command, and `job` lists, reads, and stops them. A profile that allows `bash` gets both.
 
 - `await` jobs keep their request open. `service` jobs let it finish and can wake an idle session, so only native and Discord requests get them. GitHub, heartbeat, and restricted runs get `await` only.
 - `background-jobs.db` keys jobs by request and tool call, so a replayed launch returns the existing job. It never stores tokens or environment.

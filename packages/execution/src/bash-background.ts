@@ -1,12 +1,14 @@
 import { bashInputSchema } from "@stanley2058/lilac-coding-tools/schemas";
-import { createLogger } from "@stanley2058/lilac-utils";
+import { expandTilde } from "@stanley2058/lilac-fs";
+import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { z } from "zod";
 
-import { JOB_LIMITS, type JobMode, type JobOwner } from "./jobs/job-domain";
+import { JOB_LIMITS, type JobMode, type JobOwner, type JobRecord } from "./jobs/job-domain";
 import type { JobService } from "./jobs/job-service";
 import {
   prepareBackgroundBashLaunch,
+  type BashDetachment,
   type BashEnvironmentProvider,
   type BashToolInput,
   type BashToolOutput,
@@ -34,6 +36,7 @@ export type BashBackgroundOptions = {
   readonly service: JobService;
   readonly modes: BackgroundJobModes;
   readonly runProfile: string;
+  readonly detachAfterMs?: number;
 };
 
 export type BashBackgroundFields = {
@@ -43,6 +46,9 @@ export type BashBackgroundFields = {
 
 export function bashBackgroundInputSchema(modes: BackgroundJobModes) {
   return bashInputSchema.extend({
+    timeoutMs: bashInputSchema.shape.timeoutMs.describe(
+      `Optional time limit in ms, counted from the start of the command. It also applies after the command moves to the background, where the default is ${JOB_LIMITS.awaitDefaultTimeoutMs} ms and the maximum is ${JOB_LIMITS.maxTimeoutMs} ms.`,
+    ),
     background: z
       .enum(modes)
       .optional()
@@ -70,6 +76,7 @@ export function describeBashBackground(options: BashBackgroundOptions): string {
   return [
     "",
     "",
+    `A command that still runs after ${JOB_LIMITS.detachAfterMs / 1000} seconds moves to the background as an await job and keeps running. The result then has a null exitCode, the job, and the output so far. Do not start the command again. The 3-minute limit applies only to commands that stay in the foreground: on SSH targets, in restricted Bash, or when too many jobs run.`,
     "Set background to run the command as a job. A job_event message tells you when it ends. Use the job tool to list, read, or stop jobs.",
     "Choose the mode by when you report the job's result:",
     ...modes.map((mode) => MODE_GUIDANCE[mode]),
@@ -91,6 +98,95 @@ export function describeBashBackground(options: BashBackgroundOptions): string {
 function defaultLabel(command: string): string {
   const firstLine = redactSecrets(command).trim().split("\n")[0] ?? "";
   return firstLine.slice(0, LABEL_MAX_LENGTH) || "background command";
+}
+
+type JobRequestContext = z.output<typeof jobRequestContextSchema>;
+
+function jobOwner(request: JobRequestContext, runProfile: string): JobOwner {
+  return {
+    requestId: request.requestId,
+    requestDeliveryId: request.requestDeliveryId ?? null,
+    sessionId: request.sessionId,
+    platform: request.requestClient,
+    userId: request.currentTurnUserId ?? null,
+    originMessageId: request.currentTurnMessageRef?.messageId ?? null,
+    runProfile,
+  };
+}
+
+function jobLogContext(request: JobRequestContext, toolCallId: string): JobLogFields {
+  return {
+    requestId: request.requestId,
+    sessionId: request.sessionId,
+    requestClient: request.requestClient,
+    toolCallId,
+  };
+}
+
+export function createBashDetachment(input: {
+  readonly args: BashToolInput & { readonly cwd: string; readonly label?: string };
+  readonly options: BashBackgroundOptions;
+  readonly context: unknown;
+  readonly toolCallId: string;
+}): BashDetachment | undefined {
+  const { args, options, toolCallId } = input;
+  const decoded = jobRequestContextSchema.safeParse(input.context);
+  if (!decoded.success) return undefined;
+  const request = decoded.data;
+  const afterMs = options.detachAfterMs ?? JOB_LIMITS.detachAfterMs;
+  const candidate = options.service.createCandidate();
+  return {
+    afterMs,
+    candidate,
+    adopt: (process, startedAt) => {
+      const adopted = candidate.adopt({
+        owner: jobOwner(request, options.runProfile),
+        toolCallId,
+        label: args.label ?? defaultLabel(args.command),
+        redactedCommand: redactSecrets(args.command),
+        cwd: expandTilde(args.cwd),
+        startedAt,
+        ...(args.timeoutMs === undefined ? {} : { timeoutMs: args.timeoutMs }),
+        process,
+      });
+      return adopted
+        .tapError((error) => {
+          logger.warn("bash stays in the foreground", {
+            ...jobLogContext(request, toolCallId),
+            ...formatTaggedErrorForLog(error),
+          });
+        })
+        .match<ReturnType<BashDetachment["adopt"]>>({
+          ok: (job) => ({ report: () => reportDetached(options.service, job, afterMs) }),
+          err: () => null,
+        });
+    },
+  };
+}
+
+async function reportDetached(
+  service: JobService,
+  job: JobRecord,
+  afterMs: number,
+): Promise<BashToolOutput> {
+  const read = (await service.read(job.sessionId, job.jobId, {})).match({
+    ok: (value) => value,
+    err: () => null,
+  });
+  const notices = [
+    `Still running after ${Math.round(afterMs / 1000)} s, so it moved to the background as job ${job.jobId} (${job.mode}). stdout has the output of both streams so far, but the newest part can be missing while it is checked for secrets. A job_event reports when the command ends.`,
+    ...(read && read.output.returnedFromByte > 0
+      ? [
+          `stdout starts at byte ${read.output.returnedFromByte}. Use job read with fromByte for what came before.`,
+        ]
+      : []),
+  ];
+  return {
+    stdout: read?.output.output ?? "",
+    stderr: notices.join("\n"),
+    exitCode: null,
+    job: projectJob(read?.job ?? job),
+  };
 }
 
 function unsupported(message: string): never {
@@ -127,12 +223,7 @@ export async function startBackgroundBash(input: {
     return unsupported(`Background mode ${args.background} is unavailable in this session`);
   }
   const label = args.label ?? defaultLabel(args.command);
-  const requestFields: JobLogFields = {
-    requestId: request.requestId,
-    sessionId: request.sessionId,
-    requestClient: request.requestClient,
-    toolCallId,
-  };
+  const requestFields = jobLogContext(request, toolCallId);
   logger.info("job start", {
     ...requestFields,
     mode: args.background,
@@ -180,20 +271,11 @@ export async function startBackgroundBash(input: {
     }
   }
 
-  const owner: JobOwner = {
-    requestId: request.requestId,
-    requestDeliveryId: request.requestDeliveryId ?? null,
-    sessionId: request.sessionId,
-    platform: request.requestClient,
-    userId: request.currentTurnUserId ?? null,
-    originMessageId: request.currentTurnMessageRef?.messageId ?? null,
-    runProfile: options.runProfile,
-  };
   const job = settled(
     "start",
     requestFields,
     await options.service.start({
-      owner,
+      owner: jobOwner(request, options.runProfile),
       toolCallId,
       mode: args.background,
       label,
@@ -205,7 +287,7 @@ export async function startBackgroundBash(input: {
   return {
     stdout: `Started background job ${job.jobId} (${job.mode}). A job_event reports when it ends.`,
     stderr: "",
-    exitCode: 0,
+    exitCode: null,
     job: projectJob(job),
   };
 }

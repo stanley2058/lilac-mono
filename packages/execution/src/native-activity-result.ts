@@ -55,7 +55,7 @@ function bashActivityResult(output: z.output<typeof bashOutputSchema>): NativeTo
   const text = [stdout, stderr, executionError && bashExecutionErrorText(executionError)]
     .filter((part) => part?.trim())
     .join("\n");
-  return { ...preview(text), exitCode };
+  return { ...preview(text), ...(exitCode === null ? {} : { exitCode }) };
 }
 
 function readActivityResult(result: Record<string, unknown>): NativeToolActivityResult {

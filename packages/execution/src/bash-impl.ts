@@ -32,11 +32,17 @@ import {
   BashOutputStreamError,
   createBashOutputSanitizer,
   readSanitizedStreamTextCapped,
+  type SanitizedStreamTextResult,
 } from "./bash-output-sanitizer";
 import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import { loadToolEnv } from "./tool-env";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
-import type { JobProcessLaunch } from "./jobs/job-service";
+import type {
+  JobCandidate,
+  JobCaptureOutcome,
+  JobProcess,
+  JobProcessLaunch,
+} from "./jobs/job-service";
 import type { JobSummary } from "./job";
 import {
   captureRuntimeError,
@@ -140,8 +146,8 @@ type BashTermination =
 export type BashToolOutput = {
   stdout: string;
   stderr: string;
-  /** -1 means the tool failed to execute the command (see executionError). */
-  exitCode: number;
+  /** -1 means the tool failed to execute the command (see executionError). Null means it still runs as `job`. */
+  exitCode: number | null;
   /** Timeout, spawn failure, or stream read failure, distinct from a non-zero exitCode. */
   executionError?: BashExecutionError;
   job?: JobSummary;
@@ -286,6 +292,10 @@ function surfaceBashCleanupFailure(
   output: BashToolOutput,
   cleanup: BashSpillCleanupError,
 ): BashToolOutput {
+  if (output.job) {
+    logger.error("bash cleanup failed", formatTaggedErrorForLog(cleanup));
+    return output;
+  }
   if (output.executionError) {
     const combined = new BashReportedExecutionAndCleanupError({
       primary: output.executionError,
@@ -1009,6 +1019,47 @@ export async function prepareBackgroundBashLaunch(
   };
 }
 
+/** Moves a command that takes long to a background job. Only commands that run locally can move. */
+export type BashDetachment = {
+  readonly afterMs: number;
+  readonly candidate: Pick<JobCandidate, "output" | "prepare" | "discard">;
+  /** Null when the command has to stay in the foreground. */
+  readonly adopt: (
+    process: JobProcess,
+    startedAt: number,
+  ) => { readonly report: () => Promise<BashToolOutput> } | null;
+};
+
+type BashCapture = readonly [
+  stdout: PromiseSettledResult<SanitizedStreamTextResult>,
+  stderr: PromiseSettledResult<SanitizedStreamTextResult>,
+  exit: PromiseSettledResult<number>,
+];
+
+function describeCapture(capture: BashCapture): JobCaptureOutcome {
+  const [stdout, stderr] = capture;
+  const reasons = capture.flatMap((settled) =>
+    settled.status === "rejected" ? [settled.reason] : [],
+  );
+  const panic = reasons.find(isPanic);
+  if (panic) return { kind: "panic", panic };
+  for (const reason of reasons) {
+    logBashWarn("bash output capture failed after the move", formatBashStreamFailureForLog(reason));
+  }
+  const wasStopped = [stdout, stderr].some(
+    (stream) => stream.status === "fulfilled" && stream.value.wasStopped,
+  );
+  return { kind: reasons.length > 0 || wasStopped ? "incomplete" : "complete" };
+}
+
+async function isPendingAfter(settled: Promise<unknown>, waitMs: number): Promise<boolean> {
+  const reached = Promise.withResolvers<boolean>();
+  const timer = setTimeout(() => reached.resolve(true), waitMs);
+  const isPending = await Promise.race([settled.then(() => false), reached.promise]);
+  clearTimeout(timer);
+  return isPending;
+}
+
 export async function executeBash(
   { command, cwd, timeoutMs, stdinMode, dangerouslyAllow }: BashToolInput,
   {
@@ -1026,6 +1077,7 @@ export async function executeBash(
     controlCapability,
     subagentProfile,
     spillFileOperations = DEFAULT_SPILL_FILE_OPERATIONS,
+    detachment,
   }: {
     environmentProvider: BashEnvironmentProvider;
     context?: {
@@ -1043,6 +1095,7 @@ export async function executeBash(
     controlCapability?: string;
     subagentProfile?: string;
     spillFileOperations?: BashSpillFileOperations;
+    detachment?: BashDetachment;
   },
 ): Promise<BashToolOutput> {
   const cwdTarget = parseSshCwdTarget(cwd);
@@ -1189,9 +1242,10 @@ export async function executeBash(
   const OUTPUT_DRAIN_AFTER_TERMINATION_MS = 2000;
   const outputStop = new AbortController();
   let childExited = false;
+  let isDetached = false;
   let outputStopTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleOutputStop = () => {
-    if (!termination || !childExited || outputStopTimer) return;
+    if (!(termination || isDetached) || !childExited || outputStopTimer) return;
     outputStopTimer = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_TERMINATION_MS);
     outputStopTimer.unref?.();
   };
@@ -1244,7 +1298,14 @@ export async function executeBash(
       timeoutMs,
     );
   }
+  const handoff = new AbortController();
+  const handoffFor = (source: "stdout" | "stderr") =>
+    detachment && {
+      signal: handoff.signal,
+      onText: (text: string) => detachment.candidate.output.append(source, text),
+    };
   const onRawOutput = () => {
+    if (isDetached) return;
     resetNoOutputTimer();
     onActivity?.();
   };
@@ -1261,12 +1322,32 @@ export async function executeBash(
       clearTimeout(hardKillTimer);
       hardKillTimer = null;
     }
-    if (outputStopTimer) {
+    // A job still needs it, because its command can exit before this call has returned.
+    if (outputStopTimer && !isDetached) {
       clearTimeout(outputStopTimer);
       outputStopTimer = null;
     }
     abortListener?.();
     abortListener = null;
+  };
+
+  const detachWhenSlow = async (
+    pid: number,
+    exited: Promise<number>,
+    captured: Promise<BashCapture>,
+  ) => {
+    if (!detachment) return null;
+    const spawnedAt = Date.now();
+    if (!(await isPendingAfter(captured, detachment.afterMs))) return null;
+    if (!(await detachment.candidate.prepare())) return null;
+    if (termination || childExited) return null;
+    const outputEnded = captured.then(describeCapture);
+    const adopted = detachment.adopt({ pid, exited, outputEnded }, spawnedAt);
+    if (!adopted) return null;
+    isDetached = true;
+    stopWatchingExecution();
+    handoff.abort();
+    return adopted;
   };
 
   const runExecution = async (): Promise<BashToolOutput> => {
@@ -1516,24 +1597,29 @@ export async function executeBash(
       }),
     });
 
-    const [stdoutResult, stderrResult, exitResult] = await Promise.allSettled([
+    const captured = Promise.allSettled([
       readSanitizedStreamTextCapped(child.stdout, outputConfig.maxPreviewBytes, {
         overflowFilePath: truncatedOutputPaths.stdoutOverflowPath,
         literalSecrets: outputSecrets,
         onActivity: onRawOutput,
         stopSignal: outputStop.signal,
+        handoff: handoffFor("stdout"),
       }),
       readSanitizedStreamTextCapped(child.stderr, outputConfig.maxPreviewBytes, {
         overflowFilePath: truncatedOutputPaths.stderrOverflowPath,
         literalSecrets: outputSecrets,
         onActivity: onRawOutput,
         stopSignal: outputStop.signal,
+        handoff: handoffFor("stderr"),
       }),
       child.exited.finally(() => {
         childExited = true;
         scheduleOutputStop();
       }),
     ]);
+    const detached = await detachWhenSlow(child.pid, child.exited, captured);
+    if (detached) return await detached.report();
+    const [stdoutResult, stderrResult, exitResult] = await captured;
     stopWatchingExecution();
     if (stdoutResult.status === "rejected" && isPanic(stdoutResult.reason)) {
       preserveToolPanic(stdoutResult.reason);
@@ -1806,6 +1892,7 @@ export async function executeBash(
     spillFileOperations,
   );
   stopWatchingExecution();
+  if (!isDetached) await detachment?.candidate.discard();
 
   const executionFailure = executed.match({ ok: () => null, err: (error) => error });
   const cleanupFailure = cleanup.match({ ok: () => null, err: (error) => error });

@@ -62,8 +62,10 @@ export async function applyToRunningAgent(
     cancelledByRequestId.add(entry.requestId);
     settle(async () => {
       await liveParent?.cancelAll("parent request aborted");
-      await activeRun?.stopAwaitJobs?.();
+      // A running command can still become an await job, so the stop and the abort must not be apart.
+      const jobsStopped = activeRun?.stopAwaitJobs?.();
       agent.cancel();
+      await jobsStopped;
       notifyWaiters?.();
     });
   };

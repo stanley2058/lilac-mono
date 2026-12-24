@@ -837,3 +837,123 @@ describe("bash output sanitizer stream", () => {
     expect(calls).toEqual(["open", "write", "abort", "remove"]);
   });
 });
+
+describe("handoff of a running stream", () => {
+  function openStream() {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (created) => {
+        controller = created;
+      },
+    });
+    return {
+      stream,
+      write: (text: string) => controller.enqueue(Buffer.from(text)),
+      close: () => controller.close(),
+    };
+  }
+
+  it("redacts a secret that is split by the handoff", async () => {
+    const source = openStream();
+    const handoff = new AbortController();
+    const firstText = Promise.withResolvers<void>();
+    const shared: string[] = [];
+    const read = readSanitizedStreamTextCapped(source.stream, 1_000, {
+      literalSecrets: ["first-half-second-half"],
+      handoff: {
+        signal: handoff.signal,
+        onText: async (text) => {
+          shared.push(text);
+          firstText.resolve();
+        },
+      },
+    });
+    source.write("ready\nfirst-half-");
+    await firstText.promise;
+    expect(shared.join("")).toBe("ready\n");
+
+    handoff.abort();
+    source.write("second-half\n");
+    source.close();
+    expect((await read).text).toBe("ready\n");
+    expect(shared.join("")).toBe("ready\n<redacted>\n");
+  });
+
+  it("keeps back the start of a secret when the read is stopped", async () => {
+    const source = openStream();
+    const handoff = new AbortController();
+    const stop = new AbortController();
+    const firstText = Promise.withResolvers<void>();
+    const shared: string[] = [];
+    const read = readSanitizedStreamTextCapped(source.stream, 1_000, {
+      literalSecrets: ["first-half-second-half"],
+      stopSignal: stop.signal,
+      handoff: {
+        signal: handoff.signal,
+        onText: async (text) => {
+          shared.push(text);
+          firstText.resolve();
+        },
+      },
+    });
+    source.write("ready\nfirst-half-");
+    await firstText.promise;
+    handoff.abort();
+    stop.abort();
+    expect((await read).wasStopped).toBe(true);
+    expect(shared.join("")).toBe("ready\n");
+  });
+
+  it("drops the spilled output of a quiet stream", async () => {
+    const source = openStream();
+    const handoff = new AbortController();
+    const spilled = Promise.withResolvers<void>();
+    const removed = Promise.withResolvers<string>();
+    const read = readSanitizedStreamTextCapped(source.stream, 4, {
+      overflowFilePath: "/unused/spill",
+      overflowOperations: {
+        open: async () => ({
+          write: async () => spilled.resolve(),
+          close: async () => {},
+          abort: async () => {},
+        }),
+        remove: async (target) => removed.resolve(target),
+      },
+      handoff: { signal: handoff.signal, onText: async () => {} },
+    });
+    source.write("a long line\n");
+    await spilled.promise;
+    handoff.abort();
+    expect(await removed.promise).toBe("/unused/spill");
+    source.close();
+    expect((await read).overflowFilePath).toBeUndefined();
+  });
+
+  it("shares text before it waits for the spill", async () => {
+    const source = openStream();
+    const spill = Promise.withResolvers<void>();
+    const secondText = Promise.withResolvers<void>();
+    const read = readSanitizedStreamTextCapped(source.stream, 4, {
+      overflowFilePath: "/unused/spill",
+      overflowOperations: {
+        open: async () => ({
+          write: () => spill.promise,
+          close: async () => {},
+          abort: async () => {},
+        }),
+        remove: async () => {},
+      },
+      handoff: {
+        signal: new AbortController().signal,
+        onText: async (text) => {
+          if (text.includes("first")) secondText.resolve();
+        },
+      },
+    });
+    source.write("the first line\n");
+    await secondText.promise;
+    spill.resolve();
+    source.close();
+    await read;
+  });
+});

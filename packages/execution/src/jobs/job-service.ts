@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { open, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
@@ -26,8 +26,13 @@ import {
   type JobStatus,
   type JobStopReason,
 } from "./job-domain";
-import { JobOutputLog, MAX_CHARACTER_REST_BYTES, decodeOutputPage } from "./job-output-log";
-import type { JobStoreError, SqliteJobStore } from "./job-store";
+import {
+  JobOutputLog,
+  MAX_CHARACTER_REST_BYTES,
+  PendingJobOutput,
+  decodeOutputPage,
+} from "./job-output-log";
+import type { JobStoreError, ReserveJobInput, SqliteJobStore } from "./job-store";
 
 const logger = createLogger({ module: "background-jobs" });
 
@@ -91,6 +96,44 @@ export type StartJobInput = {
   readonly launch: JobLaunch;
 };
 
+export type JobCaptureOutcome =
+  | { readonly kind: "complete" }
+  | { readonly kind: "incomplete" }
+  | { readonly kind: "panic"; readonly panic: Panic };
+
+export type JobProcess = {
+  readonly pid: number;
+  readonly exited: Promise<number>;
+  /** Never rejects. */
+  readonly outputEnded: Promise<JobCaptureOutcome>;
+};
+
+export type AdoptJobInput = {
+  readonly owner: JobOwner;
+  readonly toolCallId: string;
+  readonly label: string;
+  readonly redactedCommand: string;
+  readonly cwd: string;
+  readonly startedAt: number;
+  /** Counted from `startedAt`. */
+  readonly timeoutMs?: number;
+  readonly process: JobProcess;
+};
+
+/** A running foreground command that can become an await job. */
+export type JobCandidate = {
+  readonly output: Pick<PendingJobOutput, "append">;
+  /** Runs before `adopt`. False when the output could not be kept. */
+  readonly prepare: () => Promise<boolean>;
+  /**
+   * Synchronous, so nothing can cancel the command while it changes owner. After an error the
+   * caller still owns the process.
+   */
+  readonly adopt: (input: AdoptJobInput) => ResultType<JobRecord, JobServiceError>;
+  /** Call it when the command ended without becoming a job. */
+  readonly discard: () => Promise<void>;
+};
+
 export type JobOutputRead = {
   readonly output: string;
   readonly totalBytes: number;
@@ -149,6 +192,12 @@ function readProcessStartTicks(pid: number): string | null {
 function signalProcessGroup(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   // A process that already exited makes this fail, and that is the wanted end state.
   Result.try({ try: () => process.kill(-pid, signal), catch: () => null });
+}
+
+const PENDING_LOG_SUFFIX = ".part";
+
+function createJobId(): string {
+  return `job_${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 function jobLogFields(job: JobRecord) {
@@ -236,6 +285,7 @@ export class JobService {
           err: (error) => logStoreFailure("reconcile-finish", error),
         });
     }
+    this.#deletePendingLogs();
     this.#deleteExpired();
   }
 
@@ -256,12 +306,9 @@ export class JobService {
   }
 
   async start(input: StartJobInput): Promise<ResultType<JobRecord, JobServiceError>> {
-    const jobId = `job_${crypto.randomUUID().replaceAll("-", "")}`;
     const timeoutMs = resolveJobTimeoutMs(input.mode, input.timeoutMs);
-    const reservation = this.#store.reserve({
-      jobId,
-      // A replayed tool call after recovery returns its job instead of starting a second process.
-      launchKey: `${input.owner.requestId}:${input.toolCallId}`,
+    const reservation = this.#reserve({
+      jobId: createJobId(),
       owner: input.owner,
       toolCallId: input.toolCallId,
       mode: input.mode,
@@ -273,30 +320,117 @@ export class JobService {
     return Result.gen(
       async function* (this: JobService) {
         const reserved = yield* reservation;
-        switch (reserved.kind) {
-          case "existing":
-            return Result.ok(reserved.job);
-          case "session-capacity":
-          case "global-capacity": {
-            const scope = reserved.kind === "session-capacity" ? "session" : "global";
-            return Result.err(
-              new JobCapacityExceeded({
-                scope,
-                limit: reserved.limit,
-                message: `The ${scope} limit of ${reserved.limit} running jobs is reached. Stop a job or wait for one to finish.`,
-              }),
-            );
-          }
-          case "created":
-            break;
-          default: {
-            const exhaustive: never = reserved;
-            return exhaustive;
-          }
-        }
+        if (reserved.kind === "existing") return Result.ok(reserved.job);
         return Result.ok(yield* await this.#spawn(reserved.job, input, timeoutMs));
       }.bind(this),
     );
+  }
+
+  createCandidate(): JobCandidate {
+    const jobId = createJobId();
+    const pendingLogPath = path.join(this.#logDir, jobLogFileName(jobId) + PENDING_LOG_SUFFIX);
+    let handle: FileHandle | null = null;
+    let log: JobOutputLog | null = null;
+    const output = new PendingJobOutput({
+      maxHeldBytes: JOB_LIMITS.pendingOutputHeldBytes,
+      openLog: async () => {
+        const opened = await Result.tryPromise({
+          try: () => open(pendingLogPath, "a", 0o600),
+          catch: captureRuntimeError,
+        });
+        handle = opened.match<FileHandle | null>({ ok: (value) => value, err: () => null });
+        if (handle) return this.#openLog(handle);
+        logger.warn("pending job output could not be stored", { jobId });
+        return null;
+      },
+    });
+    return {
+      output,
+      prepare: async () => {
+        log = await output.openLog();
+        return log !== null;
+      },
+      adopt: (input) => {
+        if (!log || log.hasUnwrittenOutput || this.#closing) {
+          return Result.err(new JobSpawnFailed({ message: "The command cannot become a job now" }));
+        }
+        return this.#adopt({ jobId, pendingLogPath, log, input });
+      },
+      discard: async () => {
+        const opened = handle;
+        if (!opened) return;
+        await Result.tryPromise({ try: () => opened.close(), catch: captureRuntimeError });
+        await Result.tryPromise({
+          try: () => rm(pendingLogPath, { force: true }),
+          catch: captureRuntimeError,
+        });
+      },
+    };
+  }
+
+  #adopt(params: {
+    readonly jobId: string;
+    readonly pendingLogPath: string;
+    readonly log: JobOutputLog;
+    readonly input: AdoptJobInput;
+  }): ResultType<JobRecord, JobServiceError> {
+    const { jobId, pendingLogPath, log, input } = params;
+    const { pid } = input.process;
+    const deadlineAt = input.startedAt + resolveJobTimeoutMs("await", input.timeoutMs);
+    return Result.gen(
+      function* (this: JobService) {
+        const { kind, job } = yield* this.#reserve({
+          jobId,
+          owner: input.owner,
+          toolCallId: input.toolCallId,
+          mode: "await",
+          label: input.label,
+          command: input.redactedCommand,
+          cwd: input.cwd,
+          deadlineAt,
+          createdAt: input.startedAt,
+        });
+        if (kind === "existing") {
+          return Result.err(new JobSpawnFailed({ message: "This tool call already has a job" }));
+        }
+        const marked = this.#store
+          .markRunning(jobId, { pid, processStartTicks: readProcessStartTicks(pid) })
+          .andThen(() => this.#currentJob(jobId));
+        if (marked.isErr()) return this.#failSpawn(job, "Could not record the job process");
+        const renamed = Result.try({
+          try: () => renameSync(pendingLogPath, path.join(this.#logDir, jobLogFileName(jobId))),
+          catch: captureRuntimeError,
+        });
+        if (renamed.isErr()) return this.#failSpawn(job, "Could not keep the job output file");
+
+        // Nothing below can fail, because from here on the job owns the process.
+        const timeoutMs = Math.max(1, deadlineAt - this.#now());
+        this.#trackProcess({ job, process: input.process, log, timeoutMs });
+        logger.info("job adopted", { ...jobLogFields(job), pid, timeoutMs });
+        return Result.ok(marked.value);
+      }.bind(this),
+    );
+  }
+
+  #reserve(
+    input: Omit<ReserveJobInput, "launchKey">,
+  ): ResultType<
+    { readonly kind: "created" | "existing"; readonly job: JobRecord },
+    JobStoreError | JobCapacityExceeded
+  > {
+    // A replayed tool call after recovery returns its job instead of starting a second process.
+    const launchKey = `${input.owner.requestId}:${input.toolCallId}`;
+    return this.#store.reserve({ ...input, launchKey }).andThen((reserved) => {
+      if ("job" in reserved) return Result.ok(reserved);
+      const scope = reserved.kind === "session-capacity" ? "session" : "global";
+      return Result.err(
+        new JobCapacityExceeded({
+          scope,
+          limit: reserved.limit,
+          message: `The ${scope} limit of ${reserved.limit} running jobs is reached. Stop a job or wait for one to finish.`,
+        }),
+      );
+    });
   }
 
   list(sessionId: string): ResultType<JobRecord[], JobServiceError> {
@@ -629,22 +763,37 @@ export class JobService {
       return Result.err(markedError);
     }
 
+    const log = this.#openLog(logHandle);
+    const outputEnded = Promise.all(
+      (["stdout", "stderr"] as const).map((source) =>
+        this.#captureStream({
+          source,
+          stream: child[source],
+          literalSecrets: launch.literalSecrets,
+          log,
+        }),
+      ),
+    ).then((): JobCaptureOutcome => ({ kind: "complete" }));
+    const process = { pid: child.pid, exited: child.exited, outputEnded };
+    this.#trackProcess({ job, process, log, timeoutMs });
+    logger.info("job spawned", { ...jobLogFields(job), pid: child.pid, timeoutMs });
+    return this.#currentJob(job.jobId);
+  }
+
+  #trackProcess(input: {
+    readonly job: JobRecord;
+    readonly process: JobProcess;
+    readonly log: JobOutputLog;
+    readonly timeoutMs: number;
+  }): void {
+    const { job, process, log, timeoutMs } = input;
     this.#track({
       job,
       timeoutMs,
-      terminate: () => signalProcessGroup(child.pid, "SIGTERM"),
-      kill: () => signalProcessGroup(child.pid, "SIGKILL"),
-      supervise: (running) =>
-        this.#superviseProcess({
-          job,
-          running,
-          child,
-          logHandle,
-          literalSecrets: launch.literalSecrets,
-        }),
+      terminate: () => signalProcessGroup(process.pid, "SIGTERM"),
+      kill: () => signalProcessGroup(process.pid, "SIGKILL"),
+      supervise: (running) => this.#superviseProcess({ job, running, process, log }),
     });
-    logger.info("job spawned", { ...jobLogFields(job), pid: child.pid, timeoutMs });
-    return this.#currentJob(job.jobId);
   }
 
   async #startInProcess(input: {
@@ -691,27 +840,30 @@ export class JobService {
   async #superviseProcess(input: {
     readonly job: JobRecord;
     readonly running: RunningJob;
-    readonly child: Bun.Subprocess<"ignore", "pipe", "pipe">;
-    readonly logHandle: FileHandle;
-    readonly literalSecrets: readonly string[];
+    readonly process: JobProcess;
+    readonly log: JobOutputLog;
   }): Promise<void> {
-    const { job, running, child, logHandle, literalSecrets } = input;
-    const log = this.#openLog(logHandle);
-    const streams = Promise.all(
-      (["stdout", "stderr"] as const).map((source) =>
-        this.#captureStream({ source, stream: child[source], literalSecrets, log }),
-      ),
-    );
-    const exitCode = await child.exited;
+    const { job, running, process, log } = input;
+    const exitCode = await process.exited;
     if (running.deadlineTimer) clearTimeout(running.deadlineTimer);
 
     // Children left behind by the command hold its pipes open and would keep running unowned.
-    signalProcessGroup(child.pid, "SIGTERM");
+    signalProcessGroup(process.pid, "SIGTERM");
     this.#scheduleHardKill(running);
-    await Promise.race([streams, Bun.sleep(JOB_LIMITS.streamDrainMs)]);
+    const capture = await Promise.race([
+      process.outputEnded,
+      Bun.sleep(JOB_LIMITS.streamDrainMs).then(() => null),
+    ]);
     if (running.hardKillTimer) clearTimeout(running.hardKillTimer);
-    signalProcessGroup(child.pid, "SIGKILL");
+    signalProcessGroup(process.pid, "SIGKILL");
+    if (capture?.kind !== "complete") log.markIncomplete();
     await log.close();
+    if (capture?.kind === "panic") return this.#abandonOnPanic(job, capture.panic);
+    if (!capture) {
+      void process.outputEnded.then((late) => {
+        if (late.kind === "panic") this.#reportPanic(late.panic);
+      });
+    }
     this.#recordEnd({ job, running, exitCode, log });
   }
 
@@ -749,7 +901,8 @@ export class JobService {
             },
     });
     if (settled.kind === "panic") {
-      return this.#abandonOnPanic({ job, logHandle, panic: settled.panic });
+      await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
+      return this.#abandonOnPanic(job, settled.panic);
     }
     const { output } = settled;
     const log = this.#openLog(logHandle);
@@ -764,14 +917,9 @@ export class JobService {
    * A defect is not a command failure. The job stays active in the store, so the next start reports
    * it lost.
    */
-  async #abandonOnPanic(input: {
-    readonly job: JobRecord;
-    readonly logHandle: FileHandle;
-    readonly panic: Panic;
-  }): Promise<void> {
-    await Result.tryPromise({ try: () => input.logHandle.close(), catch: captureRuntimeError });
-    this.#running.delete(input.job.jobId);
-    this.#reportPanic(input.panic);
+  #abandonOnPanic(job: JobRecord, panic: Panic): void {
+    this.#running.delete(job.jobId);
+    this.#reportPanic(panic);
   }
 
   #recordEnd(input: {
@@ -791,7 +939,7 @@ export class JobService {
       stopReason: stop?.stopReason ?? null,
       delivery: stop?.delivery ?? "pending",
       outputBytes: log.bytes,
-      outputTruncated: log.omittedBytes > 0,
+      outputTruncated: log.isTruncated,
     } as const;
     const finished = this.#store.finish(job.jobId, ending);
     finished.match({
@@ -962,6 +1110,21 @@ export class JobService {
     }
     this.#wakeRetries.set(sessionId, attempt + 1);
     this.#scheduleWake(sessionId, delayMs);
+  }
+
+  /** A crash leaves the output of commands that had not become jobs. */
+  #deletePendingLogs(): void {
+    Result.try({
+      try: () => {
+        for (const name of readdirSync(this.#logDir)) {
+          if (name.endsWith(PENDING_LOG_SUFFIX)) rmSync(path.join(this.#logDir, name));
+        }
+      },
+      catch: captureRuntimeError,
+    }).match({
+      ok: () => undefined,
+      err: () => logger.warn("pending job output could not be deleted"),
+    });
   }
 
   #deleteExpired(): void {

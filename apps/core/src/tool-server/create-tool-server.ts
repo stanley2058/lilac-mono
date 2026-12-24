@@ -56,6 +56,7 @@ import {
 } from "./health-state";
 import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { bindRequestInvocationCwd } from "./request-invocation-cwd";
+import { builtinToolCallTimeoutMs } from "./tool-call-timeouts";
 import type {
   AuthenticatedSurfaceOrigin,
   SurfacePrincipal,
@@ -79,7 +80,6 @@ type ToolPluginManagerLike = {
 
 type ToolCallTimeoutOptions = {
   defaultTimeoutMs?: number;
-  perToolMs?: Record<string, number>;
 };
 
 type ToolJsonValue = string | number | boolean | null | ToolJsonValue[] | ToolJsonObject;
@@ -475,6 +475,7 @@ export type ToolServerOptions = {
 };
 
 const DEFAULT_TOOL_CALL_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_RELOAD_WAIT_MS = 5 * 60 * 1000;
 const SERVER_OWNED_RELOAD_CALLABLE_ID = "onboarding.reload_tools";
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -567,10 +568,6 @@ function createDeadlineSignal(timeoutMs: number): {
       clearTimeout(timer);
     },
   };
-}
-
-function timeoutForTool(toolId: string, options?: ToolCallTimeoutOptions): number {
-  return options?.perToolMs?.[toolId] ?? options?.defaultTimeoutMs ?? DEFAULT_TOOL_CALL_TIMEOUT_MS;
 }
 
 function countLoadedExternalPlugins(statuses: readonly ToolPluginStatus[] | undefined): number {
@@ -807,9 +804,11 @@ export function createToolServer(options: ToolServerOptions) {
     let transferred = false;
     let released = false;
     let blocksReload = true;
+    let reloadWaitTimer: ReturnType<typeof setTimeout> | undefined;
     const stopBlockingReload = () => {
       if (!blocksReload) return;
       blocksReload = false;
+      clearTimeout(reloadWaitTimer);
       activeToolCallLeases--;
       if (activeToolCallLeases === 0 && toolCallsDrained) {
         const drained = toolCallsDrained;
@@ -830,6 +829,13 @@ export function createToolServer(options: ToolServerOptions) {
     return {
       transfer() {
         transferred = true;
+      },
+      // A reload holds back every new call while it waits, so a long invocation must not hold it.
+      // Without a generation, a reload would destroy the tool under a call that still works.
+      limitReloadWait() {
+        if (!generation) return;
+        reloadWaitTimer = setTimeout(stopBlockingReload, MAX_RELOAD_WAIT_MS);
+        reloadWaitTimer.unref?.();
       },
       // A timed-out call may never settle. It keeps its plugin generation but must not hold reloads.
       abandon: stopBlockingReload,
@@ -1569,7 +1575,14 @@ export function createToolServer(options: ToolServerOptions) {
       }
       const inputBytes = estimateJsonBytes(input);
       const capturedToolId = toolId(tool);
-      const timeoutMs = timeoutForTool(capturedToolId, options.toolCallTimeouts);
+      const contribution = contributionForTool(tool);
+      const builtinCallableId = contribution.source === "builtin" ? body.callableId : undefined;
+      const timeoutMs =
+        (builtinCallableId === undefined
+          ? undefined
+          : builtinToolCallTimeoutMs(builtinCallableId)) ??
+        options.toolCallTimeouts?.defaultTimeoutMs ??
+        DEFAULT_TOOL_CALL_TIMEOUT_MS;
       const deadlineAt = Date.now() + timeoutMs;
       const timeoutSignal = createDeadlineSignal(timeoutMs);
       const combinedSignal = AbortSignal.any([request.signal, timeoutSignal.signal]);
@@ -1592,8 +1605,6 @@ export function createToolServer(options: ToolServerOptions) {
         input: safeToolInputPreview(body.callableId, input),
       });
 
-      const contribution = contributionForTool(tool);
-      const builtinCallableId = contribution.source === "builtin" ? body.callableId : undefined;
       const toolFailureResponse = (failure: ServerToolFailure) => {
         const safeFailure =
           body.callableId === "mcp.add"
@@ -1654,6 +1665,7 @@ export function createToolServer(options: ToolServerOptions) {
       }
 
       let toolCallTimedOut = false;
+      toolCallLease.limitReloadWait();
       const invocationResult = Promise.resolve()
         .then(() =>
           invokeLevel2Call({
@@ -1743,8 +1755,8 @@ export function createToolServer(options: ToolServerOptions) {
         const timeoutFailure = serverToolFailure({
           kind: "timeout",
           code: "tool_timeout",
-          message: `Tool call timed out after ${timeoutMs}ms`,
-          retryable: true,
+          message: `Tool call timed out after ${timeoutMs}ms. It may have taken effect, so check before you repeat it.`,
+          retryable: false,
         });
         logger.error("tool.call.result", {
           callableId: body.callableId,

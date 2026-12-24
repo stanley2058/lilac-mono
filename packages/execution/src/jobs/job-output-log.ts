@@ -83,6 +83,7 @@ export class JobOutputLog {
   #unwrittenBytes = 0;
   #isFull = false;
   #isClosed = false;
+  #isIncomplete = false;
 
   constructor(options: {
     readonly handle: FileHandle;
@@ -101,7 +102,15 @@ export class JobOutputLog {
     return this.#bytes;
   }
 
-  get omittedBytes(): number {
+  get hasUnwrittenOutput(): boolean {
+    return this.#unwrittenBytes > 0;
+  }
+
+  get isTruncated(): boolean {
+    return this.#isIncomplete || this.#omittedBytes > 0;
+  }
+
+  get #omittedBytes(): number {
     return this.#unwrittenBytes + this.#ends.stdout.omittedBytes + this.#ends.stderr.omittedBytes;
   }
 
@@ -120,15 +129,23 @@ export class JobOutputLog {
     await this.#write(bytes.subarray(0, cut));
   }
 
+  /** The command can have printed more than the log received. */
+  markIncomplete(): void {
+    this.#isIncomplete = true;
+  }
+
   async close(): Promise<void> {
     this.#isClosed = true;
     const held = [...this.#ends.stdout.take(), ...this.#ends.stderr.take()].sort(
       (left, right) => left.order - right.order,
     );
-    if (this.omittedBytes > 0) {
-      await this.#write(Buffer.from(`\n[${this.omittedBytes} bytes of output omitted]\n`));
+    if (this.#omittedBytes > 0) {
+      await this.#write(Buffer.from(`\n[${this.#omittedBytes} bytes of output omitted]\n`));
     }
     await this.#write(Buffer.concat(held.map((chunk) => chunk.bytes)));
+    if (this.#isIncomplete) {
+      await this.#write(Buffer.from("\n[Output capture ended early, so output may be missing]\n"));
+    }
     await Result.tryPromise({ try: () => this.#handle.close(), catch: captureRuntimeError });
   }
 
@@ -154,5 +171,64 @@ export class JobOutputLog {
     this.#isFull = true;
     this.#bytes -= bytes;
     this.#unwrittenBytes += bytes;
+  }
+}
+
+type HeldText = { readonly source: JobOutputSource; readonly text: string };
+
+/**
+ * The output of a command that can still become a job. It stays in memory while it is short, so an
+ * ordinary command writes no file.
+ */
+export class PendingJobOutput {
+  readonly #openLog: () => Promise<JobOutputLog | null>;
+  readonly #maxHeldBytes: number;
+  #held: HeldText[] = [];
+  #heldBytes = 0;
+  #log: JobOutputLog | null = null;
+  #hasFailed = false;
+  /** Both streams append at once, and the log has to keep their order. */
+  #queue: Promise<void> = Promise.resolve();
+
+  constructor(options: {
+    readonly openLog: () => Promise<JobOutputLog | null>;
+    readonly maxHeldBytes: number;
+  }) {
+    this.#openLog = options.openLog;
+    this.#maxHeldBytes = options.maxHeldBytes;
+  }
+
+  append(source: JobOutputSource, text: string): Promise<void> {
+    if (text.length === 0) return Promise.resolve();
+    return this.#enqueue(async () => {
+      if (this.#hasFailed) return;
+      if (this.#log) return this.#log.append(source, text);
+      this.#held.push({ source, text });
+      this.#heldBytes += Buffer.byteLength(text, "utf8");
+      if (this.#heldBytes > this.#maxHeldBytes) await this.#moveToLog();
+    });
+  }
+
+  /** Null when the output could not be kept. */
+  async openLog(): Promise<JobOutputLog | null> {
+    await this.#enqueue(() => this.#moveToLog());
+    return this.#log;
+  }
+
+  async #moveToLog(): Promise<void> {
+    if (this.#log || this.#hasFailed) return;
+    const log = await this.#openLog();
+    const held = this.#held;
+    this.#held = [];
+    this.#heldBytes = 0;
+    this.#hasFailed = log === null;
+    if (!log) return;
+    for (const { source, text } of held) await log.append(source, text);
+    this.#log = log;
+  }
+
+  #enqueue(run: () => Promise<void>): Promise<void> {
+    this.#queue = this.#queue.then(run);
+    return this.#queue;
   }
 }
