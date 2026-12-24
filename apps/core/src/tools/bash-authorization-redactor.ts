@@ -70,6 +70,10 @@ const LONGEST_ESCAPE = 16;
 /** Enough to recognize a full row of `curl --trace-ascii` or `base64`. */
 const LINE_END_LENGTH = 80;
 
+/** More than what tools print before each line. */
+const LINE_START_LENGTH = 1024;
+const LAST_BREAK = /[\r\n\u2028\u2029][^\r\n\u2028\u2029]*$/;
+
 /**
  * Redacts authorization header values, including the lines that continue a value.
  *
@@ -85,6 +89,8 @@ export class AuthorizationHeaderRedactor {
   private headers: readonly OpenHeader[] = [];
   private signColumns = 1;
   private lineIndex = 0;
+  /** The start of a line that goes on in the next part. The line after it is compared with it. */
+  private lineStart = "";
 
   /** Whether the next line can continue a value. */
   get hasOpenHeader(): boolean {
@@ -97,6 +103,8 @@ export class AuthorizationHeaderRedactor {
 
   /** `text` starts at the start of a line, unless `isMidLine`. */
   redact(text: string, isMidLine = false): string {
+    const lineStart = isMidLine ? this.lineStart : "";
+    this.lineStart = startOfLastLine(lineStart + text);
     const isOrdinary = this.signColumns === 1 && !text.includes("@@@");
     if (this.headers.length === 0 && isOrdinary && !/authorization/i.test(text)) return text;
 
@@ -106,16 +114,16 @@ export class AuthorizationHeaderRedactor {
     for (let index = 0; index < end; index += 2) {
       const line = linesAndBreaks[index] ?? "";
       linesAndBreaks[index] =
-        index === 0 && isMidLine ? this.redactRestOfLine(line) : this.redactLine(line);
+        index === 0 && isMidLine ? this.redactRestOfLine(line, lineStart) : this.redactLine(line);
     }
     return linesAndBreaks.join("");
   }
 
-  private redactRestOfLine(line: string): string {
+  private redactRestOfLine(line: string, lineStart: string): string {
     // Only a value that reached the end of its line can continue on the next one.
     if (line === "") return line;
     this.headers = [];
-    this.open(line, this.lineIndex);
+    this.open(line, comparableLine(lineStart, this.signColumns));
     return redactHeaderValues(line);
   }
 
@@ -130,7 +138,7 @@ export class AuthorizationHeaderRedactor {
     const wrappedIn = this.headers[at];
     this.headers = steps.flatMap((step) => step.header ?? []);
     if (!wrappedIn) {
-      this.open(shown, this.lineIndex);
+      this.open(shown);
       return redactHeaderValues(line);
     }
 
@@ -148,20 +156,31 @@ export class AuthorizationHeaderRedactor {
     }
 
     const wrappedValue = /^[^'"]*/.exec(line)?.[0] ?? "";
-    if (wrappedValue !== line) this.open(shown, this.lineIndex, wrappedIn.prefix);
+    if (wrappedValue !== line) this.open(shown, "", wrappedIn.prefix);
     return (
       wrappedValue.replace(/\S.*/, REDACTION_PLACEHOLDER) +
       redactHeaderValues(line.slice(wrappedValue.length))
     );
   }
 
-  private open(line: string, lineIndex: number, wrappedPrefix?: HeaderPrefix): void {
+  private open(line: string, lineStart = "", wrappedPrefix?: HeaderPrefix): void {
     const value = headerValues(line).at(-1);
     if (!value?.isOpen) return;
 
     // A diff can have one open header on each side.
-    this.headers = [...this.headers, openHeader(line, lineIndex, value, wrappedPrefix)].slice(-2);
+    const nameAt = lineStart.length + value.nameAt;
+    const prefix = wrappedPrefix ?? headerPrefix(lineStart + line, nameAt);
+    const numbers = findDivergence(prefix, lineStart + line).numbers;
+    const numbered = { line: lineStart + line, lineIndex: this.lineIndex, numbers };
+    this.headers = [...this.headers, openHeader(line, value, prefix, numbered)].slice(-2);
   }
+}
+
+/** The start of the last line. A placeholder stands for the rest, so that the line has no known length. */
+function startOfLastLine(text: string): string {
+  const at = text.search(LAST_BREAK) + 1;
+  const start = text.slice(at, at + LINE_START_LENGTH);
+  return start.length < LINE_START_LENGTH ? start : start + REDACTION_PLACEHOLDER;
 }
 
 function redactHeaderValues(line: string): string {
@@ -261,17 +280,16 @@ function comparableLine(line: string, signColumns: number): string {
 
 function openHeader(
   line: string,
-  lineIndex: number,
   value: HeaderValue,
-  wrappedPrefix: HeaderPrefix | undefined,
+  prefix: HeaderPrefix,
+  lastNumbered: NumberedLine,
 ): OpenHeader {
-  const prefix = wrappedPrefix ?? headerPrefix(line, value.nameAt);
   return {
     prefix,
     isQuoted: value.isInsideQuotes,
     lacksCredential: lacksCredential(line.slice(value.at)),
     lineEnd: line.slice(-LINE_END_LENGTH),
-    lastNumbered: { line, lineIndex, numbers: findDivergence(prefix, line).numbers },
+    lastNumbered,
     endedSide: "",
   };
 }

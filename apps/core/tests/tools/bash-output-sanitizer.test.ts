@@ -222,6 +222,26 @@ describe("bash output sanitizer stream", () => {
     },
   );
 
+  it.each([
+    ["", " nonce=hidden", " <redacted>"],
+    ["", "status=visible", "status=visible"],
+    ["  ", "  status=visible", "  status=visible"],
+    ["  ", "   nonce=hidden", "   <redacted>"],
+    ["\t", "\tstatus=visible", "\tstatus=visible"],
+    ["12: ", "13:  nonce=hidden", "<redacted>"],
+    ["12: ", "13: status=visible", "13: status=visible"],
+    ["| ", "|  nonce=hidden", "<redacted>"],
+    ["a.log:7:", "a.log:8: nonce=hidden", "<redacted>"],
+    ["0:", "66031: nonce=hidden", "<redacted>"],
+    ["@@@ -1 -1 +1 @@@\n++", "++ nonce=hidden", "<redacted>"],
+  ])("compares the line after a long line that starts with %j: %j", async (start, next, shown) => {
+    const line = `${start}log${" word".repeat(13_200)} Authorization: `;
+    const text = `${line}Digest a=b,\n${next}\nend`;
+    for (const chunks of [[text], chunksOf(text, 4 * 1024)]) {
+      expect(await sanitizeChunks(chunks, [])).toBe(`${line}<redacted>\n${shown}\nend`);
+    }
+  });
+
   it("hides all of a value that is too long to hold", async () => {
     const long = "hidden,".repeat(160_000);
     for (const [text, shown] of [
