@@ -190,6 +190,10 @@ offers a Reload button; drafts remain on the device until sent or cleared.
 
 New conversation opens a local draft. Typing or attaching files adds it to the sidebar; the server
 thread is created on the first Send. Draft text survives reloads, while unsent files must be reattached.
+A message without Core's confirmation also survives a reload, in the tab that sent it, and waits for Retry or
+Remove. A browser without IndexedDB or Web Locks keeps it in memory only. Retry cannot send it twice. If its
+file was not fully uploaded and Core never got the message, only Remove is available, and the text can be
+copied from it.
 The composer supports basic Markdown formatting through Plate. Enter sends; Shift+Enter continues
 writing. Attachments appear as inline file chips. Drafts restored after reload require missing files
 to be reattached or removed before sending. Sidebar rows show the starter and activity time; rename,

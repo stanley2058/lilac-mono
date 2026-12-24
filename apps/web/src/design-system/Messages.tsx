@@ -236,6 +236,13 @@ export function Messages() {
               state="failed"
               error="Conversation could not be created."
               onRetry={noop}
+              onRemove={noop}
+            />
+            <QueuedMessage
+              text="Summarize the attached report"
+              state="failed"
+              error="A file did not finish uploading. Copy the text and attach the file again."
+              onRemove={noop}
             />
             <QueuedMessage
               text="Summarize the failing tests"

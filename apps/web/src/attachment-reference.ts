@@ -1,4 +1,21 @@
+import { identitySchema, revisionSchema } from "@stanley2058/lilac-client-protocol";
+import { z } from "zod";
 import type { Attachment, ReferencedAttachment, UploadReference } from "./types";
+
+export const uploadReferenceSchema = z.strictObject({
+  key: identitySchema,
+  resourceId: identitySchema,
+  name: z.string().max(512),
+  type: z.string().max(256),
+  size: revisionSchema,
+  staging: z
+    .strictObject({
+      threadId: identitySchema,
+      historyGeneration: revisionSchema,
+      expiresAt: revisionSchema,
+    })
+    .optional(),
+});
 
 export function referencedAttachment(reference: UploadReference): ReferencedAttachment {
   return {

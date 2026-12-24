@@ -14,8 +14,38 @@ export type PendingInput = {
   receipt?: NativeInputReceipt;
   /** The question this answered closed first, so a retry sends a regular message. */
   questionClosed?: boolean;
+  /**
+   * An earlier page made this send. Its turn can already be in the timeline, so a retry shows in the
+   * row and not as a new turn.
+   */
+  restored?: { opensTurn: boolean };
+  /** Files that were not fully uploaded went with an earlier page. */
+  filesLost?: boolean;
   state: "preparing" | "uncertain" | "rejected" | "accepted";
 };
+
+export const UNCERTAIN_SEND_ERROR = "Send not confirmed. Retry safely when connected.";
+export const UNSENT_ERROR = "This message was not sent.";
+export const LOST_FILES_ERROR =
+  "A file did not finish uploading. Copy the text and attach the file again.";
+
+export function opensTurn(entry: PendingInput): boolean {
+  return entry.restored?.opensTurn ?? !!entry.optimisticSlotIds;
+}
+
+/** An unconfirmed send repeats its payload, which has the IDs of its files. */
+export function canRetryInput(entry: PendingInput): boolean {
+  if (entry.state === "uncertain") return true;
+  return entry.state === "rejected" && !entry.filesLost;
+}
+
+/** Whether the message stays on screen until its turn reaches the timeline. */
+function awaitsTurn(entry: PendingInput, input: NativeInput, receipt: NativeInputReceipt): boolean {
+  if (input.mode !== "prompt" || !receipt.turnId) return false;
+  // Core can have received a restored send long ago. Only a queued one still gets its turn.
+  if (entry.restored) return entry.restored.opensTurn && receipt.state === "queued";
+  return !!entry.optimisticSlotIds;
+}
 
 export async function deliverPendingInput(
   entry: PendingInput,
@@ -40,13 +70,18 @@ export async function deliverPendingInput(
   switch (outcome.kind) {
     case "accepted":
       update(
-        entry.optimisticSlotIds && input.mode === "prompt" && outcome.receipt.turnId
-          ? { state: "accepted", receipt: outcome.receipt }
+        awaitsTurn(entry, input, outcome.receipt)
+          ? {
+              state: "accepted",
+              receipt: outcome.receipt,
+              restored: undefined,
+              optimisticSlotIds: entry.optimisticSlotIds ?? [],
+            }
           : null,
       );
       return outcome;
     case "uncertain":
-      update({ state: "uncertain", error: "Send not confirmed. Retry safely when connected." });
+      update({ state: "uncertain", error: UNCERTAIN_SEND_ERROR });
       return outcome;
     case "rejected":
       update({ input: undefined, state: "rejected", error: outcome.error.message });

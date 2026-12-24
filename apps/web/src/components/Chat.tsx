@@ -90,7 +90,7 @@ import {
   referencedAttachment,
 } from "../attachment-reference";
 import { inputDeliveryOptions } from "../input-mode";
-import { deliverPendingInput, type PendingInput } from "../pending-input";
+import { canRetryInput, deliverPendingInput, opensTurn, type PendingInput } from "../pending-input";
 import { pendingTurnSlot } from "../pending-message";
 import { Button } from "./ui/button";
 import { ConversationStatus } from "./ConversationStatus";
@@ -127,6 +127,7 @@ export type ChatProps = Pick<ChatCommon, "catalog" | "onError"> & {
   onRetryLoad: () => void;
   onLocalChange: (id: string, update: (thread: DraftThread) => DraftThread) => void;
   onLocalSubmit: (id: string, submission: ComposerSubmission) => void;
+  onDiscardCreation: (id: string) => void;
   header: ReactNode;
   draft?: Draft;
   onDraft: (id: string, draft: Draft) => void;
@@ -416,7 +417,8 @@ export function Chat(props: ChatProps) {
     [pendingAttachments, resourceUrl],
   );
   const pendingTurn = useMemo<ReadyTurnSlot | undefined>(() => {
-    if (!sendingEntry || (!sendingEntry.optimisticSlotIds && serverActive)) return;
+    if (!sendingEntry || sendingEntry.restored) return;
+    if (!sendingEntry.optimisticSlotIds && serverActive) return;
     return pendingTurnSlot(sendingEntry, pendingAttachments, store.size, scope.principalId);
   }, [sendingEntry, pendingAttachments, serverActive, scope.principalId, store]);
   const optimisticTurn = useMemo<OptimisticTurn | undefined>(() => {
@@ -755,9 +757,10 @@ export function Chat(props: ChatProps) {
       optimisticSlotIds: serverActive ? undefined : [...store.slotIds],
       state: "preparing",
     };
-    commitPending((entries) => [...entries, entry]);
+    // The browser stores the send together with the draft changes before it.
     if (!questionReply)
       commitDraft({ text: "", skillIds: [], attachments: [], savedText: draft.savedText });
+    commitPending((entries) => [...entries, entry]);
     void deliver(entry);
   }
   async function cancel() {
@@ -998,6 +1001,8 @@ export function Chat(props: ChatProps) {
     }
     chooseReply(messageId, false);
     updateProgress(messageId, () => undefined);
+    for (const prompt of prompts)
+      removeQuestionDraft(questionDraftKey(threadId, messageId, prompt.ordinal));
     submit(
       {
         text: replyText(prompts, answers),
@@ -1009,8 +1014,6 @@ export function Chat(props: ChatProps) {
       },
       target,
     );
-    for (const prompt of prompts)
-      removeQuestionDraft(questionDraftKey(threadId, messageId, prompt.ordinal));
   }
   const questionAdvance = useEventCallback(() => {
     if (rewindAttempt || !replyQuestion) return;
@@ -1283,8 +1286,13 @@ export function Chat(props: ChatProps) {
           <QueuedMessage
             text={failedCreation.text}
             state="failed"
-            error="Conversation could not be created."
-            onRetry={() => props.onLocalSubmit(threadId, failedCreation.submission)}
+            error={failedCreation.error ?? "Conversation could not be created."}
+            onRetry={
+              failedCreation.filesLost
+                ? undefined
+                : () => props.onLocalSubmit(threadId, failedCreation.submission)
+            }
+            onRemove={() => props.onDiscardCreation(threadId)}
           />
         ) : null}
         {queuedWithoutTurn.map((entry) => (
@@ -1304,10 +1312,10 @@ export function Chat(props: ChatProps) {
               key={entry.commandId}
               text={entry.text}
               state={failed ? "failed" : "sending"}
-              label={entry.optimisticSlotIds ? undefined : queueLabels[entry.submission.mode]}
+              label={opensTurn(entry) ? undefined : queueLabels[entry.submission.mode]}
               error={entry.error}
               retryLabel={entry.questionClosed ? "Send as message" : undefined}
-              onRetry={failed && editable ? () => retryPending(entry) : undefined}
+              onRetry={editable && canRetryInput(entry) ? () => retryPending(entry) : undefined}
               onRemove={failed ? () => discardPending(entry) : undefined}
             />
           );

@@ -119,6 +119,13 @@ The browser now keeps drafts whose model or command ID has characters such as `/
 and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty, and replaces
 it when the user writes another one there. It also trims the drafts that it can read to the newest 24.
 
+### Unconfirmed messages in the browser
+
+The browser now stores each message until Core confirms it, in the same store as the drafts, so that a reload
+does not lose it. The database version does not change. An older web bundle, in an open tab or after a rollback,
+does not show these messages, leaves them in the browser, and deletes them at a sign-out. A browser without
+IndexedDB or Web Locks keeps these messages in memory only, so a reload loses them there.
+
 ### Replies that a workflow waits for
 
 The workflow database now records for each incoming message whether a workflow wait took it or the router got
