@@ -7,7 +7,7 @@ import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 import { z } from "zod";
 
-import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
+import type { McpImageCheckpointReference } from "@stanley2058/lilac-utils/mcp-image-checkpoint";
 import { materializeStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 export const mcpImageCheckpointReferenceSchema = z.strictObject({

@@ -113,7 +113,6 @@
     "tests/agent/agent-composition.test.ts": 2,
     "tests/runtime/process-handlers.test.ts": 2,
     "tests/surface/bridge/tool-output-policy.test.ts": 2,
-    "tests/tool-server/browser-page-acquisition.test.ts": 2,
     "tests/agent/claude-composition.test.ts": 1,
     "tests/agent/provider-options.test.ts": 1,
     "tests/plugins/builtin-job.test.ts": 1,

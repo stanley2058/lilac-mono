@@ -4,6 +4,7 @@ import {
   mcpRequestDigest,
 } from "@stanley2058/lilac-utils/core-temporary-files";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import type { McpImageCheckpointReference } from "@stanley2058/lilac-utils/mcp-image-checkpoint";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -67,16 +68,6 @@ type MaterializedBinary = {
   readonly localPath: string;
   readonly mediaType: string;
   readonly source: BinaryContent["source"];
-};
-
-export type McpImageCheckpointReference = {
-  toolCallId: string;
-  outputIndex: number;
-  localPath: string;
-  mediaType: string;
-  byteLength: number;
-  sha256: string;
-  filename?: string;
 };
 
 export type McpBinaryResultMaterializer = {

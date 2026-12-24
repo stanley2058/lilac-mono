@@ -70,6 +70,7 @@
         "@orpc/client": "1.15.1",
         "@orpc/contract": "1.15.1",
         "@types/bun": "^1.5.0",
+        "just-bash": "^3.0.1",
       },
       "peerDependencies": {
         "typescript": "^7.1.2",
@@ -331,7 +332,6 @@
         "zod": "^4.3.6",
       },
       "devDependencies": {
-        "@stanley2058/lilac-workflow": "workspace:*",
         "@types/bun": "^1.5.0",
       },
       "peerDependencies": {
@@ -475,7 +475,6 @@
       "dependencies": {
         "@stanley2058/lilac-blob-storage": "workspace:*",
         "@stanley2058/lilac-event-bus": "workspace:*",
-        "@stanley2058/lilac-mcp": "workspace:*",
         "@stanley2058/lilac-surface-contracts": "workspace:*",
         "@stanley2058/lilac-transcript": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
@@ -716,7 +715,6 @@
         "zod": "^4.3.6",
       },
       "devDependencies": {
-        "@stanley2058/lilac-request-delivery": "workspace:*",
         "@stanley2058/simple-module-logger": "^0.0.4",
         "@types/bun": "^1.5.0",
       },

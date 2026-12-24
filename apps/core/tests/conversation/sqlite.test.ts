@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ConversationThreadStore } from "../src/thread-store";
-import { DiscoveryService } from "../src/discovery-service";
+import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
+import { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";

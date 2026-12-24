@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Bash, defineCommand, DefenseInDepthBox, SecurityViolationError } from "just-bash";
 
-import { PageContent } from "../../web-tools/src/web/page-content";
+import { PageContent } from "../../../../packages/web-tools/src/web/page-content";
 
 test("restricted bash preserves native performance getters in nested HTTP tools", async () => {
   const originalPerformance = globalThis.performance;

@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Panic } from "better-result";
 
-import { DefaultBrowserPageAcquisition } from "../../../../packages/web-tools/src/web/browser-page-acquisition";
-import { PageContent } from "../../../../packages/web-tools/src/web/page-content";
+import { DefaultBrowserPageAcquisition } from "../src/web/browser-page-acquisition";
+import { PageContent } from "../src/web/page-content";
 
 function createAcquisition(
   close: () => Promise<void>,

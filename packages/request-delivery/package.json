@@ -30,7 +30,6 @@
   "dependencies": {
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-event-bus": "workspace:*",
-    "@stanley2058/lilac-mcp": "workspace:*",
     "@stanley2058/lilac-surface-contracts": "workspace:*",
     "@stanley2058/lilac-transcript": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",

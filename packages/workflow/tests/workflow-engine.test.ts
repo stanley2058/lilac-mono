@@ -23,7 +23,6 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscription,
 } from "../../event-bus/tests/helpers/result-raw-bus";
-import { requireBusOk } from "../../request-delivery/tests/helpers/real-core-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import {
   applyWorkflowEventDeliveryPolicy,
@@ -859,7 +858,7 @@ describe("WorkflowEngine", () => {
     const raw = new SlowStartRawBus();
     const bus = createLilacBus(raw);
     const publishState = async (state: "running" | "resolved", headers: Record<string, string>) => {
-      requireBusOk(
+      workflowStoreValue(
         await bus.publish(
           lilacEventTypes.EvtRequestLifecycleChanged,
           { state, ts: 1 },

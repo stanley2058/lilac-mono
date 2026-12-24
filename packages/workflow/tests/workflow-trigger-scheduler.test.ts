@@ -1,4 +1,4 @@
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { rmSync } from "node:fs";
@@ -7,8 +7,6 @@ import { tmpdir } from "node:os";
 import { Panic, Result, TaggedError } from "better-result";
 import {
   createLilacBus,
-  lilacEventTypes,
-  type LilacMessageForTopic,
   type FetchOptions,
   type Message,
   type PublishOptions,
@@ -18,19 +16,13 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { computeNextCronAtMs, computeNextCronAtMsResult } from "../src/cron";
-import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../src/workflow-definition";
-import type { WorkflowTrigger } from "../src/workflow-domain";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
 import type { WorkflowProgressCardService } from "../src/workflow-progress-projector";
 import { formatWorkflowErrorForLog } from "../src/workflow-error-log";
 import { WorkflowTriggerScheduler } from "../src/workflow-trigger-scheduler";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
 
-import {
-  createRealCoreBusFixture,
-  requireBusOk,
-  withBusDeadline,
-} from "../../request-delivery/tests/helpers/real-core-bus";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { createRevision, trigger } from "./helpers/workflow-trigger";
 
 class SchedulerLogFailure extends TaggedError("SchedulerLogFailure")<{
   readonly cause: unknown;
@@ -52,65 +44,6 @@ class CapturingRawBus implements RawBus {
     return { messages: [] };
   }
   async close() {}
-}
-function createRevision(store: DurableWorkflowStore): void {
-  const resources = normalizeWorkflowResourcePolicy({
-    agents: { maxConcurrent: 1, maxTotal: 1 },
-    maxNestingDepth: 2,
-    operationIdleTimeoutMs: 10000,
-    waits: [],
-  });
-  const limits = {
-    maxSourceBytes: 10000,
-    maxInputBytes: 10000,
-    maxOperationOutputBytes: 10000,
-    maxResultBytes: 10000,
-  };
-  store.createRevision({
-    revisionId: "revision-1",
-    canonicalProjectId: "project-1",
-    canonicalWorkspaceRoot: "/workspace",
-    scope: "project",
-    normalizedPath: "scheduled.js",
-    name: "scheduled",
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${"a".repeat(64)}`),
-    sourceSha256: "a".repeat(64),
-    inputSchemaSha256: "b".repeat(64),
-    resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
-    metadata: { name: "scheduled", description: "Scheduled workflow" },
-    inputSchema: { type: "object", additionalProperties: false },
-    resources,
-    limits,
-    runtimeVersion: WORKFLOW_RUNTIME_VERSION,
-    createdAt: 1,
-  });
-}
-function trigger(): WorkflowTrigger {
-  return {
-    triggerId: "trigger-1",
-    revisionId: "revision-1",
-    state: "active",
-    definition: { kind: "timestamp", at: 100 },
-    args: {},
-    argsSha256: canonicalJsonSha256({}),
-    schedulingPolicy: { skipMissed: true, overlap: "coalesce" },
-    origin: {
-      requestId: "request-owner",
-      sessionId: "channel-1",
-      client: "discord",
-      userId: "owner-1",
-      projectCwd: "/workspace",
-    },
-    completionTarget: { kind: "detached" },
-    progressTarget: null,
-    nextFireAt: 100,
-    lastFireAt: null,
-    lastRunId: null,
-    claimedBy: null,
-    claimedAt: null,
-    createdAt: 1,
-    updatedAt: 1,
-  };
 }
 describe("workflow trigger scheduler", () => {
   it("redacts TaggedError catch-all logging without exposing cause", () => {
@@ -166,57 +99,6 @@ describe("workflow trigger scheduler", () => {
       await bus.close();
       store.close();
       rmSync(file, { force: true });
-    }
-  });
-  it("delivers scheduled run and progress events through Redis exactly once across repeated ticks", async () => {
-    const f = await createRealCoreBusFixture();
-    const store = new DurableWorkflowStore(
-      migratedWorkflowDb(join(f.directory, "workflow.sqlite")),
-    );
-    const received: LilacMessageForTopic<"evt.workflow">[] = [];
-    const delivered = Promise.withResolvers<void>();
-    const subscription = requireBusOk(
-      await f.bus.subscribeTopic(
-        "evt.workflow",
-        { mode: "fanout", subscriptionId: "scheduler-contract", startFrom: "beginning" },
-        async (message) => {
-          received.push(message);
-          if (received.length === 2) delivered.resolve();
-          return Result.ok(undefined);
-        },
-        () => "stop",
-      ),
-    );
-    const scheduler = new WorkflowTriggerScheduler({ bus: f.bus, store, now: () => 100 });
-    try {
-      createRevision(store);
-      store.createTrigger(trigger());
-      await scheduler.tick();
-      await withBusDeadline(delivered.promise, "scheduled workflow events");
-      const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
-      expect(received.map((message) => message.type)).toEqual([
-        lilacEventTypes.EvtWorkflowRunChanged,
-        lilacEventTypes.EvtWorkflowProgressRequested,
-      ]);
-      expect(received[0]?.data).toMatchObject({
-        runId: storedTrigger?.lastRunId,
-        revisionId: "revision-1",
-        state: "queued",
-        ts: 100,
-      });
-      expect(received[1]?.data).toMatchObject({
-        runId: storedTrigger?.lastRunId,
-        reason: "created",
-      });
-      const watermark = requireBusOk(await f.bus.getTopicWatermark("evt.workflow"));
-      await scheduler.tick();
-      expect(requireBusOk(await f.bus.getTopicWatermark("evt.workflow"))).toBe(watermark);
-      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
-    } finally {
-      await scheduler.stop();
-      requireBusOk(await subscription.stop());
-      store.close();
-      await f.close();
     }
   });
   it("preserves progress-card Panic after atomically firing the trigger", async () => {

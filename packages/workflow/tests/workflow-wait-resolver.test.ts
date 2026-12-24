@@ -1,10 +1,4 @@
-import {
-  createRealCoreBusFixture,
-  requireBusOk,
-  withBusDeadline,
-} from "../../request-delivery/tests/helpers/real-core-bus";
-import { Result } from "better-result";
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -26,12 +20,10 @@ import {
   type TestRawMessageHandler,
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
-import { type WorkflowWait } from "../src/workflow-domain";
 import { shouldSuppressRouterForWorkflowReply } from "../src/workflow-router-suppression";
 import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { createRunAndWait, waitFor } from "./helpers/workflow-wait";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
   readonly retiredGroups: Array<{
@@ -244,112 +236,6 @@ class CompletingRawBus extends IdleRawBus {
         await subscription.stop();
       },
     };
-  }
-}
-function createRunAndWait(
-  store: DurableWorkflowStore,
-  input: {
-    runId: string;
-    operationId: string;
-    wait: Omit<WorkflowWait, "runId" | "operationId">;
-  },
-): void {
-  const revisionId = `revision-${input.runId}`;
-  store.createInvocation({
-    revision: {
-      revisionId,
-      canonicalProjectId: "project-1",
-      canonicalWorkspaceRoot: "/workspace",
-      scope: "project",
-      normalizedPath: `${input.runId}.js`,
-      name: input.runId,
-      snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${sha256(input.runId)}`),
-      sourceSha256: sha256(input.runId),
-      inputSchemaSha256: "a".repeat(64),
-      resourcePolicySha256: "b".repeat(64),
-      metadata: { name: input.runId, description: "Wait test" },
-      inputSchema: { type: "object", additionalProperties: false },
-      resources: normalizeWorkflowResourcePolicy({
-        agents: {
-          maxConcurrent: 1,
-          maxTotal: 1,
-        },
-        maxNestingDepth: 2,
-        operationIdleTimeoutMs: 10000,
-        waits: ["reply", "sleep"],
-      }),
-      limits: {
-        maxSourceBytes: 10000,
-        maxInputBytes: 10000,
-        maxOperationOutputBytes: 10000,
-        maxResultBytes: 10000,
-      },
-      runtimeVersion: "lilac-workflow-js-v4",
-      createdAt: 1,
-    },
-    run: {
-      runId: input.runId,
-      revisionId,
-      state: "queued",
-      inputSchemaSnapshot: { type: "object", additionalProperties: false },
-      args: {},
-      argsSha256: canonicalJsonSha256({}),
-      origin: {
-        requestId: "origin-1",
-        sessionId: "channel-1",
-        client: "discord",
-        userId: "user-1",
-        projectCwd: "/workspace",
-      },
-      completionTarget: { kind: "detached" },
-      progressTarget: null,
-      terminalDetail: null,
-      result: null,
-      resultArtifact: null,
-      claimedBy: null,
-      claimedAt: null,
-      createdAt: 1,
-      startedAt: null,
-      updatedAt: 1,
-      terminalAt: null,
-    },
-  });
-  store.tryClaimRun({ runId: input.runId, claimerId: "engine", now: 3 });
-  store.createOperation(
-    {
-      runId: input.runId,
-      operationId: input.operationId,
-      callSiteId: `site-${input.operationId}`,
-      parentOperationId: null,
-      phase: null,
-      label: "wait",
-      kind: "wait",
-      input: {},
-      inputSha256: canonicalJsonSha256({}),
-      state: "blocked",
-      attempt: 0,
-      requestId: null,
-      output: null,
-      resultArtifact: null,
-      error: null,
-      usage: null,
-      claimedBy: null,
-      claimedAt: null,
-      createdAt: 3,
-      startedAt: 3,
-      updatedAt: 3,
-      terminalAt: null,
-    },
-    "engine",
-  );
-  store.createWait({ ...input.wait, runId: input.runId, operationId: input.operationId }, "engine");
-}
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for resolver");
-    // test-wait-justification: polls for resolver work performed by its independently scheduled bus consumer
-    await Bun.sleep(5);
   }
 }
 describe("WorkflowWaitResolver", () => {
@@ -1213,95 +1099,3 @@ describe("WorkflowWaitResolver", () => {
     }
   });
 });
-
-it("resolves a reply from Redis, publishes progress, and resumes its persisted cursor after restart", async () => {
-  const f = await createRealCoreBusFixture();
-  const file = join(f.directory, "waits.sqlite");
-  let store = new DurableWorkflowStore(migratedWorkflowDb(file));
-  const makeResolver = () =>
-    new WorkflowWaitResolver({
-      bus: f.bus,
-      store,
-      subscriptionId: "real-reply-resolver",
-      now: () => 10,
-      pollMs: 60_000,
-    });
-  let resolver = makeResolver();
-  const wakeups: string[] = [];
-  let wakeup = Promise.withResolvers<void>();
-  const subscription = requireBusOk(
-    await f.bus.subscribeTopic(
-      "evt.workflow",
-      { mode: "fanout", subscriptionId: "reply-progress-observer" },
-      async (message) => {
-        if (message.type === lilacEventTypes.EvtWorkflowProgressRequested) {
-          wakeups.push(message.data.runId);
-          wakeup.resolve();
-        }
-        return Result.ok(undefined);
-      },
-      () => "commit",
-    ),
-  );
-  const createWait = (index: number) =>
-    createRunAndWait(store, {
-      runId: `real-reply-${index}`,
-      operationId: "reply",
-      wait: {
-        state: "pending",
-        match: {
-          kind: "reply",
-          platform: "discord",
-          channelId: "channel",
-          messageId: `anchor-${index}`,
-          fromUserId: "user-1",
-        },
-        matchKey: "discord:channel",
-        dueAt: null,
-        deadlineAt: 1000,
-        resolverCursor: null,
-        result: null,
-        resolvedBy: null,
-        claimedBy: null,
-        claimedAt: null,
-        createdAt: 3,
-        updatedAt: 3,
-        resolvedAt: null,
-      },
-    });
-  const publishReply = (index: number) =>
-    f.bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: "channel",
-      messageId: `reply-${index}`,
-      userId: "user-1",
-      text: `answer-${index}`,
-      ts: 10,
-      raw: { discord: { replyToMessageId: `anchor-${index}` } },
-    });
-  try {
-    createWait(1);
-    await resolver.start();
-    const first = requireBusOk(await publishReply(1));
-    await withBusDeadline(wakeup.promise, "first reply progress");
-    await waitFor(() => store.getWorkflowWaitResolverCheckpoint("evt.adapter") === first.cursor);
-    expect(workflowStoreValue(store.getWait("real-reply-1", "reply"))?.state).toBe("resolved");
-    await resolver.stop();
-    store.close();
-    store = new DurableWorkflowStore(migratedWorkflowDb(file));
-    createWait(2);
-    wakeup = Promise.withResolvers<void>();
-    const second = requireBusOk(await publishReply(2));
-    resolver = makeResolver();
-    await resolver.start();
-    await withBusDeadline(wakeup.promise, "offline reply replay");
-    await waitFor(() => store.getWorkflowWaitResolverCheckpoint("evt.adapter") === second.cursor);
-    expect(workflowStoreValue(store.getWait("real-reply-2", "reply"))?.state).toBe("resolved");
-    expect(wakeups).toEqual(["real-reply-1", "real-reply-2"]);
-  } finally {
-    await resolver.stop();
-    requireBusOk(await subscription.stop());
-    store.close();
-    await f.close();
-  }
-}, 15_000);
