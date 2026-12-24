@@ -234,11 +234,41 @@ describe("bash output sanitizer stream", () => {
     ["a.log:7:", "a.log:8: nonce=hidden", "<redacted>"],
     ["0:", "66031: nonce=hidden", "<redacted>"],
     ["@@@ -1 -1 +1 @@@\n++", "++ nonce=hidden", "<redacted>"],
+    ["12: ", "2000:  status=visible", "2000:  status=visible"],
   ])("compares the line after a long line that starts with %j: %j", async (start, next, shown) => {
     const line = `${start}log${" word".repeat(13_200)} Authorization: `;
     const text = `${line}Digest a=b,\n${next}\nend`;
     for (const chunks of [[text], chunksOf(text, 4 * 1024)]) {
       expect(await sanitizeChunks(chunks, [])).toBe(`${line}<redacted>\n${shown}\nend`);
+    }
+  });
+
+  it.each([
+    [
+      "a line end from `cat -A`",
+      "  log",
+      ` -H "Authorization: Bearer$`,
+      `  log hidden"$`,
+      `  <redacted>"$`,
+    ],
+    [
+      "a tab from `cat -A`",
+      "12:^Ilog",
+      " Authorization: Digest a=b,$",
+      "13:^Istatus=visible$",
+      "13:^Istatus=visible$",
+    ],
+    [
+      "a masked secret before a `grep -b` offset",
+      "0:log",
+      " password=hidden Authorization: Digest a=b,",
+      "66090: nonce=hidden",
+      "<redacted>",
+    ],
+  ])("knows %s in a long line", async (_name, start, end, next, shown) => {
+    const text = `${start}${" word".repeat(13_200)}${end}\n${next}\nend`;
+    for (const chunks of [[text], chunksOf(text, 4 * 1024)]) {
+      expect((await sanitizeChunks(chunks, [])).split("\n").slice(1)).toEqual([shown, "end"]);
     }
   });
 

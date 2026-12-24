@@ -16,8 +16,12 @@ type HeaderPrefix = {
 /** A number before a line's text, and where the number ends. */
 type LineNumber = { readonly value: number; readonly end: number };
 
+/** The first part of a line, and how many bytes come between it and the part that is read now. */
+type LineStart = { readonly text: string; readonly omittedBytes: number };
+
 type NumberedLine = {
   readonly line: string;
+  readonly omittedBytes: number;
   readonly lineIndex: number;
   readonly numbers: readonly LineNumber[];
 };
@@ -72,6 +76,7 @@ const LINE_END_LENGTH = 80;
 
 /** More than what tools print before each line. */
 const LINE_START_LENGTH = 1024;
+const NO_LINE_START: LineStart = { text: "", omittedBytes: 0 };
 const LAST_BREAK = /[\r\n\u2028\u2029][^\r\n\u2028\u2029]*$/;
 
 /**
@@ -89,8 +94,8 @@ export class AuthorizationHeaderRedactor {
   private headers: readonly OpenHeader[] = [];
   private signColumns = 1;
   private lineIndex = 0;
-  /** The start of a line that goes on in the next part. The line after it is compared with it. */
-  private lineStart = "";
+  /** Of a line that goes on in the next part. */
+  private lineStart = NO_LINE_START;
 
   /** Whether the next line can continue a value. */
   get hasOpenHeader(): boolean {
@@ -103,8 +108,8 @@ export class AuthorizationHeaderRedactor {
 
   /** `text` starts at the start of a line, unless `isMidLine`. */
   redact(text: string, isMidLine = false): string {
-    const lineStart = isMidLine ? this.lineStart : "";
-    this.lineStart = startOfLastLine(lineStart + text);
+    const lineStart = isMidLine ? this.lineStart : NO_LINE_START;
+    this.lineStart = startOfLastLine(lineStart, text);
     const isOrdinary = this.signColumns === 1 && !text.includes("@@@");
     if (this.headers.length === 0 && isOrdinary && !/authorization/i.test(text)) return text;
 
@@ -119,11 +124,13 @@ export class AuthorizationHeaderRedactor {
     return linesAndBreaks.join("");
   }
 
-  private redactRestOfLine(line: string, lineStart: string): string {
+  private redactRestOfLine(line: string, { text, omittedBytes }: LineStart): string {
     // Only a value that reached the end of its line can continue on the next one.
     if (line === "") return line;
     this.headers = [];
-    this.open(line, comparableLine(lineStart, this.signColumns));
+    const shown = comparableLine(text + line, this.signColumns);
+    const rest = comparableLine(line, 1);
+    this.open(rest, { text: shown.slice(0, shown.length - rest.length), omittedBytes });
     return redactHeaderValues(line);
   }
 
@@ -156,31 +163,38 @@ export class AuthorizationHeaderRedactor {
     }
 
     const wrappedValue = /^[^'"]*/.exec(line)?.[0] ?? "";
-    if (wrappedValue !== line) this.open(shown, "", wrappedIn.prefix);
+    if (wrappedValue !== line) this.open(shown, NO_LINE_START, wrappedIn.prefix);
     return (
       wrappedValue.replace(/\S.*/, REDACTION_PLACEHOLDER) +
       redactHeaderValues(line.slice(wrappedValue.length))
     );
   }
 
-  private open(line: string, lineStart = "", wrappedPrefix?: HeaderPrefix): void {
-    const value = headerValues(line).at(-1);
+  private open(rest: string, start = NO_LINE_START, wrappedPrefix?: HeaderPrefix): void {
+    const value = headerValues(rest).at(-1);
     if (!value?.isOpen) return;
 
     // A diff can have one open header on each side.
-    const nameAt = lineStart.length + value.nameAt;
-    const prefix = wrappedPrefix ?? headerPrefix(lineStart + line, nameAt);
-    const numbers = findDivergence(prefix, lineStart + line).numbers;
-    const numbered = { line: lineStart + line, lineIndex: this.lineIndex, numbers };
-    this.headers = [...this.headers, openHeader(line, value, prefix, numbered)].slice(-2);
+    const line = start.text + rest;
+    const prefix = wrappedPrefix ?? headerPrefix(line, start.text.length + value.nameAt);
+    const { numbers } = findDivergence(prefix, line);
+    const { lineIndex } = this;
+    const numbered = { line, omittedBytes: start.omittedBytes, lineIndex, numbers };
+    this.headers = [...this.headers, openHeader(rest, value, prefix, numbered)].slice(-2);
   }
 }
 
-/** The start of the last line. A placeholder stands for the rest, so that the line has no known length. */
-function startOfLastLine(text: string): string {
-  const at = text.search(LAST_BREAK) + 1;
-  const start = text.slice(at, at + LINE_START_LENGTH);
-  return start.length < LINE_START_LENGTH ? start : start + REDACTION_PLACEHOLDER;
+function startOfLastLine(before: LineStart, text: string): LineStart {
+  const breakEnd = text.search(LAST_BREAK) + 1;
+  const start = breakEnd > 0 ? NO_LINE_START : before;
+  const line = start.text + text.slice(breakEnd);
+  const omitted = line.slice(LINE_START_LENGTH);
+  const known = withKnownLength(omitted);
+  const unknown = known === omitted ? "" : REDACTION_PLACEHOLDER;
+  return {
+    text: line.slice(0, LINE_START_LENGTH) + unknown,
+    omittedBytes: start.omittedBytes + Buffer.byteLength(known),
+  };
 }
 
 function redactHeaderValues(line: string): string {
@@ -321,7 +335,7 @@ function continuesFullRow(lineEnd: string, line: string, text: string): boolean 
 function continueHeader(open: OpenHeader, line: string, lineIndex: number): HeaderStep {
   const { expected, actual, atBoundary, afterIndent, numbers } = findDivergence(open.prefix, line);
   const continuesRow = continuesFullRow(open.lineEnd, line, actual);
-  const numbered = { line, lineIndex, numbers };
+  const numbered = { line, omittedBytes: 0, lineIndex, numbers };
   // The missing lines can hold the end of the value, unless it has not started yet.
   const endsAtGap = !continuesRow && (!open.lacksCredential || hasFieldMarker(actual));
   if (endsAtGap && skipsLines(open.lastNumbered, numbered)) {
@@ -386,13 +400,20 @@ function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {
   if (gap <= next.lineIndex - previous.lineIndex) return false;
 
   // `grep -b` prints byte offsets, which grow by the length of the line and its break. With `-T`,
-  // the tab before the text is not part of the line. The original length of a masked secret is
-  // unknown, and so is that of U+FFFD, which replaces bytes that are not valid UTF-8.
+  // the tab before the text is not part of the line.
   const text = previous.line.slice(textAt);
-  const known = text.replaceAll(REDACTION_PLACEHOLDER, "").replaceAll("\uFFFD", "");
-  const length = Buffer.byteLength(known);
+  const known = withKnownLength(text);
+  const length = Buffer.byteLength(known) + previous.omittedBytes;
   const shortestGap = text.startsWith("\t") ? length : length + "\n".length;
   return gap < shortestGap || (known === text && gap > length + "\r\n".length);
+}
+
+/**
+ * The text without masked secrets, whose original length is unknown, and without U+FFFD, which replaces bytes that are
+ * not valid UTF-8.
+ */
+function withKnownLength(text: string): string {
+  return text.replaceAll(REDACTION_PLACEHOLDER, "").replaceAll("\uFFFD", "");
 }
 
 function isIndentedDeeper(text: string, headerText: string): boolean {
