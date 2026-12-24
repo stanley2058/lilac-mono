@@ -74,8 +74,10 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "packages/native-store": 2,
   "packages/request-delivery": 2,
   "packages/surface-contracts": 2,
+  "packages/surface-github": 2,
   "packages/transcript": 2,
   "packages/utils": 2,
+  "packages/web-tools": 2,
   "packages/workflow": 2,
 };
 

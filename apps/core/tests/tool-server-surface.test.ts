@@ -17,10 +17,10 @@ import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/
 import {
   GithubAdapter,
   type GithubAdapterApi as GithubSurfaceApi,
-} from "../src/surface/github/github-adapter";
+} from "@stanley2058/lilac-surface-github/github-adapter";
 import { createDescriptorBoundSurfaceAdapter } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import { GITHUB_AGENT_COMMENT_MARKER } from "../src/github/github-comment-marker";
+import { GITHUB_AGENT_COMMENT_MARKER } from "@stanley2058/lilac-surface-github/github-comment-marker";
 import {
   DiscordSearchService,
   DiscordSearchStore,

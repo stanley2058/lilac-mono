@@ -2494,7 +2494,7 @@ describe.concurrent("permanent architecture governance", () => {
       "apps/core/src/tool-server/tools/skills.ts#Skills.call",
       "apps/core/src/tool-server/tools/ssh.ts#SSH.call",
       "apps/core/src/tool-server/tools/surface.ts#Surface.call",
-      "apps/core/src/tool-server/tools/web.ts#Web.call",
+      "packages/web-tools/src/web.ts#Web.call",
     ]) {
       expect(registrations).toContain(required);
     }

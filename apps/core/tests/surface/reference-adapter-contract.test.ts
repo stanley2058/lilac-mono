@@ -22,12 +22,15 @@ import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
 } from "../../src/surface/discord/discord-runtime-descriptor";
-import { GithubApiError } from "../../src/github/github-api";
-import { GithubAdapter, type GithubAdapterApi } from "../../src/surface/github/github-adapter";
+import { GithubApiError } from "../../../../packages/surface-github/src/github-api";
+import {
+  GithubAdapter,
+  type GithubAdapterApi,
+} from "@stanley2058/lilac-surface-github/github-adapter";
 import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
-} from "../../src/surface/github/github-runtime-descriptor";
+} from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
@@ -38,8 +41,12 @@ import {
 import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { ReplyTargetResolution } from "@stanley2058/lilac-surface-contracts/protocol";
 import { DiscordOutputStream } from "../../src/surface/discord/output/discord-output-stream";
-import { GithubOutputStream } from "../../src/surface/github/output/github-output-stream";
-import { clearGithubAck, getGithubAck, setGithubAck } from "../../src/github/github-state";
+import { GithubOutputStream } from "../../../../packages/surface-github/src/output/github-output-stream";
+import {
+  clearGithubAck,
+  getGithubAck,
+  setGithubAck,
+} from "../../../../packages/surface-github/src/github-state";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
 

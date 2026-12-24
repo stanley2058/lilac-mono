@@ -407,6 +407,8 @@ export const ACTIVE_WORKSPACES = [
   ["packages/discord-store", "@stanley2058/lilac-discord-store"],
   ["packages/native-store", "@stanley2058/lilac-native-store"],
   ["packages/conversation-memory", "@stanley2058/lilac-conversation-memory"],
+  ["packages/web-tools", "@stanley2058/lilac-web-tools"],
+  ["packages/surface-github", "@stanley2058/lilac-surface-github"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -1031,7 +1033,7 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     ["apps/core/src/tool-server/tools/surface.ts", "Surface.callActivitiesRecentAgentWrites"],
     ["apps/core/src/tool-server/tools/surface.ts", "Surface.callMessagesList"],
     ["apps/core/src/tool-server/tools/surface.ts", "Surface.callMessagesRead"],
-    ["apps/core/src/tool-server/tools/web.ts", "webFailure"],
+    ["packages/web-tools/src/web.ts", "webFailure"],
   ].map(([module, exportName]) => ({
     identity: { module: module!, exportName: exportName! },
     category: "plugin" as const,
@@ -1052,14 +1054,14 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
   },
   {
     identity: {
-      module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+      module: "packages/web-tools/src/web-search/firecrawl-web-search-provider.ts",
       exportName: "decodeFirecrawlSearchResponse",
     },
     category: "wire",
   },
   {
     identity: {
-      module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+      module: "packages/web-tools/src/web-search/firecrawl-web-search-provider.ts",
       exportName: "decodeFirecrawlSearchItems",
     },
     category: "wire",
@@ -1070,12 +1072,12 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "getErrorStatus",
     "isRetriableWebProviderError",
   ].map((exportName) => ({
-    identity: { module: "apps/core/src/tool-server/tools/web.ts", exportName },
+    identity: { module: "packages/web-tools/src/web.ts", exportName },
     category: "projection" as const,
   })),
   {
     identity: {
-      module: "apps/core/src/tool-server/tools/web/provider-page-extraction.ts",
+      module: "packages/web-tools/src/web/provider-page-extraction.ts",
       exportName: "decodeFirecrawlScrapeResponse",
     },
     category: "projection",
@@ -1421,11 +1423,11 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "projection" as const,
       })),
       ...[
-        ["apps/core/src/github/github-api.ts", "decodeGithubApiErrorResponse", "wire"],
-        ["apps/core/src/github/github-api.ts", "githubFetchJsonResult", "wire"],
-        ["apps/core/src/github/github-app.ts", "readGithubAppSecretResult", "persistence"],
+        ["packages/surface-github/src/github-api.ts", "decodeGithubApiErrorResponse", "wire"],
+        ["packages/surface-github/src/github-api.ts", "githubFetchJsonResult", "wire"],
+        ["packages/surface-github/src/github-app.ts", "readGithubAppSecretResult", "persistence"],
         [
-          "apps/core/src/github/github-user-token.ts",
+          "packages/surface-github/src/github-user-token.ts",
           "readGithubUserTokenSecretResult",
           "persistence",
         ],
@@ -4991,15 +4993,15 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: "decodeSshProbeOutput",
         },
         {
-          module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+          module: "packages/web-tools/src/web-search/firecrawl-web-search-provider.ts",
           exportName: "decodeFirecrawlSearchResponse",
         },
         {
-          module: "apps/core/src/tool-server/tools/web-search/firecrawl-permit-pool.ts",
+          module: "packages/web-tools/src/web-search/firecrawl-permit-pool.ts",
           exportName: "FirecrawlPermitPool.acquire",
         },
         {
-          module: "apps/core/src/tool-server/tools/web/provider-page-extraction.ts",
+          module: "packages/web-tools/src/web/provider-page-extraction.ts",
           exportName: "decodeFirecrawlScrapeResponse",
         },
         {
@@ -5013,19 +5015,19 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           }),
         ),
         ...["decodeGithubAppSecret", "readGithubAppSecretResult"].map((exportName) => ({
-          module: "apps/core/src/github/github-app.ts",
+          module: "packages/surface-github/src/github-app.ts",
           exportName,
         })),
         {
-          module: "apps/core/src/github/github-api.ts",
+          module: "packages/surface-github/src/github-api.ts",
           exportName: "decodeGithubApiErrorResponse",
         },
         ...["decodeGithubUserTokenSecret", "readGithubUserTokenSecretResult"].map((exportName) => ({
-          module: "apps/core/src/github/github-user-token.ts",
+          module: "packages/surface-github/src/github-user-token.ts",
           exportName,
         })),
         ...["captureGithubWebhookOperation", "superviseGithubWebhookHandler"].map((exportName) => ({
-          module: "apps/core/src/github/webhook/github-webhook-server.ts",
+          module: "packages/surface-github/src/webhook/github-webhook-server.ts",
           exportName,
         })),
         ...CORE_THREAD_PERSISTED_CODECS.map(({ identity }) => identity),
@@ -5115,7 +5117,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           ["apps/core/src/tool-server/tools/skills.ts", "Skills.call"],
           ["apps/core/src/tool-server/tools/ssh.ts", "SSH.call"],
           ["apps/core/src/tool-server/tools/surface.ts", "Surface.call"],
-          ["apps/core/src/tool-server/tools/web.ts", "Web.call"],
+          ["packages/web-tools/src/web.ts", "Web.call"],
         ].map(([module, exportName]) => ({
           module: module!,
           exportName: exportName!,
@@ -5422,7 +5424,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "5131cfcf09311a1f746b31a73cfcd344d3cb92f780ea2e6ec35c07cbe6991cf2";
+  "a14a994b13f4cbe96d02bdcca41228a54faae1ef933a092636abd50d03ed3928";
 
 export const architectureManifest = {
   version: 1,

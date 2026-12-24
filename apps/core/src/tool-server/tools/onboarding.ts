@@ -68,14 +68,14 @@ import {
   deriveApiBaseUrl,
   readGithubAppSecret,
   writeGithubAppSecret,
-} from "../../github/github-app";
-import { getGithubViewerLoginOrNull } from "../../github/github-auth";
-import { getGithubInstallationTokenOrThrow } from "../../github/github-app-token";
+} from "@stanley2058/lilac-surface-github/github-app";
+import { getGithubViewerLoginOrNull } from "@stanley2058/lilac-surface-github/github-auth";
+import { getGithubInstallationTokenOrThrow } from "@stanley2058/lilac-surface-github/github-app-token";
 import {
   clearGithubUserTokenSecret,
   readGithubUserTokenSecret,
   writeGithubUserTokenSecret,
-} from "../../github/github-user-token";
+} from "@stanley2058/lilac-surface-github/github-user-token";
 
 function onboardingFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({

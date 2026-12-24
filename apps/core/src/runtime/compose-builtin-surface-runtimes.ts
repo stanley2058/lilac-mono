@@ -21,7 +21,7 @@ import type {
 import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,
-} from "../surface/github/github-runtime-descriptor";
+} from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "../surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
@@ -31,7 +31,7 @@ import {
 import {
   startGithubWebhookServer,
   type GithubPublishedRequestLookup,
-} from "../github/webhook/github-webhook-server";
+} from "@stanley2058/lilac-surface-github/webhook/github-webhook-server";
 
 type BuiltinSurfaceRuntimeLogger = {
   debug(message: string, context: Readonly<Record<string, unknown>>): void;

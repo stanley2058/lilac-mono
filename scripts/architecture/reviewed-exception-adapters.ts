@@ -327,7 +327,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/github/github-runtime-descriptor.ts",
+      module: "packages/surface-github/src/github-runtime-descriptor.ts",
       exportName: "preserveGithubRelayPolicyPanic",
     },
     category: "defect-supervisor",

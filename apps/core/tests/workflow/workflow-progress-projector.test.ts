@@ -38,7 +38,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/discord-runtime-descriptor";
 import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
-import { createGithubWorkflowProgressPort } from "../../src/surface/github/github-runtime-descriptor";
+import { createGithubWorkflowProgressPort } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { githubSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/github/github-surface-protocol";
 import type {
   RegisteredSurfacePlatform,

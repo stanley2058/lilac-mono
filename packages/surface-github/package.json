@@ -1,0 +1,38 @@
+{
+  "name": "@stanley2058/lilac-surface-github",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./github-adapter": "./src/github-adapter.ts",
+    "./github-app": "./src/github-app.ts",
+    "./github-app-token": "./src/github-app-token.ts",
+    "./github-auth": "./src/github-auth.ts",
+    "./github-comment-marker": "./src/github-comment-marker.ts",
+    "./github-runtime-descriptor": "./src/github-runtime-descriptor.ts",
+    "./github-user-token": "./src/github-user-token.ts",
+    "./webhook/github-webhook-server": "./src/webhook/github-webhook-server.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "^8.2.0",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-request-delivery": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "@stanley2058/simple-module-logger": "^0.0.4",
+    "better-result": "catalog:",
+    "elysia": "^1.4.29",
+    "zod": "^4.3.6"
+  }
+}

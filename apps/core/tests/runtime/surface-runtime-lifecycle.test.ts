@@ -31,7 +31,7 @@ import {
 import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
-} from "../../src/surface/github/github-runtime-descriptor";
+} from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,

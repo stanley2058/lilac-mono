@@ -1,4 +1,4 @@
-export * from "./web";
+export * from "@stanley2058/lilac-web-tools/web";
 export * from "./attachment";
 export * from "./resource";
 export * from "./programmatic-workflow";

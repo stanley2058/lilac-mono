@@ -39,7 +39,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
-import { createGithubRelayPolicy } from "../../../src/surface/github/github-runtime-descriptor";
+import { createGithubRelayPolicy } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { SurfaceIngressAcknowledgementCleanupFailed } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 import {
@@ -60,7 +60,7 @@ import {
   setGithubAck,
   setGithubLatestRequestForSession,
   type GithubAckState,
-} from "../../../src/github/github-state";
+} from "../../../../../packages/surface-github/src/github-state";
 import {
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,

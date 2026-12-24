@@ -1,4 +1,4 @@
-import { isMarkedGithubAgentComment } from "../../github/github-comment-marker";
+import { isMarkedGithubAgentComment } from "@stanley2058/lilac-surface-github/github-comment-marker";
 import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";

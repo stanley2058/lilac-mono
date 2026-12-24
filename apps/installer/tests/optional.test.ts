@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 
-import { decodeGithubAppSecret } from "../../core/src/github/github-app";
-import { decodeGithubUserTokenSecret } from "../../core/src/github/github-user-token";
+import { decodeGithubAppSecret } from "../../../packages/surface-github/src/github-app";
+import { decodeGithubUserTokenSecret } from "../../../packages/surface-github/src/github-user-token";
 import { parseMcpConfigYaml } from "../../../packages/mcp/src/config";
 import {
   deleteConfigValue,

@@ -38,7 +38,7 @@ import type { CoreToolPluginRuntime } from "../../src/plugins/types";
 import {
   clearGithubUserTokenSecret,
   writeGithubUserTokenSecret,
-} from "../../src/github/github-user-token";
+} from "@stanley2058/lilac-surface-github/github-user-token";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";

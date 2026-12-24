@@ -8,13 +8,18 @@ const CORE_ROOT = path.resolve(import.meta.dir, "../..");
 const RUNTIME_ENTRY = path.join(CORE_ROOT, "src/runtime/create-core-runtime.ts");
 
 // These cost about 117 MiB of RSS together, so one static import would quietly undo the saving.
-const LAZY_PACKAGES = ["jsdom", "playwright", "metascraper", "@tavily/core"];
+const LAZY_PACKAGES = [
+  ["jsdom", "packages/web-tools"],
+  ["playwright", "packages/web-tools"],
+  ["metascraper", "apps/core"],
+  ["@tavily/core", "packages/web-tools"],
+].map(([name, owner]) => [name, path.resolve(CORE_ROOT, "../..", owner!)]);
 
 test("importing the Core runtime does not load heavy on-demand packages", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "lilac-lazy-imports-"));
   const script = `
     const packages = ${JSON.stringify(LAZY_PACKAGES)};
-    const entries = packages.map((name) => [name, Bun.resolveSync(name, ${JSON.stringify(CORE_ROOT)})]);
+    const entries = packages.map(([name, owner]) => [name, Bun.resolveSync(name, owner)]);
     await import(${JSON.stringify(RUNTIME_ENTRY)});
     const loaded = new Set(Object.keys(require.cache));
     console.log(JSON.stringify({

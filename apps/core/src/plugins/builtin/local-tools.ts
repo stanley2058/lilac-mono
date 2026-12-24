@@ -24,7 +24,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
-import { getGithubEnvForBash } from "../../github/github-auth";
+import { getGithubEnvForBash } from "@stanley2058/lilac-surface-github/github-auth";
 import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
 import { applyPatchTool } from "@stanley2058/lilac-execution/apply-patch";
 import { parsePatchResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";

@@ -44,7 +44,7 @@ import { lilacEventTypes, REQUEST_PUBLICATION_CLAIM_TTL_MS } from "@stanley2058/
 
 import { DiscordAdapter } from "../surface/discord/discord-adapter";
 import { createDiscordResourceOriginAdapter } from "../surface/discord/discord-resource-origin";
-import { GithubAdapter } from "../surface/github/github-adapter";
+import { GithubAdapter } from "@stanley2058/lilac-surface-github/github-adapter";
 import { createDiscordRuntimeHealthPort } from "../surface/discord/discord-runtime-health";
 import { createDescriptorBoundSurfaceEventSource } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 import {
@@ -107,7 +107,7 @@ import {
   type ConversationThreadSummarizationRunner,
 } from "@stanley2058/lilac-conversation-memory/thread-worker";
 
-import { readGithubAppSecretResult } from "../github/github-app";
+import { readGithubAppSecretResult } from "@stanley2058/lilac-surface-github/github-app";
 
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
