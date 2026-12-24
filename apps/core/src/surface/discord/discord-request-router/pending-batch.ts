@@ -2,7 +2,8 @@ import type { MsgRefFor } from "../../runtime-descriptor";
 import type { SurfaceMessage } from "../../types";
 
 import type { SessionMode } from "./common";
-import { stripLeadingContinueDirective, stripLeadingModelOverrideDirective } from "./common";
+import { stripLeadingModelOverrideDirective } from "./common";
+import { stripLeadingContinueDirective } from "./directives";
 
 export type PendingMentionReplyBatchItem = {
   msgRef: MsgRefFor<"discord">;

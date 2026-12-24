@@ -1,10 +1,9 @@
 import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
-import { discordSkippedReply, skipReplyTool } from "../../../src/tools/skip-reply";
+import { discordSkippedReply, skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import {
   AgentRunJournalSqliteFailure,
   type AgentRunCheckpointV1,
 } from "../../../src/surface/bridge/agent-run-journal";
-import { projectAssistantTextHistory } from "../../../src/surface/bridge/request-composition/normalization";
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
 import { createCorePrimaryLineageFreshOnlyV2 } from "@stanley2058/lilac-event-bus";
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
@@ -52,6 +51,7 @@ import {
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
+import { projectAssistantTextHistory } from "../../../src/transcript/assistant-text-history";
 
 useTestBlobStore();
 

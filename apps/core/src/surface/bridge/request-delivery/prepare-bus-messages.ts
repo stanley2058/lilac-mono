@@ -1,4 +1,8 @@
 import {
+  deleteRequestBlobHandles,
+  type DiscordRequestBlobCleanupFailed,
+} from "./request-blob-handles";
+import {
   BlobObjectAbsent,
   BlobObjectExpired,
   materializeBlobRead,
@@ -13,10 +17,6 @@ import type {
   StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import {
-  deleteDiscordRequestBlobHandles,
-  type DiscordRequestBlobCleanupFailed,
-} from "./attachments";
 
 export class DiscordStoredBlobPreparationFailed extends TaggedError(
   "DiscordStoredBlobPreparationFailed",
@@ -330,7 +330,7 @@ export async function prepareStoredMessagesForBus(input: {
     ): Promise<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>> => {
       const blobStore = input.blobStore;
       if (blobStore) {
-        const cleanup = await deleteDiscordRequestBlobHandles(blobStore, handles);
+        const cleanup = await deleteRequestBlobHandles(blobStore, handles);
         return cleanup.match<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>>({
           ok: () => Result.err(error),
           err: (cleanupError) =>

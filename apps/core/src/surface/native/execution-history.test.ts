@@ -1,4 +1,3 @@
-import { projectAssistantTextHistory } from "../bridge/request-composition/normalization";
 import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
@@ -6,6 +5,7 @@ import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
 import { selectNativeRunMessages } from "./turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "../bridge/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";
+import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
 
 describe("native turn transcripts", () => {
   type Mode = "full" | "turn" | "mixed";

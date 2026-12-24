@@ -15,7 +15,7 @@ import { formatInt, formatSeconds, safeStringify } from "./formatting";
 
 type ToolsLike = Record<string, { description?: unknown; inputSchema?: unknown }>;
 
-export type ContextSnapshotMessage = ModelMessage | BusMessageV2;
+type ContextSnapshotMessage = ModelMessage | BusMessageV2;
 
 type ContentPart = Exclude<ContextSnapshotMessage["content"], string>[number];
 

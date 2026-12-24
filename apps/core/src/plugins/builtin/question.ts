@@ -1,8 +1,8 @@
 import type { CoreLevel1ToolSpec, CoreToolPlugin } from "../types";
 import { markBoundedBuiltinOutput } from "../types";
-import { QuestionUnavailable } from "../../question/question-service";
 import { createQuestionTool, formatQuestionToolArgs } from "../../tools/question";
 import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { QuestionUnavailable } from "../../question/question-domain";
 import { Result } from "better-result";
 
 const QUESTION_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({

@@ -1,4 +1,8 @@
+import { TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
+
+import type { SurfaceOperationError } from "../surface/adapter";
+import type { MsgRefFor } from "../surface/types";
 
 export const questionOptionSchema = z.strictObject({
   id: z.string().min(1).max(80),
@@ -118,4 +122,66 @@ export type QuestionActionToken = {
   readonly questionIndex: number;
   readonly kind: "option" | "custom";
   readonly optionIndex: number | null;
+};
+
+export class QuestionStoreFailed extends TaggedError("QuestionStoreFailed")<{
+  readonly operation: string;
+  readonly code: string;
+  readonly message: string;
+}> {}
+
+export class QuestionStoreCorrupt extends TaggedError("QuestionStoreCorrupt")<{
+  readonly questionCallId: string;
+  readonly message: string;
+}> {}
+
+export class QuestionUnavailable extends TaggedError("QuestionUnavailable")<{
+  readonly message: string;
+}> {}
+
+export class QuestionPresentationFailed extends TaggedError("QuestionPresentationFailed")<{
+  readonly operation: "present" | "update";
+  readonly cause: SurfaceOperationError;
+  readonly message: string;
+}> {}
+
+export class QuestionCancelled extends TaggedError("QuestionCancelled")<{
+  readonly message: string;
+}> {}
+
+export class QuestionTimedOut extends TaggedError("QuestionTimedOut")<{
+  readonly message: string;
+}> {}
+
+export class QuestionInterrupted extends TaggedError("QuestionInterrupted")<{
+  readonly message: string;
+}> {}
+
+export type QuestionServiceError =
+  | QuestionUnavailable
+  | QuestionPresentationFailed
+  | QuestionCancelled
+  | QuestionTimedOut
+  | QuestionInterrupted
+  | QuestionStoreFailed
+  | QuestionStoreCorrupt;
+
+export type QuestionRequest = {
+  readonly requestDeliveryId: string;
+  readonly requestId: string;
+  readonly toolCallId: string;
+  readonly sessionId: string;
+  readonly userId: string;
+  readonly platform?: QuestionPlatform;
+  readonly mode?: "deferred" | "sync";
+  readonly replyTo?: MsgRefFor<QuestionPlatform>;
+  readonly questions: QuestionInput;
+  readonly signal?: AbortSignal;
+  readonly onActivity?: () => void;
+};
+
+export type QuestionHandle = {
+  readonly mode: "sync" | "deferred";
+  readonly questionCallId: string;
+  readonly completion: Promise<ResultType<QuestionAnswers, QuestionServiceError>>;
 };

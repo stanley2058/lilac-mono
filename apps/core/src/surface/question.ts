@@ -1,8 +1,3 @@
-import type {
-  QuestionRequest,
-  QuestionHandle,
-  QuestionServiceError,
-} from "../question/question-service";
 import { TaggedError, type Result as ResultType } from "better-result";
 
 import type { SurfaceOperationError } from "./adapter";
@@ -12,6 +7,11 @@ import type {
   SessionRefFor,
   SurfacePrincipal,
 } from "./types";
+import type {
+  QuestionRequest,
+  QuestionHandle,
+  QuestionServiceError,
+} from "../question/question-domain";
 
 export type SurfaceQuestionOption = {
   readonly index: number;

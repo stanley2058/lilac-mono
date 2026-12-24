@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   renderMarkdownTablesAsCodeBlocks,
   splitMarkdownTopLevelTables,
-} from "../../../../src/shared/markdown-table-renderer";
+} from "../../../../src/surface/discord/output/markdown-table-renderer";
 import { buildDiscordTableChunks } from "../../../../src/surface/discord/output/discord-table-chunks";
 import { DISCORD_TABLE_IMAGE_MAX_BYTES } from "../../../../src/surface/discord/output/discord-table-image-renderer";
 import { chunkMarkdownForEmbeds } from "../../../../src/surface/discord/output/markdown-chunker";

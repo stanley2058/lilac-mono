@@ -3,10 +3,10 @@ import { Result, type Result as ResultType } from "better-result";
 import type { MsgRef, SurfaceMessage } from "../../types";
 
 import type { SurfaceAdapter, SurfaceOperationResult } from "../../adapter";
-import { projectDiscordMessage } from "../../discord/discord-message-projection";
-export { getForwardSnapshotTextFromRaw } from "../../discord/discord-message-projection";
+import { projectDiscordMessage } from "../discord-message-projection";
+export { getForwardSnapshotTextFromRaw } from "../discord-message-projection";
 
-import { splitByDiscordWindowOldestToNewest } from "../../discord/merge-window";
+import { splitByDiscordWindowOldestToNewest } from "../merge-window";
 
 import type { MergedChunk, ReplyChainMessage } from "./types";
 

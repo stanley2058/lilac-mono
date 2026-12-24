@@ -1,4 +1,4 @@
-import { skipReplyTool } from "../../../src/tools/skip-reply";
+import { skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import type { QuestionService } from "../../../src/question/question-service";
 import type { QuestionCall } from "../../../src/question/question-domain";
 import { describe, expect, it } from "bun:test";

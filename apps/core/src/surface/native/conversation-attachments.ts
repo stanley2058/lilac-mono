@@ -1,4 +1,3 @@
-import { canInlineConversationAttachment } from "../bridge/request-composition/attachments";
 import { Result } from "better-result";
 import {
   ConversationThreadOperationFailed,
@@ -9,6 +8,7 @@ import { consumeVerifiedResourceRead } from "../../resource/service";
 import type { NativeStore } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 import type { NativeResourceService } from "./resources";
+import { canInlineConversationAttachment } from "../../resource/inline-attachment";
 
 export function hydrateNativeConversationAttachments(
   dependencies: {

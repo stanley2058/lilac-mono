@@ -1,4 +1,3 @@
-import { projectAssistantTextHistory } from "../bridge/request-composition/normalization";
 import type { JobService } from "../../jobs/job-service";
 import type { ModelMessage } from "ai";
 import { isDeepStrictEqual } from "node:util";
@@ -22,8 +21,7 @@ import { CUSTOM_COMMAND_TEXT_PREFIX } from "@stanley2058/lilac-utils/custom-comm
 import type { CustomCommandManager } from "../../custom-commands/manager";
 import type { TranscriptSnapshot, TranscriptStore } from "../../transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "../authenticated-request";
-import { deleteDiscordRequestBlobHandles } from "../bridge/request-composition/attachments";
-import { prepareStoredMessagesForBus } from "../bridge/request-composition/prepare-bus-messages";
+import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
 import {
   escapeSurfaceMetadataTags,
   formatSurfaceMetadataLine,
@@ -36,6 +34,8 @@ import type { NativeRunnerLifecycle, NativeRunnerRequest } from "./runner-port";
 import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
+import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
+import { deleteRequestBlobHandles } from "../bridge/request-delivery/request-blob-handles";
 
 type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;
 
@@ -719,15 +719,14 @@ export function createNativeExecution(options: {
       });
       if (contractError && options.blobStore)
         yield* Result.await(
-          deleteDiscordRequestBlobHandles(options.blobStore, prepared.inputHandles).then(
-            (cleanup) =>
-              cleanup.mapError(
-                (error) =>
-                  new AggregateError(
-                    [contractError, error],
-                    "Native request validation and input handle cleanup failed",
-                  ),
-              ),
+          deleteRequestBlobHandles(options.blobStore, prepared.inputHandles).then((cleanup) =>
+            cleanup.mapError(
+              (error) =>
+                new AggregateError(
+                  [contractError, error],
+                  "Native request validation and input handle cleanup failed",
+                ),
+            ),
           ),
         );
       return published.map(() => undefined);

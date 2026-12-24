@@ -48,8 +48,8 @@ import {
   DiscordSearchService,
   DiscordSearchStore,
 } from "../../../src/surface/store/discord-search-store";
-import { startDiscordSearchIndexer } from "../../../src/surface/bridge/discord-search-indexer";
-import { composeRequestMessages } from "../../../src/surface/bridge/request-composition";
+import { startDiscordSearchIndexer } from "../../../src/surface/discord/discord-search-indexer";
+import { composeRequestMessages } from "../../../src/surface/discord/request-composition";
 import type { CustomCommandManager } from "../../../src/custom-commands/manager";
 import { buildCancelCustomId } from "../../../src/surface/discord/discord-cancel";
 import { buildDiscordActionCustomIdResult } from "../../../src/surface/discord/discord-actions";

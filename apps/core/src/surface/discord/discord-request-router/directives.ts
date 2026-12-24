@@ -32,8 +32,7 @@ export function stripLeadingBotMentionPrefix(
 }
 
 const DEFAULT_CONTINUE_DIRECTIVE_COUNT = 8;
-export const LEADING_CONTINUE_DIRECTIVE_RE =
-  /^\s*(?:[:,]\s*)?!(?:continue|cont)(?:=(\d+))?(?:\s+|$)/iu;
+const LEADING_CONTINUE_DIRECTIVE_RE = /^\s*(?:[:,]\s*)?!(?:continue|cont)(?:=(\d+))?(?:\s+|$)/iu;
 
 export function parseLeadingContinueDirective(input: {
   text: string;
@@ -49,4 +48,23 @@ export function parseLeadingContinueDirective(input: {
   const rawCount = Number.parseInt(String(m[1]).trim(), 10);
   if (!Number.isFinite(rawCount) || rawCount < 1) return undefined;
   return Math.min(200, rawCount);
+}
+
+export function stripLeadingContinueDirective(input: {
+  text: string;
+  botNames: readonly string[];
+}): string {
+  const strippedMention = stripLeadingBotMentionPrefix(input.text, input.botNames);
+  if (!strippedMention.hadLeadingMention) {
+    return input.text.replace(LEADING_CONTINUE_DIRECTIVE_RE, "").replace(/^\s+/u, "");
+  }
+
+  if (!LEADING_CONTINUE_DIRECTIVE_RE.test(strippedMention.text)) {
+    return input.text;
+  }
+
+  const remainder = strippedMention.text
+    .replace(LEADING_CONTINUE_DIRECTIVE_RE, "")
+    .replace(/^\s+/u, "");
+  return `${strippedMention.mentionPrefix}${remainder}`;
 }

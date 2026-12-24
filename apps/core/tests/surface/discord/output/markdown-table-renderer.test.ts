@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { renderMarkdownTablesAsCodeBlocks } from "../../src/shared/markdown-table-renderer";
+import { renderMarkdownTablesAsCodeBlocks } from "../../../../src/surface/discord/output/markdown-table-renderer";
 
 function extractCodeBlockLines(text: string): string[] {
   const startTag = "```text\n";

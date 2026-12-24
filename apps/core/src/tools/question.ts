@@ -3,8 +3,12 @@ import { tool } from "ai";
 import { Result } from "better-result";
 import { z } from "zod";
 
-import { questionAnswersSchema, questionToolInputSchema } from "../question/question-domain";
-import { QuestionUnavailable, type QuestionService } from "../question/question-service";
+import {
+  questionAnswersSchema,
+  questionToolInputSchema,
+  QuestionUnavailable,
+} from "../question/question-domain";
+import type { QuestionService } from "../question/question-service";
 import { adaptToolResultToHost } from "./tool-result-adapters";
 
 const questionRequestContextSchema = z.object({

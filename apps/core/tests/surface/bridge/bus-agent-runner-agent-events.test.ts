@@ -9,9 +9,9 @@ import {
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
   resetReasoningChunks,
-  withBlankLineBetweenTextParts,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import { clampReasoningDetail } from "../../../src/surface/bridge/relay-output-reducer";
+import { withBlankLineBetweenTextParts } from "../../../src/transcript/assistant-text-history";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
 useTestBlobStore();

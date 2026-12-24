@@ -5,12 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
 
-import type { QuestionActionToken, QuestionInput } from "../../src/question/question-domain";
+import {
+  type QuestionActionToken,
+  type QuestionInput,
+  QuestionStoreFailed,
+} from "../../src/question/question-domain";
 import {
   QUESTION_INACTIVITY_TIMEOUT_MS,
   QuestionService,
 } from "../../src/question/question-service";
-import { QuestionStoreFailed, SqliteQuestionStore } from "../../src/question/question-store";
+import { SqliteQuestionStore } from "../../src/question/question-store";
 import { SurfaceUnavailable } from "../../src/surface/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
 import type {

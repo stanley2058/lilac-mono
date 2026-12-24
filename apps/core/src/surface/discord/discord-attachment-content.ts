@@ -1,4 +1,4 @@
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "../../shared/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Buffer } from "node:buffer";
 
@@ -6,7 +6,6 @@ import type { UserContent } from "ai";
 import type { Result as ResultType } from "better-result";
 import { fileTypeFromBuffer, fileTypeStream } from "file-type";
 import type {
-  BlobDeleteError,
   BlobHandleV1,
   BlobRefV1,
   BlobStore,
@@ -23,20 +22,26 @@ import {
   type RetentionLimit,
 } from "@stanley2058/lilac-utils";
 
-import { inferMimeTypeFromFilename } from "../../../shared/attachment-utils";
+import {
+  INLINE_ATTACHMENT_MAX_FILE_BYTES,
+  isImageMimeType,
+  isPdfMimeType,
+  isTextExtractableMimeType,
+  normalizeMimeType,
+} from "../../resource/inline-attachment";
+import { inferMimeTypeFromFilename } from "../../shared/attachment-utils";
 import type {
   CoreOwnedBlobIntegrityError,
   CoreOwnedBlobReference,
-} from "../../../transcript/transcript-store";
+} from "../../transcript/transcript-store";
 
 import type {
   DiscordAttachmentCacheAccess,
   DiscordAttachmentCacheEntry,
   DiscordAttachmentCacheKey,
   DiscordAttachmentMeta,
-} from "../../discord/discord-attachment";
+} from "./discord-attachment";
 
-const DEFAULT_INBOUND_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_INBOUND_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
 const DOWNLOAD_LIMIT_MS = 60_000;
@@ -109,14 +114,6 @@ export function rememberDiscordRequestBlobHandles(
   state.requestHandles.push(...handles);
 }
 
-export class DiscordRequestBlobCleanupFailed extends TaggedError(
-  "DiscordRequestBlobCleanupFailed",
-)<{
-  readonly failures: readonly BlobDeleteError[];
-  readonly objectIds: readonly string[];
-  readonly message: string;
-}> {}
-
 function pushOversizedAttachmentFallback(params: {
   readonly parts: Exclude<UserContent, string>;
   readonly url: URL;
@@ -143,30 +140,6 @@ function pushOversizedAttachmentFallback(params: {
     size: params.size,
   });
   params.parts.push({ type: "text", text: `${header}\n${params.note}` });
-}
-
-export async function deleteDiscordRequestBlobHandles(
-  blobStore: Pick<BlobStore, "delete">,
-  handles: readonly BlobHandleV1[],
-): Promise<ResultType<void, DiscordRequestBlobCleanupFailed>> {
-  const distinctHandles = new Map(handles.map((handle) => [handle.objectId, handle]));
-  const deletions = await Promise.all(
-    [...distinctHandles.values()].map(async (handle) => {
-      return blobStore.delete(handle);
-    }),
-  );
-  const failures = deletions.flatMap((deleted) =>
-    deleted.match<BlobDeleteError[]>({ ok: () => [], err: (error) => [error] }),
-  );
-  return failures.length === 0
-    ? Result.ok(undefined)
-    : Result.err(
-        new DiscordRequestBlobCleanupFailed({
-          failures,
-          objectIds: [...distinctHandles.keys()],
-          message: "Discord request input handle cleanup failed",
-        }),
-      );
 }
 
 export class DiscordAttachmentPreparationFailed extends TaggedError(
@@ -204,45 +177,6 @@ export function getDiscordAttachmentOwnershipError(
   state: DiscordAttachmentState,
 ): CoreOwnedBlobIntegrityError | null {
   return state.ownershipError;
-}
-
-function normalizeMimeType(mimeType: string | undefined): string | undefined {
-  if (!mimeType) return undefined;
-  const m = mimeType.split(";")[0]?.trim().toLowerCase();
-  return m || undefined;
-}
-
-function isTextExtractableMimeType(mimeType: string): boolean {
-  if (mimeType.startsWith("text/")) return true;
-  if (mimeType.endsWith("+json")) return true;
-
-  return (
-    mimeType === "application/json" ||
-    mimeType === "application/yaml" ||
-    mimeType === "application/x-yaml" ||
-    mimeType === "application/xml" ||
-    mimeType === "application/javascript" ||
-    mimeType === "application/typescript"
-  );
-}
-
-export function canInlineConversationAttachment(mimeType: string, size: number): boolean {
-  const normalized = normalizeMimeType(mimeType);
-  if (size > DEFAULT_INBOUND_MAX_FILE_BYTES) return false;
-  if (!normalized) return true;
-  return (
-    isTextExtractableMimeType(normalized) ||
-    isPdfMimeType(normalized) ||
-    isImageMimeType(normalized)
-  );
-}
-
-function isPdfMimeType(mimeType: string): boolean {
-  return mimeType === "application/pdf";
-}
-
-function isImageMimeType(mimeType: string): boolean {
-  return mimeType.startsWith("image/");
 }
 
 function escapeMetadataValue(value: string): string {
@@ -397,7 +331,7 @@ async function resolveOwnedFileData(input: {
   const cached = input.state.cache.get(cacheKey);
   const downloaded = cached ? null : await downloadDiscordAttachment(input.url);
   const bytes = cached?.bytes ?? downloaded!.bytes;
-  if (bytes.byteLength > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+  if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
     throw new Error(`Attachment '${input.filename ?? cacheKey}' exceeds the ownership limit`);
   }
   if (!cached) {
@@ -481,7 +415,7 @@ export async function appendDiscordAttachmentsToUserContent(
         continue;
       }
 
-      if (att.size !== undefined && att.size > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
         const header = formatAttachmentHeader({
           url,
           filename: att.filename,
@@ -503,7 +437,7 @@ export async function appendDiscordAttachmentsToUserContent(
 
             const bytes = cached?.bytes ?? downloaded!.bytes;
 
-            if (bytes.byteLength > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
               const header = formatAttachmentHeader({
                 url,
                 filename: att.filename,
@@ -621,7 +555,7 @@ export async function appendDiscordAttachmentsToUserContent(
     }
 
     if (inferred && isTextExtractableMimeType(inferred)) {
-      if (att.size !== undefined && att.size > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
         const header = formatAttachmentHeader({
           url,
           filename: att.filename,
@@ -643,7 +577,7 @@ export async function appendDiscordAttachmentsToUserContent(
 
             const bytes = cached?.bytes ?? downloaded!.bytes;
 
-            if (bytes.byteLength > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
               const header = formatAttachmentHeader({
                 url,
                 filename: att.filename,
@@ -751,7 +685,7 @@ export async function appendDiscordAttachmentsToUserContent(
       bytes = cached.bytes;
       resolvedMimeType = cached.mimeType;
     } else {
-      if (att.size !== undefined && att.size > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
         pushOversizedAttachmentFallback({
           parts,
           url,
@@ -768,7 +702,7 @@ export async function appendDiscordAttachmentsToUserContent(
             const downloaded = await downloadDiscordAttachment(url);
             bytes = downloaded.bytes;
 
-            if (bytes.byteLength > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
               pushOversizedAttachmentFallback({
                 parts,
                 url,
@@ -927,7 +861,7 @@ function accountDownloadedBytes(input: {
   fileBytes: number;
   chunkBytes: number;
 }): ResultType<void, DiscordAttachmentPreparationFailed> {
-  if (input.fileBytes + input.chunkBytes > DEFAULT_INBOUND_MAX_FILE_BYTES) {
+  if (input.fileBytes + input.chunkBytes > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
     return Result.err(
       attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),
     );
@@ -1214,7 +1148,7 @@ async function loadAttachmentBytes(input: {
 
   if (
     input.attachment.size !== undefined &&
-    input.attachment.size > DEFAULT_INBOUND_MAX_FILE_BYTES
+    input.attachment.size > INLINE_ATTACHMENT_MAX_FILE_BYTES
   ) {
     return Result.err(
       attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),
@@ -1322,7 +1256,7 @@ async function appendKnownBlobAttachment(input: {
 
   if (
     input.attachment.size !== undefined &&
-    input.attachment.size > DEFAULT_INBOUND_MAX_FILE_BYTES
+    input.attachment.size > INLINE_ATTACHMENT_MAX_FILE_BYTES
   ) {
     return Result.err(
       attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),

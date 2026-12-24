@@ -3,7 +3,7 @@ import {
   completedSkipReply,
   skipReplyKey,
   discordSkippedReply,
-} from "../../tools/skip-reply";
+} from "./skip-reply";
 import type { JobWakeDelivery } from "../../jobs/job-service";
 import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
 import { captureError } from "../../shared/error-capture";
@@ -50,9 +50,8 @@ import {
   DiscordRequestCompositionAndCleanupFailed,
   type RequestCompositionError,
   type RequestCompositionResult,
-} from "../bridge/request-composition";
-import { deleteDiscordRequestBlobHandles } from "../bridge/request-composition/attachments";
-import { prepareStoredMessagesForBus } from "../bridge/request-composition/prepare-bus-messages";
+} from "./request-composition";
+import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
 import {
   formatDiscordJobWakeRequestId,
   formatDiscordMessageRequestId,
@@ -64,11 +63,9 @@ import {
   previewText,
   resolveBotMentionNames,
   normalizeGateText,
-  parseLeadingContinueDirective,
   parseLeadingModelOverride,
   stripLeadingModelOverrideDirective,
   parseSteerDirectiveMode,
-  stripLeadingContinueDirective,
   stripLeadingInterruptDirective,
   shouldRunDirectReplyMentionGate,
   randomRequestId,
@@ -134,10 +131,15 @@ import {
   type DiscordRelayOutputRecorder,
   type DiscordRelayRaw,
 } from "./discord-relay";
+import { deleteRequestBlobHandles } from "../bridge/request-delivery/request-blob-handles";
+import {
+  parseLeadingContinueDirective,
+  stripLeadingContinueDirective,
+} from "./discord-request-router/directives";
 import {
   isDiscordContextTextCommand,
   type DiscordContextReportProvider,
-} from "./discord-context-report";
+} from "./discord-context-command";
 
 function continueResult<T, E, ROk, RErr>(
   result: ResultType<T, E>,
@@ -1128,10 +1130,7 @@ export async function startDiscordRequestRouter(
     const composition = composed.value;
     if (!composition) return;
 
-    const cleanup = await deleteDiscordRequestBlobHandles(
-      params.blobStore,
-      composition.inputHandles,
-    );
+    const cleanup = await deleteRequestBlobHandles(params.blobStore, composition.inputHandles);
     const cleanupError = cleanup.match({ ok: () => null, err: (error) => error });
     if (cleanupError) {
       logger.warn("context snapshot input cleanup failed", {
@@ -2236,7 +2235,7 @@ export async function startDiscordRequestRouter(
       });
       if (extra.isErr()) {
         const extraError = extra.error;
-        const cleanup = await deleteDiscordRequestBlobHandles(params.blobStore, [
+        const cleanup = await deleteRequestBlobHandles(params.blobStore, [
           ...composition.inputHandles,
           ...extraCompositions.flatMap((value) => value.inputHandles),
         ]);

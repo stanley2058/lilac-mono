@@ -23,8 +23,8 @@ import {
   takeDiscordCurrentBlobReferences,
   type DiscordBusUserContentPart,
   type DiscordStoredUserContentPart,
-} from "../../../src/surface/bridge/request-composition/attachments";
-import { prepareStoredMessagesForBus } from "../../../src/surface/bridge/request-composition/prepare-bus-messages";
+} from "../../../src/surface/discord/discord-attachment-content";
+import { prepareStoredMessagesForBus } from "../../../src/surface/bridge/request-delivery/prepare-bus-messages";
 import type {
   DiscordAttachmentCacheAccess,
   DiscordAttachmentCacheEntry,

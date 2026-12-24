@@ -4,11 +4,9 @@ import { Result } from "better-result";
 import { z } from "zod";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 
-import {
-  createDiscordContextReportProvider,
-  isDiscordContextTextCommand,
-} from "../../../src/surface/discord/discord-context-report";
-import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../../src/plugins/manager";
+import { createDiscordContextReportProvider } from "../../src/runtime/discord-context-report";
+import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../src/plugins/manager";
+import { isDiscordContextTextCommand } from "../../src/surface/discord/discord-context-command";
 
 describe("isDiscordContextTextCommand", () => {
   it("matches only a leading context command token and ignores its trailing text", () => {

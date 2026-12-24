@@ -4,7 +4,7 @@ import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
   composeSingleMessage as composeSingleMessageResult,
-} from "../../../src/surface/bridge/request-composition";
+} from "../../../src/surface/discord/request-composition";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 import type {

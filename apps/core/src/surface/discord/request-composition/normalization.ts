@@ -1,53 +1,12 @@
-import { withBlankLineBetweenTextParts } from "../bus-agent-runner/agent-event-projector";
-import type { ModelMessage } from "ai";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
 import type { TranscriptSnapshot } from "../../../transcript/transcript-store";
-import { discordRelayMetadata, type DiscordRelayRaw } from "../../discord/discord-relay";
-import { formatSurfaceMetadataLine, stripSurfaceMetadataLines } from "../surface-metadata";
+import { discordRelayMetadata, type DiscordRelayRaw } from "../discord-relay";
+import { formatSurfaceMetadataLine } from "../../bridge/surface-metadata";
+import { normalizeAssistantContextText } from "../../../transcript/assistant-text-history";
 
 export function normalizeText(text: string, _ctx: {}): string {
   return text;
-}
-
-function stripLeadingDiscordAttributionHeader(text: string): string {
-  // Historical attribution headers may have been echoed into assistant outputs and can poison later
-  // generations. Strips them at the start of the text and after merged separators.
-  return text.replace(/(^|\n)\[discord\s+[^\n\]]*message_id=[^\n\]]*\]\n?/gu, "$1");
-}
-
-export function normalizeAssistantContextText(text: string): string {
-  return stripSurfaceMetadataLines(stripLeadingDiscordAttributionHeader(text)).trimEnd();
-}
-
-export function projectAssistantTextHistory(messages: readonly ModelMessage[]): ModelMessage[];
-export function projectAssistantTextHistory(
-  messages: readonly StoredMessageV1[],
-): StoredMessageV1[];
-export function projectAssistantTextHistory(
-  messages: readonly (ModelMessage | StoredMessageV1)[],
-): (ModelMessage | StoredMessageV1)[] {
-  return messages.flatMap((message): (ModelMessage | StoredMessageV1)[] => {
-    if (message.role === "tool") return [];
-    if (message.role !== "assistant") return [message];
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : message.content
-            .filter((part) => part.type === "text")
-            .reduce(
-              (accumulatedText, part) =>
-                accumulatedText +
-                withBlankLineBetweenTextParts({
-                  accumulatedText,
-                  delta: part.text,
-                  partChanged: true,
-                }),
-              "",
-            );
-    const content = normalizeAssistantContextText(text);
-    return content.length > 0 ? [{ role: "assistant", content }] : [];
-  });
 }
 
 function extractAssistantTextFromContent(content: StoredMessageV1["content"]): string | null {

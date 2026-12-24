@@ -54,6 +54,13 @@ function decodeDiscordSessionId(input: {
   );
 }
 
+export function parseDiscordMessageTarget(
+  id: string,
+): { readonly channelId: string; readonly messageId: string } | null {
+  const match = /^discord:(\d+):(\d+)$/u.exec(id.trim());
+  return match ? { channelId: match[1]!, messageId: match[2]! } : null;
+}
+
 export function bestEffortAliasForDiscordChannelId(input: {
   channelId: string;
   cfg: CoreConfig;

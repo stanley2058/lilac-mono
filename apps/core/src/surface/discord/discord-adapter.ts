@@ -283,7 +283,7 @@ import {
   resolveDiscordSurfaceEditTargetResult,
   resolveEffectiveSessionModelOverride,
 } from "./discord-session-model";
-import type { MarkdownTableRenderOptions } from "../../shared/markdown-table-renderer";
+import type { MarkdownTableRenderOptions } from "./output/markdown-table-renderer";
 import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown-math-renderer";
 import {
   customCommandInvocationErrorText,
@@ -292,7 +292,6 @@ import {
 import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
 import { captureError } from "../../shared/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
-import type { DiscordContextReportProvider } from "./discord-context-report";
 import { THREAD_SEND_DISPOSITIONS, type ThreadSendResult } from "../thread-control";
 import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
@@ -304,6 +303,7 @@ import {
   type DiscordRelayRaw,
   type DiscordRelaySource,
 } from "./discord-relay";
+import type { DiscordContextReportProvider } from "./discord-context-command";
 
 export {
   hasExplicitDiscordUserMentionInContent,

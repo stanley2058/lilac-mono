@@ -1,4 +1,4 @@
-import { skipReplyTool } from "../../tools/skip-reply";
+import { skipReplyTool } from "../../surface/discord/skip-reply";
 import { markBoundedBuiltinOutput } from "../types";
 import type { CoreToolPlugin } from "../types";
 import { createBuiltinContextPlugin } from "./context";

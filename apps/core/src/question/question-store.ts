@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
@@ -8,6 +8,8 @@ import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-a
 import {
   questionAnswersSchema,
   questionInputSchema,
+  QuestionStoreCorrupt,
+  QuestionStoreFailed,
   type QuestionActionToken,
   type QuestionAnswer,
   type QuestionCall,
@@ -49,17 +51,6 @@ const questionCallStateSchema = z.enum([
   "interrupted",
   "expired",
 ]);
-
-export class QuestionStoreFailed extends TaggedError("QuestionStoreFailed")<{
-  readonly operation: string;
-  readonly code: string;
-  readonly message: string;
-}> {}
-
-export class QuestionStoreCorrupt extends TaggedError("QuestionStoreCorrupt")<{
-  readonly questionCallId: string;
-  readonly message: string;
-}> {}
 
 export type QuestionStoreError = QuestionStoreFailed | QuestionStoreCorrupt;
 

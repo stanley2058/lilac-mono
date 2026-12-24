@@ -68,11 +68,11 @@ import {
 import {
   appendDiscordAttachmentsToUserContent,
   createDiscordAttachmentState,
-} from "../surface/bridge/request-composition/attachments";
+} from "../surface/discord/discord-attachment-content";
 import { isDiscordChannelAllowed } from "../surface/discord/discord-allowlist";
-import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/common";
 import { isSqliteBusyError } from "../shared/sqlite";
 import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
 
 const SUMMARY_HEAD_MESSAGES = 40;
 const SUMMARY_TAIL_MESSAGES = 160;

@@ -1,17 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { NativeQuestion, NativeRpcInputs } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import type { QuestionAnswers } from "../../question/question-domain";
 import {
+  type QuestionAnswers,
   QuestionCancelled,
   QuestionInterrupted,
   QuestionTimedOut,
   QuestionUnavailable,
-  QUESTION_INACTIVITY_TIMEOUT_MS,
   type QuestionHandle,
   type QuestionRequest,
   type QuestionServiceError,
-} from "../../question/question-service";
+} from "../../question/question-domain";
+import { QUESTION_INACTIVITY_TIMEOUT_MS } from "../../question/question-service";
 import type { SurfaceQuestionPort } from "../question";
 import { nativeSurfaceError } from "./adapter";
 import { nativeFailure } from "./errors";

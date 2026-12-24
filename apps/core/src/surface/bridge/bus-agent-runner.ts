@@ -1,4 +1,3 @@
-import { projectAssistantTextHistory } from "./request-composition/normalization";
 import { recoverAnthropicThinking } from "../../agent/anthropic-thinking-recovery";
 import { createModelMediaFilter } from "../../agent/model-media-filter";
 import { findCatalogModel } from "@stanley2058/lilac-utils";
@@ -193,7 +192,7 @@ import {
   saveDiscordSkip,
   decodeSkipReplyReason,
   discordResponseStart,
-} from "../../tools/skip-reply";
+} from "../discord/skip-reply";
 import { isPossibleNoReplyPrefix, resolveReplyDeliveryFromFinalText } from "./reply-directive";
 import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "./bridge-log";
 import { recordRequestLatencyStage } from "./request-latency-trace";
@@ -343,6 +342,7 @@ import {
   userInputText,
 } from "./bus-agent-runner/controls";
 import { subagentFollowUpRegistration } from "../../workflow/subagent-follow-up";
+import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
 export { mergeToSingleUserMessage } from "./bus-agent-runner/controls";
 export {
   type AgentRunnerRetainedRequestDelivery,
@@ -398,7 +398,6 @@ export {
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
   resetReasoningChunks,
-  withBlankLineBetweenTextParts,
 } from "./bus-agent-runner/agent-event-projector";
 
 export { formatUnknownErrorForDisplay } from "./bus-agent-runner/error-display";

@@ -42,7 +42,7 @@ import {
   inferBuiltinSurfaceToolRequestTarget,
 } from "../../surface/builtin-surface-protocols";
 import type { RequestContext } from "../types";
-import { discordSkippedReply } from "../../tools/skip-reply";
+import { discordSkippedReply } from "../../surface/discord/skip-reply";
 import type { RecentAgentWriteSnapshot, TranscriptStore } from "../../transcript/transcript-store";
 import { isHeartbeatSessionId } from "../../transcript/heartbeat-handoff";
 import { preserveToolPanic } from "../../tools/tool-result-adapters";

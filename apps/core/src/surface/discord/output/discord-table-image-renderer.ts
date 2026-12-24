@@ -2,7 +2,7 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import type { Browser, Page } from "playwright";
 import { createLogger } from "@stanley2058/lilac-utils";
 
-import type { MarkdownTableData } from "../../../shared/markdown-table-renderer";
+import type { MarkdownTableData } from "./markdown-table-renderer";
 import { settleSurfaceFallback } from "../../adapter";
 
 export const DISCORD_TABLE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;

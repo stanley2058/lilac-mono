@@ -1,7 +1,7 @@
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { parseDiscordMessageTarget } from "./discord/discord-relay";
 import { nativeSessionId, nativeThreadId } from "./native/native-protocol";
+import { parseDiscordMessageTarget } from "./discord/discord-tool-targets";
 
 const WORKFLOW_RUN_PREFIX = "wfrun:";
 const NATIVE_PREFIX = "native:";

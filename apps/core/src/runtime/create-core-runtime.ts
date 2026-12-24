@@ -59,7 +59,7 @@ import {
   resolveAgentRunModelResult,
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
-import { startDiscordSearchIndexer } from "../surface/bridge/discord-search-indexer";
+import { startDiscordSearchIndexer } from "../surface/discord/discord-search-indexer";
 import { removeToolTemporaryFiles, sweepMcpFiles } from "../shared/core-temporary-files";
 import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
 import { DiscordSearchService, DiscordSearchStore } from "../surface/store/discord-search-store";
@@ -74,7 +74,7 @@ import {
   type ConversationThreadRunSummarizationInput,
   type ConversationThreadToolService,
 } from "../conversation/thread-service";
-import { toReplyChainMessage } from "../surface/bridge/request-composition/reply-chain";
+import { toReplyChainMessage } from "../surface/discord/request-composition/reply-chain";
 import {
   createCoreRequestDelivery,
   createDurableCoreRequestBus,
@@ -145,11 +145,7 @@ import {
   type AgentRunRecoveryHead,
 } from "../surface/bridge/agent-run-journal";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../plugins";
-import {
-  createDiscordContextReportProvider,
-  DiscordContextReportFailed,
-  type DiscordContextReportProvider,
-} from "../surface/discord/discord-context-report";
+import { createDiscordContextReportProvider } from "./discord-context-report";
 import { CustomCommandManager } from "../custom-commands/manager";
 import { handleCoreConfigWatchEvent } from "./core-config-watch";
 import { publishConfigSchemas } from "./config-schemas";
@@ -234,6 +230,10 @@ import {
 } from "./residual-discord-router";
 import { createCoreRuntimeCleanupSupervisor } from "./core-runtime-cleanup";
 import { createRedisHealthPing } from "./redis-health-ping";
+import {
+  DiscordContextReportFailed,
+  type DiscordContextReportProvider,
+} from "../surface/discord/discord-context-command";
 export {
   type CoreRuntimeCleanupFailure,
   type CoreRuntimeCleanupSupervisor,

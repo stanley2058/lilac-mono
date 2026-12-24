@@ -50,7 +50,7 @@ import type {
   SurfaceAttachment,
 } from "../../types";
 import { isSubagentToolDisplay, mergeSubagentToolStatus } from "../../subagent-tool-status";
-import type { MarkdownTableRenderOptions } from "../../../shared/markdown-table-renderer";
+import type { MarkdownTableRenderOptions } from "./markdown-table-renderer";
 import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
 
 import {
@@ -67,7 +67,7 @@ import {
   type DiscordMarkdownMathRenderOptions,
   type DiscordMarkdownMathRenderPhase,
 } from "./discord-markdown-math-renderer";
-import { renderMarkdownTablesAsCodeBlocks } from "../../../shared/markdown-table-renderer";
+import { renderMarkdownTablesAsCodeBlocks } from "./markdown-table-renderer";
 import { buildCancelCustomId } from "../discord-cancel";
 import { renderDiscordTableImages } from "./discord-table-image-renderer";
 import { buildDiscordTableChunks, type DiscordPlainChunk } from "./discord-table-chunks";

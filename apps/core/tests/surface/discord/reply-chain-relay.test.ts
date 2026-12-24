@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import { mergeChainByDiscordWindow } from "../../../src/surface/bridge/request-composition/reply-chain";
-import type { ReplyChainMessage } from "../../../src/surface/bridge/request-composition/types";
+import { mergeChainByDiscordWindow } from "../../../src/surface/discord/request-composition/reply-chain";
+import type { ReplyChainMessage } from "../../../src/surface/discord/request-composition/types";
 
 function chainMessage(messageId: string, ts: number, relay = false): ReplyChainMessage {
   return {

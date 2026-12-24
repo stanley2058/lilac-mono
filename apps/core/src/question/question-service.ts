@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 
 import {
   SurfaceQuestionAnswerHandlingFailed,
@@ -14,72 +14,31 @@ import {
 } from "../surface/question";
 import type { SurfaceQuestionResolver } from "../surface/runtime-descriptor";
 import type { SurfaceOperationError } from "../surface/adapter";
-import type { MsgRefFor } from "../surface/types";
 import { isAdapterPlatform } from "../shared/is-adapter-platform";
-import type { QuestionActionToken, QuestionAnswers, QuestionCall } from "./question-domain";
-import type { QuestionPlatform, QuestionInput } from "./question-domain";
 import {
-  QuestionStoreCorrupt,
+  QuestionCancelled,
+  QuestionInterrupted,
+  QuestionPresentationFailed,
   QuestionStoreFailed,
+  QuestionTimedOut,
+  QuestionUnavailable,
+  type QuestionActionToken,
+  type QuestionAnswers,
+  type QuestionCall,
+  type QuestionHandle,
+  type QuestionPlatform,
+  type QuestionRequest,
+  type QuestionServiceError,
+} from "./question-domain";
+import {
   SqliteQuestionStore,
   type InterruptedQuestions,
   type QuestionStoreError,
   type ValidateQuestionActivityResult,
 } from "./question-store";
 
-export class QuestionUnavailable extends TaggedError("QuestionUnavailable")<{
-  readonly message: string;
-}> {}
-
-export class QuestionPresentationFailed extends TaggedError("QuestionPresentationFailed")<{
-  readonly operation: "present" | "update";
-  readonly cause: SurfaceOperationError;
-  readonly message: string;
-}> {}
-
-export class QuestionCancelled extends TaggedError("QuestionCancelled")<{
-  readonly message: string;
-}> {}
-
-export class QuestionTimedOut extends TaggedError("QuestionTimedOut")<{
-  readonly message: string;
-}> {}
-
-export class QuestionInterrupted extends TaggedError("QuestionInterrupted")<{
-  readonly message: string;
-}> {}
-
-export type QuestionServiceError =
-  | QuestionUnavailable
-  | QuestionPresentationFailed
-  | QuestionCancelled
-  | QuestionTimedOut
-  | QuestionInterrupted
-  | QuestionStoreFailed
-  | QuestionStoreCorrupt;
-
 type QuestionServiceLogger = {
   warn(message: string, context: Readonly<Record<string, unknown>>): void;
-};
-
-export type QuestionRequest = {
-  readonly requestDeliveryId: string;
-  readonly requestId: string;
-  readonly toolCallId: string;
-  readonly sessionId: string;
-  readonly userId: string;
-  readonly platform?: QuestionPlatform;
-  readonly mode?: "deferred" | "sync";
-  readonly replyTo?: MsgRefFor<QuestionPlatform>;
-  readonly questions: QuestionInput;
-  readonly signal?: AbortSignal;
-  readonly onActivity?: () => void;
-};
-
-export type QuestionHandle = {
-  readonly mode: "sync" | "deferred";
-  readonly questionCallId: string;
-  readonly completion: Promise<ResultType<QuestionAnswers, QuestionServiceError>>;
 };
 
 type PendingQuestion = {

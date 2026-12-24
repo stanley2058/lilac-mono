@@ -3,7 +3,7 @@ import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lila
 
 import type { AdapterEventHandler } from "../../../src/surface/adapter";
 import type { AdapterEvent } from "../../../src/surface/events";
-import { startDiscordSearchIndexer } from "../../../src/surface/bridge/discord-search-indexer";
+import { startDiscordSearchIndexer } from "../../../src/surface/discord/discord-search-indexer";
 import type {
   DiscordSearchIndexedMessage,
   DiscordSearchMessageMutation,

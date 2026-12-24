@@ -2,9 +2,9 @@ import { isGeneratedMessage } from "@stanley2058/lilac-agent";
 import { tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { TranscriptStore } from "../transcript/transcript-store";
-import { parseRequestId } from "../surface/bridge/request-ids";
-import { parseSurfaceMetadataLine } from "../surface/bridge/surface-metadata";
+import type { TranscriptStore } from "../../transcript/transcript-store";
+import { parseRequestId } from "../bridge/request-ids";
+import { parseSurfaceMetadataLine } from "../bridge/surface-metadata";
 
 export const SKIP_REPLY_SUCCESS = "Reply skipped.";
 const skipReplyInput = z.strictObject({

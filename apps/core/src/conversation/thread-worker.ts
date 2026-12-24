@@ -25,7 +25,8 @@ import {
   type ConversationThreadRunSummarizationInput,
 } from "./thread-service";
 import type { SurfaceAdapter } from "../surface/adapter";
-import { toReplyChainMessage } from "../surface/bridge/request-composition/reply-chain";
+import type { DiscordAttachmentMeta } from "../surface/discord/discord-attachment";
+import { projectDiscordMessage } from "../surface/discord/discord-message-projection";
 import {
   createWorkerMemoryTracker,
   DEFAULT_SUMMARIZATION_WORKER_MAX_ISOLATE_BYTES,
@@ -351,7 +352,7 @@ export function startConversationThreadSummarizationWorker(params: {
     return Result.gen(async function* () {
       const results: Array<{
         ref: (typeof input.refs)[number];
-        attachments: ReturnType<typeof toReplyChainMessage>["attachments"];
+        attachments: DiscordAttachmentMeta[];
       }> = [];
       for (const ref of input.refs) {
         if (ref.surface === "native")
@@ -381,7 +382,7 @@ export function startConversationThreadSummarizationWorker(params: {
               message: "surface message not found",
             }),
           );
-        results.push({ ref, attachments: toReplyChainMessage(message).attachments });
+        results.push({ ref, attachments: projectDiscordMessage(message).attachments });
       }
       return Result.ok(results);
     });

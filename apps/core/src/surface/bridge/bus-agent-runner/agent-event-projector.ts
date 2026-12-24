@@ -1,24 +1,9 @@
 import { type ModelMessage } from "ai";
 import { openAIMessagePhase } from "@stanley2058/lilac-utils";
+import { withBlankLineBetweenTextParts } from "../../../transcript/assistant-text-history";
 import { clampReasoningDetail } from "../relay-output-reducer";
 import { resolveReplyDeliveryFromFinalText } from "../reply-directive";
 import { REASONING_DETAIL_MAX_CHARS } from "./output-publisher";
-
-export function withBlankLineBetweenTextParts(params: {
-  accumulatedText: string;
-  delta: string;
-  partChanged: boolean;
-}): string {
-  if (!params.partChanged) return params.delta;
-  if (params.accumulatedText.length === 0) return params.delta;
-  if (params.delta.length === 0) return params.delta;
-  if (/^\s/u.test(params.delta)) return params.delta;
-  const trailingWhitespace = params.accumulatedText.slice(params.accumulatedText.trimEnd().length);
-  const lineEnds = trailingWhitespace.split("\n").length - 1;
-  if (lineEnds >= 2) return params.delta;
-  if (lineEnds === 1) return `\n${params.delta}`;
-  return `\n\n${params.delta}`;
-}
 
 export type AssistantTextPartBoundaryState = {
   lastTextPartId: string | null;

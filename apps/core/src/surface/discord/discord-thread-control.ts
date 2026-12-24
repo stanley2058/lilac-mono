@@ -31,16 +31,16 @@ import type { SessionRef, SurfaceMessage } from "../types";
 import {
   bestEffortAliasForDiscordChannelId,
   discordToolTargetRouting,
+  parseDiscordMessageTarget,
 } from "./discord-tool-targets";
 import {
   discordRelayNonce,
   formatDiscordRelayText,
-  parseDiscordMessageTarget,
   type DiscordRelayPort,
   type DiscordRouterView,
 } from "./discord-relay";
 import { buildDiscordUserAliasById } from "./discord-request-router/common";
-import { composeDiscordThreadSegments } from "../bridge/request-composition";
+import { composeDiscordThreadSegments } from "./request-composition";
 import type { TranscriptStore } from "../../transcript/transcript-store";
 
 const discordTargets: SurfaceToolTargetRouting<"discord"> = discordToolTargetRouting;

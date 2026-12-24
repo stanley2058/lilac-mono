@@ -425,8 +425,8 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   materializationModules: [
     "apps/core/src/agent/anthropic-fallback-media.ts",
     "apps/core/src/surface/bridge/generated-output-materialization.ts",
-    "apps/core/src/surface/bridge/request-composition/attachments.ts",
-    "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
+    "apps/core/src/surface/discord/discord-attachment-content.ts",
+    "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
     "apps/core/src/resource/service.ts",
     "apps/core/src/resource/image-preview.ts",
     "apps/core/src/surface/native/resources.ts",
@@ -1430,7 +1430,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       {
         identity: {
-          module: "apps/core/src/tools/skip-reply.ts",
+          module: "apps/core/src/surface/discord/skip-reply.ts",
           exportName: "decodeSkipReplyReason",
         },
         category: "projection",
@@ -1578,17 +1578,17 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
           "persistence",
         ],
         [
-          "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
+          "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
           "preparePart",
           "request",
         ],
         [
-          "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
+          "apps/core/src/surface/bridge/request-delivery/prepare-bus-messages.ts",
           "prepareMessage",
           "request",
         ],
         [
-          "apps/core/src/surface/bridge/request-composition.ts",
+          "apps/core/src/surface/discord/request-composition.ts",
           "composeSelectedDiscordChain.<callback>@2",
           "request",
         ],
@@ -5393,7 +5393,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "8fe00e1bcf4c6ef8725688e8266b261a3d9cc8a941a52cb791ff0e3cd3c61c37";
+  "14de1ee3e6b443928f5cb9ee30ad228e8f24aa07aaa22b9b11c230a9baf2e495";
 
 export const architectureManifest = {
   version: 1,

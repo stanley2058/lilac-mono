@@ -1,7 +1,4 @@
-import {
-  splitMarkdownTopLevelTables,
-  type MarkdownTableData,
-} from "../../../shared/markdown-table-renderer";
+import { splitMarkdownTopLevelTables, type MarkdownTableData } from "./markdown-table-renderer";
 import { DISCORD_TABLE_IMAGE_MAX_BYTES } from "./discord-table-image-renderer";
 
 export type DiscordPlainChunk = {

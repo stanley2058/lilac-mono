@@ -12,8 +12,10 @@ import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import { resolveOffsetTimeMs } from "../discovery/discovery-service";
-import { parseDiscordMessageTarget } from "../surface/discord/discord-relay";
-import { discordToolTargetRouting } from "../surface/discord/discord-tool-targets";
+import {
+  discordToolTargetRouting,
+  parseDiscordMessageTarget,
+} from "../surface/discord/discord-tool-targets";
 import { nativeThreadId } from "../surface/native/native-protocol";
 import { subagentMessages, type SubagentReader } from "../surface/native/subagents";
 import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";

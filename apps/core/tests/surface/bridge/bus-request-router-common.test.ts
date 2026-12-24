@@ -3,13 +3,15 @@ import { describe, expect, it } from "bun:test";
 import {
   getSessionMode,
   getDiscordFlags,
-  parseLeadingContinueDirective,
   resolveSessionConfigId,
   resolveSessionGateEnabled,
   resolveSessionModelOverride,
-  stripLeadingContinueDirective,
   withDefaultToolsConfig,
 } from "../../../src/surface/discord/discord-request-router/common";
+import {
+  parseLeadingContinueDirective,
+  stripLeadingContinueDirective,
+} from "../../../src/surface/discord/discord-request-router/directives";
 
 const EMPTY_DISCORD_FLAGS = {};
 

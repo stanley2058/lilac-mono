@@ -1,4 +1,4 @@
-import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "../../tools/skip-reply";
+import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
 import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "../../transcript/surface-projection-messages";
 import { captureError } from "../../shared/error-capture";
@@ -34,15 +34,11 @@ import {
 } from "../../resource";
 
 import {
-  parseLeadingContinueDirective,
-  stripLeadingContinueDirective,
-} from "../discord/discord-request-router/common";
-import {
   isDiscordSessionDividerSurfaceMessageAnyAuthor,
   isDiscordSessionDividerSurfaceMessage,
   isDiscordSessionDividerText,
-} from "../discord/discord-session-divider";
-import { normalizeDiscordRaw } from "../discord/discord-raw-normalizer";
+} from "./discord-session-divider";
+import { normalizeDiscordRaw } from "./discord-raw-normalizer";
 
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -58,28 +54,25 @@ import {
 } from "../../transcript/transcript-persistence-codec";
 import {
   createDiscordAttachmentState,
-  deleteDiscordRequestBlobHandles,
   type DiscordAttachmentPreparationFailed,
-  type DiscordRequestBlobCleanupFailed,
   getDiscordAttachmentOwnershipError,
   getDiscordOwnedBlobReferences,
   getDiscordRequestBlobHandles,
   rememberDiscordRequestBlobHandles,
-} from "./request-composition/attachments";
-import type { DiscordAttachmentCacheAccess } from "../discord/discord-attachment";
+} from "./discord-attachment-content";
+import type { DiscordAttachmentCacheAccess } from "./discord-attachment";
 import type { DiscordMessageCacheAccess } from "../store/discord-search-store";
 import {
   prepareStoredMessagesForBus,
   type DiscordStoredBlobPreparationError,
-} from "./request-composition/prepare-bus-messages";
+} from "../bridge/request-delivery/prepare-bus-messages";
 import { selectNewestReachableCheckpoint } from "./request-composition/checkpoint-selection";
 import {
   buildAssistantOnlyMessageFromTranscript,
   formatDiscordAttributionHeader,
-  normalizeAssistantContextText,
   normalizeText,
 } from "./request-composition/normalization";
-import { escapeSurfaceMetadataTags } from "./surface-metadata";
+import { escapeSurfaceMetadataTags } from "../bridge/surface-metadata";
 import {
   fetchMentionThreadContext,
   fetchReplyChainFrom,
@@ -97,6 +90,15 @@ import type {
   ReplyChainMessage,
   RequestCompositionResult,
 } from "./request-composition/types";
+import {
+  parseLeadingContinueDirective,
+  stripLeadingContinueDirective,
+} from "./discord-request-router/directives";
+import {
+  deleteRequestBlobHandles,
+  type DiscordRequestBlobCleanupFailed,
+} from "../bridge/request-delivery/request-blob-handles";
+import { normalizeAssistantContextText } from "../../transcript/assistant-text-history";
 
 export type {
   ComposeRecentChannelMessagesOpts,
@@ -1080,7 +1082,7 @@ async function composeSelectedDiscordChain(input: {
     ok: (value) => async () => Result.ok(value),
     err: (error) => async () => {
       if (input.blobStore) {
-        const cleanup = await deleteDiscordRequestBlobHandles(
+        const cleanup = await deleteRequestBlobHandles(
           input.blobStore,
           getDiscordRequestBlobHandles(attachmentState),
         );
@@ -1719,7 +1721,7 @@ async function composeWithinLimit<T extends RequestCompositionResult | null>(
   if (composed) return composed;
   void composition.then(async (late) => {
     const handles = late.match({ ok: (value) => value?.inputHandles ?? [], err: () => [] });
-    if (blobStore) await deleteDiscordRequestBlobHandles(blobStore, handles);
+    if (blobStore) await deleteRequestBlobHandles(blobStore, handles);
   });
   return Result.err(
     new SurfaceUnavailable({

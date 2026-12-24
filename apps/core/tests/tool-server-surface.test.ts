@@ -1,4 +1,4 @@
-import { toReplyChainMessage } from "../src/surface/bridge/request-composition/reply-chain";
+import { toReplyChainMessage } from "../src/surface/discord/request-composition/reply-chain";
 import { describe, expect, it } from "bun:test";
 import { Panic, Result } from "better-result";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";

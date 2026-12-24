@@ -1,4 +1,4 @@
-import { projectAssistantTextHistory } from "../surface/bridge/request-composition/normalization";
+import { projectAssistantTextHistory } from "../transcript/assistant-text-history";
 import type { ModelMessage } from "ai";
 import type { AiErrorLogDetails } from "@stanley2058/lilac-utils/ai-error";
 

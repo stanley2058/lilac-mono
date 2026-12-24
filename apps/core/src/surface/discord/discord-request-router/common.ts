@@ -13,14 +13,7 @@ import { z } from "zod";
 
 import type { MsgRefFor } from "../../runtime-descriptor";
 import { formatGenericRequestId, formatQueuedRequestId } from "../../bridge/request-ids";
-import {
-  LEADING_CONTINUE_DIRECTIVE_RE,
-  parseLeadingContinueDirective,
-  sanitizeUserToken,
-  stripLeadingBotMentionPrefix,
-} from "./directives";
-
-export { parseLeadingContinueDirective };
+import { sanitizeUserToken, stripLeadingBotMentionPrefix } from "./directives";
 
 export type SessionMode = "mention" | "active";
 
@@ -124,25 +117,6 @@ export function stripLeadingModelOverrideDirective(input: {
 
   const remainder = strippedMention.text
     .replace(LEADING_MODEL_OVERRIDE_RE, "")
-    .replace(/^\s+/u, "");
-  return `${strippedMention.mentionPrefix}${remainder}`;
-}
-
-export function stripLeadingContinueDirective(input: {
-  text: string;
-  botNames: readonly string[];
-}): string {
-  const strippedMention = stripLeadingBotMentionPrefix(input.text, input.botNames);
-  if (!strippedMention.hadLeadingMention) {
-    return input.text.replace(LEADING_CONTINUE_DIRECTIVE_RE, "").replace(/^\s+/u, "");
-  }
-
-  if (!LEADING_CONTINUE_DIRECTIVE_RE.test(strippedMention.text)) {
-    return input.text;
-  }
-
-  const remainder = strippedMention.text
-    .replace(LEADING_CONTINUE_DIRECTIVE_RE, "")
     .replace(/^\s+/u, "");
   return `${strippedMention.mentionPrefix}${remainder}`;
 }

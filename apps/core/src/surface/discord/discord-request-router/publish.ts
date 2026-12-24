@@ -28,12 +28,12 @@ import {
   composeRequestMessages,
   composeSingleMessageWithLineage,
   type RequestCompositionError,
-} from "../../bridge/request-composition";
-import {
-  deleteDiscordRequestBlobHandles,
-  type DiscordRequestBlobCleanupFailed,
-} from "../../bridge/request-composition/attachments";
+} from "../request-composition";
 import { buildDiscordUserAliasById, previewText, type SessionMode } from "./common";
+import {
+  deleteRequestBlobHandles,
+  type DiscordRequestBlobCleanupFailed,
+} from "../../bridge/request-delivery/request-blob-handles";
 
 export type PublishBusRequestInput = {
   requestDeliveryId: string;
@@ -132,7 +132,7 @@ async function failDiscordRequestAfterHandleCleanup(input: {
   readonly handles: readonly BlobHandleV1[];
   readonly primary: RequestCompositionError | DiscordRequestDeliveryFailed;
 }): Promise<ResultType<never, DiscordRequestPublishError>> {
-  const cleanup = await deleteDiscordRequestBlobHandles(input.blobStore, input.handles);
+  const cleanup = await deleteRequestBlobHandles(input.blobStore, input.handles);
   return cleanup.match<ResultType<never, DiscordRequestPublishError>>({
     ok: () => Result.err(input.primary),
     err: (cleanupError) =>
@@ -203,10 +203,7 @@ export async function publishBusRequest(params: {
         cause,
         message: "Discord request failed its prepared delivery envelope codec",
       });
-      const cleanup = await deleteDiscordRequestBlobHandles(
-        params.blobStore,
-        params.input.inputHandles,
-      );
+      const cleanup = await deleteRequestBlobHandles(params.blobStore, params.input.inputHandles);
       return cleanup.match<
         ResultType<void, DiscordRequestDeliveryFailed | DiscordRequestPublishAndCleanupFailed>
       >({

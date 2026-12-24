@@ -1,14 +1,12 @@
 import type { SurfaceAdapter } from "../../adapter";
 import type { MsgRef, SurfaceMessage } from "../../types";
 import type { TranscriptStore } from "../../../transcript/transcript-store";
-import {
-  buildAssistantOnlyMessageFromTranscript,
-  normalizeAssistantContextText,
-} from "../../bridge/request-composition/normalization";
+import { buildAssistantOnlyMessageFromTranscript } from "../request-composition/normalization";
 import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
 
 import { compareMessagePosition, normalizeGateText } from "./common";
 import type { BufferedMessage } from "./gate";
+import { normalizeAssistantContextText } from "../../../transcript/assistant-text-history";
 
 export async function resolvePreviousMessageText(params: {
   adapter: SurfaceAdapter;

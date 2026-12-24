@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
 import { Panic } from "better-result";
-import type { MarkdownTableData } from "../../../../src/shared/markdown-table-renderer";
+import type { MarkdownTableData } from "../../../../src/surface/discord/output/markdown-table-renderer";
 import {
   DiscordTableImageRenderer,
   renderDiscordTableImages,

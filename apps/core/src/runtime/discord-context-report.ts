@@ -1,66 +1,42 @@
 import type { ToolSet } from "ai";
 import { isPluginPanic, safePluginExceptionCause } from "@stanley2058/lilac-plugin-runtime";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "../tools/tool-result-adapters";
 import { computeInputCompactionBudget } from "@stanley2058/lilac-agent";
-import type { CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import {
   deriveSubagentIdleTimeoutMs,
   ModelCapability,
   resolveEditingToolMode,
   resolveRouterSessionConfig,
-  type CoreConfig,
 } from "@stanley2058/lilac-utils";
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 
-import type { CoreToolPluginManager } from "../../plugins";
-import type { TranscriptStore } from "../../transcript/transcript-store";
-import { resolveSessionSafetyMode } from "../session-policy";
-import { resolveAgentRunModelResult, selectedLevel1ToolNames } from "../bridge/bus-agent-runner";
-import { resolveCorePrimaryLoadedCatalogIds } from "../bridge/bus-agent-runner/lineage-tool-authority";
+import type { CoreToolPluginManager } from "../plugins";
+import type { TranscriptStore } from "../transcript/transcript-store";
+import {
+  DiscordContextReportFailed,
+  type DiscordContextReport,
+  type DiscordContextReportProvider,
+  type DiscordContextReportSource,
+} from "../surface/discord/discord-context-command";
+import { resolveSessionSafetyMode } from "../surface/session-policy";
+import {
+  resolveAgentRunModelResult,
+  selectedLevel1ToolNames,
+} from "../surface/bridge/bus-agent-runner";
+import { resolveCorePrimaryLoadedCatalogIds } from "../surface/bridge/bus-agent-runner/lineage-tool-authority";
 import {
   estimateContextSnapshotTokens,
-  type ContextSnapshotMessage,
   type ContextSnapshotTokenEstimate,
-} from "../bridge/bus-agent-runner/stats";
-import { maybeBuildSkillsSectionForPrimary } from "../bridge/bus-agent-runner/skills-context";
-import { buildAgentRunSystemPrompt } from "../bridge/bus-agent-runner/system-prompt";
+} from "../surface/bridge/bus-agent-runner/stats";
+import { maybeBuildSkillsSectionForPrimary } from "../surface/bridge/bus-agent-runner/skills-context";
+import { buildAgentRunSystemPrompt } from "../surface/bridge/bus-agent-runner/system-prompt";
 import {
   buildHeartbeatContextMessage,
   resolveSessionAdditionalPrompts,
-} from "../bridge/bus-agent-runner/prompt-overlays";
+} from "../surface/bridge/bus-agent-runner/prompt-overlays";
 
 const CONTEXT_REPORT_ACCENT_COLOR = 0x5865f2;
 const USAGE_BAR_WIDTH = 20;
-
-export type DiscordContextReportSource = "rest" | "snapshot";
-
-export type DiscordContextReport = {
-  readonly text: string;
-  readonly accentColor: number;
-};
-
-export type DiscordContextReportRequest = {
-  readonly source: DiscordContextReportSource;
-  readonly config: CoreConfig;
-  readonly sessionId: string;
-  readonly requestId?: string;
-  readonly userId?: string;
-  readonly parentChannelId?: string;
-  readonly guildId?: string;
-  readonly modelOverride?: string;
-  readonly messages: readonly ContextSnapshotMessage[];
-  readonly corePrimaryLineage?: CorePrimaryLineageV2;
-};
-
-export type DiscordContextReportProvider = (
-  request: DiscordContextReportRequest,
-) => Promise<ResultType<DiscordContextReport, DiscordContextReportFailed>>;
-
-export class DiscordContextReportFailed extends TaggedError("DiscordContextReportFailed")<{
-  readonly stage: "model" | "tools";
-  readonly cause?: unknown;
-  readonly message: string;
-}> {}
 
 function compactCount(value: number): string {
   if (value < 1_000) return `${value}`;
@@ -357,8 +333,4 @@ export function createDiscordContextReportProvider(params: {
           }),
       );
   };
-}
-
-export function isDiscordContextTextCommand(text: string): boolean {
-  return text.startsWith("!context");
 }

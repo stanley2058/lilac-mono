@@ -16,7 +16,7 @@ import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
   composeSingleMessageWithLineage as composeSingleMessageWithLineageResult,
-} from "../../../src/surface/bridge/request-composition";
+} from "../../../src/surface/discord/request-composition";
 import { validateCorePrimaryLineageAtRunnerIntake } from "../../../src/surface/bridge/bus-agent-runner/lineage";
 import type { SurfaceOperationResult, SurfaceOutputStream } from "../../../src/surface/adapter";
 import type {
