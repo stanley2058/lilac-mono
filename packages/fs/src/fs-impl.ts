@@ -915,7 +915,7 @@ export class FileSystem {
       if (maxBytes !== undefined) {
         const stats = resultOutcome(await this.host.stat(canonicalPath));
         if (!stats.ok) return Result.err(stats.error);
-        if (stats.value.size > maxBytes) {
+        if (stats.value.type === "file" && stats.value.size > maxBytes) {
           return Result.ok<ReadFileBytesResult>({
             success: false,
             resolvedPath,

@@ -29,7 +29,7 @@ const operations: Record<string, (fs: FileSystem, file: string) => Promise<Outco
   "reads from an offset": (fs, file) =>
     fs.readFile({ path: file, start: { type: "offset", offset: 1 } }),
   "reads all bytes": (fs, file) => fs.readFileBytes({ path: file }),
-  "reads limited bytes": (fs, file) => fs.readFileBytes({ path: file, maxBytes: 100 }),
+  "reads limited bytes": (fs, file) => fs.readFileBytes({ path: file, maxBytes: 1 }),
   "reads a byte prefix": (fs, file) => fs.readFileBytes({ path: file, prefixBytes: 4 }),
   "edits a snippet": (fs, file) =>
     fs.editFile({
