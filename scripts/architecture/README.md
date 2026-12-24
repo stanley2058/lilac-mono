@@ -8,7 +8,7 @@ fingerprint.
 ```sh
 # Standalone subsets for focused development
 bun scripts/architecture/runner.ts check
-bun test ./scripts/architecture/architecture.test.ts ./scripts/architecture/syntax.test.ts
+bun test ./scripts/architecture/*.test.ts
 
 # Full permanent gate, concurrent local check, then conservative repository CI
 bun run lint
@@ -30,9 +30,11 @@ The gate fails before analysis when a discovered workspace is missing from `ACTI
 workspace no longer exists, or a root is duplicated. Adding a workspace therefore requires adding its
 architecture policy in the same change.
 
+The same step rejects a cycle between workspaces through `dependencies` or `devDependencies` and names it.
+
 Every active workspace always receives every rule in `FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES` over the
-single `**` zone. Registration-owned rules remain exact: manifest integrity derives their complete module
-set from the registrations and rejects missing, stale, wildcard, or extra zones.
+single `**` zone. Registration-owned rules remain exact: `ruleZonesOf` derives their zones from the
+registrations, and manifest integrity rejects missing, stale, wildcard, or extra zones.
 
 ## Exact Registrations
 
@@ -57,6 +59,26 @@ inventoried registration. Manifest integrity validates callable identity,
 direction, syntax kinds, provenance, external/host relationship, reason, complete registration coverage,
 and `APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256`. Change the owning registration, review the derived
 catalog metadata, then update the digest and focused tests.
+
+### Path-routed registrations
+
+A registration of code that started in Core names its module from the repository root, such as
+`apps/core/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations below its
+root and removes the prefix. To move a file, replace its path in the registrations, and add a new workspace to
+`ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also changes the
+catalog digest. The other registrations name modules relative to their workspace.
+
+References inside a registration follow the file they name:
+
+- `codecs`, `adapter`, and `canonicalTools` may point to another workspace. The router then adds the `package`
+  that the analyzer resolves them by.
+- Every other reference, such as `fixtureCatalog` or `rollbackSentinel`, must stay in the workspace of the
+  registration. The router fails and names both modules.
+- A sink, such as a TaggedError formatter, is `local` in its own workspace and `external` in every other. A
+  nested callable is only recognized at home.
+- An exception adapter may signal its host through an adapter of another workspace.
+
+A `panicSites` fingerprint contains its workspace and module, so a moved site needs a new fingerprint.
 
 ## Permanent Rules
 
@@ -114,6 +136,9 @@ separate syntax exception catalog.
 `Result.gen(async function* (this: Owner) { ... }, this)` callback and reports members used only there.
 Turn it on once Oxlint resolves an explicit `this` parameter.
 
+Every workspace registers the structured loggers. `UNREDACTED_LOG_MODULES` lists the modules that still log a
+TaggedError without its formatter. Fix those modules and do not add others.
+
 ### Unified blob storage
 
 `BLOB_STORAGE_ARCHITECTURE_POLICY` registers the storage workspace, adapter construction owners, Core
@@ -123,14 +148,15 @@ rules enforce these contracts:
 - only `packages/blob-storage` imports Bun S3 storage operations;
 - `packages/blob-storage` does not import another Lilac workspace domain;
 - only registered composition and benchmark modules construct adapters;
-- current event schemas and Core databases do not store managed inline bytes;
+- current event schemas and the persistence of every workspace do not store managed inline bytes, except in
+  `inlineBlobExemptWorkspaces`, which is empty;
 - only the Core runtime owner closes the runtime-composed `BlobStore`; the benchmark closes its
   separate store;
 - `BlobStore.open` stays in registered hydration or materialization modules; and
 - legacy blob decoder imports are forbidden.
 
-The Core BLOB-column check has one registered structured-data exception: conversation-thread vector
-embeddings. Legacy migration tools were removed after `f2c90667`. Older deployments must follow the cutoff
+The BLOB-column check has one registered structured-data exception, by module and column: conversation-thread
+vector embeddings. Legacy migration tools were removed after `f2c90667`. Older deployments must follow the cutoff
 in `MIGRATIONS.md` before upgrading.
 
 Semantic and syntax checks share the exclusions in `source-policy.ts`. Test modules, test-support

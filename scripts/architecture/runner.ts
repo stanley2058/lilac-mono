@@ -50,6 +50,11 @@ export function planWorkspaceAnalyses(
     },
     approvedExceptionAdapters:
       manifest.approvedExceptionAdapters ?? APPROVED_EXCEPTION_ADAPTER_CATALOG,
+    signalHosts: workspaces.flatMap(({ packageName, exceptionAdapters }) =>
+      exceptionAdapters
+        .filter(({ direction }) => direction === "signal-host")
+        .map(({ identity }) => ({ packageName, identity })),
+    ),
   };
   return workspaces.map((workspace) => ({ workspace, ...shared }));
 }

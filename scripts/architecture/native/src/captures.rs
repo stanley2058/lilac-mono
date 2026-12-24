@@ -295,7 +295,7 @@ impl Cx<'_> {
         workspace.exception_adapters.iter().any(|adapter| {
             adapter.direction == "signal-host"
                 && identity_owns(&adapter.identity, self.identity(declaration))
-        })
+        }) || self.is_signal_host_elsewhere(declaration)
     }
 
     pub fn analyze_mapped_result_capture(&mut self, node: Node, member: &str) {

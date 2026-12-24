@@ -78,6 +78,54 @@ export function assertWorkspaceInventoryMatches(
   }
 }
 
+export interface WorkspaceDependencies {
+  readonly name: string;
+  readonly dependencies: readonly string[];
+}
+
+/** A path of package names that ends where it starts. */
+export function findWorkspaceCycle(
+  workspaces: readonly WorkspaceDependencies[],
+): readonly string[] | undefined {
+  const dependenciesOf = new Map(workspaces.map(({ name, dependencies }) => [name, dependencies]));
+  const acyclic = new Set<string>();
+  function visit(name: string, path: readonly string[]): readonly string[] | undefined {
+    if (acyclic.has(name)) return undefined;
+    const start = path.indexOf(name);
+    if (start !== -1) return [...path.slice(start), name];
+    for (const dependency of dependenciesOf.get(name) ?? []) {
+      const cycle = visit(dependency, [...path, name]);
+      if (cycle) return cycle;
+    }
+    acyclic.add(name);
+    return undefined;
+  }
+  for (const { name } of workspaces) {
+    const cycle = visit(name, []);
+    if (cycle) return cycle;
+  }
+  return undefined;
+}
+
+async function readWorkspaceDependencies(manifestFile: string): Promise<WorkspaceDependencies> {
+  const { name, dependencies, devDependencies } = await Bun.file(manifestFile).json();
+  return { name, dependencies: Object.keys({ ...dependencies, ...devDependencies }) };
+}
+
+async function assertNoWorkspaceCycle(
+  repositoryRoot: string,
+  roots: readonly string[],
+): Promise<void> {
+  const workspaces = await Promise.all(
+    roots.map((root) => readWorkspaceDependencies(path.join(repositoryRoot, root, "package.json"))),
+  );
+  const cycle = findWorkspaceCycle(workspaces);
+  if (!cycle) return;
+  throw new Error(
+    `Workspace dependency cycle: ${cycle.join(" -> ")}. Remove one of these entries from dependencies or devDependencies, or move the shared code to a package that both import.`,
+  );
+}
+
 export async function validateWorkspaceInventory(
   repositoryRoot: string,
   manifest: ArchitectureManifest = architectureManifest,
@@ -87,4 +135,5 @@ export async function validateWorkspaceInventory(
     discoveredRoots,
     manifest.workspaces.map((workspace) => workspace.root),
   );
+  await assertNoWorkspaceCycle(repositoryRoot, discoveredRoots);
 }

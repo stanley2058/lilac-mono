@@ -523,10 +523,47 @@ describe("unified blob-storage seam syntax", () => {
       ).map(({ kind, message }) => ({ kind, message })),
     ).toEqual([
       {
-        kind: "core-inline-blob-column",
+        kind: "inline-blob-column",
         message: expect.stringContaining("payload"),
       },
+      {
+        kind: "inline-blob-column",
+        message: expect.stringContaining("embedding"),
+      },
     ]);
+    expect(
+      await findings(
+        "db.exec(`CREATE TABLE vectors (embedding BLOB NOT NULL)`);",
+        "apps/core/src/conversation/thread-store.ts",
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps managed bytes out of persistence in every workspace that is not exempt", async () => {
+    const source = `
+      db.exec("CREATE TABLE artifacts (payload BLOB NOT NULL)");
+      export const row = { bytes: new Uint8Array() };
+    `;
+    const kindsIn = async (file: string, policy?: BlobStorageArchitecturePolicy) =>
+      (await findings(source, file, policy)).map(({ kind }) => kind);
+    const kinds = ["inline-blob-column", "current-inline-blob-value"];
+
+    expect(await kindsIn("apps/core/src/workflow/store.ts")).toEqual(kinds);
+    expect(await kindsIn("packages/tool-results/src/artifact-store.ts")).toEqual(kinds);
+    expect(await kindsIn("packages/utils/migrations/first.ts")).toEqual(kinds);
+    expect(
+      await kindsIn("packages/tool-results/src/artifact-store.ts", {
+        ...BLOB_STORAGE_ARCHITECTURE_POLICY,
+        inlineBlobExemptWorkspaces: ["packages/tool-results"],
+      }),
+    ).toEqual([]);
+    const owner = { workspace: "packages/tool-results", module: "src/artifact-store.ts" };
+    expect(
+      await kindsIn("packages/tool-results/src/artifact-store.ts", {
+        ...BLOB_STORAGE_ARCHITECTURE_POLICY,
+        allowedBlobColumns: [{ ...owner, column: "payload" }],
+      }),
+    ).toEqual(["current-inline-blob-value"]);
   });
 
   it("localizes BlobStore open and close ownership and legacy decoder imports", async () => {

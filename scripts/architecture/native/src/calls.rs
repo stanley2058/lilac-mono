@@ -304,6 +304,12 @@ impl Cx<'_> {
         else {
             return;
         };
+        if logger
+            .unchecked_modules
+            .contains(&self.module_of(call.node))
+        {
+            return;
+        }
         for &argument in call.node.arguments() {
             if !self.contains_unformatted_tagged_error(argument) {
                 continue;

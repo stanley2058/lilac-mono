@@ -153,6 +153,7 @@ async function analyze(
       scanAllProductionModules: false,
     },
     approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
+    signalHosts: [],
     ...analysis,
   } satisfies WorkspaceAnalysis;
   const shareable = repositoryRoot === REPOSITORY_ROOT && Object.keys(options).length === 0;
@@ -525,16 +526,18 @@ describe.concurrent("boundary validation rules", () => {
     ): Promise<void> => {
       const workspace = {
         ...BASE_WORKSPACE,
-        name: "apps/core",
+        name: "packages/moved",
         exceptionAdapters: [registration],
       } satisfies WorkspaceArchitecture;
       await analyze(workspace, {
         analysis: {
-          approvedExceptionAdapters: [fixtureExceptionApproval(registration, "apps/core")],
+          approvedExceptionAdapters: [fixtureExceptionApproval(registration, workspace.name)],
         },
-        coreSignalIdentities: [["stage7-boundary.ts", exportName]],
-        coreReviewedPanicIdentities: [],
-        coreFatalSignalIdentities: [],
+        finalExceptionIdentities: {
+          signals: [{ workspace: workspace.name, module: "stage7-boundary.ts", exportName }],
+          reviewedPanics: [],
+          fatalSignals: [],
+        },
       });
     };
 
@@ -581,6 +584,43 @@ describe.concurrent("boundary validation rules", () => {
           },
         ),
       ).rejects.toThrow("has no smallest-callable signal-host relationship");
+    });
+  });
+
+  test("recognizes a host signal that another workspace registers", async () => {
+    const adapter = signalHostAdapter("relay.ts", "relayFailure", "Fixture host signal.");
+    const files = {
+      "relay.ts": [
+        'import { failHost } from "../linked/signal";',
+        "export function relayFailure(): void {",
+        "  failHost();",
+        "}",
+      ].join("\n"),
+      "../linked/signal.ts": 'export function failHost(): never { throw new Error("failed"); }',
+    };
+    await withProgramFixture(files, async ({ repositoryRoot, workspace }) => {
+      const analyzeWith = (signalHosts: WorkspaceAnalysis["signalHosts"]) =>
+        analyze(
+          { ...workspace, exceptionAdapters: [adapter] },
+          {
+            repositoryRoot,
+            analysis: {
+              packageRoots: [
+                {
+                  packageName: workspace.packageName,
+                  root: path.join(repositoryRoot, workspace.root),
+                },
+                { packageName: "@fixture/linked", root: path.join(repositoryRoot, "linked") },
+              ],
+              approvedExceptionAdapters: [fixtureExceptionApproval(adapter, workspace.name)],
+              signalHosts,
+            },
+          },
+        );
+      const identity = { module: "signal.ts", exportName: "failHost" };
+
+      await expect(analyzeWith([])).rejects.toThrow("Exception adapter");
+      expect(await analyzeWith([{ packageName: "@fixture/linked", identity }])).toEqual([]);
     });
   });
 
@@ -1064,6 +1104,18 @@ describe.concurrent("failure flow rules", () => {
     });
     expect(findings).toHaveLength(4);
     expectMentions(findings, "message", { present: ["worker", "http"] });
+
+    await expect(
+      findingsFor("architecture/no-result-wire-leak", "result.ts", {
+        compatibilityOutputs: [
+          {
+            sink: { kind: "local", module: "moved.ts", exportName: "localJsonResponse" },
+            category: "http",
+            reason: "The module moved without its registration.",
+          },
+        ],
+      }),
+    ).rejects.toThrow("Compatibility output fixture/moved.ts#localJsonResponse must resolve");
   });
 });
 
@@ -2290,6 +2342,7 @@ describe.concurrent("permanent architecture governance", () => {
       for (const rule of FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES) {
         expect(workspace.ruleZones[rule]).toEqual([{ include: "**" }]);
       }
+      expect(workspace.structuredLoggers.length).toBeGreaterThan(0);
       for (const rule of EXACT_REGISTRATION_ARCHITECTURE_RULES) {
         expect(
           workspace.ruleZones[rule]?.every(({ include }) => !include.includes("*")),
@@ -2303,8 +2356,7 @@ describe.concurrent("permanent architecture governance", () => {
     const eventBus = architectureManifest.workspaces.find(
       ({ name }) => name === "packages/event-bus",
     );
-    const core = architectureManifest.workspaces.find(({ name }) => name === "apps/core");
-    if (!eventBus || !core) throw new Error("Event architecture workspaces missing");
+    if (!eventBus) throw new Error("Event architecture workspace missing");
 
     expect(eventBus.eventCodecRegistries).toContainEqual({
       identity: { module: "lilac-codecs.ts", exportName: "lilacEventCodecRegistry" },
@@ -2317,15 +2369,17 @@ describe.concurrent("permanent architecture governance", () => {
     });
 
     const consumers = new Set(
-      core.eventDeliveryConsumers.map(
-        ({ identity, operations }) =>
-          `${identity.module}#${identity.exportName}:${[...operations].sort().join(",")}`,
+      architectureManifest.workspaces.flatMap((workspace) =>
+        workspace.eventDeliveryConsumers.map(
+          ({ identity, operations }) =>
+            `${workspace.root}/${identity.module}#${identity.exportName}:${[...operations].sort().join(",")}`,
+        ),
       ),
     );
     for (const required of [
-      "src/surface/bridge/bus-agent-runner.ts#startBusAgentRunner:subscribeTopic",
-      "src/workflow/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
-      "src/workflow/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
+      "apps/core/src/surface/bridge/bus-agent-runner.ts#startBusAgentRunner:subscribeTopic",
+      "apps/core/src/workflow/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
+      "apps/core/src/workflow/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
     ]) {
       expect(consumers).toContain(required);
     }
@@ -2336,15 +2390,15 @@ describe.concurrent("permanent architecture governance", () => {
       architectureManifest.workspaces.flatMap((workspace) =>
         workspace.persistedCodecs.map(
           ({ identity, fixtureCatalog }) =>
-            `${workspace.name}:${identity.module}#${identity.exportName}->${fixtureCatalog.module}#${fixtureCatalog.exportName}`,
+            `${workspace.root}/${identity.module}#${identity.exportName}->${workspace.root}/${fixtureCatalog.module}#${fixtureCatalog.exportName}`,
         ),
       ),
     );
 
     for (const required of [
-      "apps/core:src/workflow/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->src/workflow/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
-      "packages/tool-results:src/blob-tool-result-artifact-metadata-codec.ts#decodeBlobToolResultArtifactMetadata->src/blob-tool-result-artifact-metadata-codec.ts#blobToolResultArtifactMetadataCodecCases",
-      "packages/utils:codex-oauth.ts#decodeCodexTokens->codex-oauth.ts#codexTokensCodecCases",
+      "apps/core/src/workflow/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->apps/core/src/workflow/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
+      "packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#decodeBlobToolResultArtifactMetadata->packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#blobToolResultArtifactMetadataCodecCases",
+      "packages/utils/codex-oauth.ts#decodeCodexTokens->packages/utils/codex-oauth.ts#codexTokensCodecCases",
     ]) {
       expect(registrations).toContain(required);
     }
@@ -2355,20 +2409,20 @@ describe.concurrent("permanent architecture governance", () => {
       architectureManifest.workspaces.flatMap((workspace) =>
         workspace.boundaryDecoders.map(
           ({ identity, category }) =>
-            `${workspace.name}:${identity.module}#${identity.exportName}:${category}`,
+            `${workspace.root}/${identity.module}#${identity.exportName}:${category}`,
         ),
       ),
     );
     for (const required of [
-      "apps/tui:src/session.ts#decodeTuiBootstrap:wire",
-      "apps/tui:src/auth.ts#decodeOperatorSession:wire",
-      "apps/core:src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue:plugin",
-      "apps/core:src/surface/bridge/bus-agent-runner/raw.ts#parseRequestControlFromRaw:projection",
-      "apps/core:src/workflow/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
-      "apps/tool-bridge:client.ts#projectBridgeFailure:wire",
-      "packages/plugin-runtime:server-tool-result.ts#decodeServerToolResult:plugin",
-      "packages/plugin-runtime:server-tool-result.ts#transform.<callback@1>@2:plugin",
-      "packages/utils:custom-commands.ts#decodeCustomCommandResult:plugin",
+      "apps/tui/src/session.ts#decodeTuiBootstrap:wire",
+      "apps/tui/src/auth.ts#decodeOperatorSession:wire",
+      "apps/core/src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue:plugin",
+      "apps/core/src/surface/bridge/bus-agent-runner/raw.ts#parseRequestControlFromRaw:projection",
+      "apps/core/src/workflow/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
+      "apps/tool-bridge/client.ts#projectBridgeFailure:wire",
+      "packages/plugin-runtime/server-tool-result.ts#decodeServerToolResult:plugin",
+      "packages/plugin-runtime/server-tool-result.ts#transform.<callback@1>@2:plugin",
+      "packages/utils/custom-commands.ts#decodeCustomCommandResult:plugin",
     ]) {
       expect(decoders).toContain(required);
     }
@@ -2379,19 +2433,19 @@ describe.concurrent("permanent architecture governance", () => {
       architectureManifest.workspaces.flatMap((workspace) =>
         workspace.exceptionAdapters.map(
           ({ identity, category, externalApi, direction }) =>
-            `${workspace.name}:${identity.module}#${identity.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${direction}`,
+            `${workspace.root}/${identity.module}#${identity.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${direction}`,
         ),
       ),
     );
     const approvals = new Set(
       architectureManifest.approvedExceptionAdapters.map(
         ({ workspace, callable, category, externalApi, mode }) =>
-          `${workspace}:${callable.module}#${callable.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${mode}`,
+          `${workspace}/${callable.module}#${callable.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${mode}`,
       ),
     );
     const required = [
-      "apps/core:src/surface/bridge/adapter-event-projection.ts#signalAdapterEventPlatformMismatch:defect-supervisor:better-result#Panic:signal-host",
-      "apps/core:src/surface/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
+      "apps/core/src/surface/bridge/adapter-event-projection.ts#signalAdapterEventPlatformMismatch:defect-supervisor:better-result#Panic:signal-host",
+      "apps/core/src/surface/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
     ];
 
     for (const identity of required) {
@@ -2400,11 +2454,11 @@ describe.concurrent("permanent architecture governance", () => {
     }
 
     for (const stale of [
-      "apps/core:src/tool-server/tools/mcp.ts#resultToMcpToolValue.err.<callback>",
-      "apps/core:src/tool-server/tools/attachment.ts#adaptAttachmentResultToToolHost.err.<callback>",
-      "apps/core:src/tool-server/tools/programmatic-workflow.ts#adaptWorkflowToolResultToHost.err.<callback>",
-      "apps/core:src/tool-server/create-tool-server.ts#isToolInputValidationCause",
-      "packages/plugin-runtime:define-server-tool.ts#adaptServerToolDispatchResultToHost",
+      "apps/core/src/tool-server/tools/mcp.ts#resultToMcpToolValue.err.<callback>",
+      "apps/core/src/tool-server/tools/attachment.ts#adaptAttachmentResultToToolHost.err.<callback>",
+      "apps/core/src/tool-server/tools/programmatic-workflow.ts#adaptWorkflowToolResultToHost.err.<callback>",
+      "apps/core/src/tool-server/create-tool-server.ts#isToolInputValidationCause",
+      "packages/plugin-runtime/define-server-tool.ts#adaptServerToolDispatchResultToHost",
     ]) {
       expect([...registrations].some((registration) => registration.startsWith(stale))).toBeFalse();
       expect([...approvals].some((approval) => approval.startsWith(stale))).toBeFalse();
@@ -2415,38 +2469,40 @@ describe.concurrent("permanent architecture governance", () => {
     const registrations = new Set(
       architectureManifest.workspaces.flatMap((workspace) =>
         workspace.operationalResultApis.map(
-          ({ module, exportName }) => `${workspace.name}:${module}#${exportName}`,
+          ({ module, exportName }) => `${workspace.root}/${module}#${exportName}`,
         ),
       ),
     );
 
     for (const required of [
-      "packages/plugin-runtime:types.ts#ServerTool.call",
-      "apps/core:src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue",
-      "packages/plugin-runtime:server-tool-result.ts#decodeServerToolResult",
-      "packages/plugin-runtime:define-server-tool.ts#createCallable.<callback>.invoke",
-      "packages/plugin-runtime:define-server-tool.ts#lookupServerToolCallable",
-      "packages/plugin-runtime:define-server-tool.ts#defineServerTool.call",
-      "packages/plugin-runtime:hooks.ts#invokeLevel2Call",
-      "apps/core:src/tool-server/tools/attachment.ts#Attachment.call",
-      "apps/core:src/tool-server/tools/codex.ts#Codex.call",
-      "apps/core:src/tool-server/tools/config.ts#ConfigManagement.call",
-      "apps/core:src/tool-server/tools/conversation-thread.ts#ConversationThread.call",
-      "apps/core:src/tool-server/tools/discovery.ts#Discovery.call",
-      "apps/core:src/tool-server/tools/generate.ts#Generate.call",
-      "apps/core:src/tool-server/tools/mcp.ts#McpManagement.call",
-      "apps/core:src/tool-server/tools/onboarding.ts#Onboarding.call",
-      "apps/core:src/tool-server/tools/programmatic-workflow.ts#ProgrammaticWorkflow.call",
-      "apps/core:src/tool-server/tools/skills.ts#Skills.call",
-      "apps/core:src/tool-server/tools/ssh.ts#SSH.call",
-      "apps/core:src/tool-server/tools/surface.ts#Surface.call",
-      "apps/core:src/tool-server/tools/web.ts#Web.call",
+      "packages/plugin-runtime/types.ts#ServerTool.call",
+      "apps/core/src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue",
+      "packages/plugin-runtime/server-tool-result.ts#decodeServerToolResult",
+      "packages/plugin-runtime/define-server-tool.ts#createCallable.<callback>.invoke",
+      "packages/plugin-runtime/define-server-tool.ts#lookupServerToolCallable",
+      "packages/plugin-runtime/define-server-tool.ts#defineServerTool.call",
+      "packages/plugin-runtime/hooks.ts#invokeLevel2Call",
+      "apps/core/src/tool-server/tools/attachment.ts#Attachment.call",
+      "apps/core/src/tool-server/tools/codex.ts#Codex.call",
+      "apps/core/src/tool-server/tools/config.ts#ConfigManagement.call",
+      "apps/core/src/tool-server/tools/conversation-thread.ts#ConversationThread.call",
+      "apps/core/src/tool-server/tools/discovery.ts#Discovery.call",
+      "apps/core/src/tool-server/tools/generate.ts#Generate.call",
+      "apps/core/src/tool-server/tools/mcp.ts#McpManagement.call",
+      "apps/core/src/tool-server/tools/onboarding.ts#Onboarding.call",
+      "apps/core/src/tool-server/tools/programmatic-workflow.ts#ProgrammaticWorkflow.call",
+      "apps/core/src/tool-server/tools/skills.ts#Skills.call",
+      "apps/core/src/tool-server/tools/ssh.ts#SSH.call",
+      "apps/core/src/tool-server/tools/surface.ts#Surface.call",
+      "apps/core/src/tool-server/tools/web.ts#Web.call",
     ]) {
       expect(registrations).toContain(required);
     }
 
-    const core = architectureManifest.workspaces.find(({ name }) => name === "apps/core");
-    expect(core?.compatibilityOutputs).toContainEqual({
+    const outputs = architectureManifest.workspaces.flatMap(
+      ({ compatibilityOutputs }) => compatibilityOutputs,
+    );
+    expect(outputs).toContainEqual({
       sink: {
         kind: "local",
         module: "src/tool-server/create-tool-server.ts",
@@ -2690,6 +2746,17 @@ describe.concurrent("real declaration integration", () => {
       ],
     });
     const redactionFindings = findingsOf(findings, "architecture/no-unredacted-tagged-error-log");
+    const { structuredLoggers } = workspace;
+    const unchecked = await analyze({
+      ...workspace,
+      structuredLoggers: structuredLoggers.map((logger) => ({
+        ...logger,
+        uncheckedModules: ["stage1.ts"],
+      })),
+    });
+    const toLogger = ({ message }: ArchitectureDiagnostic) => message.includes("structured logger");
+    expect(redactionFindings.some(toLogger)).toBeTrue();
+    expect(unchecked.some(toLogger)).toBeFalse();
     expect(redactionFindings).toHaveLength(13);
     expect(
       redactionFindings.filter((finding) =>

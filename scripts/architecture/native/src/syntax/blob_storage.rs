@@ -100,10 +100,21 @@ impl Seam<'_> {
     }
 
     fn is_registered(&self, modules: &[WorkspaceModule]) -> bool {
-        modules.iter().any(|registered| {
-            self.is_in(&registered.workspace)
-                && without_extension(&registered.module) == self.source.module
-        })
+        modules.iter().any(|registered| self.is_module(registered))
+    }
+
+    fn is_module(&self, registered: &WorkspaceModule) -> bool {
+        self.is_in(&registered.workspace)
+            && without_extension(&registered.module) == self.source.module
+    }
+
+    /// Whether the module is in a workspace that must not persist managed bytes.
+    fn keeps_blobs_managed(&self) -> bool {
+        let exempt = &self.policy.inline_blob_exempt_workspaces;
+        self.source
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| !exempt.contains(workspace))
     }
 
     fn check_import(&mut self, import: &Import) {
@@ -253,8 +264,8 @@ impl Seam<'_> {
 
     fn check_property(&mut self, node: Node) {
         let is_event_schema = self.is_registered(&self.policy.event_schema_modules);
-        let is_persistence = self.is_in(&self.policy.core_workspace)
-            && PERSISTENCE_MODULE.is_match(&self.source.module);
+        let is_persistence =
+            self.keeps_blobs_managed() && PERSISTENCE_MODULE.is_match(&self.source.module);
         if !is_event_schema && !is_persistence {
             return;
         }
@@ -278,7 +289,7 @@ impl Seam<'_> {
             self.add(
                 node,
                 "current-inline-blob-value",
-                "Current Core persistence must store BlobRefV1 metadata instead of managed inline bytes",
+                "Current persistence must store BlobRefV1 metadata instead of managed inline bytes",
             );
         }
     }
@@ -292,21 +303,21 @@ impl Seam<'_> {
                 "Current event schemas cannot persist managed data URLs",
             );
         }
-        if !self.is_in(&self.policy.core_workspace) || !TABLE_CHANGE.is_match(text) {
+        if !self.keeps_blobs_managed() || !TABLE_CHANGE.is_match(text) {
             return;
         }
         for column in BLOB_COLUMN.captures_iter(text) {
             let column = &column[1];
             let is_allowed = self
                 .policy
-                .allowed_core_blob_columns
+                .allowed_blob_columns
                 .iter()
-                .any(|allowed| allowed == column);
+                .any(|allowed| allowed.column == column && self.is_module(&allowed.owner));
             if !is_allowed {
                 self.add(
                     node,
-                    "core-inline-blob-column",
-                    format!("Core SQLite column '{column}' cannot store managed opaque bytes; persist a BlobRefV1 instead"),
+                    "inline-blob-column",
+                    format!("SQLite column '{column}' cannot store managed opaque bytes; persist a BlobRefV1 instead"),
                 );
             }
         }

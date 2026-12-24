@@ -8,10 +8,16 @@ import {
 } from "./core-final-boundary-identities.ts";
 import {
   CORE_FATAL_SIGNAL_IDENTITIES,
+  CORE_PRECISE_EXCEPTION_IDENTITIES,
   CORE_REVIEWED_PANIC_IDENTITIES,
   PRECISE_EXCEPTION_IDENTITIES,
+  type PreciseExceptionIdentity,
 } from "./precise-exception-identities.ts";
-import { REVIEWED_EXCEPTION_ADAPTERS } from "./reviewed-exception-adapters.ts";
+import { createRegistrationRouter } from "./registration-routing.ts";
+import {
+  CORE_REVIEWED_EXCEPTION_ADAPTERS,
+  REVIEWED_EXCEPTION_ADAPTERS,
+} from "./reviewed-exception-adapters.ts";
 
 export type BoundaryCategory = "request" | "wire" | "persistence" | "projection" | "plugin";
 export type CompatibilityCategory =
@@ -43,16 +49,21 @@ export interface PackageModuleIdentity {
   readonly module: string;
 }
 
+export interface BlobColumnIdentity extends PackageModuleIdentity {
+  readonly column: string;
+}
+
 export interface BlobStorageArchitecturePolicy {
   readonly storageWorkspace: string;
   readonly storagePackage: string;
-  readonly coreWorkspace: string;
+  /** Workspaces that may persist managed bytes. The inline-blob rules cover every other one. */
+  readonly inlineBlobExemptWorkspaces: readonly string[];
   readonly eventSchemaModules: readonly PackageModuleIdentity[];
   readonly adapterFactoryExports: readonly string[];
   readonly adapterFactoryOwners: readonly PackageModuleIdentity[];
   readonly closeOwnerModules: readonly PackageModuleIdentity[];
   readonly materializationModules: readonly PackageModuleIdentity[];
-  readonly allowedCoreBlobColumns: readonly string[];
+  readonly allowedBlobColumns: readonly BlobColumnIdentity[];
 }
 
 export interface ExternalSymbolIdentity {
@@ -82,6 +93,8 @@ export interface CompatibilityOutput {
 
 export interface StructuredLogger {
   readonly sink: CompatibilitySink;
+  /** Modules whose arguments to the logger are not checked. */
+  readonly uncheckedModules?: readonly string[];
   readonly reason: string;
 }
 
@@ -91,6 +104,17 @@ export interface ExceptionAdapter {
   readonly externalApi: ExternalSymbolIdentity;
   readonly direction: ExceptionDirection;
   readonly reason: string;
+}
+
+export interface FinalExceptionIdentity extends SymbolIdentity {
+  readonly workspace: string;
+}
+
+/** Callables whose exception adapters must keep exactly the reviewed metadata. */
+export interface FinalExceptionIdentities {
+  readonly signals: readonly FinalExceptionIdentity[];
+  readonly reviewedPanics: readonly FinalExceptionIdentity[];
+  readonly fatalSignals: readonly FinalExceptionIdentity[];
 }
 
 export type ExceptionAdapterSyntaxKind =
@@ -376,55 +400,76 @@ export const ACTIVE_WORKSPACES = [
   ["packages/utils", "@stanley2058/lilac-utils"],
 ] as const;
 
-export const BLOB_STORAGE_ARCHITECTURE_POLICY = {
+const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
+const { route: routeRegistrations } = registrationRouter;
+
+function locateModule(path: string): PackageModuleIdentity {
+  const { workspace, module } = registrationRouter.locate(path);
+  return { workspace, module };
+}
+
+export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   storageWorkspace: "packages/blob-storage",
   storagePackage: "@stanley2058/lilac-blob-storage",
-  coreWorkspace: "apps/core",
-  eventSchemaModules: [{ workspace: "packages/event-bus", module: "lilac-spec" }],
+  inlineBlobExemptWorkspaces: [],
+  eventSchemaModules: ["packages/event-bus/lilac-spec.ts"].map(locateModule),
   adapterFactoryExports: ["createLocalBlobStore", "createS3BlobStore"],
   adapterFactoryOwners: [
-    { workspace: "apps/core", module: "src/runtime/create-core-blob-store" },
-    { workspace: "apps/core", module: "scripts/blob-benchmark-target" },
-  ],
+    "apps/core/src/runtime/create-core-blob-store.ts",
+    "apps/core/scripts/blob-benchmark-target.ts",
+  ].map(locateModule),
   closeOwnerModules: [
-    { workspace: "apps/core", module: "src/runtime/main" },
-    { workspace: "apps/core", module: "scripts/bench-blob-storage" },
-  ],
+    "apps/core/src/runtime/main.ts",
+    "apps/core/scripts/bench-blob-storage.ts",
+  ].map(locateModule),
   materializationModules: [
-    {
-      workspace: "apps/core",
-      module: "src/agent/anthropic-fallback-media",
-    },
-    {
-      workspace: "apps/core",
-      module: "src/surface/bridge/generated-output-materialization",
-    },
-    {
-      workspace: "apps/core",
-      module: "src/surface/bridge/request-composition/attachments",
-    },
-    {
-      workspace: "apps/core",
-      module: "src/surface/bridge/request-composition/prepare-bus-messages",
-    },
-    { workspace: "apps/core", module: "src/resource/service" },
-    { workspace: "apps/core", module: "src/resource/image-preview" },
-    { workspace: "apps/core", module: "src/surface/native/resources" },
-    { workspace: "apps/core", module: "src/tool-server/tools/attachment" },
-    { workspace: "apps/core", module: "src/workflow/workflow-artifact-store" },
-    {
-      workspace: "packages/tool-results",
-      module: "src/blob-tool-result-artifact-store",
-    },
-    {
-      workspace: "apps/core",
-      module: "src/transcript/stored-message-materialization",
-    },
-    { workspace: "apps/core", module: "scripts/blob-benchmark-target" },
-    { workspace: "apps/core", module: "scripts/bench-blob-storage" },
+    "apps/core/src/agent/anthropic-fallback-media.ts",
+    "apps/core/src/surface/bridge/generated-output-materialization.ts",
+    "apps/core/src/surface/bridge/request-composition/attachments.ts",
+    "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
+    "apps/core/src/resource/service.ts",
+    "apps/core/src/resource/image-preview.ts",
+    "apps/core/src/surface/native/resources.ts",
+    "apps/core/src/tool-server/tools/attachment.ts",
+    "apps/core/src/workflow/workflow-artifact-store.ts",
+    "packages/tool-results/src/blob-tool-result-artifact-store.ts",
+    "apps/core/src/transcript/stored-message-materialization.ts",
+    "apps/core/scripts/blob-benchmark-target.ts",
+    "apps/core/scripts/bench-blob-storage.ts",
+  ].map(locateModule),
+  allowedBlobColumns: [
+    { ...locateModule("apps/core/src/conversation/thread-store.ts"), column: "embedding" },
   ],
-  allowedCoreBlobColumns: ["embedding"],
-} as const satisfies BlobStorageArchitecturePolicy;
+};
+
+/** The entry of a catalog whose modules start at the repository root, for every workspace. */
+const PATH_ROUTED = "(path-routed)";
+
+function registrationsOf<T extends Parameters<typeof routeRegistrations>[1][number]>(
+  catalog: ReadonlyMap<string, readonly T[]>,
+  root: string,
+): readonly T[] {
+  return [
+    ...(catalog.get(root) ?? []),
+    ...routeRegistrations(root, catalog.get(PATH_ROUTED) ?? []),
+  ];
+}
+
+function finalIdentities(
+  identities: readonly (readonly [module: string, exportName: string, ...details: unknown[]])[],
+): readonly FinalExceptionIdentity[] {
+  return identities.map(([path, exportName]) => {
+    const { workspace, module } = registrationRouter.locate(path);
+    return { workspace, module, exportName };
+  });
+}
+
+/** Checked in whichever workspace holds the callable. */
+export const FINAL_EXCEPTION_IDENTITIES: FinalExceptionIdentities = {
+  signals: finalIdentities(CORE_PRECISE_EXCEPTION_IDENTITIES),
+  reviewedPanics: finalIdentities(CORE_REVIEWED_PANIC_IDENTITIES),
+  fatalSignals: finalIdentities(CORE_FATAL_SIGNAL_IDENTITIES),
+};
 
 export type ActiveWorkspaceRoot = (typeof ACTIVE_WORKSPACES)[number][0];
 
@@ -511,52 +556,52 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
     ],
   ],
   [
-    "apps/core",
+    PATH_ROUTED,
     [
       {
-        module: "src/conversation/thread-summarization-worker-protocol.ts",
+        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerRequest",
       },
       {
-        module: "src/conversation/thread-summarization-worker-protocol.ts",
+        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerResponse",
       },
       {
-        module: "src/conversation/thread-summarization-worker-protocol.ts",
+        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationParentMessage",
       },
       {
-        module: "src/conversation/thread-summarization-worker-protocol.ts",
+        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerMessage",
       },
       {
-        module: "src/conversation/thread-worker.ts",
+        module: "apps/core/src/conversation/thread-worker.ts",
         exportName: "ConversationThreadSummarizationRunner.runSummarization",
       },
       {
-        module: "src/conversation/thread-worker.ts",
+        module: "apps/core/src/conversation/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.postRequest",
       },
       {
-        module: "src/conversation/thread-worker.ts",
+        module: "apps/core/src/conversation/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.runSummarization",
       },
       ...["importCustomCommandModule", "invokeCustomCommand", "settleCustomCommand"].map(
         (exportName) => ({
-          module: "src/custom-commands/manager.ts",
+          module: "apps/core/src/custom-commands/manager.ts",
           exportName,
         }),
       ),
       {
-        module: "src/custom-commands/manager.ts",
+        module: "apps/core/src/custom-commands/manager.ts",
         exportName: "CustomCommandManager.execute",
       },
       {
-        module: "src/heartbeat/heartbeat-service.ts",
+        module: "apps/core/src/heartbeat/heartbeat-service.ts",
         exportName: "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
       },
       {
-        module: "src/heartbeat/heartbeat-service.ts",
+        module: "apps/core/src/heartbeat/heartbeat-service.ts",
         exportName: "startHeartbeatServiceResult.stopHeartbeatLifecycleResult",
       },
       ...[
@@ -567,7 +612,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "remoteFuzzySearch",
         "remoteEditFile",
       ].map((exportName) => ({
-        module: "src/tools/fs/remote-fs.ts",
+        module: "apps/core/src/tools/fs/remote-fs.ts",
         exportName,
       })),
       ...[
@@ -581,15 +626,15 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "createToolServer.lookupTool",
         "createToolServer.lookupHelpTool",
       ].map((exportName) => ({
-        module: "src/tool-server/create-tool-server.ts",
+        module: "apps/core/src/tool-server/create-tool-server.ts",
         exportName,
       })),
       {
-        module: "src/runtime/core-dead-letter-key.ts",
+        module: "apps/core/src/runtime/core-dead-letter-key.ts",
         exportName: "loadOrCreateCoreDeadLetterKey",
       },
       {
-        module: "src/runtime/create-core-blob-store.ts",
+        module: "apps/core/src/runtime/create-core-blob-store.ts",
         exportName: "createCoreBlobStore",
       },
       ...[
@@ -601,11 +646,11 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "createRequestDeliveryPostCommitObserver.observe",
         "corePreparedEnvelopeFromCommand",
       ].map((exportName) => ({
-        module: "src/surface/bridge/request-delivery/core-integration.ts",
+        module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
         exportName,
       })),
       {
-        module: "src/surface/bridge/request-delivery/durable-request-bus.ts",
+        module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
         exportName: "createDurableCoreRequestBus.bus.publish",
       },
       ...[
@@ -623,7 +668,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "readBodyTextCapped",
         "readStreamTextCapped",
         "waitForSshExit",
-      ].map((exportName) => ({ module: "src/ssh/ssh-exec.ts", exportName })),
+      ].map((exportName) => ({ module: "apps/core/src/ssh/ssh-exec.ts", exportName })),
     ],
   ],
   [
@@ -884,11 +929,11 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "createToolServer.<callback>.<callback>",
     "createToolServer.<callback>",
   ].map((exportName) => ({
-    identity: { module: "src/tool-server/create-tool-server.ts", exportName },
+    identity: { module: "apps/core/src/tool-server/create-tool-server.ts", exportName },
     category: "request" as const,
   })),
   ...["normalizeAttachmentAddFilesInput"].map((exportName) => ({
-    identity: { module: "src/tool-server/tools/attachment.ts", exportName },
+    identity: { module: "apps/core/src/tool-server/tools/attachment.ts", exportName },
     category: "plugin" as const,
   })),
   ...[
@@ -898,26 +943,26 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "decodeThemeVariant",
     "decodeThemeDirectoryName",
   ].map((exportName) => ({
-    identity: { module: "src/surface/native/themes.ts", exportName },
+    identity: { module: "apps/core/src/surface/native/themes.ts", exportName },
     category: "plugin" as const,
   })),
   {
     identity: {
-      module: "src/tool-server/tools/programmatic-workflow.ts",
+      module: "apps/core/src/tool-server/tools/programmatic-workflow.ts",
       exportName: "hasSensitiveSchema.visit",
     },
     category: "projection",
   },
   {
     identity: {
-      module: "src/tool-server/tools/programmatic-workflow.ts",
+      module: "apps/core/src/tool-server/tools/programmatic-workflow.ts",
       exportName: "decodeWorkflowJsonObject",
     },
     category: "projection",
   },
   {
     identity: {
-      module: "src/tool-server/tools/programmatic-workflow.ts",
+      module: "apps/core/src/tool-server/tools/programmatic-workflow.ts",
       exportName: "projectWorkflowJsonObject",
     },
     category: "projection",
@@ -929,71 +974,80 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "getMessageAttachmentMeta",
     "toCompactMessage",
   ].map((exportName) => ({
-    identity: { module: "src/tool-server/tools/surface.ts", exportName },
+    identity: { module: "apps/core/src/tool-server/tools/surface.ts", exportName },
     category: "projection" as const,
   })),
   ...[
-    ["src/tools/restricted-bash.ts", "fetchNestedToolCallResponse"],
-    ["src/tools/restricted-bash.ts", "createToolsCommand.defineCommand.<callback@2>.err"],
-    ["src/tool-server/create-tool-server.ts", "createToolServer.post.<callback@2>@2"],
-    ["src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
-    ["src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
-    ["src/tool-server/tools/codex.ts", "observeCodexLogin"],
-    ["src/tool-server/tools/codex.ts", "Codex.runCallable"],
-    ["src/tool-server/tools/conversation-thread.ts", "conversationThreadFailure"],
-    ["src/tool-server/tools/generate.ts", "readImageDataFromPath"],
-    ["src/tool-server/tools/generate.ts", "buildVideoGenerationPrompt"],
-    ["src/tool-server/tools/image-script.ts", "runImageScript"],
-    ["src/tool-server/tools/generate.ts", "Generate.callGenerateVideo"],
-    ["src/tool-server/tools/mcp.ts", "McpManagement.callAuth"],
-    ["src/tool-server/tools/mcp.ts", "McpManagement.reconcileProviders"],
-    ["src/tool-server/tools/onboarding.ts", "ensurePlaywrightChromiumInstalled"],
-    ["src/tool-server/tools/onboarding.ts", "downloadToFile"],
-    ["src/tool-server/tools/onboarding.ts", "fetchGithubLatestRelease"],
-    ["src/tool-server/tools/onboarding.ts", "Onboarding.runCallable"],
-    ["src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.projectScope"],
-    ["src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.callTriggerCreate"],
-    ["src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.callRunTrigger"],
-    ["src/tool-server/tools/skills.ts", "loadSkillsForToolHost"],
-    ["src/tool-server/tools/skills.ts", "readSkillForToolHost"],
-    ["src/tool-server/tools/ssh.ts", "SSH.callRun"],
-    ["src/tool-server/tools/ssh.ts", "SSH.callProbe"],
-    ["src/tool-server/tools/surface.ts", "surfaceExternalFailure"],
-    ["src/tool-server/tools/surface.ts", "loadLocalAttachments"],
-    ["src/tool-server/tools/surface.ts", "Surface.getCfg"],
-    ["src/tool-server/tools/surface.ts", "Surface.resolveMessageTarget"],
-    ["src/tool-server/tools/surface.ts", "Surface.callActivitiesRecentAgentWrites"],
-    ["src/tool-server/tools/surface.ts", "Surface.callMessagesList"],
-    ["src/tool-server/tools/surface.ts", "Surface.callMessagesRead"],
-    ["src/tool-server/tools/web.ts", "webFailure"],
+    ["apps/core/src/tools/restricted-bash.ts", "fetchNestedToolCallResponse"],
+    ["apps/core/src/tools/restricted-bash.ts", "createToolsCommand.defineCommand.<callback@2>.err"],
+    ["apps/core/src/tool-server/create-tool-server.ts", "createToolServer.post.<callback@2>@2"],
+    ["apps/core/src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
+    ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
+    ["apps/core/src/tool-server/tools/codex.ts", "observeCodexLogin"],
+    ["apps/core/src/tool-server/tools/codex.ts", "Codex.runCallable"],
+    ["apps/core/src/tool-server/tools/conversation-thread.ts", "conversationThreadFailure"],
+    ["apps/core/src/tool-server/tools/generate.ts", "readImageDataFromPath"],
+    ["apps/core/src/tool-server/tools/generate.ts", "buildVideoGenerationPrompt"],
+    ["apps/core/src/tool-server/tools/image-script.ts", "runImageScript"],
+    ["apps/core/src/tool-server/tools/generate.ts", "Generate.callGenerateVideo"],
+    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.callAuth"],
+    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.reconcileProviders"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "ensurePlaywrightChromiumInstalled"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "downloadToFile"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "fetchGithubLatestRelease"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.runCallable"],
+    [
+      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
+      "ProgrammaticWorkflow.projectScope",
+    ],
+    [
+      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
+      "ProgrammaticWorkflow.callTriggerCreate",
+    ],
+    [
+      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
+      "ProgrammaticWorkflow.callRunTrigger",
+    ],
+    ["apps/core/src/tool-server/tools/skills.ts", "loadSkillsForToolHost"],
+    ["apps/core/src/tool-server/tools/skills.ts", "readSkillForToolHost"],
+    ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callRun"],
+    ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callProbe"],
+    ["apps/core/src/tool-server/tools/surface.ts", "surfaceExternalFailure"],
+    ["apps/core/src/tool-server/tools/surface.ts", "loadLocalAttachments"],
+    ["apps/core/src/tool-server/tools/surface.ts", "Surface.getCfg"],
+    ["apps/core/src/tool-server/tools/surface.ts", "Surface.resolveMessageTarget"],
+    ["apps/core/src/tool-server/tools/surface.ts", "Surface.callActivitiesRecentAgentWrites"],
+    ["apps/core/src/tool-server/tools/surface.ts", "Surface.callMessagesList"],
+    ["apps/core/src/tool-server/tools/surface.ts", "Surface.callMessagesRead"],
+    ["apps/core/src/tool-server/tools/web.ts", "webFailure"],
   ].map(([module, exportName]) => ({
     identity: { module: module!, exportName: exportName! },
     category: "plugin" as const,
   })),
   {
     identity: {
-      module: "src/tool-server/tools/ssh.ts",
+      module: "apps/core/src/tool-server/tools/ssh.ts",
       exportName: "readStreamText",
     },
     category: "wire",
   },
   {
     identity: {
-      module: "src/tool-server/tools/ssh.ts",
+      module: "apps/core/src/tool-server/tools/ssh.ts",
       exportName: "decodeSshProbeOutput",
     },
     category: "wire",
   },
   {
     identity: {
-      module: "src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+      module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
       exportName: "decodeFirecrawlSearchResponse",
     },
     category: "wire",
   },
   {
     identity: {
-      module: "src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+      module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
       exportName: "decodeFirecrawlSearchItems",
     },
     category: "wire",
@@ -1004,33 +1058,33 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "getErrorStatus",
     "isRetriableWebProviderError",
   ].map((exportName) => ({
-    identity: { module: "src/tool-server/tools/web.ts", exportName },
+    identity: { module: "apps/core/src/tool-server/tools/web.ts", exportName },
     category: "projection" as const,
   })),
   {
     identity: {
-      module: "src/tool-server/tools/web/provider-page-extraction.ts",
+      module: "apps/core/src/tool-server/tools/web/provider-page-extraction.ts",
       exportName: "decodeFirecrawlScrapeResponse",
     },
     category: "projection",
   },
   {
     identity: {
-      module: "src/tool-server/tools/onboarding.ts",
+      module: "apps/core/src/tool-server/tools/onboarding.ts",
       exportName: "decodeGithubReleaseResponse",
     },
     category: "wire",
   },
   {
     identity: {
-      module: "src/tool-server/tools/onboarding.ts",
+      module: "apps/core/src/tool-server/tools/onboarding.ts",
       exportName: "decodeGithubInstallationRepositoriesCount",
     },
     category: "wire",
   },
   ...["previewReason", "createToolServerHealthState.recordUnhandledRejection"].map(
     (exportName) => ({
-      identity: { module: "src/tool-server/health-state.ts", exportName },
+      identity: { module: "apps/core/src/tool-server/health-state.ts", exportName },
       category: "projection" as const,
     }),
   ),
@@ -1040,7 +1094,7 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     "parsePressureMetrics",
     "parseSmapsRollupMemory",
   ].map((exportName) => ({
-    identity: { module: "src/tool-server/runtime-diagnostics.ts", exportName },
+    identity: { module: "apps/core/src/tool-server/runtime-diagnostics.ts", exportName },
     category: "projection" as const,
   })),
 ] as const satisfies readonly BoundaryDecoder[];
@@ -1340,7 +1394,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
     ],
   ],
   [
-    "apps/core",
+    PATH_ROUTED,
     [
       ...CORE_TOOL_SERVER_BOUNDARY_DECODERS,
       ...CORE_FINAL_BOUNDARY_IDENTITIES.map(([module, exportName]) => ({
@@ -1349,73 +1403,101 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       })),
       ...["binaryContent", "binaryContent.flatMap.<callback@1>"].map((exportName) => ({
         identity: {
-          module: "src/mcp/binary-result-materializer.ts",
+          module: "apps/core/src/mcp/binary-result-materializer.ts",
           exportName,
         },
         category: "projection" as const,
       })),
       ...[
-        ["src/github/github-api.ts", "decodeGithubApiErrorResponse", "wire"],
-        ["src/github/github-api.ts", "githubFetchJsonResult", "wire"],
-        ["src/github/github-app.ts", "readGithubAppSecretResult", "persistence"],
-        ["src/github/github-user-token.ts", "readGithubUserTokenSecretResult", "persistence"],
+        ["apps/core/src/github/github-api.ts", "decodeGithubApiErrorResponse", "wire"],
+        ["apps/core/src/github/github-api.ts", "githubFetchJsonResult", "wire"],
+        ["apps/core/src/github/github-app.ts", "readGithubAppSecretResult", "persistence"],
+        [
+          "apps/core/src/github/github-user-token.ts",
+          "readGithubUserTokenSecretResult",
+          "persistence",
+        ],
       ].map(([module, exportName, category]) => ({
         identity: { module: module!, exportName: exportName! },
         category: category as "wire" | "persistence",
       })),
       {
         identity: {
-          module: "src/question/question-store.ts",
+          module: "apps/core/src/question/question-store.ts",
           exportName: "decodeQuestionCallRow",
         },
         category: "persistence",
       },
       {
-        identity: { module: "src/tools/skip-reply.ts", exportName: "decodeSkipReplyReason" },
+        identity: {
+          module: "apps/core/src/tools/skip-reply.ts",
+          exportName: "decodeSkipReplyReason",
+        },
         category: "projection",
       },
       {
-        identity: { module: "src/agent/model-media-filter.ts", exportName: "readCallPaths" },
+        identity: {
+          module: "apps/core/src/agent/model-media-filter.ts",
+          exportName: "readCallPaths",
+        },
         category: "projection",
       },
       ...["formatQuestionToolArgs", "createQuestionTool.execute"].map((exportName) => ({
-        identity: { module: "src/tools/question.ts", exportName },
+        identity: { module: "apps/core/src/tools/question.ts", exportName },
         category: "request" as const,
       })),
       {
-        identity: { module: "src/jobs/job-store.ts", exportName: "decodeJobRow" },
+        identity: { module: "apps/core/src/jobs/job-store.ts", exportName: "decodeJobRow" },
         category: "persistence",
       },
       ...["formatJobToolArgs", "createJobTool.execute"].map((exportName) => ({
-        identity: { module: "src/tools/job.ts", exportName },
+        identity: { module: "apps/core/src/tools/job.ts", exportName },
         category: "request" as const,
       })),
       {
-        identity: { module: "src/tools/bash-background.ts", exportName: "startBackgroundBash" },
+        identity: {
+          module: "apps/core/src/tools/bash-background.ts",
+          exportName: "startBackgroundBash",
+        },
         category: "request",
       },
       {
-        identity: { module: "src/tools/orchestrate.ts", exportName: "formatOrchestrateToolArgs" },
+        identity: {
+          module: "apps/core/src/tools/orchestrate.ts",
+          exportName: "formatOrchestrateToolArgs",
+        },
         category: "request",
       },
       {
-        identity: { module: "src/tools/context.ts", exportName: "formatContextToolArgs" },
+        identity: { module: "apps/core/src/tools/context.ts", exportName: "formatContextToolArgs" },
         category: "request",
       },
       ...[
-        ["src/transcript/transcript-persistence-codec.ts", "normalizeStoredMessagesV1"],
-        ["src/surface/bridge/agent-run-journal/index.ts", "deserialize.andThen.<callback@1>"],
-        ["src/transcript/transcript-persistence-codec.ts", "decodeStoredBlobRefV1"],
+        ["apps/core/src/transcript/transcript-persistence-codec.ts", "normalizeStoredMessagesV1"],
         [
-          "src/transcript/stored-message-materialization.ts",
+          "apps/core/src/surface/bridge/agent-run-journal/index.ts",
+          "deserialize.andThen.<callback@1>",
+        ],
+        ["apps/core/src/transcript/transcript-persistence-codec.ts", "decodeStoredBlobRefV1"],
+        [
+          "apps/core/src/transcript/stored-message-materialization.ts",
           "projectResourceReadResultsForStorage",
         ],
-        ["src/transcript/stored-message-materialization.ts", "projectStoredMessagesV1"],
-        ["src/transcript/stored-message-materialization.ts", "decodeProviderMessageForPersistence"],
-        ["src/transcript/stored-message-materialization.ts", "decodeResourceReadCallForStorage"],
-        ["src/transcript/stored-message-materialization.ts", "materializeStoredMessage"],
-        ["src/transcript/transcript-store.ts", "parseNormalizedCanonicalMessages"],
-        ["src/agent/anthropic-fallback-cache-codec.ts", "decodeAnthropicFallbackCacheRecord"],
+        ["apps/core/src/transcript/stored-message-materialization.ts", "projectStoredMessagesV1"],
+        [
+          "apps/core/src/transcript/stored-message-materialization.ts",
+          "decodeProviderMessageForPersistence",
+        ],
+        [
+          "apps/core/src/transcript/stored-message-materialization.ts",
+          "decodeResourceReadCallForStorage",
+        ],
+        ["apps/core/src/transcript/stored-message-materialization.ts", "materializeStoredMessage"],
+        ["apps/core/src/transcript/transcript-store.ts", "parseNormalizedCanonicalMessages"],
+        [
+          "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
+          "decodeAnthropicFallbackCacheRecord",
+        ],
       ].map(([module, exportName]) => ({
         identity: { module: module!, exportName: exportName! },
         category: "persistence" as const,
@@ -1430,7 +1512,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "createCoreRequestDeliveryAdmission.validateAndBuildWork",
       ].map((exportName) => ({
         identity: {
-          module: "src/surface/bridge/request-delivery/core-integration.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
           exportName,
         },
         category: "persistence" as const,
@@ -1444,65 +1526,69 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "decodeRequestDeliveryTerminalOutcome",
       ].map((exportName) => ({
         identity: {
-          module: "src/surface/bridge/request-delivery/sqlite-store.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
           exportName,
         },
         category: "persistence" as const,
       })),
       {
         identity: {
-          module: "scripts/blob-benchmark-target.ts",
+          module: "apps/core/scripts/blob-benchmark-target.ts",
           exportName: "decodeCoreConfig",
         },
         category: "persistence",
       },
       {
         identity: {
-          module: "src/surface/bridge/request-delivery/core-integration.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
           exportName: "refine.<callback@1>@3",
         },
         category: "request",
       },
       {
         identity: {
-          module: "src/surface/bridge/request-delivery/core-integration.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
           exportName: "createRequestDeliveryPostCommitObserver.observe",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "src/surface/bridge/request-delivery/core-integration.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/core-integration.ts",
           exportName: "corePreparedEnvelopeFromCommand",
         },
         category: "request",
       },
       {
         identity: {
-          module: "src/surface/bridge/request-delivery/durable-request-bus.ts",
+          module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
           exportName: "createDurableCoreRequestBus.bus.publish",
         },
         category: "request",
       },
       ...[
         [
-          "src/agent/core-named-continuation.ts",
+          "apps/core/src/agent/core-named-continuation.ts",
           "decodeStoredContinuationModelMessages",
           "persistence",
         ],
-        ["src/surface/store/discord-search-store.ts", "decodeCachedBlobReference", "persistence"],
         [
-          "src/surface/bridge/request-composition/prepare-bus-messages.ts",
+          "apps/core/src/surface/store/discord-search-store.ts",
+          "decodeCachedBlobReference",
+          "persistence",
+        ],
+        [
+          "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
           "preparePart",
           "request",
         ],
         [
-          "src/surface/bridge/request-composition/prepare-bus-messages.ts",
+          "apps/core/src/surface/bridge/request-composition/prepare-bus-messages.ts",
           "prepareMessage",
           "request",
         ],
         [
-          "src/surface/bridge/request-composition.ts",
+          "apps/core/src/surface/bridge/request-composition.ts",
           "composeSelectedDiscordChain.<callback>@2",
           "request",
         ],
@@ -1512,88 +1598,88 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       })),
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "decodeToolRequestHeaders",
         },
         category: "request",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "decodeToolPayload",
         },
         category: "plugin",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "projectUnhandledRejectionReason",
         },
         category: "projection",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "createToolServer.recordUnhandledRejectionAtBoundary",
         },
         category: "projection",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "projectToolCallDefect",
         },
         category: "projection",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "normalizeSuccessfulToolValue",
         },
         category: "plugin",
       },
       {
         identity: {
-          module: "src/surface/authenticated-request.ts",
+          module: "apps/core/src/surface/authenticated-request.ts",
           exportName: "projectAuthenticatedRequest",
         },
         category: "projection",
       },
       {
         identity: {
-          module: "src/tool-server/request-message-cache.ts",
+          module: "apps/core/src/tool-server/request-message-cache.ts",
           exportName: "projectCachedRequestMessageLineage",
         },
         category: "projection",
       },
       ...["decodeThreadSearchRequest", "decodeThreadSearchResponse"].map((exportName) => ({
-        identity: { module: "src/conversation/thread-search-protocol.ts", exportName },
+        identity: { module: "apps/core/src/conversation/thread-search-protocol.ts", exportName },
         category: "wire" as const,
       })),
       {
         identity: {
-          module: "src/conversation/thread-summarization-worker-protocol.ts",
+          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerRequest",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "src/conversation/thread-summarization-worker-protocol.ts",
+          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerResponse",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "src/conversation/thread-summarization-worker-protocol.ts",
+          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationParentMessage",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "src/conversation/thread-summarization-worker-protocol.ts",
+          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerMessage",
         },
         category: "wire",
@@ -2254,11 +2340,11 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
     ],
   ],
   [
-    "apps/core",
+    PATH_ROUTED,
     [
       {
         identity: {
-          module: "src/mcp/session-context.ts",
+          module: "apps/core/src/mcp/session-context.ts",
           exportName: "bindMcpToolToSession.execute",
         },
         reason:
@@ -2271,7 +2357,7 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       })),
       {
         identity: {
-          module: "src/runtime/core-runtime-cleanup.ts",
+          module: "apps/core/src/runtime/core-runtime-cleanup.ts",
           exportName: "createCoreRuntimeCleanupSupervisor.runOutcome",
         },
         reason:
@@ -2279,21 +2365,21 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       },
       {
         identity: {
-          module: "src/surface/bridge/bus-agent-runner/raw.ts",
+          module: "apps/core/src/surface/bridge/bus-agent-runner/raw.ts",
           exportName: "preserveAgentRunnerRaw",
         },
         reason: "Preserves a decoded event raw payload opaquely for downstream boundary adapters.",
       },
       {
         identity: {
-          module: "src/surface/bridge/bus-agent-runner/formatting.ts",
+          module: "apps/core/src/surface/bridge/bus-agent-runner/formatting.ts",
           exportName: "safeStringify",
         },
         reason: "Serializes an opaque diagnostic value without interpreting domain structure.",
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "createToolServer.<callback>.<callback>",
         },
         reason:
@@ -2301,7 +2387,7 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       },
       {
         identity: {
-          module: "src/tool-server/create-tool-server.ts",
+          module: "apps/core/src/tool-server/create-tool-server.ts",
           exportName: "createToolServer.<callback>",
         },
         reason:
@@ -2309,7 +2395,7 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       },
       {
         identity: {
-          module: "src/plugins/manager.ts",
+          module: "apps/core/src/plugins/manager.ts",
           exportName:
             "createCoreToolPluginManager.buildLevel1Toolset.buildContext.resolveEditTargets",
         },
@@ -2552,7 +2638,7 @@ const INTEGRATED_CAPABILITY_PREDICATES = new Map<string, readonly ReasonedSymbol
     })),
   ],
   [
-    "apps/core",
+    PATH_ROUTED,
     [
       ...CORE_FINAL_CAPABILITY_IDENTITIES.map(([module, exportName]) => ({
         identity: { module, exportName },
@@ -2561,13 +2647,13 @@ const INTEGRATED_CAPABILITY_PREDICATES = new Map<string, readonly ReasonedSymbol
       })),
       ...["hasGuildIdResolver", "hasReactionDetailsProvider", "hasSessionParticipantsProvider"].map(
         (exportName) => ({
-          identity: { module: "src/tool-server/tools/surface.ts", exportName },
+          identity: { module: "apps/core/src/tool-server/tools/surface.ts", exportName },
           reason: "Checks one exact optional SurfaceAdapter method capability.",
         }),
       ),
       {
         identity: {
-          module: "src/tool-server/tools/generate.ts",
+          module: "apps/core/src/tool-server/tools/generate.ts",
           exportName: "writeFileWithUniqueName",
         },
         reason: "Checks the exact Node filesystem EEXIST code before retrying a unique filename.",
@@ -2622,10 +2708,6 @@ const INTEGRATED_OPEN_PROTOCOL_ADAPTERS = new Map<string, readonly OpenProtocolA
       },
     ],
   ],
-]);
-
-const OPEN_PROTOCOL_RULE_ZONES = new Map<string, readonly RuleZone[]>([
-  ["packages/agent", [{ include: "adapters/ai-sdk/support.ts" }]],
 ]);
 
 const EVENT_BUS_CODEC_REGISTRY: EventCodecRegistryRegistration = {
@@ -2746,12 +2828,12 @@ const WAVE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[]
 
 const CORE_NATIVE_RECORD_PERSISTED_CODEC = {
   identity: {
-    module: "src/surface/native/codec.ts",
+    module: "apps/core/src/surface/native/codec.ts",
     exportName: "decodeNativeRecord",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/surface/native/codec.ts",
+    module: "apps/core/src/surface/native/codec.ts",
     exportName: "nativeRecordCodecCases",
   },
   provenance: ["current"],
@@ -2766,16 +2848,16 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
     "NativeStore.replay",
     "NativeStore.displayStatus",
   ].map((exportName) => ({
-    module: "src/surface/native/store.ts",
+    module: "apps/core/src/surface/native/store.ts",
     exportName,
   })),
-  { module: "src/surface/native/store-surface.ts", exportName: "decodeMessageRow" },
+  { module: "apps/core/src/surface/native/store-surface.ts", exportName: "decodeMessageRow" },
   ...[
     "readNativeConversationThreads",
     "readNativeConversationMessages",
     "readNativeDmContextGapMs",
   ].map((exportName) => ({
-    module: "src/surface/native/conversation-source.ts",
+    module: "apps/core/src/surface/native/conversation-source.ts",
     exportName,
   })),
 ].map((identity): PersistedStoreConsumerRegistration => ({
@@ -2786,12 +2868,12 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
 const CORE_THREAD_PERSISTED_CODECS = [
   {
     identity: {
-      module: "src/conversation/thread-summary-persistence-codec.ts",
+      module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
       exportName: "decodeConversationThreadSummaryRow",
     },
     inputParameter: 0,
     fixtureCatalog: {
-      module: "src/conversation/thread-summary-persistence-codec.ts",
+      module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
       exportName: "conversationThreadSummaryRowCodecCases",
     },
     provenance: ["current", "migrated", "missing-defaulted"],
@@ -2805,7 +2887,7 @@ const CORE_THREAD_PERSISTED_CONSUMERS = [
   "ConversationThreadStore.searchAnyTerm",
   "ConversationThreadStore.searchSemantic",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "src/conversation/thread-store.ts", exportName },
+  identity: { module: "apps/core/src/conversation/thread-store.ts", exportName },
   codecs: [CORE_THREAD_PERSISTED_CODECS[0].identity],
 }));
 
@@ -2820,12 +2902,12 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
   ["decodeSurfaceMessageLinkRow", "surfaceMessageLinkRowCodecCases"],
 ].map(([exportName, fixtureExportName]): PersistedCodecRegistration => ({
   identity: {
-    module: "src/transcript/transcript-persistence-codec.ts",
+    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
     exportName,
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/transcript/transcript-persistence-codec.ts",
+    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
     exportName: fixtureExportName,
   },
   provenance:
@@ -2838,12 +2920,12 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
 
 const CORE_RESOURCE_PERSISTED_CODEC = {
   identity: {
-    module: "src/transcript/transcript-persistence-codec.ts",
+    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
     exportName: "decodeResourceRecordRow",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/transcript/transcript-persistence-codec.ts",
+    module: "apps/core/src/transcript/transcript-persistence-codec.ts",
     exportName: "resourceRecordRowCodecCases",
   },
   provenance: ["current"],
@@ -2852,7 +2934,7 @@ const CORE_RESOURCE_PERSISTED_CODEC = {
 
 const CORE_RESOURCE_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/transcript/transcript-store.ts",
+    module: "apps/core/src/transcript/transcript-store.ts",
     exportName: "decodeResourceRecordRow",
   },
   codecs: [CORE_RESOURCE_PERSISTED_CODEC.identity],
@@ -2868,7 +2950,7 @@ const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
   ["decodeSurfaceMessageLinkRow", [7]],
 ].map(([exportName, codecIndexes]): PersistedStoreConsumerRegistration => ({
   identity: {
-    module: "src/transcript/transcript-store.ts",
+    module: "apps/core/src/transcript/transcript-store.ts",
     exportName: String(exportName),
   },
   codecs: (codecIndexes as number[]).map(
@@ -2878,12 +2960,12 @@ const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
 
 const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/transcript/claude-attempt-lifecycle.ts",
+    module: "apps/core/src/transcript/claude-attempt-lifecycle.ts",
     exportName: "CoreClaudeAttemptLifecycle.reserve",
   },
   codecs: [
     {
-      module: "src/transcript/transcript-persistence-codec.ts",
+      module: "apps/core/src/transcript/transcript-persistence-codec.ts",
       exportName: "decodeTranscriptRow",
     },
   ],
@@ -2891,12 +2973,12 @@ const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
 
 const CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC = {
   identity: {
-    module: "src/workflow/workflow-artifact-persistence-codec.ts",
+    module: "apps/core/src/workflow/workflow-artifact-persistence-codec.ts",
     exportName: "decodeWorkflowValueArtifact",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/workflow/workflow-artifact-persistence-codec.ts",
+    module: "apps/core/src/workflow/workflow-artifact-persistence-codec.ts",
     exportName: "workflowValueArtifactCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -2904,12 +2986,12 @@ const CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC = {
 
 const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC = {
   identity: {
-    module: "src/agent/anthropic-fallback-cache-codec.ts",
+    module: "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
     exportName: "decodeAnthropicFallbackCacheRecord",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/agent/anthropic-fallback-cache-codec.ts",
+    module: "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
     exportName: "anthropicFallbackCacheCodecCases",
   },
   provenance: ["current"],
@@ -2918,7 +3000,7 @@ const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC = {
 
 const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/agent/anthropic-fallback-media.ts",
+    module: "apps/core/src/agent/anthropic-fallback-media.ts",
     exportName: "readAnthropicFallbackCacheIndex",
   },
   codecs: [CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity],
@@ -2926,12 +3008,12 @@ const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER = {
 
 const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
   identity: {
-    module: "src/workflow/workflow-persistence-codec.ts",
+    module: "apps/core/src/workflow/workflow-persistence-codec.ts",
     exportName: "decodeWorkflowPersistenceRow",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/workflow/workflow-persistence-codec.ts",
+    module: "apps/core/src/workflow/workflow-persistence-codec.ts",
     exportName: "workflowPersistenceRowCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -2964,7 +3046,7 @@ const CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS = [
   "decodeWorkflowActionOutboxRow",
   "decodeWorkflowArtifactRow",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "src/workflow/workflow-store-rows.ts", exportName },
+  identity: { module: "apps/core/src/workflow/workflow-store-rows.ts", exportName },
   codecs: [CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity],
 }));
 
@@ -3005,13 +3087,13 @@ const CORE_WORKFLOW_STORE_READ_RESULT_APIS = [
   "DurableWorkflowStore.getWorkflowArtifactPublication",
   "DurableWorkflowStore.listWorkflowArtifactPublications",
 ].map((exportName) => ({
-  module: "src/workflow/durable-workflow-store.ts",
+  module: "apps/core/src/workflow/durable-workflow-store.ts",
   exportName,
 }));
 
 const CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/workflow/workflow-artifact-store.ts",
+    module: "apps/core/src/workflow/workflow-artifact-store.ts",
     exportName: "readWorkflowValueArtifact",
   },
   codecs: [CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity],
@@ -3041,12 +3123,12 @@ const BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER = {
 
 const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "decodeAgentRunOpenedPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "agentRunOpenedPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3055,12 +3137,12 @@ const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "decodeAgentRunCheckpointPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "agentRunCheckpointPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3069,12 +3151,12 @@ const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "decodeAgentRunCheckpointDelta",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "agentRunCheckpointDeltaPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3083,12 +3165,12 @@ const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "decodeAgentRunTerminalPayload",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "agentRunTerminalPayloadCodecCases",
   },
   provenance: ["current"],
@@ -3097,7 +3179,7 @@ const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
 
 const CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#decodeHead",
   },
   codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
@@ -3105,7 +3187,7 @@ const CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER = {
 
 const CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#validateHeadEvents",
   },
   codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
@@ -3113,7 +3195,7 @@ const CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER = {
 
 const CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER = {
   identity: {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "SqliteAgentRunJournal.#decodeCheckpointChain",
   },
   codecs: [
@@ -3125,14 +3207,14 @@ const CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER = {
 const CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS = [
   {
     identity: {
-      module: "src/surface/bridge/agent-run-journal/index.ts",
+      module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
       exportName: "openedPayload",
     },
     codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
   },
   {
     identity: {
-      module: "src/surface/bridge/agent-run-journal/index.ts",
+      module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
       exportName: "terminalPayload",
     },
     codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
@@ -3147,23 +3229,23 @@ const UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY = {
 
 const CORE_SQLITE_TRANSACTION_CONSUMERS = [
   {
-    module: "src/surface/native/store.ts",
+    module: "apps/core/src/surface/native/store.ts",
     exportName: "nativeStoreTransaction",
   },
   {
-    module: "src/conversation/thread-store.ts",
+    module: "apps/core/src/conversation/thread-store.ts",
     exportName: "ConversationThreadStore.upsertSummary",
   },
   {
-    module: "src/surface/bridge/request-delivery/sqlite-store.ts",
+    module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
     exportName: "transaction",
   },
   {
-    module: "src/surface/bridge/agent-run-journal/index.ts",
+    module: "apps/core/src/surface/bridge/agent-run-journal/index.ts",
     exportName: "transaction",
   },
   {
-    module: "src/transcript/transcript-store.ts",
+    module: "apps/core/src/transcript/transcript-store.ts",
     exportName: "SqliteTranscriptStore.saveRequestTranscript",
   },
   ...[
@@ -3188,27 +3270,27 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteTranscriptStore.reconcileAgentRunCheckpointBlobs",
     "SqliteTranscriptStore.reconcileNativeTranscriptReferences",
   ].map((exportName) => ({
-    module: "src/transcript/transcript-store.ts",
+    module: "apps/core/src/transcript/transcript-store.ts",
     exportName,
   })),
   {
-    module: "src/workflow/durable-workflow-store.ts",
+    module: "apps/core/src/workflow/durable-workflow-store.ts",
     exportName: "DurableWorkflowStore.createInvocation",
   },
   {
-    module: "src/workflow/durable-workflow-store.ts",
+    module: "apps/core/src/workflow/durable-workflow-store.ts",
     exportName: "DurableWorkflowStore.applySurfaceAction",
   },
   {
-    module: "src/workflow/durable-workflow-store.ts",
+    module: "apps/core/src/workflow/durable-workflow-store.ts",
     exportName: "runWorkflowTransaction",
   },
   {
-    module: "src/workflow/workflow-migrations.ts",
+    module: "apps/core/src/workflow/workflow-migrations.ts",
     exportName: "applyWorkflowSchemaMigrations",
   },
   {
-    module: "src/workflow/workflow-migrations.ts",
+    module: "apps/core/src/workflow/workflow-migrations.ts",
     exportName: "applyWorkflowBlobStorageSchema26Migration",
   },
   ...[
@@ -3218,7 +3300,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteQuestionStore.applyAnswer",
     "SqliteQuestionStore.interruptPending",
   ].map((exportName) => ({
-    module: "src/question/question-store.ts",
+    module: "apps/core/src/question/question-store.ts",
     exportName,
   })),
   ...[
@@ -3227,7 +3309,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteJobStore.finish",
     "SqliteJobStore.claimWake",
   ].map((exportName) => ({
-    module: "src/jobs/job-store.ts",
+    module: "apps/core/src/jobs/job-store.ts",
     exportName,
   })),
 ].map((identity): SqliteTransactionConsumerRegistration => ({
@@ -3238,7 +3320,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
 const CORE_EVENT_DELIVERY_CONSUMERS = [
   {
     identity: {
-      module: "src/surface/native/deferred-sends.ts",
+      module: "apps/core/src/surface/native/deferred-sends.ts",
       exportName: "subscribeNativeDeferredSends",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3246,7 +3328,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/surface/native/runtime.ts",
+      module: "apps/core/src/surface/native/runtime.ts",
       exportName: "createNativeRuntime.startOutput",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3254,7 +3336,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/surface/bridge/request-delivery/durable-request-bus.ts",
+      module: "apps/core/src/surface/bridge/request-delivery/durable-request-bus.ts",
       exportName: "createDurableCoreRequestBus",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3262,7 +3344,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/heartbeat/heartbeat-service.ts",
+      module: "apps/core/src/heartbeat/heartbeat-service.ts",
       exportName: "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3270,7 +3352,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/surface/bridge/bus-agent-runner.ts",
+      module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
       exportName: "startBusAgentRunner",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3278,7 +3360,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/surface/discord/discord-request-router.ts",
+      module: "apps/core/src/surface/discord/discord-request-router.ts",
       exportName: "startDiscordRequestRouter",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3286,7 +3368,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/surface/bridge/subscribe-from-bus.ts",
+      module: "apps/core/src/surface/bridge/subscribe-from-bus.ts",
       exportName: "bridgeBusToAdapter",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3294,7 +3376,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-action-resolver.ts",
+      module: "apps/core/src/workflow/workflow-action-resolver.ts",
       exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3302,7 +3384,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-engine.ts",
+      module: "apps/core/src/workflow/workflow-engine.ts",
       exportName: "WorkflowEngine.subscribeLifecycle",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3310,7 +3392,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-engine.ts",
+      module: "apps/core/src/workflow/workflow-engine.ts",
       exportName: "WorkflowEngine.startWakeSubscription",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3318,7 +3400,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-engine.ts",
+      module: "apps/core/src/workflow/workflow-engine.ts",
       exportName: "WorkflowEngine.waitForAgentRequest",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3326,7 +3408,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-live-parent-bridge.ts",
+      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.start",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3334,7 +3416,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-live-parent-bridge.ts",
+      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.ensureChildOutputSubscription",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3342,7 +3424,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-live-parent-bridge.ts",
+      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.replayChildToolCalls",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3350,7 +3432,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-progress-projector.ts",
+      module: "apps/core/src/workflow/workflow-progress-projector.ts",
       exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3358,7 +3440,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "src/workflow/workflow-wait-resolver.ts",
+      module: "apps/core/src/workflow/workflow-wait-resolver.ts",
       exportName: "WorkflowWaitResolver.startWorkflowWaitSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3366,179 +3448,144 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
 ] as const satisfies readonly EventDeliveryConsumerRegistration[];
 
-const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
-  const ruleZones: WorkspaceArchitecture["ruleZones"] = {
-    ...EMPTY_POLICY.ruleZones,
-    "architecture/open-protocol-normalization": OPEN_PROTOCOL_RULE_ZONES.get(root) ?? [],
-    "architecture/complete-event-codec-registry":
-      root === "packages/event-bus" ? [{ include: "lilac-codecs.ts" }] : [],
-    "architecture/complete-tool-codec-registry": [],
-    "architecture/result-decoder-contract": [
-      ...new Set((WAVE_2_RESULT_DECODERS.get(root) ?? []).map(({ identity }) => identity.module)),
-    ].map((include) => ({ include })),
-    "architecture/unknown-free-module": [],
-    "architecture/persisted-codec-contract":
-      root === "apps/installer"
-        ? [{ include: INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER.identity.module }]
-        : root === "packages/tool-results"
-          ? [
-              {
-                include: BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity.module,
-              },
-              {
-                include: BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER.identity.module,
-              },
-            ]
-          : root === "apps/core"
-            ? [
-                { include: CORE_NATIVE_RECORD_PERSISTED_CODEC.identity.module },
-                { include: "src/surface/native/store.ts" },
-                { include: "src/surface/native/store-surface.ts" },
-                { include: "src/surface/native/conversation-source.ts" },
-                {
-                  include: "src/conversation/thread-summary-persistence-codec.ts",
-                },
-                { include: "src/conversation/thread-store.ts" },
-                { include: "src/transcript/transcript-persistence-codec.ts" },
-                { include: "src/transcript/transcript-store.ts" },
-                { include: CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER.identity.module },
-                { include: "src/surface/bridge/agent-run-journal/index.ts" },
-                {
-                  include: "src/workflow/workflow-artifact-persistence-codec.ts",
-                },
-                { include: "src/workflow/workflow-persistence-codec.ts" },
-                { include: "src/workflow/workflow-artifact-store.ts" },
-                { include: "src/workflow/workflow-store-rows.ts" },
-                {
-                  include: CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity.module,
-                },
-                {
-                  include: CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER.identity.module,
-                },
-              ]
-            : root === "packages/utils"
-              ? [
-                  {
-                    include: UTILS_CODEX_TOKENS_PERSISTED_CODEC.identity.module,
-                  },
-                  {
-                    include: UTILS_CODEX_TOKENS_PERSISTED_CONSUMER.identity.module,
-                  },
-                ]
-              : [],
-    "architecture/persisted-codec-fixture-catalog":
-      root === "packages/tool-results"
-        ? [
-            {
-              include: BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity.module,
-            },
-          ]
-        : root === "apps/core"
-          ? [
-              { include: CORE_NATIVE_RECORD_PERSISTED_CODEC.identity.module },
-              {
-                include: "src/conversation/thread-summary-persistence-codec.ts",
-              },
-              { include: "src/transcript/transcript-persistence-codec.ts" },
-              { include: "src/surface/bridge/agent-run-journal/index.ts" },
-              {
-                include: "src/workflow/workflow-artifact-persistence-codec.ts",
-              },
-              { include: "src/workflow/workflow-persistence-codec.ts" },
-              {
-                include: CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity.module,
-              },
-            ]
-          : root === "packages/utils"
-            ? [
-                {
-                  include: UTILS_CODEX_TOKENS_PERSISTED_CODEC.identity.module,
-                },
-              ]
-            : [],
-    "architecture/sqlite-transaction-adapter-contract":
-      root === "packages/utils" ? [{ include: "persistence.ts" }] : [],
-    "architecture/sqlite-transaction-consumer":
-      root === "apps/core"
-        ? [
-            ...new Set(CORE_SQLITE_TRANSACTION_CONSUMERS.map(({ identity }) => identity.module)),
-          ].map((include) => ({ include }))
-        : [],
-    "architecture/no-result-err-in-sqlite-callback":
-      root === "apps/core"
-        ? [
-            { include: "src/surface/native/store.ts" },
-            { include: "src/conversation/thread-store.ts" },
-            { include: "src/question/question-store.ts" },
-            { include: "src/jobs/job-store.ts" },
-            { include: "src/surface/bridge/agent-run-journal/index.ts" },
-            { include: "src/surface/bridge/request-delivery/sqlite-store.ts" },
-            { include: "src/transcript/transcript-store.ts" },
-            { include: "src/workflow/durable-workflow-store.ts" },
-            { include: "src/workflow/workflow-migrations.ts" },
-          ]
-        : root === "packages/utils"
-          ? [{ include: "persistence.ts" }]
-          : [],
-    "architecture/raw-event-message-boundary":
-      root === "packages/event-bus"
-        ? [{ include: "raw-bus.ts" }, { include: "redis-streams-bus.ts" }]
-        : [],
-    "architecture/event-handler-result":
-      root === "packages/event-bus" ? [{ include: "lilac-bus.ts" }] : [],
-    "architecture/event-delivery-policy-exhaustiveness":
-      root === "packages/event-bus" ? [{ include: "event-delivery.ts" }] : [],
-  };
+const CORE_COMPATIBILITY_OUTPUTS: readonly CompatibilityOutput[] = [
+  {
+    sink: {
+      kind: "local",
+      module: "apps/core/src/tool-server/create-tool-server.ts",
+      exportName: "createToolServer.post.<callback@2>@2",
+    },
+    category: "http",
+    reason: "Projects Level-2 Results to the established strict Core tool-server wire envelope.",
+  },
+];
+
+const STRUCTURED_LOGGERS = [
+  "debug",
+  "error",
+  "fatal",
+  "info",
+  "log",
+  "logDebug",
+  "logError",
+  "logFatal",
+  "logInfo",
+  "logWarn",
+  "warn",
+].map((exportName) => ({
+  sink: { kind: "external" as const, package: "@stanley2058/simple-module-logger", exportName },
+  reason: "Core logger arguments are generically serialized in text or JSONL output.",
+}));
+
+/** These modules log a TaggedError without its redacting formatter. Fix them; do not add others. */
+const UNREDACTED_LOG_MODULES = [
+  "packages/event-bus/redis-streams-bus.ts",
+  "packages/tool-results/src/blob-tool-result-artifact-store.ts",
+  "packages/tool-results/src/tool-result-output-normalizer.ts",
+].map(locateModule);
+
+function structuredLoggersOf(root: string): readonly StructuredLogger[] {
+  const uncheckedModules = UNREDACTED_LOG_MODULES.filter(({ workspace }) => workspace === root).map(
+    ({ module }) => module,
+  );
+  if (uncheckedModules.length === 0) return STRUCTURED_LOGGERS;
+  return STRUCTURED_LOGGERS.map((logger) => ({ ...logger, uncheckedModules }));
+}
+
+const TAGGED_ERROR_FORMATTERS: readonly { readonly sink: CompatibilitySink }[] = [
+  {
+    sink: {
+      kind: "external",
+      package: "@stanley2058/lilac-utils",
+      exportName: "formatTaggedErrorForLog",
+    },
+  },
+  {
+    sink: {
+      kind: "local",
+      module: "apps/core/src/tool-server/create-tool-server.ts",
+      exportName: "toolServerTaggedErrorLogProjection",
+    },
+  },
+  ...["formatBridgeLogContext", "formatBridgeTaggedErrorForLog"].map((exportName) => ({
+    sink: {
+      kind: "local" as const,
+      module: "apps/core/src/surface/bridge/bridge-log.ts",
+      exportName,
+    },
+  })),
+  {
+    sink: {
+      kind: "local",
+      module: "apps/core/src/agent/claude-composition.ts",
+      exportName: "formatClaudeLifecycleLogFields",
+    },
+  },
+];
+
+export function ruleZonesOf(
+  registrations: Omit<WorkspaceArchitecture, "ruleZones">,
+): WorkspaceArchitecture["ruleZones"] {
+  const exact = [...requiredExactRuleModules(registrations)].map(([rule, modules]) => [
+    rule,
+    [...modules].map((include) => ({ include })),
+  ]);
+  return { ...DEFAULT_RULE_ZONES, ...Object.fromEntries(exact) };
+}
+
+function preciseExceptionAdapter([module, exportName]: PreciseExceptionIdentity): ExceptionAdapter {
   return {
+    identity: { module, exportName },
+    category: "compatibility",
+    externalApi: { package: "global", exportName: "language host failure signal" },
+    direction: "signal-host",
+    reason: "Signals an owned failure through this exact callable's host contract.",
+  };
+}
+
+const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
+  const registrations = {
     ...EMPTY_POLICY,
-    ruleZones,
     eventCodecRegistries: root === "packages/event-bus" ? [EVENT_BUS_CODEC_REGISTRY] : [],
     toolCodecRegistries: [],
-    resultDecoders: WAVE_2_RESULT_DECODERS.get(root) ?? [],
+    resultDecoders: registrationsOf(WAVE_2_RESULT_DECODERS, root),
     unknownFreeModules: [],
-    persistedCodecs:
-      root === "packages/tool-results"
-        ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC]
-        : root === "packages/utils"
-          ? [UTILS_CODEX_TOKENS_PERSISTED_CODEC]
-          : root === "apps/core"
-            ? [
-                CORE_NATIVE_RECORD_PERSISTED_CODEC,
-                ...CORE_THREAD_PERSISTED_CODECS,
-                ...CORE_TRANSCRIPT_PERSISTED_CODECS,
-                CORE_RESOURCE_PERSISTED_CODEC,
-                CORE_AGENT_RUN_OPENED_PERSISTED_CODEC,
-                CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC,
-                CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC,
-                CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC,
-                CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC,
-                CORE_WORKFLOW_ROW_PERSISTED_CODEC,
-                CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC,
-              ]
-            : [],
-    persistedStoreConsumers:
-      root === "apps/installer"
-        ? [INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER]
-        : root === "packages/tool-results"
-          ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER]
-          : root === "packages/utils"
-            ? [UTILS_CODEX_TOKENS_PERSISTED_CONSUMER]
-            : root === "apps/core"
-              ? [
-                  ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS,
-                  ...CORE_THREAD_PERSISTED_CONSUMERS,
-                  ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS,
-                  CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER,
-                  CORE_RESOURCE_PERSISTED_CONSUMER,
-                  CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER,
-                  CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER,
-                  CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER,
-                  ...CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS,
-                  CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER,
-                  CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER,
-                  ...CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS,
-                ]
-              : [],
+    persistedCodecs: [
+      ...(root === "packages/tool-results" ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC] : []),
+      ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CODEC] : []),
+      ...routeRegistrations<PersistedCodecRegistration>(root, [
+        CORE_NATIVE_RECORD_PERSISTED_CODEC,
+        ...CORE_THREAD_PERSISTED_CODECS,
+        ...CORE_TRANSCRIPT_PERSISTED_CODECS,
+        CORE_RESOURCE_PERSISTED_CODEC,
+        CORE_AGENT_RUN_OPENED_PERSISTED_CODEC,
+        CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC,
+        CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC,
+        CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC,
+        CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC,
+        CORE_WORKFLOW_ROW_PERSISTED_CODEC,
+        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC,
+      ]),
+    ],
+    persistedStoreConsumers: [
+      ...(root === "apps/installer" ? [INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
+      ...(root === "packages/tool-results" ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER] : []),
+      ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
+      ...routeRegistrations<PersistedStoreConsumerRegistration>(root, [
+        ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS,
+        ...CORE_THREAD_PERSISTED_CONSUMERS,
+        ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS,
+        CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER,
+        CORE_RESOURCE_PERSISTED_CONSUMER,
+        CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER,
+        CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER,
+        CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER,
+        ...CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS,
+        CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER,
+        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER,
+        ...CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS,
+      ]),
+    ],
     sqliteTransactionAdapters:
       root === "packages/utils"
         ? [
@@ -3564,7 +3611,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ]
         : [],
-    sqliteTransactionConsumers: root === "apps/core" ? CORE_SQLITE_TRANSACTION_CONSUMERS : [],
+    sqliteTransactionConsumers: routeRegistrations(root, CORE_SQLITE_TRANSACTION_CONSUMERS),
     rawEventMessageBoundaries:
       root === "packages/event-bus"
         ? [
@@ -3615,48 +3662,35 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ]
         : [],
-    eventDeliveryConsumers: root === "apps/core" ? CORE_EVENT_DELIVERY_CONSUMERS : [],
-    compatibilityOutputs:
-      root === "apps/core"
-        ? [
-            {
-              sink: {
-                kind: "local",
-                module: "src/tool-server/create-tool-server.ts",
-                exportName: "createToolServer.post.<callback@2>@2",
-              },
-              category: "http",
-              reason:
-                "Projects Level-2 Results to the established strict Core tool-server wire envelope.",
-            },
-          ]
-        : [],
+    eventDeliveryConsumers: routeRegistrations<EventDeliveryConsumerRegistration>(
+      root,
+      CORE_EVENT_DELIVERY_CONSUMERS,
+    ),
+    compatibilityOutputs: registrationRouter.routeSinks(root, CORE_COMPATIBILITY_OUTPUTS),
     boundaryDecoders: [
-      ...(root === "apps/core"
-        ? [
-            {
-              identity: {
-                module: "src/shared/request-delivery-id.ts",
-                exportName: "normalizeRequestDeliveryId",
-              },
-              category: "persistence" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/computer.ts",
-                exportName: "decodeComputerViewer",
-              },
-              category: "wire" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/computer.ts",
-                exportName: "decodeNativeViewerRequest",
-              },
-              category: "request" as const,
-            },
-          ]
-        : []),
+      ...routeRegistrations(root, [
+        {
+          identity: {
+            module: "apps/core/src/shared/request-delivery-id.ts",
+            exportName: "normalizeRequestDeliveryId",
+          },
+          category: "persistence" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/computer.ts",
+            exportName: "decodeComputerViewer",
+          },
+          category: "wire" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/computer.ts",
+            exportName: "decodeNativeViewerRequest",
+          },
+          category: "request" as const,
+        },
+      ]),
       ...(root === "apps/web"
         ? [
             {
@@ -3836,125 +3870,130 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ]
         : []),
-      ...(root === "apps/core"
-        ? [
-            ...[
-              "decodeSentAttachmentMetadata",
-              "decodeSentAttachmentStdout",
-              "isSentAttachmentCommand",
-            ].map((exportName) => ({
-              identity: { module: "src/surface/native/external-attachment-codec.ts", exportName },
-              category: "projection" as const,
-            })),
-            ...["decodeNativeRecord", "decodeNativeRecord.andThen.<callback@1>"].map(
-              (exportName) => ({
-                identity: { module: "src/surface/native/codec.ts", exportName },
-                category: "persistence" as const,
-              }),
-            ),
-            {
-              identity: {
-                module: "src/surface/native/link-oembed.ts",
-                exportName: "decodeOembedReply",
-              },
-              category: "wire" as const,
-            },
-            ...["parseNativeTitle", "parseNativeTitle.andThen.<callback@1>"].map((exportName) => ({
-              identity: { module: "src/surface/native/title-generation.ts", exportName },
-              category: "wire" as const,
-            })),
-            ...[
-              "decodeNativeThreadProjection",
-              "decodeNativeMessageProjection",
-              "decodeNativeTurnTimingProjection",
-              "decodeNativeAttachmentProjection",
-            ].map((exportName) => ({
-              identity: { module: "src/surface/native/conversation-source.ts", exportName },
-              category: "projection" as const,
-            })),
-            ...["decodeSearchRows", "decodeSearchCount"].map((exportName) => ({
-              identity: { module: "src/surface/native/store-search.ts", exportName },
-              category: "projection" as const,
-            })),
-            ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
-              identity: { module: "src/surface/native/metrics.ts", exportName },
-              category: "wire" as const,
-            })),
-            {
-              identity: { module: "src/surface/native/gateway.ts", exportName: "bootstrapInput" },
-              category: "request" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/gateway.ts",
-                exportName: "bootstrapResponse",
-              },
-              category: "wire" as const,
-            },
-            {
-              identity: { module: "src/surface/native/gateway.ts", exportName: "isLogoutReceipt" },
-              category: "wire" as const,
-            },
-            ...[
-              "validateNativeFrame",
-              "validateNativeFrame.andThen.<callback@1>",
-              "observeNativeGatewayFailure",
-              "createNativeGateway.onError.<callback@1>",
-            ].map((exportName) => ({
-              identity: { module: "src/surface/native/gateway.ts", exportName },
-              category: "wire" as const,
-            })),
-            {
-              identity: {
-                module: "src/surface/native/config-service.ts",
-                exportName: "streamingDocument.gen.<callback@1>",
-              },
-              category: "persistence" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/adapter.ts",
-                exportName: "isValidNativeDisplayMessage",
-              },
-              category: "projection" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/subagents.ts",
-                exportName: "transcriptActivity",
-              },
-              category: "projection" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/native/auth-clerk.ts",
-                exportName: "decodeNativeClerkClaims.gen.<callback@1>",
-              },
-              category: "wire" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/authenticated-request.ts",
-                exportName: "parseNativeRequestMetadata",
-              },
-              category: "request" as const,
-            },
-            {
-              identity: {
-                module: "src/surface/authenticated-request.ts",
-                exportName: "parseNativeRequestEnvelope",
-              },
-              category: "request" as const,
-            },
-            {
-              identity: {
-                module: "src/mcp/session-context.ts",
-                exportName: "decodeMcpRequestMethod",
-              },
-              category: "wire" as const,
-            },
-          ]
-        : []),
+      ...routeRegistrations(root, [
+        ...[
+          "decodeSentAttachmentMetadata",
+          "decodeSentAttachmentStdout",
+          "isSentAttachmentCommand",
+        ].map((exportName) => ({
+          identity: {
+            module: "apps/core/src/surface/native/external-attachment-codec.ts",
+            exportName,
+          },
+          category: "projection" as const,
+        })),
+        ...["decodeNativeRecord", "decodeNativeRecord.andThen.<callback@1>"].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/codec.ts", exportName },
+          category: "persistence" as const,
+        })),
+        {
+          identity: {
+            module: "apps/core/src/surface/native/link-oembed.ts",
+            exportName: "decodeOembedReply",
+          },
+          category: "wire" as const,
+        },
+        ...["parseNativeTitle", "parseNativeTitle.andThen.<callback@1>"].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/title-generation.ts", exportName },
+          category: "wire" as const,
+        })),
+        ...[
+          "decodeNativeThreadProjection",
+          "decodeNativeMessageProjection",
+          "decodeNativeTurnTimingProjection",
+          "decodeNativeAttachmentProjection",
+        ].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/conversation-source.ts", exportName },
+          category: "projection" as const,
+        })),
+        ...["decodeSearchRows", "decodeSearchCount"].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/store-search.ts", exportName },
+          category: "projection" as const,
+        })),
+        ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/metrics.ts", exportName },
+          category: "wire" as const,
+        })),
+        {
+          identity: {
+            module: "apps/core/src/surface/native/gateway.ts",
+            exportName: "bootstrapInput",
+          },
+          category: "request" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/gateway.ts",
+            exportName: "bootstrapResponse",
+          },
+          category: "wire" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/gateway.ts",
+            exportName: "isLogoutReceipt",
+          },
+          category: "wire" as const,
+        },
+        ...[
+          "validateNativeFrame",
+          "validateNativeFrame.andThen.<callback@1>",
+          "observeNativeGatewayFailure",
+          "createNativeGateway.onError.<callback@1>",
+        ].map((exportName) => ({
+          identity: { module: "apps/core/src/surface/native/gateway.ts", exportName },
+          category: "wire" as const,
+        })),
+        {
+          identity: {
+            module: "apps/core/src/surface/native/config-service.ts",
+            exportName: "streamingDocument.gen.<callback@1>",
+          },
+          category: "persistence" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/adapter.ts",
+            exportName: "isValidNativeDisplayMessage",
+          },
+          category: "projection" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/subagents.ts",
+            exportName: "transcriptActivity",
+          },
+          category: "projection" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/native/auth-clerk.ts",
+            exportName: "decodeNativeClerkClaims.gen.<callback@1>",
+          },
+          category: "wire" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/authenticated-request.ts",
+            exportName: "parseNativeRequestMetadata",
+          },
+          category: "request" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/authenticated-request.ts",
+            exportName: "parseNativeRequestEnvelope",
+          },
+          category: "request" as const,
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/session-context.ts",
+            exportName: "decodeMcpRequestMethod",
+          },
+          category: "wire" as const,
+        },
+      ]),
       ...(root === "apps/computer-use-gateway"
         ? [
             {
@@ -4079,202 +4118,212 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ] satisfies readonly BoundaryDecoder[])
         : []),
-      ...(root === "apps/core"
-        ? ([
-            {
-              identity: {
-                module: "src/workflow/workflow-call-input.ts",
-                exportName: "decodeWorkflowCallInput",
-              },
-              category: "projection" as const,
-            },
-            ...[
-              "decodeConversationThreadStringArray",
-              "decodeConversationThreadImportance",
-              "decodeConversationThreadAboutness",
-              "decodeConversationThreadSummaryRow",
-            ].map((exportName) => ({
-              identity: {
-                module: "src/conversation/thread-summary-persistence-codec.ts",
-                exportName,
-              },
-              category: "persistence" as const,
-            })),
-            ...[
-              "decodeSerialized",
-              "decodeNormalizedMessagesValue",
-              "decodeTranscriptMessages",
-              "decodeTranscriptCompactionContext",
-              "decodeTranscriptProviderState",
-              "decodeTranscriptRow",
-              "decodeCoreSurfaceProjectionRow",
-              "decodeCoreLineageManifestRow",
-              "decodeRecentAgentWriteRow",
-              "decodeDiscoveryRecordRow",
-              "decodeSurfaceMessageLinkRow",
-              "normalizeResourceRecordV1",
-              "normalizeResourceCacheV1",
-              "normalizeResourceImagePreview",
-              "normalizeResourceDetectedMediaType",
-              "decodeResourceRecordRow",
-            ].map((exportName) => ({
-              identity: {
-                module: "src/transcript/transcript-persistence-codec.ts",
-                exportName,
-              },
-              category: "persistence" as const,
-            })),
-            {
-              identity: {
-                module: "src/conversation/thread-materializer-worker.ts",
-                exportName: "startConversationThreadMaterializer.postRequest",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/transcript/transcript-store.ts",
-                exportName: "SqliteTranscriptStore.emitPersistenceDiagnosticsAfterTransaction",
-              },
-              category: "projection",
-            },
-            ...[
-              ["src/conversation/thread-store.ts", "signalConversationThreadStoreDefect"],
-              ["src/conversation/thread-store.ts", "ConversationThreadStore.loadVectorExtension"],
-              ["src/conversation/thread-store.ts", "ConversationThreadStore.attachSurfaceDb"],
-              [
-                "src/conversation/thread-store.ts",
-                "ConversationThreadStore.hasRequiredSurfaceTables",
-              ],
-              ["src/conversation/thread-service.ts", "signalConversationThreadDefect"],
-              ["src/conversation/thread-service.ts", "classifyConversationThreadGenerationFailure"],
-              ["src/conversation/thread-service.ts", "captureConversationThreadSqliteOperation"],
-              ["src/conversation/thread-service.ts", "parseConversationThreadJson"],
-              ["src/surface/bridge/bridge-log.ts", "formatBridgeTaggedErrorForLog"],
-              ["src/surface/bridge/bus-agent-runner.ts", "formatBusAgentRunnerDrainFailureForLog"],
-            ].map(([module, exportName]) => ({
-              identity: { module, exportName },
-              category: "projection" as const,
-            })),
-            {
-              identity: CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity,
-              category: "persistence",
-            },
-            ...[
-              "decodeJsonField",
-              "decodeWorkflowRevisionRow",
-              "decodeWorkflowRunRow",
-              "decodeWorkflowOperationRow",
-              "decodeWorkflowWaitRow",
-              "decodeWorkflowTriggerRow",
-              "decodeWorkflowSurfaceBindingRow",
-              "decodeWorkflowSurfaceActionRow",
-              "decodeWorkflowRequestDispatchRow",
-              "decodeWorkflowRequestTerminalReceiptRow",
-              "decodeWorkflowActionOutboxRow",
-              "decodeWorkflowLegacyAuditRow",
-              "decodeWorkflowArtifactRow",
-              "decodeWorkflowPersistenceRow",
-            ].map((exportName) => ({
-              identity: {
-                module: "src/workflow/workflow-persistence-codec.ts",
-                exportName,
-              },
-              category: "persistence" as const,
-            })),
-            {
-              identity: {
-                module: "src/workflow/workflow-migrations.ts",
-                exportName: "decodeStagedWorkflowArtifactReference",
-              },
-              category: "persistence",
-            },
-            {
-              identity: {
-                module: "src/mcp/config-file.ts",
-                exportName: "isMissingFileError",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/mcp/config-file.ts",
-                exportName: "validateMutationServerId",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/mcp/value-source.ts",
-                exportName: "decodeJsonValue",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/mcp/registry.ts",
-                exportName: "decodeMcpServerInfo",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/ssh/remote-filesystem-host.ts",
-                exportName: "decodeRemoteRunnerEnvelope",
-              },
-              category: "wire",
-            },
-            {
-              identity: {
-                module: "src/workflow/workflow-action-resolver.ts",
-                exportName: "decodeWorkflowActionOutboxEvent",
-              },
-              category: "persistence",
-            },
-            {
-              identity: {
-                module: "src/workflow/workflow-action-resolver.ts",
-                exportName: "decodeWorkflowSurfaceAction",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/surface/bridge/bus-agent-runner/raw.ts",
-                exportName: "parseRequestControlFromRaw",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/surface/discord/discord-request-router/common.ts",
-                exportName: "getDiscordFlags",
-              },
-              category: "projection",
-            },
-            {
-              identity: {
-                module: "src/custom-commands/manager.ts",
-                exportName: "decodeCustomCommandModule",
-              },
-              category: "plugin",
-            },
-            {
-              identity: {
-                module: "src/shared/req-context.ts",
-                exportName: "decodeRequiredRequestContext",
-              },
-              category: "request",
-            },
-            {
-              identity: {
-                module: "src/shared/req-context.ts",
-                exportName: "requireRequestContext",
-              },
-              category: "request",
-            },
-          ] satisfies readonly BoundaryDecoder[])
-        : []),
+      ...routeRegistrations<BoundaryDecoder>(root, [
+        {
+          identity: {
+            module: "apps/core/src/workflow/workflow-call-input.ts",
+            exportName: "decodeWorkflowCallInput",
+          },
+          category: "projection" as const,
+        },
+        ...[
+          "decodeConversationThreadStringArray",
+          "decodeConversationThreadImportance",
+          "decodeConversationThreadAboutness",
+          "decodeConversationThreadSummaryRow",
+        ].map((exportName) => ({
+          identity: {
+            module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
+            exportName,
+          },
+          category: "persistence" as const,
+        })),
+        ...[
+          "decodeSerialized",
+          "decodeNormalizedMessagesValue",
+          "decodeTranscriptMessages",
+          "decodeTranscriptCompactionContext",
+          "decodeTranscriptProviderState",
+          "decodeTranscriptRow",
+          "decodeCoreSurfaceProjectionRow",
+          "decodeCoreLineageManifestRow",
+          "decodeRecentAgentWriteRow",
+          "decodeDiscoveryRecordRow",
+          "decodeSurfaceMessageLinkRow",
+          "normalizeResourceRecordV1",
+          "normalizeResourceCacheV1",
+          "normalizeResourceImagePreview",
+          "normalizeResourceDetectedMediaType",
+          "decodeResourceRecordRow",
+        ].map((exportName) => ({
+          identity: {
+            module: "apps/core/src/transcript/transcript-persistence-codec.ts",
+            exportName,
+          },
+          category: "persistence" as const,
+        })),
+        {
+          identity: {
+            module: "apps/core/src/conversation/thread-materializer-worker.ts",
+            exportName: "startConversationThreadMaterializer.postRequest",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/transcript/transcript-store.ts",
+            exportName: "SqliteTranscriptStore.emitPersistenceDiagnosticsAfterTransaction",
+          },
+          category: "projection",
+        },
+        ...[
+          ["apps/core/src/conversation/thread-store.ts", "signalConversationThreadStoreDefect"],
+          [
+            "apps/core/src/conversation/thread-store.ts",
+            "ConversationThreadStore.loadVectorExtension",
+          ],
+          ["apps/core/src/conversation/thread-store.ts", "ConversationThreadStore.attachSurfaceDb"],
+          [
+            "apps/core/src/conversation/thread-store.ts",
+            "ConversationThreadStore.hasRequiredSurfaceTables",
+          ],
+          ["apps/core/src/conversation/thread-service.ts", "signalConversationThreadDefect"],
+          [
+            "apps/core/src/conversation/thread-service.ts",
+            "classifyConversationThreadGenerationFailure",
+          ],
+          [
+            "apps/core/src/conversation/thread-service.ts",
+            "captureConversationThreadSqliteOperation",
+          ],
+          ["apps/core/src/conversation/thread-service.ts", "parseConversationThreadJson"],
+          ["apps/core/src/surface/bridge/bridge-log.ts", "formatBridgeTaggedErrorForLog"],
+          [
+            "apps/core/src/surface/bridge/bus-agent-runner.ts",
+            "formatBusAgentRunnerDrainFailureForLog",
+          ],
+        ].map(([module, exportName]) => ({
+          identity: { module, exportName },
+          category: "projection" as const,
+        })),
+        {
+          identity: CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity,
+          category: "persistence",
+        },
+        ...[
+          "decodeJsonField",
+          "decodeWorkflowRevisionRow",
+          "decodeWorkflowRunRow",
+          "decodeWorkflowOperationRow",
+          "decodeWorkflowWaitRow",
+          "decodeWorkflowTriggerRow",
+          "decodeWorkflowSurfaceBindingRow",
+          "decodeWorkflowSurfaceActionRow",
+          "decodeWorkflowRequestDispatchRow",
+          "decodeWorkflowRequestTerminalReceiptRow",
+          "decodeWorkflowActionOutboxRow",
+          "decodeWorkflowLegacyAuditRow",
+          "decodeWorkflowArtifactRow",
+          "decodeWorkflowPersistenceRow",
+        ].map((exportName) => ({
+          identity: {
+            module: "apps/core/src/workflow/workflow-persistence-codec.ts",
+            exportName,
+          },
+          category: "persistence" as const,
+        })),
+        {
+          identity: {
+            module: "apps/core/src/workflow/workflow-migrations.ts",
+            exportName: "decodeStagedWorkflowArtifactReference",
+          },
+          category: "persistence",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/config-file.ts",
+            exportName: "isMissingFileError",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/config-file.ts",
+            exportName: "validateMutationServerId",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/value-source.ts",
+            exportName: "decodeJsonValue",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/registry.ts",
+            exportName: "decodeMcpServerInfo",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/ssh/remote-filesystem-host.ts",
+            exportName: "decodeRemoteRunnerEnvelope",
+          },
+          category: "wire",
+        },
+        {
+          identity: {
+            module: "apps/core/src/workflow/workflow-action-resolver.ts",
+            exportName: "decodeWorkflowActionOutboxEvent",
+          },
+          category: "persistence",
+        },
+        {
+          identity: {
+            module: "apps/core/src/workflow/workflow-action-resolver.ts",
+            exportName: "decodeWorkflowSurfaceAction",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/bridge/bus-agent-runner/raw.ts",
+            exportName: "parseRequestControlFromRaw",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/discord/discord-request-router/common.ts",
+            exportName: "getDiscordFlags",
+          },
+          category: "projection",
+        },
+        {
+          identity: {
+            module: "apps/core/src/custom-commands/manager.ts",
+            exportName: "decodeCustomCommandModule",
+          },
+          category: "plugin",
+        },
+        {
+          identity: {
+            module: "apps/core/src/shared/req-context.ts",
+            exportName: "decodeRequiredRequestContext",
+          },
+          category: "request",
+        },
+        {
+          identity: {
+            module: "apps/core/src/shared/req-context.ts",
+            exportName: "requireRequestContext",
+          },
+          category: "request",
+        },
+      ]),
       ...(root === "packages/blob-storage"
         ? ([
             {
@@ -4312,9 +4361,9 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             })),
           ] satisfies readonly BoundaryDecoder[])
         : []),
-      ...(INTEGRATED_BOUNDARY_DECODERS.get(root) ?? []),
+      ...registrationsOf(INTEGRATED_BOUNDARY_DECODERS, root),
     ],
-    openProtocolAdapters: INTEGRATED_OPEN_PROTOCOL_ADAPTERS.get(root) ?? [],
+    openProtocolAdapters: registrationsOf(INTEGRATED_OPEN_PROTOCOL_ADAPTERS, root),
     opaqueUnknown: [
       ...(root === "packages/event-bus"
         ? ([
@@ -4349,129 +4398,94 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ] satisfies readonly ReasonedSymbolException[])
         : []),
-      ...(root === "apps/core"
-        ? [
-            {
-              identity: {
-                module: "src/mcp/config-file.ts",
-                exportName: "errorMessage",
-              },
-              reason: "Formats an opaque external exception without inspecting domain structure.",
-            },
-            {
-              identity: {
-                module: "src/mcp/value-source.ts",
-                exportName: "errorMessage",
-              },
-              reason: "Formats an opaque external exception without inspecting domain structure.",
-            },
-            {
-              identity: {
-                module: "src/mcp/error-format.ts",
-                exportName: "safeMcpErrorText",
-              },
-              reason:
-                "Redacts and bounds an opaque external exception for the compatibility response.",
-            },
-            {
-              identity: {
-                module: "src/mcp/error-format.ts",
-                exportName: "opaqueErrorMessage",
-              },
-              reason: "Formats an opaque external exception without inspecting domain structure.",
-            },
-            ...[
-              ["src/discovery/discovery-service.ts", "DiscoveryService.searchResult.catch"],
-              ["src/discovery/discovery-service.ts", "DiscoveryService.closeResult.catch"],
-              ["src/heartbeat/heartbeat-service.ts", "reloadHeartbeatCoreConfig"],
-              ["src/heartbeat/heartbeat-service.ts", "computeHeartbeatCronAtMs"],
-              ["src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
-              [
-                "src/shared/agent-output-activity.ts",
-                "createAgentOutputActivityPublisher.<callback>.<callback>",
-              ],
-            ].map(([module, exportName]) => ({
-              identity: { module: module!, exportName: exportName! },
-              reason:
-                "Carries one opaque external rejection only at its immediate adapter boundary.",
-            })),
-          ]
-        : []),
-      ...(INTEGRATED_OPAQUE_UNKNOWN.get(root) ?? []),
+      ...routeRegistrations(root, [
+        {
+          identity: {
+            module: "apps/core/src/mcp/config-file.ts",
+            exportName: "errorMessage",
+          },
+          reason: "Formats an opaque external exception without inspecting domain structure.",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/value-source.ts",
+            exportName: "errorMessage",
+          },
+          reason: "Formats an opaque external exception without inspecting domain structure.",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/error-format.ts",
+            exportName: "safeMcpErrorText",
+          },
+          reason: "Redacts and bounds an opaque external exception for the compatibility response.",
+        },
+        {
+          identity: {
+            module: "apps/core/src/mcp/error-format.ts",
+            exportName: "opaqueErrorMessage",
+          },
+          reason: "Formats an opaque external exception without inspecting domain structure.",
+        },
+        ...[
+          ["apps/core/src/discovery/discovery-service.ts", "DiscoveryService.searchResult.catch"],
+          ["apps/core/src/discovery/discovery-service.ts", "DiscoveryService.closeResult.catch"],
+          ["apps/core/src/heartbeat/heartbeat-service.ts", "reloadHeartbeatCoreConfig"],
+          ["apps/core/src/heartbeat/heartbeat-service.ts", "computeHeartbeatCronAtMs"],
+          ["apps/core/src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
+          [
+            "apps/core/src/shared/agent-output-activity.ts",
+            "createAgentOutputActivityPublisher.<callback>.<callback>",
+          ],
+        ].map(([module, exportName]) => ({
+          identity: { module: module!, exportName: exportName! },
+          reason: "Carries one opaque external rejection only at its immediate adapter boundary.",
+        })),
+      ]),
+      ...registrationsOf(INTEGRATED_OPAQUE_UNKNOWN, root),
     ],
     capabilityPredicates: [
-      ...(root === "apps/core"
-        ? [
-            {
-              identity: {
-                module: "src/shared/sqlite.ts",
-                exportName: "isSqliteBusyError",
-              },
-              reason: "Checks only the SQLite busy/locked error-message capability.",
-            },
-            {
-              identity: {
-                module: "src/shared/is-adapter-platform.ts",
-                exportName: "isAdapterPlatform",
-              },
-              reason: "Checks exact membership in the closed adapter platform string union.",
-            },
-            {
-              identity: {
-                module: "src/surface/adapter.ts",
-                exportName: "hasSurfaceChannelScopeResolver",
-              },
-              reason:
-                "Checks the exact optional Discord channel scope lookup capability preserved by the descriptor-bound facade.",
-            },
-            ...["requiredString", "requiredTimestamp"].map((exportName) => ({
-              identity: {
-                module: "src/surface/bridge/request-delivery/sqlite-store.ts",
-                exportName,
-              },
-              reason:
-                "Checks one primitive SQLite field capability before constructing a typed request-delivery record.",
-            })),
-          ]
-        : []),
-      ...(INTEGRATED_CAPABILITY_PREDICATES.get(root) ?? []),
+      ...routeRegistrations(root, [
+        {
+          identity: {
+            module: "apps/core/src/shared/sqlite.ts",
+            exportName: "isSqliteBusyError",
+          },
+          reason: "Checks only the SQLite busy/locked error-message capability.",
+        },
+        {
+          identity: {
+            module: "apps/core/src/shared/is-adapter-platform.ts",
+            exportName: "isAdapterPlatform",
+          },
+          reason: "Checks exact membership in the closed adapter platform string union.",
+        },
+        {
+          identity: {
+            module: "apps/core/src/surface/adapter.ts",
+            exportName: "hasSurfaceChannelScopeResolver",
+          },
+          reason:
+            "Checks the exact optional Discord channel scope lookup capability preserved by the descriptor-bound facade.",
+        },
+        ...["requiredString", "requiredTimestamp"].map((exportName) => ({
+          identity: {
+            module: "apps/core/src/surface/bridge/request-delivery/sqlite-store.ts",
+            exportName,
+          },
+          reason:
+            "Checks one primitive SQLite field capability before constructing a typed request-delivery record.",
+        })),
+      ]),
+      ...registrationsOf(INTEGRATED_CAPABILITY_PREDICATES, root),
     ],
     exceptionAdapters: [
       ...(REVIEWED_EXCEPTION_ADAPTERS[root] ?? []),
-      ...(PRECISE_EXCEPTION_IDENTITIES[root] ?? []).map(([module, exportName]) => ({
-        identity: { module, exportName },
-        category: "compatibility" as const,
-        externalApi: {
-          package: "global",
-          exportName: "language host failure signal",
-        },
-        direction: "signal-host" as const,
-        reason: "Signals an owned failure through this exact callable's host contract.",
-      })),
+      ...routeRegistrations(root, CORE_REVIEWED_EXCEPTION_ADAPTERS),
+      ...(PRECISE_EXCEPTION_IDENTITIES[root] ?? []).map(preciseExceptionAdapter),
+      ...routeRegistrations(root, CORE_PRECISE_EXCEPTION_IDENTITIES.map(preciseExceptionAdapter)),
     ],
-    structuredLoggers:
-      root === "apps/core"
-        ? [
-            "debug",
-            "error",
-            "fatal",
-            "info",
-            "log",
-            "logDebug",
-            "logError",
-            "logFatal",
-            "logInfo",
-            "logWarn",
-            "warn",
-          ].map((exportName) => ({
-            sink: {
-              kind: "external" as const,
-              package: "@stanley2058/simple-module-logger",
-              exportName,
-            },
-            reason: "Core logger arguments are generically serialized in text or JSONL output.",
-          }))
-        : [],
+    structuredLoggers: structuredLoggersOf(root),
     operationalResultApis: [
       ...(root === "apps/tui"
         ? [
@@ -4521,573 +4535,563 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "transcribeVoice",
           ].map((exportName) => ({ module: "src/http.ts", exportName }))
         : []),
-      ...(WAVE_3_OPERATIONAL_RESULT_APIS.get(root) ?? []),
-      ...(root === "apps/core"
-        ? [
-            CORE_NATIVE_RECORD_PERSISTED_CODEC.identity,
-            ...[
-              "decodeNativeThreadProjection",
-              "decodeNativeMessageProjection",
-              "decodeNativeTurnTimingProjection",
-              "decodeNativeAttachmentProjection",
-              "readNativeConversationAttachments",
-            ].map((exportName) => ({
-              module: "src/surface/native/conversation-source.ts",
-              exportName,
-            })),
-            { module: "src/surface/native/gateway.ts", exportName: "validateNativeFrame" },
-            { module: "src/surface/native/store.ts", exportName: "nullableAuthority" },
-            ...[
-              "createNativeRuntime",
-              "createNativeRuntime.startOutput",
-              "createNativeRuntime.startIngress",
-              "createNativeRuntime.recover",
-              "createNativeRuntime.maintain",
-              "createNativeRuntime.listDirectSessionIds",
-            ].map((exportName) => ({ module: "src/surface/native/runtime.ts", exportName })),
-            {
-              module: "src/surface/bridge/bus-agent-runner.ts",
-              exportName: "startBusAgentRunner.rejectNativeDelivery",
-            },
-            ...[
-              "offsetCursor",
-              "createNativeRpcServices.catalog",
-              "createNativeRpcServices.generation",
-              "createNativeRpcServices.modelChoice",
-              "createNativeRpcServices.selectedThread",
-              "createNativeRpcServices.inputSelections",
-              "createNativeRpcServices.personalizeSlots",
-              "createNativeRpcServices.personalizeChange",
-              "createNativeRpcServices.personalizeReplay",
-              "createNativeRpcServices.syncThreadReplay",
-            ].map((exportName) => ({ module: "src/surface/native/rpc-services.ts", exportName })),
-            ...[
-              "validate",
-              "inputMessages",
-              "commandMetadata",
-              "publishInput",
-              "publishPending",
-              "kick",
-              "completeInput",
-              "settled",
-              "rejected",
-              "selectedHistory",
-              "reconcileCanonical",
-              "drainPublications",
-              "cancel",
-              "rewind",
-              "deleteThread",
-              "recoverMutations",
-            ].map((method) => ({
-              module: "src/surface/native/execution.ts",
-              exportName: `createNativeExecution.${method}`,
-            })),
-            ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS.map(({ identity }) => identity),
-            {
-              module: "src/surface/native/resources-live.ts",
-              exportName: "NativeLiveFileService.read",
-            },
-            {
-              module: "src/surface/native/resources-live.ts",
-              exportName: "rewriteNativePublishedFileLinks",
-            },
-            ...[
-              "NativeSurfaceStore.initialize",
-              "NativeSurfaceStore.readMessage",
-              "NativeSurfaceStore.listMessages",
-              "NativeSurfaceStore.participants",
-              "NativeSurfaceStore.setReaction",
-              "NativeSurfaceStore.refreshReactions",
-              "NativeSurfaceStore.reactions",
-              "NativeSurfaceStore.markRead",
-              "NativeSurfaceStore.markTurnRead",
-              "NativeSurfaceStore.actionStatus",
-              "NativeSurfaceStore.invokeAction",
-              "NativeSurfaceStore.pruneDeleted",
-              "NativeSurfaceStore.personalizeMessage",
-              "NativeSurfaceStore.personalizePart",
-            ].map((exportName) => ({
-              module: "src/surface/native/store-surface.ts",
-              exportName,
-            })),
-            ...[
-              "reserve",
-              "ingest",
-              "get",
-              "upload",
-              "#uploadClaimed",
-              "#completeUpload",
-              "stop",
-              "authorize",
-              "validateReference",
-              "open",
-              "modelAttachment",
-              "updateProviderAvatar",
-              "reconcileReferences",
-              "scopedAccess.describe",
-              "scopedAccess.open",
-              "scopedAccess.materialize",
-              "scopedAccess.verify",
-            ].map((method) => ({
-              module: "src/surface/native/resources.ts",
-              exportName: `NativeResourceService.${method}`,
-            })),
-            ...[
-              "retainNativeResource",
-              "releaseNativeResource",
-              "listNativeResourceReferences",
-            ].map((method) => ({
-              module: "src/transcript/transcript-store.ts",
-              exportName: `SqliteTranscriptStore.${method}`,
-            })),
-            {
-              module: "src/mcp/config-file.ts",
-              exportName: "withMcpConfigMutationLock",
-            },
-            ...[
-              "offsetCursor",
-              "NativeSearchService.query",
-              "NativeSearchService.starter",
-              "NativeSearchService.principal",
-              "NativeSearchService.discovery",
-            ].map((exportName) => ({
-              module: "src/surface/native/search.ts",
-              exportName,
-            })),
-            ...[
-              "parseExternalThreadId",
-              "owner",
-              "NativeExternalThreads.list",
-              "NativeExternalThreads.read",
-            ].map((exportName) => ({
-              module: "src/surface/native/search-external.ts",
-              exportName,
-            })),
-            ...[
-              "openNativeInstallation",
-              "initializeNativeInstallation",
-              "validateNativeInstallation",
-              "canonicalAuthenticator.checkSession",
-              "canonicalAuthenticator.authenticate",
-              "canonicalAuthenticator.reauthenticate",
-              "canonicalAuthenticator.logout",
-            ].map((exportName) => ({
-              module: "src/surface/native/installation.ts",
-              exportName,
-            })),
-            ...[
-              "NativeStore.initialize",
-              "NativeStore.initializeDeployment",
-              "NativeStore.getDeployment",
-              "NativeStore.readDeployment",
-              "NativeStore.setDeployment",
+      ...registrationsOf(WAVE_3_OPERATIONAL_RESULT_APIS, root),
+      ...routeRegistrations(root, [
+        CORE_NATIVE_RECORD_PERSISTED_CODEC.identity,
+        ...[
+          "decodeNativeThreadProjection",
+          "decodeNativeMessageProjection",
+          "decodeNativeTurnTimingProjection",
+          "decodeNativeAttachmentProjection",
+          "readNativeConversationAttachments",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/conversation-source.ts",
+          exportName,
+        })),
+        { module: "apps/core/src/surface/native/gateway.ts", exportName: "validateNativeFrame" },
+        { module: "apps/core/src/surface/native/store.ts", exportName: "nullableAuthority" },
+        ...[
+          "createNativeRuntime",
+          "createNativeRuntime.startOutput",
+          "createNativeRuntime.startIngress",
+          "createNativeRuntime.recover",
+          "createNativeRuntime.maintain",
+          "createNativeRuntime.listDirectSessionIds",
+        ].map((exportName) => ({ module: "apps/core/src/surface/native/runtime.ts", exportName })),
+        {
+          module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
+          exportName: "startBusAgentRunner.rejectNativeDelivery",
+        },
+        ...[
+          "offsetCursor",
+          "createNativeRpcServices.catalog",
+          "createNativeRpcServices.generation",
+          "createNativeRpcServices.modelChoice",
+          "createNativeRpcServices.selectedThread",
+          "createNativeRpcServices.inputSelections",
+          "createNativeRpcServices.personalizeSlots",
+          "createNativeRpcServices.personalizeChange",
+          "createNativeRpcServices.personalizeReplay",
+          "createNativeRpcServices.syncThreadReplay",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/rpc-services.ts",
+          exportName,
+        })),
+        ...[
+          "validate",
+          "inputMessages",
+          "commandMetadata",
+          "publishInput",
+          "publishPending",
+          "kick",
+          "completeInput",
+          "settled",
+          "rejected",
+          "selectedHistory",
+          "reconcileCanonical",
+          "drainPublications",
+          "cancel",
+          "rewind",
+          "deleteThread",
+          "recoverMutations",
+        ].map((method) => ({
+          module: "apps/core/src/surface/native/execution.ts",
+          exportName: `createNativeExecution.${method}`,
+        })),
+        ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS.map(({ identity }) => identity),
+        {
+          module: "apps/core/src/surface/native/resources-live.ts",
+          exportName: "NativeLiveFileService.read",
+        },
+        {
+          module: "apps/core/src/surface/native/resources-live.ts",
+          exportName: "rewriteNativePublishedFileLinks",
+        },
+        ...[
+          "NativeSurfaceStore.initialize",
+          "NativeSurfaceStore.readMessage",
+          "NativeSurfaceStore.listMessages",
+          "NativeSurfaceStore.participants",
+          "NativeSurfaceStore.setReaction",
+          "NativeSurfaceStore.refreshReactions",
+          "NativeSurfaceStore.reactions",
+          "NativeSurfaceStore.markRead",
+          "NativeSurfaceStore.markTurnRead",
+          "NativeSurfaceStore.actionStatus",
+          "NativeSurfaceStore.invokeAction",
+          "NativeSurfaceStore.pruneDeleted",
+          "NativeSurfaceStore.personalizeMessage",
+          "NativeSurfaceStore.personalizePart",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/store-surface.ts",
+          exportName,
+        })),
+        ...[
+          "reserve",
+          "ingest",
+          "get",
+          "upload",
+          "#uploadClaimed",
+          "#completeUpload",
+          "stop",
+          "authorize",
+          "validateReference",
+          "open",
+          "modelAttachment",
+          "updateProviderAvatar",
+          "reconcileReferences",
+          "scopedAccess.describe",
+          "scopedAccess.open",
+          "scopedAccess.materialize",
+          "scopedAccess.verify",
+        ].map((method) => ({
+          module: "apps/core/src/surface/native/resources.ts",
+          exportName: `NativeResourceService.${method}`,
+        })),
+        ...["retainNativeResource", "releaseNativeResource", "listNativeResourceReferences"].map(
+          (method) => ({
+            module: "apps/core/src/transcript/transcript-store.ts",
+            exportName: `SqliteTranscriptStore.${method}`,
+          }),
+        ),
+        {
+          module: "apps/core/src/mcp/config-file.ts",
+          exportName: "withMcpConfigMutationLock",
+        },
+        ...[
+          "offsetCursor",
+          "NativeSearchService.query",
+          "NativeSearchService.starter",
+          "NativeSearchService.principal",
+          "NativeSearchService.discovery",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/search.ts",
+          exportName,
+        })),
+        ...[
+          "parseExternalThreadId",
+          "owner",
+          "NativeExternalThreads.list",
+          "NativeExternalThreads.read",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/search-external.ts",
+          exportName,
+        })),
+        ...[
+          "openNativeInstallation",
+          "initializeNativeInstallation",
+          "validateNativeInstallation",
+          "canonicalAuthenticator.checkSession",
+          "canonicalAuthenticator.authenticate",
+          "canonicalAuthenticator.reauthenticate",
+          "canonicalAuthenticator.logout",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/installation.ts",
+          exportName,
+        })),
+        ...[
+          "NativeStore.initialize",
+          "NativeStore.initializeDeployment",
+          "NativeStore.getDeployment",
+          "NativeStore.readDeployment",
+          "NativeStore.setDeployment",
 
-              "NativeStore.setInputCanonicalHistoryStart",
-              "NativeStore.cleanupDeletedThread",
-              "NativeStore.lookupInputReceipt",
-              "NativeStore.terminalInputProjection",
-              "NativeStore.listCanonicalRequestIds",
-              "NativeStore.listExpiredThreadIds",
-              "NativeStore.listDirectThreadIds",
-              "NativeStore.listInputReceipts",
-              "NativeStore.listUsers",
-              "NativeStore.listParticipants",
-              "NativeStore.listQueuedInputs",
-              "NativeStore.removeQueuedInput",
-              "NativeStore.beginOutputAttempt",
-              "NativeStore.ensureAgentStream",
-              "NativeStore.findAgentStream",
-              "NativeStore.settleAgentStream",
-              "NativeStore.beginAgentOutput",
-              "NativeStore.getOutputConversation",
-              "NativeStore.getDisplayThread",
-              "NativeStore.authorizeAgentStream",
-              "NativeStore.syncAgentStream",
-              "NativeStore.hydrateAgentStream",
-              "NativeStore.pageAgentStream",
-              "NativeStore.replay",
-              "NativeStore.hydrateConversation",
-              "NativeStore.pageConversation",
-              "NativeStore.cleanupAgentStreams",
-              "NativeStore.projectTurn",
-              "NativeStore.postMessage",
-              "NativeStore.queueSurfaceSend",
-              "NativeStore.hasDeferredUpload",
-              "NativeStore.settleSurfaceSends",
-              "NativeStore.listUnsettledSurfaceSends",
-              "NativeStore.deliverSurfaceSends",
-              "NativeStore.acceptSurfaceInput",
-              "NativeStore.updateSurfaceMessage",
-              "NativeStore.registerPublishedPath",
-              "NativeStore.readPublishedPath",
-              "NativeStore.turnPage",
-              "NativeStore.publishUpload",
-              "NativeStore.cancelUnusedUploads",
-              "NativeStore.getUser",
-              "NativeStore.findUserByProviderId",
-              "NativeStore.upsertUser",
-              "NativeStore.setToolMode",
-              "NativeStore.setAgentIdentity",
-              "NativeStore.setUserProfile",
-              "NativeStore.requireOwner",
-              "NativeStore.getThreadRecord",
-              "NativeStore.authorizeThread",
-              "NativeStore.getThread",
-              "NativeStore.listThreads",
-              "NativeStore.getSidebarPreferences",
-              "NativeStore.configureSidebar",
-              "NativeStore.listSidebar",
-              "NativeStore.moveSidebarThread",
-              "NativeStore.command",
-              "NativeStore.createThread",
-              "NativeStore.updateThread",
-              "NativeStore.shareThread",
-              "NativeStore.window",
-              "NativeStore.hydrate",
-              "NativeStore.getInput",
-              "NativeStore.getInputByDeliveryId",
-              "NativeStore.getInputByRequestId",
-              "NativeStore.findInput",
-              "NativeStore.listPendingInputs",
-              "NativeStore.acceptInput",
-              "NativeStore.prepareInput",
-              "NativeStore.settleInput",
-              "NativeStore.markInputCompleted",
-              "NativeStore.getTurnMessages",
-              "NativeStore.getLatestCanonicalRequestId",
-              "NativeStore.setActiveRun",
-              "NativeStore.cancelRun",
-              "NativeStore.removeInput",
-              "NativeStore.reserveUpload",
-              "NativeStore.getUpload",
-              "NativeStore.readUpload",
-              "NativeStore.claimUpload",
-              "NativeStore.settleUpload",
-              "NativeStore.appendMessage",
-              "NativeStore.beginRewind",
-              "NativeStore.deleteThread",
-              "NativeStore.finishMutation",
-              "NativeStore.listPendingMutations",
-              "NativeStore.pruneReplay",
-            ].map((exportName) => ({
-              module: "src/surface/native/store.ts",
-              exportName,
-            })),
-            ...[
-              "decodeSearchRows",
-              "decodeSearchCount",
-              "NativeSearchStore.searchMessages",
-              "NativeSearchStore.readThread",
-            ].map((exportName) => ({
-              module: "src/surface/native/store-search.ts",
-              exportName,
-            })),
-            ...[
-              "createNativeOutputPublisher.emit.publishAfterPrevious",
-              "createNativeOutputPublisher.emit.publishEvent",
-              "createNativeOutputPublisher.terminal",
-              "createNativeOutputPublisher.captureBarrier",
-              "createNativeBusOutputSink.<callback>",
-            ].map((exportName) => ({
-              module: "src/surface/native/output.ts",
-              exportName,
-            })),
-            ...[
-              "NativeConfigService.read",
-              "NativeConfigService.save",
-              "NativeConfigService.reloadMcp",
-              "NativeConfigService.mcpStatus",
-            ].map((exportName) => ({
-              module: "src/surface/native/config-service.ts",
-              exportName,
-            })),
-            ...[
-              "validateConfigDocument",
-              "configFileSchema",
-              "restartConfigPaths",
-              "ConfigFiles.read",
-              "ConfigFiles.save",
-              "ConfigFiles.patch",
-              "writeAtomic",
-            ].map((exportName) => ({
-              module: "src/runtime/config-files.ts",
-              exportName,
-            })),
-            ...[
-              "decodeNativeMessageRef",
-              "requestProjection.projectProtocolMetadata",
-              "toolTargets.resolveSession",
-            ].map((exportName) => ({
-              module: "src/surface/native/native-protocol.ts",
-              exportName,
-            })),
-            ...["checkNativeRequestOrigin", "sameNativePrincipal"].map((exportName) => ({
-              module: "src/surface/native/auth.ts",
-              exportName,
-            })),
-            ...[
-              "checkSession",
-              "rateLimit",
-              "transport",
-              "verifyPassword",
-              "authenticate",
-              "login",
-              "reauthenticate",
-              "logout",
-            ].map((method) => ({
-              module: "src/surface/native/auth-local.ts",
-              exportName: `createNativeLocalAuthenticator.${method}`,
-            })),
-            ...[
-              "decodeNativeClerkClaims",
-              "createNativeClerkAuthenticator",
-              ...[
-                "checkSession",
-                "authenticate",
-                "reauthenticate",
-                "logout",
-                "lookupUsers",
-                "lookupUser",
-                "updateDisplayName",
-                "updateAvatar",
-                "isUserActive",
-                "isSessionActive",
-                "endSession",
-                "activeSessionIds",
-                "endUserSessions",
-              ].map((method) => `createNativeClerkAuthenticator.gen.<callback@1>.${method}`),
-            ].map((exportName) => ({
-              module: "src/surface/native/auth-clerk.ts",
-              exportName,
-            })),
-            ...[
-              "write",
-              "readSession",
-              "deleteUserSessions",
-              "providerCheck",
-              "confirmUser",
-              "sessionPrincipal",
-              "checkSession",
-              "authenticate",
-              "authenticateProvider",
-              "issue",
-              "extend",
-              "renew",
-              "relink",
-              "linkedProviderSessions",
-              "establish",
-              "listDevices",
-              "reauthenticate",
-              "logout",
-              "deleteSession",
-              "logoutDevice",
-              "logoutAll",
-            ].map((method) => ({
-              module: "src/surface/native/auth-session.ts",
-              exportName: `createNativeSessionAuthenticator.${method}`,
-            })),
-            {
-              module: "src/tool-server/client-arguments.ts",
-              exportName: "applyToolPositionals",
-            },
-            ...["resolveDiscordReferencedMessage", "resolveDiscordReferencedMessages"].map(
-              (exportName) => ({
-                module: "src/surface/discord/discord-reference-enrichment.ts",
-                exportName,
-              }),
-            ),
-            ...[
-              "parsePositiveInt",
-              "parseBenchmarkArgs",
-              "countGlobResult",
-              "countGrepResult",
-              "runCase",
-              "runBenchmark",
-            ].map((exportName) => ({
-              module: "scripts/bench-fs-search.ts",
-              exportName,
-            })),
-            ...[
-              "parseRelativeDurationMs",
-              "parseEpochMs",
-              "resolveOffsetTimeMs",
-              "resolveLookbackDurationMs",
-              "resolveTimeWindow",
-              "DiscoveryService.searchResult",
-              "DiscoveryService.closeResult",
-            ].map((exportName) => ({
-              module: "src/discovery/discovery-service.ts",
-              exportName,
-            })),
-            ...["reloadHeartbeatCoreConfig", "computeHeartbeatCronAtMs"].map((exportName) => ({
-              module: "src/heartbeat/heartbeat-service.ts",
-              exportName,
-            })),
-            {
-              module: "src/shared/req-context.ts",
-              exportName: "decodeRequiredRequestContext",
-            },
-            {
-              module: "src/shared/tool-server-context.ts",
-              exportName: "decodeToolServerHeaders",
-            },
-            ...["resolveToolPathForRequestContextResult", "decodeDataUrlResult"].map(
-              (exportName) => ({
-                module: "src/shared/attachment-utils.ts",
-                exportName,
-              }),
-            ),
-            ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map(
-              (exportName) => ({
-                module: "src/ssh/ssh-config.ts",
-                exportName,
-              }),
-            ),
-            {
-              module: "src/tool-server/tools/programmatic-workflow.ts",
-              exportName: "decodeWorkflowJsonObject",
-            },
-            {
-              module: "src/tool-server/tools/ssh.ts",
-              exportName: "decodeSshProbeOutput",
-            },
-            {
-              module: "src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
-              exportName: "decodeFirecrawlSearchResponse",
-            },
-            {
-              module: "src/tool-server/tools/web-search/firecrawl-permit-pool.ts",
-              exportName: "FirecrawlPermitPool.acquire",
-            },
-            {
-              module: "src/tool-server/tools/web/provider-page-extraction.ts",
-              exportName: "decodeFirecrawlScrapeResponse",
-            },
-            {
-              module: "src/tool-server/tools/onboarding.ts",
-              exportName: "decodeGithubReleaseResponse",
-            },
-            ...[
-              "decodeThreadMaterializerWorkerRequest",
-              "decodeThreadMaterializerWorkerResponse",
-            ].map((exportName) => ({
-              module: "src/conversation/thread-materializer-worker-protocol.ts",
-              exportName,
-            })),
-            ...["decodeGithubAppSecret", "readGithubAppSecretResult"].map((exportName) => ({
-              module: "src/github/github-app.ts",
-              exportName,
-            })),
-            {
-              module: "src/github/github-api.ts",
-              exportName: "decodeGithubApiErrorResponse",
-            },
-            ...["decodeGithubUserTokenSecret", "readGithubUserTokenSecretResult"].map(
-              (exportName) => ({
-                module: "src/github/github-user-token.ts",
-                exportName,
-              }),
-            ),
-            ...["captureGithubWebhookOperation", "superviseGithubWebhookHandler"].map(
-              (exportName) => ({
-                module: "src/github/webhook/github-webhook-server.ts",
-                exportName,
-              }),
-            ),
-            ...CORE_THREAD_PERSISTED_CODECS.map(({ identity }) => identity),
-            ...CORE_THREAD_PERSISTED_CONSUMERS.map(({ identity }) => identity),
-            ...CORE_TRANSCRIPT_PERSISTED_CODECS.map(({ identity }) => identity),
-            ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS.map(({ identity }) => identity),
-            CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER.identity,
-            {
-              module: "src/transcript/claude-attempt-lifecycle.ts",
-              exportName: "CoreClaudeAttemptLifecycle.recordOutcome",
-            },
-            CORE_RESOURCE_PERSISTED_CODEC.identity,
-            CORE_RESOURCE_PERSISTED_CONSUMER.identity,
-            CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity,
-            CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC.identity,
-            CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC.identity,
-            CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity,
-            CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER.identity,
-            CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER.identity,
-            CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER.identity,
-            ...CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS.map(({ identity }) => identity),
-            CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity,
-            CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity,
-            CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER.identity,
-            CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity,
-            CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER.identity,
-            ...CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS.map(({ identity }) => identity),
-            ...CORE_WORKFLOW_STORE_READ_RESULT_APIS,
-            ...[
-              "writeWorkflowValueArtifact",
-              "maintainWorkflowArtifactPublications",
-              "discardPublication",
-              "finishCanonicalPublication",
-              "verifyPublication",
-              "commitAdoptedPublication",
-              "commitAdoptedPublication.useConcurrentCanonical",
-              "reconcilePublication",
-            ].map((exportName) => ({
-              module: "src/workflow/workflow-artifact-store.ts",
-              exportName,
-            })),
-            ...[
-              "beginWorkflowArtifactPublication",
-              "completeWorkflowArtifactPublication",
-              "removeWorkflowArtifactPublication",
-            ].map((method) => ({
-              module: "src/workflow/durable-workflow-store.ts",
-              exportName: `DurableWorkflowStore.${method}`,
-            })),
-            ...CORE_SQLITE_TRANSACTION_CONSUMERS.map(({ identity }) => identity),
-            ...[
-              "SqliteTranscriptStore.getCoreNamedClaudeSessionBinding",
-              "SqliteTranscriptStore.readCoreNamedClaudeSessionBinding",
-              "SqliteTranscriptStore.getCorePrimaryClaudeSessionBinding",
-              "SqliteTranscriptStore.readCorePrimaryClaudeSessionBinding",
-            ].map((exportName) => ({
-              module: "src/transcript/transcript-store.ts",
-              exportName,
-            })),
-            {
-              module: "src/conversation/thread-service.ts",
-              exportName: "ConversationThreadService.search",
-            },
-            {
-              module: "src/conversation/thread-service.ts",
-              exportName: "ConversationThreadService.read",
-            },
-            {
-              module: "src/conversation/thread-service.ts",
-              exportName: "ConversationThreadService.metadata",
-            },
-            {
-              module: "src/surface/bridge/bus-agent-runner.ts",
-              exportName: "startBusAgentRunner.handleCmdRequestMessage",
-            },
-            ...[
-              ["src/tool-server/tools/attachment.ts", "Attachment.call"],
-              ["src/tool-server/tools/codex.ts", "Codex.call"],
-              ["src/tool-server/tools/config.ts", "ConfigManagement.call"],
-              ["src/tool-server/tools/conversation-thread.ts", "ConversationThread.call"],
-              ["src/tool-server/tools/discovery.ts", "Discovery.call"],
-              ["src/tool-server/tools/generate.ts", "Generate.call"],
-              ["src/tool-server/tools/mcp.ts", "McpManagement.call"],
-              ["src/tool-server/tools/onboarding.ts", "Onboarding.call"],
-              ["src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.call"],
-              ["src/tool-server/tools/resource.ts", "Resource.call"],
-              ["src/tool-server/tools/skills.ts", "Skills.call"],
-              ["src/tool-server/tools/ssh.ts", "SSH.call"],
-              ["src/tool-server/tools/surface.ts", "Surface.call"],
-              ["src/tool-server/tools/web.ts", "Web.call"],
-            ].map(([module, exportName]) => ({
-              module: module!,
-              exportName: exportName!,
-            })),
-          ]
-        : []),
+          "NativeStore.setInputCanonicalHistoryStart",
+          "NativeStore.cleanupDeletedThread",
+          "NativeStore.lookupInputReceipt",
+          "NativeStore.terminalInputProjection",
+          "NativeStore.listCanonicalRequestIds",
+          "NativeStore.listExpiredThreadIds",
+          "NativeStore.listDirectThreadIds",
+          "NativeStore.listInputReceipts",
+          "NativeStore.listUsers",
+          "NativeStore.listParticipants",
+          "NativeStore.listQueuedInputs",
+          "NativeStore.removeQueuedInput",
+          "NativeStore.beginOutputAttempt",
+          "NativeStore.ensureAgentStream",
+          "NativeStore.findAgentStream",
+          "NativeStore.settleAgentStream",
+          "NativeStore.beginAgentOutput",
+          "NativeStore.getOutputConversation",
+          "NativeStore.getDisplayThread",
+          "NativeStore.authorizeAgentStream",
+          "NativeStore.syncAgentStream",
+          "NativeStore.hydrateAgentStream",
+          "NativeStore.pageAgentStream",
+          "NativeStore.replay",
+          "NativeStore.hydrateConversation",
+          "NativeStore.pageConversation",
+          "NativeStore.cleanupAgentStreams",
+          "NativeStore.projectTurn",
+          "NativeStore.postMessage",
+          "NativeStore.queueSurfaceSend",
+          "NativeStore.hasDeferredUpload",
+          "NativeStore.settleSurfaceSends",
+          "NativeStore.listUnsettledSurfaceSends",
+          "NativeStore.deliverSurfaceSends",
+          "NativeStore.acceptSurfaceInput",
+          "NativeStore.updateSurfaceMessage",
+          "NativeStore.registerPublishedPath",
+          "NativeStore.readPublishedPath",
+          "NativeStore.turnPage",
+          "NativeStore.publishUpload",
+          "NativeStore.cancelUnusedUploads",
+          "NativeStore.getUser",
+          "NativeStore.findUserByProviderId",
+          "NativeStore.upsertUser",
+          "NativeStore.setToolMode",
+          "NativeStore.setAgentIdentity",
+          "NativeStore.setUserProfile",
+          "NativeStore.requireOwner",
+          "NativeStore.getThreadRecord",
+          "NativeStore.authorizeThread",
+          "NativeStore.getThread",
+          "NativeStore.listThreads",
+          "NativeStore.getSidebarPreferences",
+          "NativeStore.configureSidebar",
+          "NativeStore.listSidebar",
+          "NativeStore.moveSidebarThread",
+          "NativeStore.command",
+          "NativeStore.createThread",
+          "NativeStore.updateThread",
+          "NativeStore.shareThread",
+          "NativeStore.window",
+          "NativeStore.hydrate",
+          "NativeStore.getInput",
+          "NativeStore.getInputByDeliveryId",
+          "NativeStore.getInputByRequestId",
+          "NativeStore.findInput",
+          "NativeStore.listPendingInputs",
+          "NativeStore.acceptInput",
+          "NativeStore.prepareInput",
+          "NativeStore.settleInput",
+          "NativeStore.markInputCompleted",
+          "NativeStore.getTurnMessages",
+          "NativeStore.getLatestCanonicalRequestId",
+          "NativeStore.setActiveRun",
+          "NativeStore.cancelRun",
+          "NativeStore.removeInput",
+          "NativeStore.reserveUpload",
+          "NativeStore.getUpload",
+          "NativeStore.readUpload",
+          "NativeStore.claimUpload",
+          "NativeStore.settleUpload",
+          "NativeStore.appendMessage",
+          "NativeStore.beginRewind",
+          "NativeStore.deleteThread",
+          "NativeStore.finishMutation",
+          "NativeStore.listPendingMutations",
+          "NativeStore.pruneReplay",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/store.ts",
+          exportName,
+        })),
+        ...[
+          "decodeSearchRows",
+          "decodeSearchCount",
+          "NativeSearchStore.searchMessages",
+          "NativeSearchStore.readThread",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/store-search.ts",
+          exportName,
+        })),
+        ...[
+          "createNativeOutputPublisher.emit.publishAfterPrevious",
+          "createNativeOutputPublisher.emit.publishEvent",
+          "createNativeOutputPublisher.terminal",
+          "createNativeOutputPublisher.captureBarrier",
+          "createNativeBusOutputSink.<callback>",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/output.ts",
+          exportName,
+        })),
+        ...[
+          "NativeConfigService.read",
+          "NativeConfigService.save",
+          "NativeConfigService.reloadMcp",
+          "NativeConfigService.mcpStatus",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/config-service.ts",
+          exportName,
+        })),
+        ...[
+          "validateConfigDocument",
+          "configFileSchema",
+          "restartConfigPaths",
+          "ConfigFiles.read",
+          "ConfigFiles.save",
+          "ConfigFiles.patch",
+          "writeAtomic",
+        ].map((exportName) => ({
+          module: "apps/core/src/runtime/config-files.ts",
+          exportName,
+        })),
+        ...[
+          "decodeNativeMessageRef",
+          "requestProjection.projectProtocolMetadata",
+          "toolTargets.resolveSession",
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/native-protocol.ts",
+          exportName,
+        })),
+        ...["checkNativeRequestOrigin", "sameNativePrincipal"].map((exportName) => ({
+          module: "apps/core/src/surface/native/auth.ts",
+          exportName,
+        })),
+        ...[
+          "checkSession",
+          "rateLimit",
+          "transport",
+          "verifyPassword",
+          "authenticate",
+          "login",
+          "reauthenticate",
+          "logout",
+        ].map((method) => ({
+          module: "apps/core/src/surface/native/auth-local.ts",
+          exportName: `createNativeLocalAuthenticator.${method}`,
+        })),
+        ...[
+          "decodeNativeClerkClaims",
+          "createNativeClerkAuthenticator",
+          ...[
+            "checkSession",
+            "authenticate",
+            "reauthenticate",
+            "logout",
+            "lookupUsers",
+            "lookupUser",
+            "updateDisplayName",
+            "updateAvatar",
+            "isUserActive",
+            "isSessionActive",
+            "endSession",
+            "activeSessionIds",
+            "endUserSessions",
+          ].map((method) => `createNativeClerkAuthenticator.gen.<callback@1>.${method}`),
+        ].map((exportName) => ({
+          module: "apps/core/src/surface/native/auth-clerk.ts",
+          exportName,
+        })),
+        ...[
+          "write",
+          "readSession",
+          "deleteUserSessions",
+          "providerCheck",
+          "confirmUser",
+          "sessionPrincipal",
+          "checkSession",
+          "authenticate",
+          "authenticateProvider",
+          "issue",
+          "extend",
+          "renew",
+          "relink",
+          "linkedProviderSessions",
+          "establish",
+          "listDevices",
+          "reauthenticate",
+          "logout",
+          "deleteSession",
+          "logoutDevice",
+          "logoutAll",
+        ].map((method) => ({
+          module: "apps/core/src/surface/native/auth-session.ts",
+          exportName: `createNativeSessionAuthenticator.${method}`,
+        })),
+        {
+          module: "apps/core/src/tool-server/client-arguments.ts",
+          exportName: "applyToolPositionals",
+        },
+        ...["resolveDiscordReferencedMessage", "resolveDiscordReferencedMessages"].map(
+          (exportName) => ({
+            module: "apps/core/src/surface/discord/discord-reference-enrichment.ts",
+            exportName,
+          }),
+        ),
+        ...[
+          "parsePositiveInt",
+          "parseBenchmarkArgs",
+          "countGlobResult",
+          "countGrepResult",
+          "runCase",
+          "runBenchmark",
+        ].map((exportName) => ({
+          module: "apps/core/scripts/bench-fs-search.ts",
+          exportName,
+        })),
+        ...[
+          "parseRelativeDurationMs",
+          "parseEpochMs",
+          "resolveOffsetTimeMs",
+          "resolveLookbackDurationMs",
+          "resolveTimeWindow",
+          "DiscoveryService.searchResult",
+          "DiscoveryService.closeResult",
+        ].map((exportName) => ({
+          module: "apps/core/src/discovery/discovery-service.ts",
+          exportName,
+        })),
+        ...["reloadHeartbeatCoreConfig", "computeHeartbeatCronAtMs"].map((exportName) => ({
+          module: "apps/core/src/heartbeat/heartbeat-service.ts",
+          exportName,
+        })),
+        {
+          module: "apps/core/src/shared/req-context.ts",
+          exportName: "decodeRequiredRequestContext",
+        },
+        {
+          module: "apps/core/src/shared/tool-server-context.ts",
+          exportName: "decodeToolServerHeaders",
+        },
+        ...["resolveToolPathForRequestContextResult", "decodeDataUrlResult"].map((exportName) => ({
+          module: "apps/core/src/shared/attachment-utils.ts",
+          exportName,
+        })),
+        ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map((exportName) => ({
+          module: "apps/core/src/ssh/ssh-config.ts",
+          exportName,
+        })),
+        {
+          module: "apps/core/src/tool-server/tools/programmatic-workflow.ts",
+          exportName: "decodeWorkflowJsonObject",
+        },
+        {
+          module: "apps/core/src/tool-server/tools/ssh.ts",
+          exportName: "decodeSshProbeOutput",
+        },
+        {
+          module: "apps/core/src/tool-server/tools/web-search/firecrawl-web-search-provider.ts",
+          exportName: "decodeFirecrawlSearchResponse",
+        },
+        {
+          module: "apps/core/src/tool-server/tools/web-search/firecrawl-permit-pool.ts",
+          exportName: "FirecrawlPermitPool.acquire",
+        },
+        {
+          module: "apps/core/src/tool-server/tools/web/provider-page-extraction.ts",
+          exportName: "decodeFirecrawlScrapeResponse",
+        },
+        {
+          module: "apps/core/src/tool-server/tools/onboarding.ts",
+          exportName: "decodeGithubReleaseResponse",
+        },
+        ...["decodeThreadMaterializerWorkerRequest", "decodeThreadMaterializerWorkerResponse"].map(
+          (exportName) => ({
+            module: "apps/core/src/conversation/thread-materializer-worker-protocol.ts",
+            exportName,
+          }),
+        ),
+        ...["decodeGithubAppSecret", "readGithubAppSecretResult"].map((exportName) => ({
+          module: "apps/core/src/github/github-app.ts",
+          exportName,
+        })),
+        {
+          module: "apps/core/src/github/github-api.ts",
+          exportName: "decodeGithubApiErrorResponse",
+        },
+        ...["decodeGithubUserTokenSecret", "readGithubUserTokenSecretResult"].map((exportName) => ({
+          module: "apps/core/src/github/github-user-token.ts",
+          exportName,
+        })),
+        ...["captureGithubWebhookOperation", "superviseGithubWebhookHandler"].map((exportName) => ({
+          module: "apps/core/src/github/webhook/github-webhook-server.ts",
+          exportName,
+        })),
+        ...CORE_THREAD_PERSISTED_CODECS.map(({ identity }) => identity),
+        ...CORE_THREAD_PERSISTED_CONSUMERS.map(({ identity }) => identity),
+        ...CORE_TRANSCRIPT_PERSISTED_CODECS.map(({ identity }) => identity),
+        ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS.map(({ identity }) => identity),
+        CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER.identity,
+        {
+          module: "apps/core/src/transcript/claude-attempt-lifecycle.ts",
+          exportName: "CoreClaudeAttemptLifecycle.recordOutcome",
+        },
+        CORE_RESOURCE_PERSISTED_CODEC.identity,
+        CORE_RESOURCE_PERSISTED_CONSUMER.identity,
+        CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity,
+        CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC.identity,
+        CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC.identity,
+        CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity,
+        CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER.identity,
+        CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER.identity,
+        CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER.identity,
+        ...CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS.map(({ identity }) => identity),
+        CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity,
+        CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity,
+        CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER.identity,
+        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity,
+        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER.identity,
+        ...CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS.map(({ identity }) => identity),
+        ...CORE_WORKFLOW_STORE_READ_RESULT_APIS,
+        ...[
+          "writeWorkflowValueArtifact",
+          "maintainWorkflowArtifactPublications",
+          "discardPublication",
+          "finishCanonicalPublication",
+          "verifyPublication",
+          "commitAdoptedPublication",
+          "commitAdoptedPublication.useConcurrentCanonical",
+          "reconcilePublication",
+        ].map((exportName) => ({
+          module: "apps/core/src/workflow/workflow-artifact-store.ts",
+          exportName,
+        })),
+        ...[
+          "beginWorkflowArtifactPublication",
+          "completeWorkflowArtifactPublication",
+          "removeWorkflowArtifactPublication",
+        ].map((method) => ({
+          module: "apps/core/src/workflow/durable-workflow-store.ts",
+          exportName: `DurableWorkflowStore.${method}`,
+        })),
+        ...CORE_SQLITE_TRANSACTION_CONSUMERS.map(({ identity }) => identity),
+        ...[
+          "SqliteTranscriptStore.getCoreNamedClaudeSessionBinding",
+          "SqliteTranscriptStore.readCoreNamedClaudeSessionBinding",
+          "SqliteTranscriptStore.getCorePrimaryClaudeSessionBinding",
+          "SqliteTranscriptStore.readCorePrimaryClaudeSessionBinding",
+        ].map((exportName) => ({
+          module: "apps/core/src/transcript/transcript-store.ts",
+          exportName,
+        })),
+        {
+          module: "apps/core/src/conversation/thread-service.ts",
+          exportName: "ConversationThreadService.search",
+        },
+        {
+          module: "apps/core/src/conversation/thread-service.ts",
+          exportName: "ConversationThreadService.read",
+        },
+        {
+          module: "apps/core/src/conversation/thread-service.ts",
+          exportName: "ConversationThreadService.metadata",
+        },
+        {
+          module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
+          exportName: "startBusAgentRunner.handleCmdRequestMessage",
+        },
+        ...[
+          ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.call"],
+          ["apps/core/src/tool-server/tools/codex.ts", "Codex.call"],
+          ["apps/core/src/tool-server/tools/config.ts", "ConfigManagement.call"],
+          ["apps/core/src/tool-server/tools/conversation-thread.ts", "ConversationThread.call"],
+          ["apps/core/src/tool-server/tools/discovery.ts", "Discovery.call"],
+          ["apps/core/src/tool-server/tools/generate.ts", "Generate.call"],
+          ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.call"],
+          ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.call"],
+          ["apps/core/src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.call"],
+          ["apps/core/src/tool-server/tools/resource.ts", "Resource.call"],
+          ["apps/core/src/tool-server/tools/skills.ts", "Skills.call"],
+          ["apps/core/src/tool-server/tools/ssh.ts", "SSH.call"],
+          ["apps/core/src/tool-server/tools/surface.ts", "Surface.call"],
+          ["apps/core/src/tool-server/tools/web.ts", "Web.call"],
+        ].map(([module, exportName]) => ({
+          module: module!,
+          exportName: exportName!,
+        })),
+      ]),
       ...(root === "packages/plugin-runtime"
         ? [
             {
@@ -5143,167 +5147,163 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
           ]
         : []),
-      ...(root === "apps/core"
-        ? [
-            {
-              module: "src/mcp/config-file.ts",
-              exportName: "readMcpConfigFile",
-            },
-            {
-              module: "src/mcp/config-file.ts",
-              exportName: "writeMcpConfigFileAtomic",
-            },
-            {
-              module: "src/mcp/config-file.ts",
-              exportName: "mutateMcpConfigFile",
-            },
-            ...[
-              "resolveMcpOAuthCredentialPathResult",
-              "readMcpOAuthCredentialFileResult",
-              "writeMcpOAuthCredentialFileAtomicResult",
-              "updateMcpOAuthCredentialFileResult",
-            ].map((exportName) => ({
-              module: "src/mcp/credential-file.ts",
-              exportName,
-            })),
-            ...[
-              "captureOAuthAttempt",
-              "McpOAuthProvider.startAuthorizationResult",
-              "McpOAuthProvider.completeAuthorizationResult",
-              "McpOAuthProvider.createPendingAuthorization",
-              "McpOAuthProviderService.startAuthorizationResult",
-            ].map((exportName) => ({
-              module: "src/mcp/oauth-provider.ts",
-              exportName,
-            })),
-            {
-              module: "src/mcp/value-source.ts",
-              exportName: "resolveJsonPointer",
-            },
-            {
-              module: "src/mcp/value-source.ts",
-              exportName: "resolveMcpValueSource",
-            },
-            {
-              module: "src/mcp/value-source.ts",
-              exportName: "resolveMcpValueSourceMap",
-            },
-            {
-              module: "src/mcp/value-source.ts",
-              exportName: "validateHttpHeaders",
-            },
-            {
-              module: "src/workflow/workflow-action-resolver.ts",
-              exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
-            },
-            {
-              module: "src/workflow/workflow-action-resolver.ts",
-              exportName: "startWorkflowActionResolver.stopWorkflowActionSubscriptionResult",
-            },
-            {
-              module: "src/workflow/workflow-action-resolver.ts",
-              exportName: "captureWorkflowActionOutboxPublication",
-            },
-            {
-              module: "src/workflow/workflow-progress-projector.ts",
-              exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
-            },
-            {
-              module: "src/workflow/workflow-progress-projector.ts",
-              exportName: "WorkflowProgressProjector.stopWorkflowProgressSubscriptionResult",
-            },
-            ...[
-              "startWorkflowWaitResolverResult",
-              "acquireLeaseResult",
-              "startWorkflowWaitSubscriptionResult",
-              "captureWorkflowWaitResolverTrim",
-              "captureWorkflowWaitResolverConsumerGroupRetirement",
-              "failWorkflowWaitResolverActivation",
-              "activateSubscriptionResult",
-              "recoverSubscriptionResult",
-              "stopWorkflowWaitSubscriptionResult",
-              "stopWorkflowWaitResolverResult",
-              "captureWorkflowWaitResolverBarrierPublication",
-              "reconcileTimersResult",
-              "captureWorkflowWaitResolverWakeupPublication",
-            ].map((exportName) => ({
-              module: "src/workflow/workflow-wait-resolver.ts",
-              exportName: `WorkflowWaitResolver.${exportName}`,
-            })),
-            {
-              module: "src/workflow/workflow-engine.ts",
-              exportName: "WorkflowEngine.startWakeSubscription",
-            },
-            {
-              module: "src/workflow/workflow-engine.ts",
-              exportName: "runWorkflowTimerTick",
-            },
-            {
-              module: "src/workflow/workflow-engine.ts",
-              exportName: "captureWorkflowTerminalReceiptAdoption",
-            },
-            {
-              module: "src/workflow/workflow-engine.ts",
-              exportName: "captureWorkflowIdleCancellationPublication",
-            },
-            {
-              module: "src/workflow/workflow-engine.ts",
-              exportName: "fetchWorkflowTerminalReceipt",
-            },
-          ]
-        : []),
-      ...(STAGE_3_OPERATIONAL_RESULT_APIS.get(root) ?? []),
+      ...routeRegistrations(root, [
+        {
+          module: "apps/core/src/mcp/config-file.ts",
+          exportName: "readMcpConfigFile",
+        },
+        {
+          module: "apps/core/src/mcp/config-file.ts",
+          exportName: "writeMcpConfigFileAtomic",
+        },
+        {
+          module: "apps/core/src/mcp/config-file.ts",
+          exportName: "mutateMcpConfigFile",
+        },
+        ...[
+          "resolveMcpOAuthCredentialPathResult",
+          "readMcpOAuthCredentialFileResult",
+          "writeMcpOAuthCredentialFileAtomicResult",
+          "updateMcpOAuthCredentialFileResult",
+        ].map((exportName) => ({
+          module: "apps/core/src/mcp/credential-file.ts",
+          exportName,
+        })),
+        ...[
+          "captureOAuthAttempt",
+          "McpOAuthProvider.startAuthorizationResult",
+          "McpOAuthProvider.completeAuthorizationResult",
+          "McpOAuthProvider.createPendingAuthorization",
+          "McpOAuthProviderService.startAuthorizationResult",
+        ].map((exportName) => ({
+          module: "apps/core/src/mcp/oauth-provider.ts",
+          exportName,
+        })),
+        {
+          module: "apps/core/src/mcp/value-source.ts",
+          exportName: "resolveJsonPointer",
+        },
+        {
+          module: "apps/core/src/mcp/value-source.ts",
+          exportName: "resolveMcpValueSource",
+        },
+        {
+          module: "apps/core/src/mcp/value-source.ts",
+          exportName: "resolveMcpValueSourceMap",
+        },
+        {
+          module: "apps/core/src/mcp/value-source.ts",
+          exportName: "validateHttpHeaders",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          exportName: "startWorkflowActionResolver.stopWorkflowActionSubscriptionResult",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          exportName: "captureWorkflowActionOutboxPublication",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-progress-projector.ts",
+          exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-progress-projector.ts",
+          exportName: "WorkflowProgressProjector.stopWorkflowProgressSubscriptionResult",
+        },
+        ...[
+          "startWorkflowWaitResolverResult",
+          "acquireLeaseResult",
+          "startWorkflowWaitSubscriptionResult",
+          "captureWorkflowWaitResolverTrim",
+          "captureWorkflowWaitResolverConsumerGroupRetirement",
+          "failWorkflowWaitResolverActivation",
+          "activateSubscriptionResult",
+          "recoverSubscriptionResult",
+          "stopWorkflowWaitSubscriptionResult",
+          "stopWorkflowWaitResolverResult",
+          "captureWorkflowWaitResolverBarrierPublication",
+          "reconcileTimersResult",
+          "captureWorkflowWaitResolverWakeupPublication",
+        ].map((exportName) => ({
+          module: "apps/core/src/workflow/workflow-wait-resolver.ts",
+          exportName: `WorkflowWaitResolver.${exportName}`,
+        })),
+        {
+          module: "apps/core/src/workflow/workflow-engine.ts",
+          exportName: "WorkflowEngine.startWakeSubscription",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-engine.ts",
+          exportName: "runWorkflowTimerTick",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-engine.ts",
+          exportName: "captureWorkflowTerminalReceiptAdoption",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-engine.ts",
+          exportName: "captureWorkflowIdleCancellationPublication",
+        },
+        {
+          module: "apps/core/src/workflow/workflow-engine.ts",
+          exportName: "fetchWorkflowTerminalReceipt",
+        },
+      ]),
+      ...registrationsOf(STAGE_3_OPERATIONAL_RESULT_APIS, root),
     ],
-    taggedErrorFormatters: [
-      ...(root === "apps/core"
-        ? [
-            {
-              kind: "external" as const,
-              package: "@stanley2058/lilac-utils",
-              exportName: "formatTaggedErrorForLog",
-            },
-            {
-              kind: "local" as const,
-              module: "src/tool-server/create-tool-server.ts",
-              exportName: "toolServerTaggedErrorLogProjection",
-            },
-            ...["formatBridgeLogContext", "formatBridgeTaggedErrorForLog"].map((exportName) => ({
-              kind: "local" as const,
-              module: "src/surface/bridge/bridge-log.ts",
-              exportName,
-            })),
-            {
-              kind: "local" as const,
-              module: "src/agent/claude-composition.ts",
-              exportName: "formatClaudeLifecycleLogFields",
-            },
-          ]
-        : []),
-    ],
+    taggedErrorFormatters: registrationRouter
+      .routeSinks(root, TAGGED_ERROR_FORMATTERS)
+      .map(({ sink }) => sink),
     name: root,
     packageName,
     root,
     tsconfig: `${root}/tsconfig.json`,
   } satisfies WorkspaceArchitecture;
+  return { ...registrations, ruleZones: ruleZonesOf(registrations) };
 });
 
-function preciseExceptionAdapterKey(
+function exceptionAdapterKey(
   workspace: string,
-  module: string,
-  exportName: string,
-  direction: ExceptionAdapter["direction"],
+  { module, exportName }: SymbolIdentity,
+  direction: ExceptionDirection,
 ): string {
   return `${workspace}\0${module}\0${exportName}\0${direction}`;
 }
 
-const PRECISE_EXCEPTION_ADAPTER_KEYS = new Set(
-  Object.entries(PRECISE_EXCEPTION_IDENTITIES).flatMap(([workspace, identities]) =>
-    identities.map(([module, exportName]) => {
-      const signalDirection = exportName.startsWith("preserve")
-        ? ("observe-panic" as const)
-        : ("signal-host" as const);
-      return preciseExceptionAdapterKey(workspace, module, exportName, signalDirection);
-    }),
+/** What `PRECISE_EXCEPTION_IDENTITIES` claims about a callable follows from its name. */
+function preciseExceptionDirection(exportName: string): ExceptionDirection {
+  return exportName.startsWith("preserve") ? "observe-panic" : "signal-host";
+}
+
+const PRECISE_EXCEPTION_ADAPTER_KEYS = new Set([
+  ...Object.entries(PRECISE_EXCEPTION_IDENTITIES).flatMap(([workspace, identities]) =>
+    identities.map(([module, exportName]) =>
+      exceptionAdapterKey(workspace, { module, exportName }, preciseExceptionDirection(exportName)),
+    ),
+  ),
+  ...FINAL_EXCEPTION_IDENTITIES.signals.map((identity) =>
+    exceptionAdapterKey(
+      identity.workspace,
+      identity,
+      preciseExceptionDirection(identity.exportName),
+    ),
+  ),
+]);
+
+const REVIEWED_PANIC_ADAPTER_KEYS = new Set(
+  FINAL_EXCEPTION_IDENTITIES.reviewedPanics.map((identity) =>
+    exceptionAdapterKey(identity.workspace, identity, "observe-panic"),
+  ),
+);
+
+const FATAL_SIGNAL_ADAPTER_KEYS = new Set(
+  FINAL_EXCEPTION_IDENTITIES.fatalSignals.map((identity) =>
+    exceptionAdapterKey(identity.workspace, identity, "signal-host"),
   ),
 );
 
@@ -5322,34 +5322,10 @@ function exceptionAdapterProvenance(
   workspace: string,
   adapter: ExceptionAdapter,
 ): ExceptionAdapterProvenance {
-  const { module, exportName } = adapter.identity;
-  if (
-    PRECISE_EXCEPTION_ADAPTER_KEYS.has(
-      preciseExceptionAdapterKey(workspace, module, exportName, adapter.direction),
-    )
-  ) {
-    return "precise-exception-identities";
-  }
-  if (
-    workspace === "apps/core" &&
-    adapter.direction === "observe-panic" &&
-    CORE_REVIEWED_PANIC_IDENTITIES.some(
-      ([candidateModule, candidateExport]) =>
-        candidateModule === module && candidateExport === exportName,
-    )
-  ) {
-    return "core-reviewed-panic-identities";
-  }
-  if (
-    workspace === "apps/core" &&
-    adapter.direction === "signal-host" &&
-    CORE_FATAL_SIGNAL_IDENTITIES.some(
-      ([candidateModule, candidateExport]) =>
-        candidateModule === module && candidateExport === exportName,
-    )
-  ) {
-    return "core-fatal-signal-identities";
-  }
+  const key = exceptionAdapterKey(workspace, adapter.identity, adapter.direction);
+  if (PRECISE_EXCEPTION_ADAPTER_KEYS.has(key)) return "precise-exception-identities";
+  if (REVIEWED_PANIC_ADAPTER_KEYS.has(key)) return "core-reviewed-panic-identities";
+  if (FATAL_SIGNAL_ADAPTER_KEYS.has(key)) return "core-fatal-signal-identities";
   return "workspace-reviewed-manifest";
 }
 
@@ -5509,7 +5485,7 @@ function requireUniqueValues(values: readonly string[], description: string): Se
 }
 
 function requiredExactRuleModules(
-  workspace: WorkspaceArchitecture,
+  workspace: Omit<WorkspaceArchitecture, "ruleZones">,
 ): ReadonlyMap<ArchitectureRule, ReadonlySet<string>> {
   const modules = new Map<ArchitectureRule, Set<string>>();
   const add = (rule: ArchitectureRule, module: string): void => {
@@ -5585,16 +5561,18 @@ export function assertBlobStorageArchitecturePolicyIntegrity(
       `Blob storage workspace ${policy.storageWorkspace} must own package ${policy.storagePackage}.`,
     );
   }
-  if (!manifest.workspaces.some((workspace) => workspace.name === policy.coreWorkspace)) {
-    throw new Error(
-      `Blob storage policy references missing Core workspace ${policy.coreWorkspace}.`,
-    );
+  const inactiveExemption = policy.inlineBlobExemptWorkspaces.find(
+    (name) => !manifest.workspaces.some((workspace) => workspace.name === name),
+  );
+  if (inactiveExemption) {
+    throw new Error(`Blob storage policy exempts inactive workspace ${inactiveExemption}.`);
   }
   for (const registrations of [
     policy.eventSchemaModules,
     policy.adapterFactoryOwners,
     policy.closeOwnerModules,
     policy.materializationModules,
+    policy.allowedBlobColumns,
   ]) {
     const seen = new Set<string>();
     for (const registration of registrations) {
@@ -5615,7 +5593,6 @@ export function assertBlobStorageArchitecturePolicyIntegrity(
     }
   }
   requireUniqueValues(policy.adapterFactoryExports, "blob storage adapter factory exports");
-  requireUniqueValues(policy.allowedCoreBlobColumns, "allowed Core SQLite BLOB columns");
 }
 
 export function assertArchitectureManifestIntegrity(manifest: ArchitectureManifest): void {

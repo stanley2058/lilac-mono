@@ -77,7 +77,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn declares(&mut self, declaration: Node, target: &PackageIdentity) -> bool {
+    pub fn declares(&mut self, declaration: Node, target: &PackageIdentity) -> bool {
         let Some(root) = self.identity_root(Some(&target.package_name)) else {
             return false;
         };

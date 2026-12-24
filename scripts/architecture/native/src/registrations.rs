@@ -60,6 +60,11 @@ pub fn registration_checks(ws: &'static Workspace) -> Vec<RegistrationCheck> {
         |api| &api.module,
         |cx, api| cx.assert_operational_result_api_resolves(api),
     );
+    checks.add(
+        &ws.compatibility_outputs,
+        |output| output.sink.local().map_or("", |identity| &identity.module),
+        |cx, output| cx.assert_compatibility_output_resolves(&output.sink),
+    );
     let start = checks.0.len();
     checks.add(
         &ws.exception_adapters,
@@ -70,7 +75,7 @@ pub fn registration_checks(ws: &'static Workspace) -> Vec<RegistrationCheck> {
     checks.add(
         std::slice::from_ref(ws),
         |_| "",
-        |cx, _| cx.assert_core_final_exception_adapters_resolve(),
+        |cx, _| cx.assert_final_exception_adapters_resolve(),
     );
     checks.add(
         &ws.event_delivery_consumers,

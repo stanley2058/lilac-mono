@@ -4,16 +4,16 @@ import { ANALYZER_BINARY, ANALYZER_TARGET } from "./build.ts";
 import type {
   ApprovedExceptionAdapter,
   BlobStorageArchitecturePolicy,
+  FinalExceptionIdentities,
   SymbolIdentity,
   WorkspaceArchitecture,
 } from "./manifest.ts";
-import { BLOB_STORAGE_ARCHITECTURE_POLICY, PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
-import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 import {
-  CORE_FATAL_SIGNAL_IDENTITIES,
-  CORE_REVIEWED_PANIC_IDENTITIES,
-  PRECISE_EXCEPTION_IDENTITIES,
-} from "./precise-exception-identities.ts";
+  BLOB_STORAGE_ARCHITECTURE_POLICY,
+  FINAL_EXCEPTION_IDENTITIES,
+  PERSISTED_CODEC_FIXTURE_CASES,
+} from "./manifest.ts";
+import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 import {
   CANONICAL_RECORD_GUARDS,
   PRODUCTION_FILE_EXCLUSIONS,
@@ -44,6 +44,8 @@ export interface WorkspaceAnalysis {
   readonly eventDeliveryApiPackages: readonly string[];
   readonly persistence: ActivePersistenceInfrastructure;
   readonly approvedExceptionAdapters: readonly ApprovedExceptionAdapter[];
+  /** Callables of every workspace that signal a host failure. */
+  readonly signalHosts: readonly PackageIdentity[];
 }
 
 export type WorkspaceOutcome =
@@ -75,15 +77,11 @@ interface AnalyzerResponse {
   readonly syntax: SyntaxOutcome | null;
 }
 
-type CoreIdentity = readonly [module: string, exportName: string, ...details: unknown[]];
-
 export interface AnalysisOptions {
   /** Checkers per workspace, in place of the number that suits its size. */
   readonly checkers?: number;
   readonly cacheFile?: string;
-  readonly coreSignalIdentities?: readonly CoreIdentity[];
-  readonly coreReviewedPanicIdentities?: readonly CoreIdentity[];
-  readonly coreFatalSignalIdentities?: readonly CoreIdentity[];
+  readonly finalExceptionIdentities?: FinalExceptionIdentities;
 }
 
 /** Answers in the order of the workspaces. Uses the analyzer as built. */
@@ -169,15 +167,7 @@ function encodeRequest(
       architectureRules: ARCHITECTURE_RULES,
       productionFileExclusions,
       persistedCodecFixtureCases: PERSISTED_CODEC_FIXTURE_CASES,
-      coreSignalIdentities: identityPairs(
-        options.coreSignalIdentities ?? PRECISE_EXCEPTION_IDENTITIES["apps/core"],
-      ),
-      coreReviewedPanicIdentities: identityPairs(
-        options.coreReviewedPanicIdentities ?? CORE_REVIEWED_PANIC_IDENTITIES,
-      ),
-      coreFatalSignalIdentities: identityPairs(
-        options.coreFatalSignalIdentities ?? CORE_FATAL_SIGNAL_IDENTITIES,
-      ),
+      finalExceptionIdentities: options.finalExceptionIdentities ?? FINAL_EXCEPTION_IDENTITIES,
     },
     analyses,
     syntax: scan && {
@@ -199,10 +189,4 @@ function decodeResponse(output: string, expected: number): AnalyzerResponse {
     throw new Error(`The architecture analyzer judged ${judged} of ${expected} workspaces.`);
   }
   return response;
-}
-
-function identityPairs(
-  identities: readonly CoreIdentity[],
-): readonly (readonly [module: string, exportName: string])[] {
-  return identities.map(([module, exportName]) => [module, exportName]);
 }
