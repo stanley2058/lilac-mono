@@ -49,6 +49,7 @@
     "@stanley2058/lilac-plugin-runtime": "workspace:*",
     "@stanley2058/lilac-request-delivery": "workspace:*",
     "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-surface-discord": "workspace:*",
     "@stanley2058/lilac-surface-github": "workspace:*",
     "@stanley2058/lilac-tool-results": "workspace:*",
     "@stanley2058/lilac-transcript": "workspace:*",
@@ -67,7 +68,6 @@
     "jose": "6.2.12",
     "mdast": "^3.0.0",
     "mdast-util-from-markdown": "^2.0.3",
-    "mdast-util-gfm": "^3.1.0",
     "metascraper": "^5.58.1",
     "metascraper-description": "^5.56.2",
     "metascraper-image": "^5.56.2",
@@ -75,7 +75,6 @@
     "metascraper-title": "^5.56.2",
     "micromark-extension-gfm": "^3.0.0",
     "playwright": "^1.59.1",
-    "remend": "^1.3.0",
     "superjson": "^2.2.6",
     "web-push": "^3.6.7",
     "zod": "^4.3.6"

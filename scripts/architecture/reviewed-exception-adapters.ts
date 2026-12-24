@@ -287,7 +287,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/discord/discord-adapter.ts",
+      module: "packages/surface-discord/src/discord-adapter.ts",
       exportName: "DiscordAdapter.reportDetachedPanic.queueMicrotask.<callback@1>",
     },
     category: "defect-supervisor",

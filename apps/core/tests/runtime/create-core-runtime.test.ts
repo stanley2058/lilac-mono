@@ -53,7 +53,7 @@ import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-
 import {
   ResidualDiscordRequestRouterStopFailed,
   type ResidualDiscordRequestRouter,
-} from "../../src/surface/discord/discord-request-router";
+} from "@stanley2058/lilac-surface-discord/discord-request-router";
 import {
   BUILTIN_SURFACE_PROTOCOLS,
   resolveBuiltinSurfaceProtocolSafetyMode,

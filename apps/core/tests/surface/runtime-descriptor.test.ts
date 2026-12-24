@@ -29,7 +29,7 @@ import {
   createDiscordSurfaceRuntimeDescriptor,
   createDiscordWorkflowProgressPort,
   DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
-} from "../../src/surface/discord/discord-runtime-descriptor";
+} from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,

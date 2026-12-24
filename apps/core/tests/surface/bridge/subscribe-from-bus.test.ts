@@ -38,7 +38,7 @@ import type {
   SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
-import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { createGithubRelayPolicy } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { SurfaceIngressAcknowledgementCleanupFailed } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 

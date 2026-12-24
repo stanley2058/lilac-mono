@@ -5,7 +5,7 @@ import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result } from "better-result";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
-import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createRealCoreBusFixture,
   requireBusOk,

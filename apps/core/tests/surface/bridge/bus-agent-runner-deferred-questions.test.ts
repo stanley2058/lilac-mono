@@ -1,4 +1,4 @@
-import { skipReplyTool } from "../../../src/surface/discord/skip-reply";
+import { skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { describe, expect, it } from "bun:test";

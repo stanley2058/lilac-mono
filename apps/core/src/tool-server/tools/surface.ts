@@ -46,7 +46,7 @@ import {
   inferBuiltinSurfaceToolRequestTarget,
 } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
-import { discordSkippedReply } from "../../surface/discord/skip-reply";
+import { discordSkippedReply } from "@stanley2058/lilac-surface-discord/skip-reply";
 import type {
   RecentAgentWriteSnapshot,
   TranscriptStore,
@@ -74,7 +74,7 @@ import {
   resolveDiscordReferencedMessage,
   resolveDiscordReferencedMessages,
   surfaceMessageKey,
-} from "../../surface/discord/discord-reference-enrichment";
+} from "@stanley2058/lilac-surface-discord/discord-reference-enrichment";
 
 function surfaceFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({

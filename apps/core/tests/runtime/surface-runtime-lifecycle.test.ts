@@ -27,7 +27,7 @@ import type {
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
-} from "../../src/surface/discord/discord-runtime-descriptor";
+} from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,

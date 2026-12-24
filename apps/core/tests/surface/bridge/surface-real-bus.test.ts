@@ -23,12 +23,12 @@ import type {
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
 import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
-import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   DiscordRequestDeliveryFailed,
   publishBusRequest,
   type DiscordRequestDeliveryPort,
-} from "../../../src/surface/discord/discord-request-router/publish";
+} from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   createRealCoreBusFixture,

@@ -1,5 +1,5 @@
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
-import { discordSkippedReply, skipReplyTool } from "../../../src/surface/discord/skip-reply";
+import { discordSkippedReply, skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import {
   AgentRunJournalSqliteFailure,
   type AgentRunCheckpointV1,

@@ -1,7 +1,7 @@
 import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { type EventDeliveryDoneError } from "@stanley2058/lilac-event-bus";
-import { type ResidualDiscordRequestRouter } from "../surface/discord/discord-request-router";
+import { type ResidualDiscordRequestRouter } from "@stanley2058/lilac-surface-discord/discord-request-router";
 
 function normalizeRouterDoneDefect(cause: unknown): Error {
   if (isPanic(cause)) return cause;

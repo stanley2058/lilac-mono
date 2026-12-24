@@ -191,6 +191,7 @@ COPY packages/native-store/package.json packages/native-store/package.json
 COPY packages/conversation-memory/package.json packages/conversation-memory/package.json
 COPY packages/web-tools/package.json packages/web-tools/package.json
 COPY packages/surface-github/package.json packages/surface-github/package.json
+COPY packages/surface-discord/package.json packages/surface-discord/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -308,6 +309,7 @@ COPY packages/native-store packages/native-store
 COPY packages/conversation-memory packages/conversation-memory
 COPY packages/web-tools packages/web-tools
 COPY packages/surface-github packages/surface-github
+COPY packages/surface-discord packages/surface-discord
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools

@@ -10,7 +10,7 @@ import {
 } from "@stanley2058/lilac-discord-store/discord-relay";
 import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { createDiscordThreadControl } from "../../../src/surface/discord/discord-thread-control";
+import { createDiscordThreadControl } from "../../../../../packages/surface-discord/src/discord-thread-control";
 import { subagentMessages } from "../../../src/surface/native/subagents";
 import type {
   LimitOpts,

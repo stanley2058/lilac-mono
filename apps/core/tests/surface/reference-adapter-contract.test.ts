@@ -17,11 +17,11 @@ import {
   resolveBuiltinSurfaceRequestMessageRef,
 } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { bridgeBusToAdapter } from "../../src/surface/bridge/subscribe-from-bus";
-import { DiscordAdapter } from "../../src/surface/discord/discord-adapter";
+import { DiscordAdapter } from "@stanley2058/lilac-surface-discord/discord-adapter";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
-} from "../../src/surface/discord/discord-runtime-descriptor";
+} from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { GithubApiError } from "../../../../packages/surface-github/src/github-api";
 import {
   GithubAdapter,
@@ -40,7 +40,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { ReplyTargetResolution } from "@stanley2058/lilac-surface-contracts/protocol";
-import { DiscordOutputStream } from "../../src/surface/discord/output/discord-output-stream";
+import { DiscordOutputStream } from "../../../../packages/surface-discord/src/output/discord-output-stream";
 import { GithubOutputStream } from "../../../../packages/surface-github/src/output/github-output-stream";
 import {
   clearGithubAck,

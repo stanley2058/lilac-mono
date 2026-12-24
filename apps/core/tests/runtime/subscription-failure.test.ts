@@ -15,7 +15,7 @@ import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
-import { createDiscordRelayPolicy } from "../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { bridgeBusToAdapter } from "../../src/surface/bridge/subscribe-from-bus";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { startWorkflowActionResolver } from "@stanley2058/lilac-workflow/workflow-action-resolver";

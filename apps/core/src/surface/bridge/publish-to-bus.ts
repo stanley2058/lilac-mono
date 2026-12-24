@@ -19,7 +19,7 @@ import {
   toBusEvtAdapterReactionAdded,
   toBusEvtAdapterReactionRemoved,
 } from "./adapter-event-projection";
-import { toBusDiscordCommandInvokedData } from "../discord/discord-command-projection";
+import { toBusDiscordCommandInvokedData } from "@stanley2058/lilac-surface-discord/discord-command-projection";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {

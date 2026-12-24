@@ -12,8 +12,8 @@ import { bridgeBusToAdapter } from "../surface/bridge/subscribe-from-bus";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
-} from "../surface/discord/discord-runtime-descriptor";
-import type { DiscordQuestionAnswerSource } from "../surface/discord/discord-question-port";
+} from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
+import type { DiscordQuestionAnswerSource } from "@stanley2058/lilac-surface-discord/discord-question-port";
 import type {
   DiscordRelayPort,
   DiscordRouterView,

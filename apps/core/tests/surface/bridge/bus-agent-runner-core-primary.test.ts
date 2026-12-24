@@ -36,11 +36,11 @@ import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/tra
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
   startDiscordRequestRouter,
-} from "../../../src/surface/discord/discord-request-router";
-import { DiscordRequestDeliveryFailed } from "../../../src/surface/discord/discord-request-router/publish";
+} from "@stanley2058/lilac-surface-discord/discord-request-router";
+import { DiscordRequestDeliveryFailed } from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
-import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { createTestResourceRegistry } from "../../../../../packages/transcript/tests/helpers/resource-registry";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";

@@ -42,24 +42,24 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { lilacEventTypes, REQUEST_PUBLICATION_CLAIM_TTL_MS } from "@stanley2058/lilac-event-bus";
 
-import { DiscordAdapter } from "../surface/discord/discord-adapter";
-import { createDiscordResourceOriginAdapter } from "../surface/discord/discord-resource-origin";
+import { DiscordAdapter } from "@stanley2058/lilac-surface-discord/discord-adapter";
+import { createDiscordResourceOriginAdapter } from "@stanley2058/lilac-surface-discord/discord-resource-origin";
 import { GithubAdapter } from "@stanley2058/lilac-surface-github/github-adapter";
-import { createDiscordRuntimeHealthPort } from "../surface/discord/discord-runtime-health";
+import { createDiscordRuntimeHealthPort } from "@stanley2058/lilac-surface-discord/discord-runtime-health";
 import { createDescriptorBoundSurfaceEventSource } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
   startDiscordRequestRouter,
   type DiscordRequestRouter,
   type ResidualDiscordRequestRouter,
-} from "../surface/discord/discord-request-router";
+} from "@stanley2058/lilac-surface-discord/discord-request-router";
 import {
   resolveAgentRunModel,
   resolveAgentRunModelFallbacks,
   resolveAgentRunModelResult,
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
-import { startDiscordSearchIndexer } from "../surface/discord/discord-search-indexer";
+import { startDiscordSearchIndexer } from "@stanley2058/lilac-surface-discord/discord-search-indexer";
 import {
   removeToolTemporaryFiles,
   sweepMcpFiles,
@@ -80,7 +80,7 @@ import {
   type ConversationThreadRunSummarizationInput,
   type ConversationThreadToolService,
 } from "@stanley2058/lilac-conversation-memory/thread-service";
-import { toReplyChainMessage } from "../surface/discord/request-composition/reply-chain";
+import { toReplyChainMessage } from "@stanley2058/lilac-surface-discord/request-composition/reply-chain";
 import {
   createCoreRequestDelivery,
   createDurableCoreRequestBus,
@@ -91,7 +91,7 @@ import {
 import {
   DiscordRequestDeliveryFailed,
   type DiscordRequestDeliveryPort,
-} from "../surface/discord/discord-request-router/publish";
+} from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
 import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
 import { createConversationThreadEmbeddingAdapterResolver } from "@stanley2058/lilac-conversation-memory/thread-embedding";
 import {
@@ -242,7 +242,7 @@ import { createRedisHealthPing } from "./redis-health-ping";
 import {
   DiscordContextReportFailed,
   type DiscordContextReportProvider,
-} from "../surface/discord/discord-context-command";
+} from "@stanley2058/lilac-surface-discord/discord-context-command";
 export {
   type CoreRuntimeCleanupFailure,
   type CoreRuntimeCleanupSupervisor,

@@ -38,7 +38,7 @@ import type {
   SessionRef,
   SurfaceMessage,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordWorkflowProgressPort } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";

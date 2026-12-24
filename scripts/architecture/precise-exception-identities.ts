@@ -11,7 +11,7 @@ export const CORE_REVIEWED_PANIC_IDENTITIES = [
 
 export const CORE_FATAL_SIGNAL_IDENTITIES = [
   [
-    "apps/core/src/surface/discord/discord-adapter.ts",
+    "packages/surface-discord/src/discord-adapter.ts",
     "DiscordAdapter.reportDetachedPanic.queueMicrotask.<callback@1>",
   ],
 ] as const;
@@ -132,9 +132,9 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "rethrowBusToAdapterPanic", "signal"],
-  ["apps/core/src/surface/discord/discord-adapter.ts", "captureDiscordOperation", "signal"],
+  ["packages/surface-discord/src/discord-adapter.ts", "captureDiscordOperation", "signal"],
   [
-    "apps/core/src/surface/discord/discord-runtime-descriptor.ts",
+    "packages/surface-discord/src/discord-runtime-descriptor.ts",
     "adaptDiscordSkippedOutputCleanupResultToHost.err.<callback>",
     "signal",
   ],
@@ -315,47 +315,47 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "adaptDiscordRequestRouterStartOutcomeToHost",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "adaptDiscordRequestRouterStartOutcomeToHost.err.<callback>",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "adaptRouterSubscriptionsStop.err.<callback>",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "captureRouterActiveBatchGate",
     "signal",
   ],
-  ["apps/core/src/surface/discord/discord-request-router.ts", "captureRouterRouting", "signal"],
+  ["packages/surface-discord/src/discord-request-router.ts", "captureRouterRouting", "signal"],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "signalDiscordRequestRouterPlatformMismatch",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "startDiscordRequestRouter.evaluateAdapterSuppression",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "startDiscordRequestRouter.evaluateDirectReplyRouterGate",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-request-router.ts",
+    "packages/surface-discord/src/discord-request-router.ts",
     "startDiscordRequestRouter.reloadCoreConfigIfNeeded",
     "signal",
   ],
-  ["apps/core/src/surface/discord/discord-request-router/common.ts", "getDiscordFlags", "signal"],
+  ["packages/surface-discord/src/discord-request-router/common.ts", "getDiscordFlags", "signal"],
   [
     "packages/discord-store/src/discord-attachment-content.ts",
     "appendDiscordAttachmentsToUserContent",
@@ -373,44 +373,40 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-adapter.ts",
+    "packages/surface-discord/src/discord-adapter.ts",
     "DiscordAdapter.connect.err@1.<callback>@1",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-adapter.ts",
+    "packages/surface-discord/src/discord-adapter.ts",
     "DiscordAdapter.connect.err@2.<callback>@2",
     "signal",
   ],
-  ["apps/core/src/surface/discord/discord-adapter.ts", "DiscordAdapter.disconnect", "signal"],
-  ["apps/core/src/surface/discord/discord-adapter.ts", "DiscordAdapter.getSelf", "signal"],
+  ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.disconnect", "signal"],
+  ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.getSelf", "signal"],
+  ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.fetchChannelScope", "signal"],
   [
-    "apps/core/src/surface/discord/discord-adapter.ts",
-    "DiscordAdapter.fetchChannelScope",
-    "signal",
-  ],
-  [
-    "apps/core/src/surface/discord/discord-adapter.ts",
+    "packages/surface-discord/src/discord-adapter.ts",
     "DiscordAdapter.fetchDiscordMessage",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-adapter.ts",
+    "packages/surface-discord/src/discord-adapter.ts",
     "DiscordAdapter.fetchDiscordMessages",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/output/discord-output-stream.ts",
+    "packages/surface-discord/src/output/discord-output-stream.ts",
     "DiscordOutputStream.ensureStarted",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/output/discord-output-stream.ts",
+    "packages/surface-discord/src/output/discord-output-stream.ts",
     "adaptDiscordOutputResultToHost.err.<callback>",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/output/discord-output-stream.ts",
+    "packages/surface-discord/src/output/discord-output-stream.ts",
     "DiscordOutputStream.finishOutput",
     "signal",
   ],

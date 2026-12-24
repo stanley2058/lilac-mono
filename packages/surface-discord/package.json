@@ -1,0 +1,56 @@
+{
+  "name": "@stanley2058/lilac-surface-discord",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./discord-adapter": "./src/discord-adapter.ts",
+    "./discord-command-projection": "./src/discord-command-projection.ts",
+    "./discord-context-command": "./src/discord-context-command.ts",
+    "./discord-question-port": "./src/discord-question-port.ts",
+    "./discord-reference-enrichment": "./src/discord-reference-enrichment.ts",
+    "./discord-request-router": "./src/discord-request-router.ts",
+    "./discord-request-router/publish": "./src/discord-request-router/publish.ts",
+    "./discord-resource-origin": "./src/discord-resource-origin.ts",
+    "./discord-runtime-descriptor": "./src/discord-runtime-descriptor.ts",
+    "./discord-runtime-health": "./src/discord-runtime-health.ts",
+    "./discord-search-indexer": "./src/discord-search-indexer.ts",
+    "./request-composition/reply-chain": "./src/request-composition/reply-chain.ts",
+    "./skip-reply": "./src/skip-reply.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/mdast": "^4.0.4"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-client-protocol": "workspace:*",
+    "@stanley2058/lilac-conversation-memory": "workspace:*",
+    "@stanley2058/lilac-discord-store": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-execution": "workspace:*",
+    "@stanley2058/lilac-request-delivery": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "@stanley2058/simple-module-logger": "^0.0.4",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "discord.js": "^14.26.2",
+    "mdast": "^3.0.0",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "playwright": "^1.59.1",
+    "remend": "^1.3.0",
+    "zod": "^4.3.6"
+  }
+}

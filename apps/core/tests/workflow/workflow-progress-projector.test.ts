@@ -36,7 +36,7 @@ import {
   SurfaceUnavailable,
   type SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/discord-runtime-descriptor";
+import { createDiscordWorkflowProgressPort } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
 import { createGithubWorkflowProgressPort } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { githubSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/github/github-surface-protocol";

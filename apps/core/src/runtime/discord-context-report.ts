@@ -17,7 +17,7 @@ import {
   type DiscordContextReport,
   type DiscordContextReportProvider,
   type DiscordContextReportSource,
-} from "../surface/discord/discord-context-command";
+} from "@stanley2058/lilac-surface-discord/discord-context-command";
 import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   resolveAgentRunModelResult,

@@ -1,4 +1,4 @@
-import { skipReplyTool } from "../../../src/surface/discord/skip-reply";
+import { skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";

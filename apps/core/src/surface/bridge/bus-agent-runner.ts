@@ -198,7 +198,7 @@ import {
   saveDiscordSkip,
   decodeSkipReplyReason,
   discordResponseStart,
-} from "../discord/skip-reply";
+} from "@stanley2058/lilac-surface-discord/skip-reply";
 import {
   isPossibleNoReplyPrefix,
   resolveReplyDeliveryFromFinalText,

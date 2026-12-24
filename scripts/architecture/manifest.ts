@@ -409,6 +409,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/conversation-memory", "@stanley2058/lilac-conversation-memory"],
   ["packages/web-tools", "@stanley2058/lilac-web-tools"],
   ["packages/surface-github", "@stanley2058/lilac-surface-github"],
+  ["packages/surface-discord", "@stanley2058/lilac-surface-discord"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -1444,7 +1445,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       {
         identity: {
-          module: "apps/core/src/surface/discord/skip-reply.ts",
+          module: "packages/surface-discord/src/skip-reply.ts",
           exportName: "decodeSkipReplyReason",
         },
         category: "projection",
@@ -1597,7 +1598,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         ["packages/request-delivery/src/prepare-bus-messages.ts", "preparePart", "request"],
         ["packages/request-delivery/src/prepare-bus-messages.ts", "prepareMessage", "request"],
         [
-          "apps/core/src/surface/discord/request-composition.ts",
+          "packages/surface-discord/src/request-composition.ts",
           "composeSelectedDiscordChain.<callback>@2",
           "request",
         ],
@@ -3372,7 +3373,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/discord/discord-request-router.ts",
+      module: "packages/surface-discord/src/discord-request-router.ts",
       exportName: "startDiscordRequestRouter",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -4315,7 +4316,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/surface/discord/discord-request-router/common.ts",
+            module: "packages/surface-discord/src/discord-request-router/common.ts",
             exportName: "getDiscordFlags",
           },
           category: "projection",
@@ -4937,7 +4938,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         ...["resolveDiscordReferencedMessage", "resolveDiscordReferencedMessages"].map(
           (exportName) => ({
-            module: "apps/core/src/surface/discord/discord-reference-enrichment.ts",
+            module: "packages/surface-discord/src/discord-reference-enrichment.ts",
             exportName,
           }),
         ),
@@ -5424,7 +5425,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "a14a994b13f4cbe96d02bdcca41228a54faae1ef933a092636abd50d03ed3928";
+  "0a68e3c1c9e1f14c3d6b0a78f67cc1cd12287ceb91406459146660d02a8ca143";
 
 export const architectureManifest = {
   version: 1,
