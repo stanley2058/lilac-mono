@@ -9,6 +9,7 @@ import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/err
 import { AuthorizationHeaderRedactor } from "./bash-authorization-redactor";
 import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
 import {
+  NON_PROP_NAME_PART,
   redactSecrets,
   SECRET_QUERY_VALUE_BODY,
   SECRET_VALUE_BODY,
@@ -212,12 +213,13 @@ export class StreamingLiteralRedactor {
   }
 }
 
-type AssignmentState = "plain" | "key" | "opening" | "redacting";
+type AssignmentState = "plain" | "key" | "prop" | "prop-brace" | "opening" | "redacting";
 /** In the query of a URL, `#` ends a value. Everywhere else it can belong to a password. */
 type UrlState = "none" | "address" | "query" | "fragment";
 type AssignmentScan = { readonly input: string; output: string; copiedFrom: number };
 
 const EQUALS = 0x3d;
+const NON_PROP_NAME = new RegExp(NON_PROP_NAME_PART);
 const WORD_END = /[\s"']/;
 // A key part that straddles two chunks has at most this many characters in the first one.
 const KEY_TAIL_CHARS = Math.max(...SENSITIVE_ASSIGNMENT_KEY_PARTS.map((part) => part.length)) - 1;
@@ -244,6 +246,7 @@ export class StreamingSensitiveAssignmentRedactor {
   private state: AssignmentState = "plain";
   private keyTail = "";
   private sensitiveKey = false;
+  private mayBeProp = true;
   private valueBody = VALUE_BODY;
   /** The last two characters of the text before. */
   private previous = "";
@@ -255,7 +258,6 @@ export class StreamingSensitiveAssignmentRedactor {
     let index = 0;
     while (index < input.length) index = this.advance(scan, index);
     this.previous = this.textBefore(input, input.length);
-    if (scan.copiedFrom === 0) return input;
     return scan.output + input.slice(scan.copiedFrom);
   }
 
@@ -265,6 +267,10 @@ export class StreamingSensitiveAssignmentRedactor {
         return this.findKeyStart(scan.input, index);
       case "key":
         return this.readKey(scan, index);
+      case "prop":
+        return this.readPropStart(scan, index);
+      case "prop-brace":
+        return this.readPropValue(scan, index);
       case "opening":
         return this.dropOpening(scan, index);
       case "redacting":
@@ -285,6 +291,7 @@ export class StreamingSensitiveAssignmentRedactor {
     this.state = "key";
     this.keyTail = "";
     this.sensitiveKey = false;
+    this.mayBeProp = /[a-z]/.test(input.charAt(index));
     return index;
   }
 
@@ -323,10 +330,32 @@ export class StreamingSensitiveAssignmentRedactor {
       return end + 1;
     }
 
-    scan.output += `${input.slice(scan.copiedFrom, end)}=${REDACTION_PLACEHOLDER}`;
-    scan.copiedFrom = end + 1;
+    if (this.mayBeProp) {
+      this.state = "prop";
+      return end + 1;
+    }
+    return this.startValue(scan, end + 1);
+  }
+
+  /** Reads what follows `key=`. */
+  private readPropStart(scan: AssignmentScan, index: number): number {
+    if (scan.input.charAt(index) !== "{") return this.startValue(scan, index);
+    this.state = "prop-brace";
+    return index + 1;
+  }
+
+  /** Reads what follows `key={`, where only a string can be a secret. */
+  private readPropValue(scan: AssignmentScan, index: number): number {
+    if (/["'\\]/.test(scan.input.charAt(index))) return this.startValue(scan, index);
+    this.state = "plain";
+    return index;
+  }
+
+  private startValue(scan: AssignmentScan, from: number): number {
+    scan.output += scan.input.slice(scan.copiedFrom, from) + REDACTION_PLACEHOLDER;
+    scan.copiedFrom = from;
     this.state = "opening";
-    return end + 1;
+    return from;
   }
 
   private dropOpening(scan: AssignmentScan, from: number): number {
@@ -346,9 +375,10 @@ export class StreamingSensitiveAssignmentRedactor {
   }
 
   private noteKeyRun(run: string): void {
-    if (this.sensitiveKey || run.length === 0) return;
+    if (run.length === 0) return;
     const seen = this.keyTail + run.toUpperCase();
-    this.sensitiveKey = SENSITIVE_ASSIGNMENT_KEY_PARTS.some((part) => seen.includes(part));
+    this.sensitiveKey ||= SENSITIVE_ASSIGNMENT_KEY_PARTS.some((part) => seen.includes(part));
+    this.mayBeProp &&= !NON_PROP_NAME.test(seen);
     this.keyTail = seen.slice(-KEY_TAIL_CHARS);
   }
 }

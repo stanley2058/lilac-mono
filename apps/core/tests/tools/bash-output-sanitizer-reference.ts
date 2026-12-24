@@ -105,7 +105,7 @@ export class ReferenceLiteralRedactor {
   }
 }
 
-type AssignmentState = "plain" | "key" | "opening" | "redacting";
+type AssignmentState = "plain" | "key" | "prop" | "prop-brace" | "opening" | "redacting";
 
 export class ReferenceSensitiveAssignmentRedactor {
   private state: AssignmentState = "plain";
@@ -114,6 +114,7 @@ export class ReferenceSensitiveAssignmentRedactor {
   private sensitiveKey = false;
   private previous = "";
   private word = "";
+  private name = "";
   private isParameter = false;
 
   write(input: string): string {
@@ -125,6 +126,23 @@ export class ReferenceSensitiveAssignmentRedactor {
       const isKeyCharacter = /[A-Z0-9_]/iu.test(character);
 
       if (/[\s"']/u.test(character)) this.word = "";
+
+      if (this.state === "prop" && character === "{") {
+        output += character;
+        this.word += character;
+        this.state = "prop-brace";
+        continue;
+      }
+
+      if (this.state === "prop" || (this.state === "prop-brace" && /["'\\]/.test(character))) {
+        output += "<redacted>";
+        this.state = "opening";
+      }
+
+      if (this.state === "prop-brace") {
+        this.state = "plain";
+        this.canStartKey = true;
+      }
 
       if (this.state === "opening") {
         if (/[\\$=([{bfru"']/iu.test(character)) continue;
@@ -149,6 +167,15 @@ export class ReferenceSensitiveAssignmentRedactor {
           continue;
         }
 
+        const isProp =
+          /^[a-z]/.test(this.name) &&
+          !/_|TOKEN|SECRET|PASS|CREDENTIALS/.test(this.name.toUpperCase());
+        if (character === "=" && this.sensitiveKey && isProp) {
+          output += character;
+          this.state = "prop";
+          continue;
+        }
+
         if (character === "=") {
           output += this.sensitiveKey ? "=<redacted>" : "=";
           this.state = this.sensitiveKey ? "opening" : "plain";
@@ -168,6 +195,7 @@ export class ReferenceSensitiveAssignmentRedactor {
         const isInQuery = /:\/\/.*\?/su.test(this.word);
         this.isParameter = isInQuery && (previous === "?" || previous === "&");
         this.keyTail = "";
+        this.name = "";
         this.sensitiveKey = false;
         this.updateKey(character);
       }
@@ -178,6 +206,7 @@ export class ReferenceSensitiveAssignmentRedactor {
   }
 
   private updateKey(character: string): void {
+    this.name += character;
     this.keyTail = (this.keyTail + character.toUpperCase()).slice(-11);
     if (SENSITIVE_ASSIGNMENT_KEY_PARTS.some((part) => this.keyTail.includes(part))) {
       this.sensitiveKey = true;

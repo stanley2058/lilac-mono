@@ -10,26 +10,11 @@ import {
   ReferenceLiteralRedactor,
   ReferenceSensitiveAssignmentRedactor,
 } from "./bash-output-sanitizer-reference";
+import { createRandom, pick } from "./seeded-random";
 
 type Stage = { write(input: string): string; end?(): string };
 
 const CASES_PER_STAGE = 4000;
-
-function createRandom(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function pick<T>(random: () => number, values: readonly T[]): T {
-  const value = values[Math.floor(random() * values.length)];
-  if (value === undefined) throw new Error("pick needs a non-empty list");
-  return value;
-}
 
 function buildText(random: () => number, tokens: readonly string[]): string {
   const count = 1 + Math.floor(random() * 60);
@@ -146,6 +131,8 @@ describe("bash output sanitizer stages match the per-character reference", () =>
         ...PLAIN_TOKENS,
         "=",
         "=",
+        "{",
+        "key={",
         "TOKEN",
         "secret",
         "PassWord",

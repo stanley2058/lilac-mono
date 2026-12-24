@@ -35,6 +35,7 @@ type OpenHeader = {
   readonly prefix: HeaderPrefix;
   readonly isQuoted: boolean;
   readonly lacksCredential: boolean;
+  readonly isDigest: boolean;
   readonly lineEnd: string;
   readonly lastNumbered: NumberedLine;
   /** `+` or `-` when only the other side of a diff can still continue this header. */
@@ -44,6 +45,7 @@ type OpenHeader = {
 type HeaderStep = {
   readonly isWrapped: boolean;
   readonly header: OpenHeader | null;
+  readonly isDigest?: boolean;
   /** How many quotes come before the one that opens a wrapped value. */
   readonly quotesBefore?: number;
 };
@@ -69,8 +71,9 @@ const PREFIX_TOKEN =
 const HEADER_NAME = /(?:proxy-|x-)?authorization(\\*["'])?\s*:\s*/gi;
 const OPENING_QUOTE = /(?:\[\s*)?(\\*)(["'])/y;
 const WRAPPED_OPENING_QUOTE = /^\s*(?:[-[]\s*)?\\*["']/;
-/** What ends a value without quotes. A quote belongs to the string that contains the header. */
-const UNQUOTED_END = /["']/g;
+const QUOTE = /["']/g;
+/** Its parameters have quotes, as in `Digest username="a", response="b"`. */
+const DIGEST_SCHEME = /^\s*digest(?:\s|$)/i;
 /** What can follow a name in quotes and is not a credential. */
 const JSON_VALUE = /\{|(?:null|true|false)\b/y;
 const LONGEST_ESCAPE = 16;
@@ -154,30 +157,37 @@ export class AuthorizationHeaderRedactor {
     const at = steps.findIndex((step) => step.isWrapped);
     const wrappedIn = this.headers[at];
     this.headers = steps.flatMap((step) => step.header ?? []);
+    // The line can hold a header of its own. Hiding its name first would leave its value visible.
+    const redacted = redactHeaderValues(line);
     if (!wrappedIn) {
       this.open(shown);
-      return redactHeaderValues(line);
+      return redacted;
     }
 
     const quoteAt = nthQuote(line, steps[at]?.quotesBefore);
-    if (quoteAt >= 0) {
-      const { valueAt, valueEnd, isOpen } = quotedValue(line, quoteAt);
-      const isLacking = lacksCredential(line.slice(valueAt));
-      if (isOpen) {
-        const open = { ...wrappedIn, isQuoted: isLacking, lacksCredential: isLacking };
-        this.headers = [...this.headers, open].slice(-2);
-      }
-      return (
-        line.slice(0, valueAt) + REDACTION_PLACEHOLDER + redactHeaderValues(line.slice(valueEnd))
-      );
-    }
+    if (quoteAt >= 0) return this.redactQuotedContinuation(line, redacted, quoteAt, wrappedIn);
 
-    const wrappedValue = /^[^'"]*/.exec(line)?.[0] ?? "";
-    if (wrappedValue !== line) this.open(shown, completeLine(""), wrappedIn.prefix);
-    return (
-      wrappedValue.replace(/\S.*/, REDACTION_PLACEHOLDER) +
-      redactHeaderValues(line.slice(wrappedValue.length))
-    );
+    const isDigest = steps[at]?.isDigest ?? false;
+    const isEnded = unquotedEnd(line, 0, isDigest) < line.length;
+    this.open(shown, completeLine(""), isEnded ? wrappedIn.prefix : undefined);
+    const end = unquotedEnd(redacted, 0, isDigest);
+    return redacted.slice(0, end).replace(/\S.*/, REDACTION_PLACEHOLDER) + redacted.slice(end);
+  }
+
+  private redactQuotedContinuation(
+    line: string,
+    redacted: string,
+    quoteAt: number,
+    wrappedIn: OpenHeader,
+  ): string {
+    const { valueAt, isOpen } = quotedValue(line, quoteAt);
+    const isLacking = lacksCredential(line.slice(valueAt));
+    if (isOpen) {
+      const open = { ...wrappedIn, isQuoted: isLacking, lacksCredential: isLacking };
+      this.headers = [...this.headers, open].slice(-2);
+    }
+    const { valueEnd } = quotedValue(redacted, quoteAt);
+    return redacted.slice(0, valueAt) + REDACTION_PLACEHOLDER + redacted.slice(valueEnd);
   }
 
   private open(rest: string, start = completeLine(""), wrappedPrefix?: HeaderPrefix): void {
@@ -249,13 +259,13 @@ function headerValue(
   OPENING_QUOTE.lastIndex = afterName;
   const opening = OPENING_QUOTE.exec(line);
   if (!opening || `${opening[1]}${opening[2]}` === enclosingQuote) {
-    UNQUOTED_END.lastIndex = afterName;
-    const end = UNQUOTED_END.exec(line)?.index;
+    const isDigest = DIGEST_SCHEME.test(line.slice(afterName));
+    const end = unquotedEnd(line, afterName, isDigest, enclosingQuote);
     return {
       nameAt,
       at: afterName,
-      end: end ?? line.length,
-      isOpen: end === undefined,
+      end,
+      isOpen: end === line.length,
       isInsideQuotes: enclosingQuote !== "",
     };
   }
@@ -263,6 +273,24 @@ function headerValue(
   const { valueAt, valueEnd, isOpen } = quotedValue(line, OPENING_QUOTE.lastIndex - 1);
   const isInsideQuotes = isOpen && lacksCredential(line.slice(valueAt));
   return { nameAt, at: valueAt, end: valueEnd, isOpen, isInsideQuotes };
+}
+
+/**
+ * Finds the quote that ends a value without quotes, or the end of the line. That quote belongs to the string that
+ * contains the header, unless it opens a Digest parameter.
+ */
+function unquotedEnd(line: string, from: number, isDigest: boolean, enclosingQuote = ""): number {
+  QUOTE.lastIndex = from;
+  for (let quote = QUOTE.exec(line); quote; quote = QUOTE.exec(line)) {
+    const quoteText = quoteBefore(line, quote.index + 1);
+    const isParameter =
+      quoteText.endsWith('"') && line.charAt(quote.index - quoteText.length) === "=";
+    if (!isDigest || !isParameter || quoteText === enclosingQuote) return quote.index;
+    const { valueEnd, isOpen } = quotedValue(line, quote.index);
+    if (isOpen) return line.length;
+    QUOTE.lastIndex = line.indexOf('"', valueEnd) + 1;
+  }
+  return line.length;
 }
 
 /** The quote right before `at`, with its backslashes. */
@@ -317,6 +345,7 @@ function openHeader(
     prefix,
     isQuoted: value.isInsideQuotes,
     lacksCredential: lacksCredential(line.slice(value.at)),
+    isDigest: DIGEST_SCHEME.test(line.slice(value.at)),
     lineEnd: line.slice(-LINE_END_LENGTH),
     lastNumbered,
     endedSide: "",
@@ -396,11 +425,16 @@ function continueHeader(open: OpenHeader, line: string, lineIndex: number): Head
     const before = line.slice(0, line.length - actual.length);
     return { isWrapped, header: ended, quotesBefore: before.match(/["']/g)?.length ?? 0 };
   }
-  if (/['"]/.test(text)) return { isWrapped, header: ended };
+  const isDigest = header.isDigest || (header.lacksCredential && DIGEST_SCHEME.test(text));
+  if (unquotedEnd(text, 0, isDigest) < text.length) return { isWrapped, header: ended, isDigest };
 
   const stillLacks = mayBeWrapped || (header.lacksCredential && lacksCredential(text));
   const lineEnd = line.slice(-LINE_END_LENGTH);
-  return { isWrapped, header: { ...header, lacksCredential: stillLacks, lineEnd } };
+  return {
+    isWrapped,
+    header: { ...header, lacksCredential: stillLacks, isDigest, lineEnd },
+    isDigest,
+  };
 }
 
 function skipsLines(previous: NumberedLine, next: NumberedLine): boolean {

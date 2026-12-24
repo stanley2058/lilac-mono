@@ -1,5 +1,5 @@
 import { redactAuthorizationHeaders } from "../bash-authorization-redactor";
-import { redactLiteralSecrets } from "../bash-literal-redactor";
+import { redactLiteralSecrets, REDACTION_PLACEHOLDER } from "../bash-literal-redactor";
 
 export { redactLiteralSecrets } from "../bash-literal-redactor";
 
@@ -49,8 +49,13 @@ export const SECRET_VALUE_BODY = String.raw`[^\s"'&]*`;
 export const SECRET_QUERY_VALUE_BODY = String.raw`[^\s"'&#]*`;
 const SECRET_QUERY_NAME = String.raw`[?&](?=(?:code|state)=|[a-z0-9_.%+-]*(?:token|secret|pass|key|credentials|verifier))[a-z0-9_.%+-]+=`;
 
+/** Parts of a name that is no JSX prop, as in `API_KEY={a}`. */
+export const NON_PROP_NAME_PART = "(?:_|TOKEN|SECRET|PASS|CREDENTIALS)";
+/** `key={id}` or `onKeyDown={...}` in JSX. Only a string in the braces can be a secret, as in `apiKey={"a"}`. */
+const PROP_OPENING = String.raw`(?<=\b(?-i:[a-z])[A-Z0-9_]*=)(?<!${NON_PROP_NAME_PART}[A-Z0-9_]*=)\{`;
 const SECRET_ASSIGNMENT = new RegExp(
-  String.raw`(?<![?&])\b([A-Z0-9_]+=)(?<=(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS)[A-Z0-9_]*=)(?=\S)` +
+  String.raw`(?<![?&])\b([A-Z0-9_]+=(?<=(?:TOKEN|SECRET|PASS|KEY|CREDENTIALS)[A-Z0-9_]*=)` +
+    String.raw`(?:${PROP_OPENING}(?=["'\\])|(?!${PROP_OPENING})))(?=\S)` +
     SECRET_VALUE_OPENING +
     SECRET_VALUE_BODY,
   "giu",
@@ -59,6 +64,27 @@ const SECRET_QUERY_PARAMETER = new RegExp(
   `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_QUERY_VALUE_BODY}`,
   "gi",
 );
+
+/** The text after the line numbers of a diff hunk, which repeats a line of the file. */
+const HUNK_HEADING = /(?<!@)(@@+ [-+,\d ]+ @@+ )(.+)$/gm;
+/** Git cuts a heading at 80 bytes, `diff -p` at 40, and the diff of a merge at 39. */
+const HEADING_LIMITS: readonly number[] = [40, 80];
+/** A cut inside a character shortens the heading by up to this much. Some cuts leave U+FFFD for the character. */
+const LONGEST_CHARACTER_BYTES = 4;
+/** Not a port, as in `http://localhost:3000'` or `http://localhost:${port}`. */
+const CUT_URL_PASSWORD = /(https?:\/\/)[^\s/:@[]+:(?!\d{1,5}['`);,]*$|\$\{)[^\s/?#"@]+$/i;
+
+/** A masked secret hides the original length, so its heading counts as cut. */
+function mayBeCut(heading: string): boolean {
+  if (heading.includes(REDACTION_PLACEHOLDER)) return true;
+  const bytes = Buffer.byteLength(heading.replace(/\uFFFD+$/, ""));
+  return HEADING_LIMITS.some((limit) => bytes <= limit && bytes >= limit - LONGEST_CHARACTER_BYTES);
+}
+
+function redactCutHeading(match: string, lineNumbers: string, heading: string): string {
+  if (!mayBeCut(heading)) return match;
+  return lineNumbers + heading.replace(CUT_URL_PASSWORD, "$1<redacted>:<redacted>");
+}
 
 export function redactSecrets(
   text: string,
@@ -76,6 +102,8 @@ export function redactSecrets(
     /(https?:\/\/)[^\s/:@]+:[^\s@]+(@?)/gi,
     (match: string, scheme: string, at: string) => (at ? `${scheme}<redacted>:<redacted>@` : match),
   );
+
+  result = result.replace(HUNK_HEADING, redactCutHeading);
 
   result = result.replace(SECRET_QUERY_PARAMETER, "$1<redacted>");
 

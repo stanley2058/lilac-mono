@@ -290,6 +290,70 @@ describe("bash output redaction", () => {
       `"Authorization": Bearer\n  wrapped-value\nnext`,
       `"Authorization": <redacted>\n  <redacted>\nnext`,
     ],
+    [
+      `Authorization: Digest username="a", cnonce="", response="value"\nHost: x`,
+      "Authorization: <redacted>\nHost: x",
+    ],
+    [
+      `Authorization: Digest username=" a", realm=" b", response="value"\nHost: x`,
+      "Authorization: <redacted>\nHost: x",
+    ],
+    [
+      `Authorization: Bearer value\n  Digest note="a" next\nHost: x`,
+      `Authorization: <redacted>\n  <redacted>"a" next\nHost: x`,
+    ],
+    [
+      `Authorization: Digest\n  username="a",\n  response="value"\nHost: x`,
+      "Authorization: <redacted>\n  <redacted>\n  <redacted>\nHost: x",
+    ],
+    [
+      `> Authorization: Digest username="a",\n>   Proxy-Authorization: Bearer\n    value\nHost: x`,
+      "> Authorization: <redacted>\n<redacted>\n    <redacted>\nHost: x",
+    ],
+    [
+      `Authorization:\n  Digest username="a",\n  response="value"\nHost: x`,
+      "Authorization:\n  <redacted>\n  <redacted>\nHost: x",
+    ],
+    [
+      `Authorization: Digest realm="a \\"b\\" c", response="value"\nHost: x`,
+      "Authorization: <redacted>\nHost: x",
+    ],
+    [
+      `12:Authorization: Digest username="a",\n13-  response="value"\n14-Host: x`,
+      "12:Authorization: <redacted>\n<redacted>\n14-Host: x",
+    ],
+    [
+      `curl -H 'Authorization: Digest username="a", response="value"' "https://x.test"`,
+      `curl -H 'Authorization: <redacted>' "https://x.test"`,
+    ],
+    [
+      `curl -H 'Authorization: Digest username="a",\n  response="value"' "https://x.test"`,
+      `curl -H 'Authorization: <redacted>\n  <redacted>' "https://x.test"`,
+    ],
+    [
+      `curl -H "Authorization: Digest username=\\"a\\", response=\\"value\\"" "https://x.test"`,
+      `curl -H "Authorization: <redacted>" "https://x.test"`,
+    ],
+    [
+      `{"msg":"sent Authorization: Digest username=\\"a\\", response=\\"value\\"","n":1}`,
+      `{"msg":"sent Authorization: <redacted>","n":1}`,
+    ],
+    [
+      `curl -H "Authorization: Basic\n  abc=" "https://x.test"`,
+      `curl -H "Authorization: <redacted>\n  <redacted>" "https://x.test"`,
+    ],
+    [
+      `@@ -1,2 +1,2 @@ Authorization: Bearer\n     "Authorization": "Bearer value",\n     "n": 1`,
+      `@@ -1,2 +1,2 @@ Authorization: <redacted>\n     "<redacted>": "<redacted>",\n     "n": 1`,
+    ],
+    [
+      `Authorization: Bearer\n  Authorization: "Bearer value"\nHost: x`,
+      `Authorization: <redacted>\n  <redacted>"<redacted>"\nHost: x`,
+    ],
+    [
+      `Authorization: Bearer\n  a: { Authorization: "Bearer value" }\nHost: x`,
+      `Authorization: <redacted>\n  <redacted>"<redacted>" }\nHost: x`,
+    ],
   ])("redacts the whole authorization value in %j", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
     for (let cut = 1; cut < input.length; cut += 1) {
@@ -368,25 +432,95 @@ describe("bash output redaction", () => {
     [`connect(password=b"value", port=1)`, `connect(password=<redacted>", port=1)`],
     [`if (token=="value")`, `if (token=<redacted>")`],
     [`token=["value"]`, `token=<redacted>"]`],
+    [`<A apiKey="value" next />`, `<A apiKey=<redacted>" next />`],
+    [`<A publishableKey={"value"} next />`, `<A publishableKey={<redacted>"} next />`],
+    ["apiKey=value next", "apiKey=<redacted> next"],
+    ["key=value next", "key=<redacted> next"],
+    ["API_KEY={value} next", "API_KEY=<redacted> next"],
+    ["export KEY={value} next", "export KEY=<redacted> next"],
+    ["Password={value} next", "Password=<redacted> next"],
+    ["<A key={API_KEY=value} />", "<A key={API_KEY=<redacted> />"],
     [`https://x.test/?client-token="value"&a=1`, `https://x.test/?client-token=<redacted>"&a=1`],
   ])("ends the value in %j at a quote, `&`, or the fragment of a URL", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
     expect(sanitizeBashOutputText(input)).toBe(expected);
   });
 
-  it.each([" ", "\n", '"', "'", "<", "@", "KEY", "?key", "&", "http://a:"])(
-    "reads a long run of %j in linear time",
-    (part) => {
-      const run = part.repeat((256 * 1024) / part.length);
+  it.each([
+    "<li key={item.id}>",
+    "<A key={`${index}-a`} itemKey={(item) => item.id} />",
+    "onKeyDown={(event) => {",
+    "  aria-keyshortcuts={",
+    `resetKey={text ?? "idle"}`,
+  ])("keeps the expression in %j", (input) => {
+    expect(redactSecrets(input)).toBe(input);
+    for (let cut = 1; cut < input.length; cut += 1) {
+      const sanitizer = createBashOutputSanitizer([]);
+      const parts = [input.slice(0, cut), input.slice(cut)].map((part) => Buffer.from(part));
+      expect(parts.map((part) => sanitizer.write(part)).join("") + sanitizer.end()).toBe(input);
+    }
+  });
 
-      expect(redactSecrets(`${run}\nAuthorization: Bearer header-value`)).toBe(
-        `${run}\nAuthorization: <redacted>`,
-      );
-      expect(redactSecrets(`${run}Authorization: Bearer header-value`)).not.toContain(
-        "header-value",
-      );
-    },
-  );
+  it.each([
+    ["@@ -1,2 +1,2 @@", 80],
+    ["@@@ -1,2 -1,2 +1,2 @@@", 39],
+    ["@@ -1 +1 @@", 40],
+  ])("redacts a URL password that the heading of %j cuts at %i bytes", (lineNumbers, length) => {
+    const heading = "fatal: 'https://user:".padEnd(length, "x");
+
+    expect(redactSecrets(`${lineNumbers} ${heading}\n next`)).toBe(
+      `${lineNumbers} fatal: 'https://<redacted>:<redacted>\n next`,
+    );
+  });
+
+  it.each([
+    ["https://user:12".padEnd(80, "!"), "https://<redacted>:<redacted>"],
+    [`${"https://user:".padEnd(38, "x")}\uFFFD`, "https://<redacted>:<redacted>"],
+    ["'http://[::1]:3000'".padStart(80, "x"), "'http://[::1]:3000'"],
+    ["'http://localhost:3000',".padStart(80, "x"), "'http://localhost:3000',"],
+  ])("tells a cut password from a port in the heading %j", (heading, end) => {
+    expect(redactSecrets(`@@ -1 +1 @@ ${heading}\n next`)).toEndWith(`${end}\n next`);
+  });
+
+  it("redacts a cut URL password when a secret before it changes the length of the heading", () => {
+    const heading = `const API_KEY="value"; https://user:`.padEnd(80, "x");
+    const input = `@@ -1,2 +1,2 @@ ${heading}\n next`;
+
+    const redacted = redactSecrets(input);
+    expect(redacted).toEndWith("https://<redacted>:<redacted>\n next");
+    expect(sanitizeBashOutputText(input)).toBe(redacted);
+  });
+
+  it.each([
+    "@@ -1,2 +1,2 @@ const url = `http://localhost:${port}`;\n next",
+    `@@ -1,2 +1,2 @@ ${"http://localhost:3000".padStart(80, "x")}\n next`,
+    `${"http://localhost:port".padStart(80, "x")}\n next`,
+  ])("keeps the port in %j", (input) => {
+    expect(redactSecrets(input)).toBe(input);
+  });
+
+  it.each([
+    " ",
+    "\n",
+    '"',
+    "'",
+    "<",
+    "@",
+    "KEY",
+    "key={",
+    "@@ -1 ",
+    ' a="',
+    "?key",
+    "&",
+    "http://a:",
+  ])("reads a long run of %j in linear time", (part) => {
+    const run = part.repeat((256 * 1024) / part.length);
+
+    expect(redactSecrets(`${run}\nAuthorization: Bearer header-value`)).toBe(
+      `${run}\nAuthorization: <redacted>`,
+    );
+    expect(redactSecrets(`${run}Authorization: Bearer header-value`)).not.toContain("header-value");
+  });
 
   it.each([
     "ghp_0123456789abcdefghij",
