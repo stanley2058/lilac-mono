@@ -69,11 +69,9 @@ export type ThreadReadResult = {
 
 export type ThreadSendMode = "auto" | "queue" | "steer";
 
-export const THREAD_SEND_DISPOSITIONS = ["posted", "started", "queued", "steered"] as const;
-
 export type ThreadSendResult = {
   /** `posted` means the message was delivered without running the thread's agent. */
-  readonly disposition: (typeof THREAD_SEND_DISPOSITIONS)[number];
+  readonly disposition: "posted" | "started" | "queued" | "steered";
   readonly messageId: string;
   readonly runId?: string;
 };
@@ -101,7 +99,7 @@ export type SurfaceThreadControlPort = {
   send(
     caller: ThreadControlCaller,
     threadId: string,
-    input: { readonly text: string; readonly mode: ThreadSendMode; readonly commandId?: string },
+    input: { readonly text: string; readonly mode: ThreadSendMode },
   ): Promise<Result<ThreadSendResult, SurfaceOperationError>>;
   interrupt(
     caller: ThreadControlCaller,
@@ -111,7 +109,7 @@ export type SurfaceThreadControlPort = {
   /** A surface without it cannot start threads. */
   create?(
     caller: ThreadControlCaller,
-    input: { readonly title?: string; readonly commandId?: string },
+    input: { readonly title?: string },
   ): Promise<Result<{ readonly threadId: string; readonly title: string }, SurfaceOperationError>>;
   /** Threads on other surfaces that relayed into this thread, which its runs may read. */
   relaySources?(threadId: string): readonly ThreadRelaySource[];

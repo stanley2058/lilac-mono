@@ -859,7 +859,7 @@ describe("native execution admission", () => {
     }
   });
 
-  test("an agent starts a thread once per key and source thread, as the source's starter", async () => {
+  test("an agent starts threads as the source's starter", async () => {
     const f = fixture();
     try {
       const port = createNativeThreadControl({
@@ -871,19 +871,17 @@ describe("native execution admission", () => {
         cancel: async () => Result.ok(undefined),
       });
       const caller = { userId: "owner", sourceThreadId: f.thread.id };
-      const first = value(await port.create!(caller, { title: "Plan", commandId: "k1" }));
+      const first = value(await port.create!(caller, { title: "Plan" }));
       expect(first.title).toBe("Plan");
       expect(value(f.store.authorizeThread("owner", first.threadId)).starterId).toBe("owner");
-      expect(value(await port.create!(caller, { title: "Plan", commandId: "k1" }))).toEqual(first);
 
       const other = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
       const elsewhere = value(
-        await port.create!({ userId: "owner", sourceThreadId: other.id }, { commandId: "k1" }),
+        await port.create!({ userId: "owner", sourceThreadId: other.id }, {}),
       );
       expect(elsewhere.threadId).not.toBe(first.threadId);
       expect(elsewhere.title).toBe("New thread");
 
-      // Each first message carries its new thread's id, so the shared key does not collide.
       for (const [source, created] of [
         [caller, first],
         [{ userId: "owner", sourceThreadId: other.id }, elsewhere],
@@ -891,7 +889,6 @@ describe("native execution admission", () => {
         const sent = await port.send(source, created.threadId, {
           text: "Start",
           mode: "auto",
-          commandId: `create:${created.threadId}:k1`,
         });
         expect(value(sent).disposition).toBe("started");
       }
@@ -904,14 +901,11 @@ describe("native execution admission", () => {
       );
       const fromOperator = await port.create!(
         { userId: "owner", sourceThreadId: temporary.id },
-        { commandId: "k3" },
+        {},
       );
       expect(fromOperator.isErr()).toBe(true);
 
-      const stranger = await port.create!(
-        { userId: "stranger", sourceThreadId: f.thread.id },
-        { commandId: "k2" },
-      );
+      const stranger = await port.create!({ userId: "stranger", sourceThreadId: f.thread.id }, {});
       expect(stranger.isErr()).toBe(true);
     } finally {
       f.close();

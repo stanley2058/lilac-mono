@@ -11,7 +11,6 @@ import {
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 import { Result, type Result as ResultType } from "better-result";
 
-import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ThreadInterruptResult,
@@ -26,7 +25,6 @@ import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contr
 import type { SubagentReader } from "@stanley2058/lilac-surface-native/subagents";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { followUpRunSettings } from "@stanley2058/lilac-workflow/subagent-follow-up";
-import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
 import {
   SUBAGENT_RUN_ID_PREFIX,
   type WorkflowOperation,
@@ -127,7 +125,6 @@ function createOrchestrateInputSchema(
       .describe(
         "subagent send: provider options JSON (replaces prior; {} clears; carries over on same provider). See model_catalog.",
       ),
-    commandId: z.string().min(1).max(128).optional().describe("send/create: idempotency key."),
     runId: z
       .string()
       .min(1)
@@ -162,8 +159,6 @@ export type OrchestrateToolOptions = {
   readonly workflows?: DurableWorkflowStore;
   readonly liveSubagents?: () => SubagentReader | undefined;
   readonly threadControl?: SurfaceThreadControlResolver;
-  /** Whether a request delivery was already accepted, so a keyed retry is not sent twice. */
-  readonly requestDeliveryKnown?: (requestDeliveryId: string) => boolean;
   readonly bus?: LilacBus;
   readonly progressCards?: Pick<WorkflowProgressCardService, "requestProjection">;
   readonly native?: AgentTargetsOptions["native"];
@@ -220,10 +215,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
           .publish(
             lilacEventTypes.CmdRequestMessage,
             {
-              // The durable bus publishes a delivery ID once, so a keyed retry is not sent twice.
-              requestDeliveryId: input.commandId
-                ? keyedSteerDeliveryId(run, input.commandId)
-                : crypto.randomUUID(),
+              requestDeliveryId: crypto.randomUUID(),
               queue: "steer",
               messages: [{ role: "user", content: input.message }],
               raw: {
@@ -258,46 +250,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
     });
   }
 
-  function keyedSteerDeliveryId(run: WorkflowRun, commandId: string): string {
-    return deriveRequestDeliveryId(
-      "orchestrate.subagent-steer",
-      requestContext.sessionId,
-      run.runId,
-      commandId,
-    );
-  }
-
-  /** A keyed follow-up's child request ID ends with this, so a retry finds the run it started. */
-  function followUpKeySuffix(commandId: string): string {
-    return `:cmd-${sha256(`${requestContext.sessionId}:${commandId}`).slice(0, 40)}`;
-  }
-
-  function existingFollowUp(
-    childSessionId: string,
-    commandId: string,
-  ): ResultType<WorkflowRun | null, TargetError> {
-    return Result.gen(function* () {
-      const workflows = yield* requireWorkflows();
-      const suffix = followUpKeySuffix(commandId);
-      // Each page holds up to 100 runs plus one that signals another page.
-      for (let offset = 0; ; offset += 100) {
-        const runs = yield* workflows
-          .listSubagentRuns(requestContext.sessionId, offset)
-          .mapError(storeFailure);
-        const found = runs
-          .slice(0, 100)
-          .find(
-            (candidate) =>
-              candidate.completionTarget.kind === "live_parent" &&
-              candidate.completionTarget.childSessionId === childSessionId &&
-              candidate.completionTarget.childRequestId.endsWith(suffix),
-          );
-        if (found) return Result.ok(found);
-        if (runs.length <= 100) return Result.ok(null);
-      }
-    });
-  }
-
   /**
    * Its running run, or else its newest queued one. Follow-ups on one child run one at a time, so
    * at most one is running.
@@ -323,26 +275,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
         }
         if (runs.length <= 100) return Result.ok(newest);
       }
-    });
-  }
-
-  function replayKeyedSend(run: WorkflowRun, commandId: string | undefined) {
-    return Result.gen(function* () {
-      if (!commandId || run.completionTarget.kind !== "live_parent") return Result.ok(null);
-      if (options.requestDeliveryKnown?.(keyedSteerDeliveryId(run, commandId)))
-        return Result.ok({
-          kind: "subagent" as const,
-          disposition: "steered" as const,
-          runId: run.runId,
-        });
-      const followUp = yield* existingFollowUp(run.completionTarget.childSessionId, commandId);
-      if (!followUp) return Result.ok(null);
-      return Result.ok({
-        kind: "subagent" as const,
-        disposition: "started" as const,
-        runId: followUp.runId,
-        previousRunId: run.runId,
-      });
     });
   }
 
@@ -407,11 +339,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
         profile: target.profile,
         sessionName: target.sessionName,
         task: input.message,
-        ...(input.commandId
-          ? {
-              childRequestId: `sub:${requestContext.requestId}${followUpKeySuffix(input.commandId)}`,
-            }
-          : {}),
         ...(target.title ? { title: target.title } : {}),
         idleTimeoutMs: options.idleTimeoutMs,
         depth: depth + 1,
@@ -457,9 +384,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
       yield* authorizeSubagentControl(run);
       const mode = input.mode ?? "auto";
       const operation = yield* latestAgentOperation(run);
-      // A keyed retry returns what the first attempt did, even if the child has changed state.
-      const replayed = yield* replayKeyedSend(run, input.commandId);
-      if (replayed) return Result.ok(replayed);
       const live = mode !== "queue" && operation && isLive(run, operation) ? operation : null;
       if (live && changesModelSettings(input) && mode === "steer")
         return invalid("model, reasoning, and options apply to a new run; use mode auto or queue");
@@ -486,7 +410,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
           .send(access.caller, ref.id, {
             text: input.message,
             mode: input.mode ?? "auto",
-            ...(input.commandId ? { commandId: input.commandId } : {}),
           })
           .then((value) => value.mapError((error) => new TargetDenied({ message: error.message }))),
       );
@@ -512,19 +435,13 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
       const created = yield* Result.await(
         create(access.caller, {
           ...(input.title ? { title: input.title } : {}),
-          ...(input.commandId ? { commandId: input.commandId } : {}),
         }).then((value) => value.mapError((error) => new TargetDenied({ message: error.message }))),
       );
-      // Send keys are scoped to the user, so the new thread's id keeps this key from colliding
-      // with the same key used to create a thread from another source thread.
       const sent = yield* Result.await(
         access.port
           .send(access.caller, created.threadId, {
             text: input.message!,
             mode: input.mode ?? "auto",
-            ...(input.commandId
-              ? { commandId: `create:${created.threadId}:${input.commandId}` }
-              : {}),
           })
           .then((value) =>
             value.mapError(
@@ -690,7 +607,6 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
         model: input.model,
         reasoning: input.reasoning,
         hasOptions: input.options !== undefined,
-        commandId: input.commandId,
         targetRunId: input.runId,
         messageChars: input.message?.length,
       });

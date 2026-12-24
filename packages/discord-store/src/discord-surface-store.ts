@@ -60,13 +60,6 @@ export type DbDiscordRelayMessage = {
   created_ts: number;
 };
 
-export type DbDiscordRelayResult = {
-  nonce: string;
-  disposition: string;
-  message_id: string;
-  run_id: string | null;
-};
-
 export type DbDiscordRelaySource = {
   source_platform: string;
   source_thread_id: string;
@@ -214,16 +207,6 @@ export class DiscordSurfaceStore {
       WHERE message_id IS NOT NULL;
     `);
 
-    // What a keyed send reported, so its retry returns the same result.
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS discord_relay_results (
-        nonce TEXT PRIMARY KEY,
-        disposition TEXT NOT NULL,
-        message_id TEXT NOT NULL,
-        run_id TEXT
-      );
-    `);
-
     // Every Discord message that carries a relay's turn: the relay message itself and the output
     // its request posted afterwards.
     this.db.run(`
@@ -238,7 +221,6 @@ export class DiscordSurfaceStore {
     `);
   }
 
-  /** A retry with the same nonce keeps the first row. */
   insertRelayMessage(input: {
     nonce: string;
     channelId: string;
@@ -248,14 +230,13 @@ export class DiscordSurfaceStore {
     discordUserId: string;
     mode: string;
     createdTs: number;
-  }): DbDiscordRelayMessage | null {
+  }): void {
     this.db.run(
       `
       INSERT INTO discord_relay_messages (
         nonce, channel_id, message_id, source_platform, source_thread_id, source_user_id,
         discord_user_id, mode, created_ts
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(nonce) DO NOTHING;
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?);
       `,
       [
         input.nonce,
@@ -268,7 +249,6 @@ export class DiscordSurfaceStore {
         input.createdTs,
       ],
     );
-    return this.getRelayMessageByNonce(input.nonce);
   }
 
   getRelayMessageByNonce(nonce: string): DbDiscordRelayMessage | null {
@@ -315,28 +295,6 @@ export class DiscordSurfaceStore {
       `,
       [input.channelId, input.messageId, input.nonce, input.kind, input.ts],
     );
-  }
-
-  insertRelayResult(input: {
-    nonce: string;
-    disposition: string;
-    messageId: string;
-    runId?: string;
-  }) {
-    this.db.run(
-      `
-      INSERT INTO discord_relay_results (nonce, disposition, message_id, run_id)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(nonce) DO NOTHING;
-      `,
-      [input.nonce, input.disposition, input.messageId, input.runId ?? null],
-    );
-  }
-
-  getRelayResult(nonce: string): DbDiscordRelayResult | null {
-    return this.db
-      .query<DbDiscordRelayResult, [string]>("SELECT * FROM discord_relay_results WHERE nonce = ?")
-      .get(nonce);
   }
 
   listRelaySourcesForChannel(channelId: string): DbDiscordRelaySource[] {

@@ -302,10 +302,6 @@ import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adap
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
 import {
-  THREAD_SEND_DISPOSITIONS,
-  type ThreadSendResult,
-} from "@stanley2058/lilac-surface-contracts/thread-control";
-import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayBody,
   discordRelayFromRow,
@@ -1696,7 +1692,7 @@ export class DiscordAdapter
   }
 
   /**
-   * The relay row is written first under that nonce, so the gateway event can be recognized even
+   * The relay row is written first under its nonce, so the gateway event can be recognized even
    * before the send returns.
    */
   async sendRelayMessage(input: {
@@ -1726,7 +1722,7 @@ export class DiscordAdapter
       );
     }
 
-    const row = store.insertRelayMessage({
+    store.insertRelayMessage({
       nonce: input.origin.nonce,
       channelId: input.channelId,
       sourcePlatform: input.origin.platform,
@@ -1736,21 +1732,6 @@ export class DiscordAdapter
       mode: input.origin.mode,
       createdTs: Date.now(),
     });
-    const sameOrigin =
-      row?.channel_id === input.channelId &&
-      row.source_thread_id === input.origin.threadId &&
-      row.source_user_id === input.origin.userId;
-    if (!sameOrigin) {
-      return Result.err(
-        new SurfaceInvalidInput({
-          platform: "discord",
-          operation: "send-message",
-          field: "commandId",
-          message: "This commandId already sent a different Discord relay",
-        }),
-      );
-    }
-    if (row.message_id) return Result.ok(asDiscordMsgRef(input.channelId, row.message_id));
 
     const channel = await resolveTextSendableChannel(client, input.channelId);
     if (!channel) {
@@ -1798,24 +1779,6 @@ export class DiscordAdapter
           ]
         : [],
     );
-  }
-
-  findRelayResult(nonce: string): ThreadSendResult | null {
-    const row = this.store?.getRelayResult(nonce);
-    if (!row) return null;
-    const disposition = THREAD_SEND_DISPOSITIONS.find((value) => value === row.disposition);
-    if (!disposition) return null;
-    return { disposition, messageId: row.message_id, ...(row.run_id ? { runId: row.run_id } : {}) };
-  }
-
-  recordRelayResult(nonce: string, result: ThreadSendResult): ThreadSendResult {
-    this.store?.insertRelayResult({
-      nonce,
-      disposition: result.disposition,
-      messageId: result.messageId,
-      ...(result.runId ? { runId: result.runId } : {}),
-    });
-    return this.findRelayResult(nonce) ?? result;
   }
 
   async cancelRequest(input: {

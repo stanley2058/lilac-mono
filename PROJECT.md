@@ -166,7 +166,6 @@ Write authority:
 - A child request may run only under its dispatch authority. The runner never requeues a workflow request's leftover steers as a new prompt. A missed `auto` steer becomes a follow-up built from the child's durable records.
 - An explicit model, reasoning, or options change never steers; it waits for the current run.
 - An interrupt names an exact run, so an old id cannot stop a newer follow-up.
-- A `commandId` makes retries idempotent, and a retry returns the first attempt's outcome.
 - A native send acts as the run's authenticated user. A Discord send needs a native user with a linked Discord account.
 
 A Discord send posts a relay message. `discord_relay_messages` records it under its nonce before the send, because the gateway can deliver the message before the send returns its id. Only a bot message with such a row is a relay, and it is admitted as the linked user. The router routes it from that record rather than its text.

@@ -57,8 +57,6 @@ export async function startRuns(
       scope: "project",
       name: program.name,
       args: { run },
-      // Without it, the runs that one request starts count as the same run.
-      idempotencyKey: `${program.name}-${run}`,
     };
     const file = await input(
       `run-${run}`,

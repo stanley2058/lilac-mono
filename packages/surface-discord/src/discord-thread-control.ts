@@ -34,8 +34,8 @@ import {
   parseDiscordMessageTarget,
 } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import {
-  discordRelayNonce,
   formatDiscordRelayText,
+  newDiscordRelayNonce,
   type DiscordRelayPort,
   type DiscordRouterView,
 } from "@stanley2058/lilac-discord-store/discord-relay";
@@ -298,14 +298,6 @@ export function createDiscordThreadControl(input: {
         const messageTarget = parseDiscordMessageTarget(threadId);
         const target = yield* Result.await(resolveChannel(messageTarget?.channelId ?? threadId));
         const { channelId } = target.sessionRef;
-        const nonce = discordRelayNonce(send.commandId, {
-          userId: source.userId,
-          threadId: nativeThreadId(caller.sourceThreadId),
-          channelId,
-        });
-        // A keyed retry returns what the first attempt reported, before anything below can change.
-        const replayed = send.commandId ? relay.findRelayResult(nonce) : null;
-        if (replayed) return Result.ok(replayed);
         const self = yield* Result.await(selfUserId());
         // A session runs one request at a time, so a steer goes to that run whichever message the
         // caller named. The router steers any steer relay into it; the relay replies to the run's
@@ -342,7 +334,7 @@ export function createDiscordThreadControl(input: {
             text,
             ...(replyToMessageId ? { replyToMessageId } : {}),
             origin: {
-              nonce,
+              nonce: newDiscordRelayNonce(),
               platform: source.platform,
               threadId: nativeThreadId(caller.sourceThreadId),
               userId: source.userId,
@@ -359,7 +351,7 @@ export function createDiscordThreadControl(input: {
                 messageId: sent.messageId,
                 runId: formatDiscordMessageRequestId({ channelId, messageId: sent.messageId }),
               };
-        return Result.ok(relay.recordRelayResult(nonce, result));
+        return Result.ok(result);
       });
     },
     async interrupt(caller, threadId, stop) {

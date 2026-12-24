@@ -46,9 +46,6 @@ const ORCHESTRATE_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({
       ...(runtime.durableWorkflowStore ? { workflows: runtime.durableWorkflowStore } : {}),
       ...(runtime.subagentSnapshots ? { liveSubagents: runtime.subagentSnapshots } : {}),
       ...(runtime.threadControl ? { threadControl: runtime.threadControl } : {}),
-      ...(runtime.requestDeliveryKnown
-        ? { requestDeliveryKnown: runtime.requestDeliveryKnown }
-        : {}),
       ...(runtime.bus ? { bus: runtime.bus } : {}),
       ...(runtime.workflowProgressCards ? { progressCards: runtime.workflowProgressCards } : {}),
       ...(runtime.nativeSearch ? { native: runtime.nativeSearch } : {}),

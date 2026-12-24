@@ -6,7 +6,7 @@ Read this reference only when diagnosing runtime behavior rather than authoring 
 
 Triggering creates an immutable content-addressed revision containing source, input schema, normalized resources and limits, and their hashes. Concrete arguments are schema-validated, hashed, and persisted. Resource and limit changes therefore create a different revision identity.
 
-Manual and scheduled invocations compete for the global active-run capacity. A rejected manual invocation creates no run and may be retried with the same idempotency key. Scheduled overlap and missed-run policy can skip or defer occurrences before run creation.
+Manual and scheduled invocations compete for the global active-run capacity. A rejected manual invocation creates no run and may be retried. Scheduled overlap and missed-run policy can skip or defer occurrences before run creation.
 
 ## Journal And Replay
 

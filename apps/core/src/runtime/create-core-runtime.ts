@@ -2589,8 +2589,6 @@ export async function createCoreRuntime(
               surfaceAdapterResolver: registry.adapterResolver(),
               threadControl: registry.threadControlResolver(),
               subagentSnapshots: () => stopAgentRunner ?? undefined,
-              requestDeliveryKnown: (id) =>
-                requestDeliveryStore?.load(id).match({ ok: () => true, err: () => false }) ?? false,
               getConfig: () => getCoreConfig(),
               discovery: discoveryService ?? undefined,
               nativeSearch: nativeRuntime?.search,

@@ -97,7 +97,7 @@ const BUILTIN_TOOL_ARG_KEYS = new Map<string, ReadonlySet<string>>([
   ],
   [
     "orchestrate",
-    // Earlier transcripts hold calls with the read, list, and search arguments context took over.
+    // Earlier transcripts hold calls with commandId and the read, list, and search arguments context took over.
     new Set([
       "action",
       "ref",

@@ -128,10 +128,9 @@ test("an agent reads another thread and posts to it when cross-thread runs are o
       }),
     ]);
 
-    const note = { text: "A note from the source thread", mode: "auto" as const, commandId: "n1" };
+    const note = { text: "A note from the source thread", mode: "auto" as const };
     const posted = value(await port.send(caller, target.id, note));
     expect(posted.disposition).toBe("posted");
-    expect(value(await port.send(caller, target.id, note)).messageId).toBe(posted.messageId);
     const after = value(
       await port.read(caller, target.id, {
         view: "messages",
@@ -158,18 +157,9 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
       await port.send(caller, target.id, {
         text: "Please hold for the report",
         mode: "auto",
-        commandId: "report-1",
       }),
     );
     expect(started.disposition).toBe("started");
-    const retried = value(
-      await port.send(caller, target.id, {
-        text: "Please hold for the report",
-        mode: "auto",
-        commandId: "report-1",
-      }),
-    );
-    expect(retried.messageId).toBe(started.messageId);
     await gate.started(0);
     await until(f, () => activeRun() === started.runId);
 

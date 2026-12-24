@@ -81,6 +81,17 @@ A stored run checkpoint can now end in a tool call without a result, so that a r
 model that the call had started. An older build sends such a call to the provider as it is, and the provider
 refuses it. Before a rollback, let active runs finish.
 
+### Delivery keys in tool calls
+
+`orchestrate` no longer takes `commandId`, and `workflow.run.trigger` and `workflow.trigger.create` no longer
+take `idempotencyKey`. Calls that still send them fail, so remove `--idempotency-key` and the JSON field from
+saved scripts. Core now treats only an identical trigger from the same tool call as a repeat. A script that
+relied on a fixed key starts another run or schedule each time, so check `workflow.run.list` or
+`workflow.trigger.list` before you run it again.
+
+Core no longer uses the `discord_relay_results` table in the Discord database. It leaves an existing table in
+place, and an older build creates a missing one.
+
 ### Finished answers
 
 A stored run checkpoint can now have `finishedReply`, the text of a complete reply and the index of its
