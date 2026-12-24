@@ -143,7 +143,7 @@ async function projectCheckpointMessages(input: {
         return Result.err(
           new AgentRunCheckpointPreparationFailed({
             stage: "projection",
-            message: "Agent run checkpoints upload only binary read results",
+            message: `Agent run checkpoint cannot store an inline file in the ${message.role} message`,
           }),
         );
       }
@@ -152,12 +152,13 @@ async function projectCheckpointMessages(input: {
       if (
         hasInlineOutputFile &&
         part.toolName !== "read" &&
+        part.toolName !== "read_video" &&
         !readToolCallIds.has(part.toolCallId)
       ) {
         return Result.err(
           new AgentRunCheckpointPreparationFailed({
             stage: "projection",
-            message: "Agent run checkpoints upload only binary read results",
+            message: `Agent run checkpoint cannot store an inline file from the tool ${part.toolName}`,
           }),
         );
       }
