@@ -260,7 +260,17 @@ describe("page parsing", () => {
   const slowPage = `<title>Slow</title>${`<div>${article}</div>`.repeat(12_000)}`;
 
   it("gives the text of a page that parses too slowly, and stays responsive", async () => {
-    const pages = new PageContent(createPageParser(1_500));
+    const pages = new PageContent(createPageParser(60_000));
+    // The next page also waits for a new worker to start, so only the slow page gets a short deadline.
+    const setTimer = globalThis.setTimeout;
+    let deadlines = 0;
+    using _timers = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign(
+        (handler: () => void, delayMs?: number) =>
+          setTimer(handler, delayMs === 60_000 && deadlines++ === 0 ? 1_500 : delayMs),
+        setTimer,
+      ),
+    );
     let ticks = 0;
     const ticker = setInterval(() => ticks++, 10);
     const [slow, next] = await Promise.all([
@@ -273,7 +283,8 @@ describe("page parsing", () => {
     expect(slow.markdown).toStartWith("Slow Some words to read Some words to read");
     expect(slow.markdown).toBe(slow.text);
     expect(next.markdown).toBe("Some **words** to read");
-  });
+    expect(deadlines).toBe(2);
+  }, 30_000);
 
   it("gives the text of a page that the parser rejects", async () => {
     const parsed = await new PageContent().parse(article, "no URL", { preprocessor: "none" });
