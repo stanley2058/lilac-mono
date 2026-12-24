@@ -56,6 +56,7 @@ import {
 import {
   resolveAgentRunModel,
   resolveAgentRunModelFallbacks,
+  resolveAgentRunModelResult,
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
 import { startDiscordSearchIndexer } from "../surface/bridge/discord-search-indexer";
@@ -179,6 +180,7 @@ import { resolveAuthenticatedRequestSafetyMode } from "../surface/builtin-surfac
 import { resolveSessionSafetyMode } from "../surface/session-policy";
 import type { SurfacePrincipal } from "../surface/types";
 import { composeBuiltinSurfaceRuntimes } from "./compose-builtin-surface-runtimes";
+import { ConfigFiles } from "./config-files";
 import { createCoreBlobStore, type CoreBlobStoreCreateError } from "./create-core-blob-store";
 import { prewarmFffFinders } from "@stanley2058/lilac-fs";
 import { SqliteQuestionStore } from "../question/question-store";
@@ -1970,6 +1972,8 @@ export async function createCoreRuntime(
                 transcript: activeTranscriptStore,
                 resourceAccess: resourceService,
                 getConfig: () => currentCoreConfig,
+                resolveRunModel: resolveAgentRunModelResult,
+                configFiles: new ConfigFiles({ dataDir: env.dataDir }),
                 dataDir: env.dataDir,
                 workspaceRoot: canonicalWorkspaceRoot,
                 denyPaths: runtimeFsDenyPaths(),

@@ -18,7 +18,10 @@ import {
   createDiscordQuestionPort,
   type DiscordQuestionAnswerSource,
 } from "./discord-question-port";
-import { createDiscordThreadControl } from "./discord-thread-control";
+import {
+  createDiscordThreadControl,
+  type ProjectDiscordDisplayMessages,
+} from "./discord-thread-control";
 import type { DiscordRelayPort, DiscordRouterView } from "./discord-relay";
 import type { TranscriptStore } from "../../transcript/transcript-store";
 
@@ -157,6 +160,7 @@ export function createDiscordSurfaceRuntimeDescriptor(input: {
   readonly health?: SurfaceRuntimeHealthPort;
   readonly createRelay: (guardedAdapter: SurfaceAdapter) => SurfaceRelayDescriptor<"discord">;
   readonly getConfig: () => Promise<CoreConfig>;
+  readonly projectDisplayMessages: ProjectDiscordDisplayMessages;
   /** Posts messages for native runs; without it, agents can only read Discord threads. */
   readonly messageRelay?: DiscordRelayPort;
   readonly router?: DiscordRouterView;
@@ -174,6 +178,7 @@ export function createDiscordSurfaceRuntimeDescriptor(input: {
       createDiscordThreadControl({
         adapter: guardedAdapter,
         getConfig: input.getConfig,
+        projectDisplayMessages: input.projectDisplayMessages,
         ...(input.messageRelay ? { relay: input.messageRelay } : {}),
         ...(input.router ? { router: input.router } : {}),
         ...(input.transcriptStore ? { transcriptStore: input.transcriptStore } : {}),

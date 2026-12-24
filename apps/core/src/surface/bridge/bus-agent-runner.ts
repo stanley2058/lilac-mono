@@ -269,6 +269,7 @@ import type { AuthenticatedSurfaceOrigin, MsgRef, SurfacePrincipal } from "../ty
 import type { SurfaceProtocolResolver } from "../runtime-descriptor";
 import { NativeStoreFailure } from "../native/errors";
 import type { NativeOutputPublisher } from "../native/output";
+import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../native/runner-port";
 import { selectNativeRunMessages } from "../native/turn-transcript";
 import type {
   CustomCommandExecutionError,
@@ -917,35 +918,10 @@ export function persistHeartbeatSurfaceHandoffs(params: {
   }
 }
 
-export type NativeRunnerRequest = {
-  readonly requestId: string;
-  readonly requestDeliveryId: string;
-  readonly sessionId: string;
-  readonly raw: unknown;
-};
-
 /** `joining-input` shares the ID of a request that runs or waits; `unmatched-control` has no target. */
 type FailedIntakeKind = "request" | "joining-input" | "unmatched-control";
 
 const INTAKE_FAILED_TEXT = "Your message could not be stored. Please send it again.";
-
-export type NativeRunnerLifecycle = {
-  compacted?(requestId: string, messages: readonly ModelMessage[]): void;
-  waiting?(request: Pick<NativeRunnerRequest, "requestId" | "raw">, waiting: boolean): void;
-  rejected?(requestDeliveryId: string): Promise<ResultType<void, Error>>;
-  validate(request: NativeRunnerRequest): ResultType<
-    {
-      readonly safetyMode: SessionSafetyMode;
-      readonly resolvedModelRequest?: DurableResolvedModelRequest;
-      readonly historyProviderState?: HistoryProviderState;
-    },
-    Error
-  >;
-  settled(
-    request: NativeRunnerRequest,
-    outcome: "completed" | "failed" | "cancelled",
-  ): Promise<ResultType<void, Error>>;
-};
 
 export type BusAgentRunnerRequestDelivery = Pick<
   RequestDeliveryCoordinator<

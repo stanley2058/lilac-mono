@@ -1,4 +1,7 @@
+import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
+import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
+import type { ModelMessage } from "ai";
 import { Result } from "better-result";
 
 import {
@@ -38,7 +41,6 @@ import {
 } from "./discord-relay";
 import { buildDiscordUserAliasById } from "./discord-request-router/common";
 import { composeDiscordThreadSegments } from "../bridge/request-composition";
-import { subagentMessages } from "../native/subagents";
 import type { TranscriptStore } from "../../transcript/transcript-store";
 
 const discordTargets: SurfaceToolTargetRouting<"discord"> = discordToolTargetRouting;
@@ -89,6 +91,10 @@ function timelineItem(
   };
 }
 
+export type ProjectDiscordDisplayMessages = (
+  messages: readonly (StoredMessageV1 | ModelMessage)[],
+) => DisplayMessage[];
+
 /**
  * Reads use the same channel allowlist as the surface message tools, because Lilac has no per-user
  * Discord read access to check. A send from a native run posts a relay message that mentions the
@@ -98,6 +104,7 @@ function timelineItem(
 export function createDiscordThreadControl(input: {
   readonly adapter: SurfaceAdapter;
   readonly getConfig: () => Promise<CoreConfig>;
+  readonly projectDisplayMessages: ProjectDiscordDisplayMessages;
   readonly relay?: DiscordRelayPort;
   readonly router?: DiscordRouterView;
   readonly transcriptStore?: () => TranscriptStore | undefined;
@@ -213,7 +220,7 @@ export function createDiscordThreadControl(input: {
       if (segments.length === 0)
         return invalidRead(`No Discord message ${target.messageId} in ${target.channelId}`);
       const display = segments.flatMap((segment) =>
-        subagentMessages(segment.messages).map((message) => ({
+        input.projectDisplayMessages(segment.messages).map((message) => ({
           ...message,
           id: `${segment.anchorMessageId}.${message.id}`,
         })),

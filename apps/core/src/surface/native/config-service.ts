@@ -1,14 +1,25 @@
 import { Result, TaggedError } from "better-result";
-import {
-  ConfigFiles,
-  type ConfigFileDocument,
-  type ConfigFileError,
-} from "../../runtime/config-files";
 import type { McpRegistryApi, McpReloadOutcome, McpServerStatus } from "../../mcp/registry-types";
 import type { McpOAuthControl } from "../../mcp/oauth-control";
 import type { McpOAuthStartResult } from "../../mcp/oauth-provider";
 
-export type NativeConfigDocument = ConfigFileDocument;
+export type NativeConfigDocument = { kind: "core" | "mcp"; revision: string; text: string };
+type NativeConfigFileError = {
+  readonly code: "invalid" | "conflict" | "io";
+  readonly message: string;
+  readonly currentRevision?: string;
+};
+export type NativeConfigFiles = {
+  read(
+    kind: NativeConfigDocument["kind"],
+  ): Promise<Result<NativeConfigDocument, NativeConfigFileError>>;
+  save(input: {
+    readonly kind: NativeConfigDocument["kind"];
+    readonly text: string;
+    readonly expectedRevision: string;
+  }): Promise<Result<NativeConfigDocument, NativeConfigFileError>>;
+};
+
 export class NativeConfigError extends TaggedError("NativeConfigError")<{
   code: "forbidden" | "invalid" | "conflict" | "io" | "reload" | "not-found";
   message: string;
@@ -19,7 +30,7 @@ function failure(code: NativeConfigError["code"], message: string): NativeConfig
   return new NativeConfigError({ code, message });
 }
 
-function fromFileError(error: ConfigFileError): NativeConfigError {
+function fromFileError(error: NativeConfigFileError): NativeConfigError {
   return new NativeConfigError({
     code: error.code,
     message: error.message,
@@ -28,18 +39,14 @@ function fromFileError(error: ConfigFileError): NativeConfigError {
 }
 
 export class NativeConfigService {
-  private readonly files: ConfigFiles;
-
   constructor(
     private readonly options: {
-      dataDir: string;
+      files: NativeConfigFiles;
       ownerId: string;
       registry: Pick<McpRegistryApi, "reload" | "list">;
       mcpOAuth?: McpOAuthControl;
     },
-  ) {
-    this.files = new ConfigFiles({ dataDir: options.dataDir });
-  }
+  ) {}
 
   async read(
     userId: string,
@@ -47,7 +54,7 @@ export class NativeConfigService {
   ): Promise<Result<NativeConfigDocument, NativeConfigError>> {
     if (userId !== this.options.ownerId)
       return Result.err(failure("forbidden", "Only the owner can read configuration"));
-    return (await this.files.read(kind)).mapError(fromFileError);
+    return (await this.options.files.read(kind)).mapError(fromFileError);
   }
 
   async save(
@@ -56,7 +63,7 @@ export class NativeConfigService {
   ): Promise<Result<NativeConfigDocument, NativeConfigError>> {
     if (userId !== this.options.ownerId)
       return Result.err(failure("forbidden", "Only the owner can change configuration"));
-    return (await this.files.save(input)).mapError(fromFileError);
+    return (await this.options.files.save(input)).mapError(fromFileError);
   }
 
   async reloadMcp(userId: string): Promise<Result<readonly McpReloadOutcome[], NativeConfigError>> {

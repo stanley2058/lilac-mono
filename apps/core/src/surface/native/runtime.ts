@@ -9,7 +9,6 @@ import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
 import { nativeStoreTransaction, type NativeMessageLink, type NativeStoreError } from "./store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
-import type { NativeAttachmentOutput } from "../../tool-server/tools/attachment";
 import type { SessionSafetyMode } from "../session-policy";
 import type { NativeOutputPublisher } from "./output";
 import { createNativeTitleGeneration, type NativeTitleGenerator } from "./title-generation";
@@ -46,14 +45,12 @@ import type { ConversationThreadToolService } from "../../conversation/thread-se
 import type { McpRegistryApi } from "../../mcp/registry-types";
 import type { CoreResourceService } from "../../resource";
 import type { SqliteTranscriptStore } from "../../transcript/transcript-store";
-import type { CoreToolPluginRuntime } from "../../plugins/types";
 import type { SurfaceAdapterResolver } from "../runtime-descriptor";
-import { resolveAgentRunModelResult, type NativeRunnerRequest } from "../bridge/bus-agent-runner";
 import { parseNativeRequestEnvelope } from "../authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
 import { agentIdentity } from "./identity";
 import { NativeCatalogService } from "./catalogs";
-import { NativeConfigService } from "./config-service";
+import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "../../mcp/oauth-control";
 import { createNativeExecution, type NativeRunnerControl } from "./execution";
 import { nativeFailure } from "./errors";
@@ -73,6 +70,12 @@ import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "./resour
 import { createNativeRpcServices, nativeViewer } from "./rpc-services";
 import { createNativeSurfaceRuntimeDescriptor } from "./runtime-descriptor";
 import { createNativeThreadControl } from "./thread-control";
+import type { NativeRunnerRequest, ResolveNativeRunModel } from "./runner-port";
+import type {
+  NativeAdapterForContext,
+  NativeAttachmentOutput,
+  NativeResourceAccessForContext,
+} from "./tool-port";
 import { NativeSearchService } from "./search";
 import {
   NativeExternalThreads,
@@ -125,6 +128,8 @@ export type NativeRuntimeOptions = {
   transcript: SqliteTranscriptStore;
   resourceAccess: CoreResourceService;
   getConfig: () => CoreConfig;
+  resolveRunModel: ResolveNativeRunModel;
+  configFiles: NativeConfigFiles;
   dataDir: string;
   workspaceRoot: string;
   denyPaths: readonly string[];
@@ -287,12 +292,14 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   };
   const resolveModel = (modelId?: string, reasoning?: ModelReasoningEffort) => {
     const cfg = options.getConfig();
-    return resolveAgentRunModelResult({
-      cfg,
-      runProfile: "primary",
-      requestModelOverride: modelId,
-      reasoningOverride: reasoning,
-    }).map((plan) => toDurableResolvedModelPlan(plan, cfg.agent.reasoningDisplay));
+    return options
+      .resolveRunModel({
+        cfg,
+        runProfile: "primary",
+        requestModelOverride: modelId,
+        reasoningOverride: reasoning,
+      })
+      .map((plan) => toDurableResolvedModelPlan(plan, cfg.agent.reasoningDisplay));
   };
   const push = new NativePush(database, store);
   const adapter = new NativeSurfaceAdapter({
@@ -351,7 +358,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     ...(clerk ? { profileProvider: clerk } : {}),
   });
   const config = new NativeConfigService({
-    dataDir: options.dataDir,
+    files: options.configFiles,
     ownerId: options.getConfig().surface.native.auth.ownerId,
     registry: options.mcpRegistry,
     ...(options.mcpOAuth ? { mcpOAuth: options.mcpOAuth } : {}),
@@ -485,15 +492,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   let outputStopping = false;
   let unsubscribe: (() => void) | undefined;
   let stopModelCatalog: (() => void) | undefined;
-  const nativeAdapterForContext: NonNullable<CoreToolPluginRuntime["nativeAdapterForContext"]> = (
-    context,
-  ) => {
+  const nativeAdapterForContext: NativeAdapterForContext = (context) => {
     return adapter.forToolContext(context, options.getConfig().surface.native.auth.ownerId);
   };
 
-  const resourceAccessForContext: NonNullable<CoreToolPluginRuntime["resourceAccessForContext"]> = (
-    context,
-  ) => {
+  const resourceAccessForContext: NativeResourceAccessForContext = (context) => {
     const principal = context?.requestInitiator;
     if (context?.requestClient !== "native" && principal?.platform !== "native")
       return options.resourceAccess;

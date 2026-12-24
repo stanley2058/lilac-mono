@@ -1,4 +1,4 @@
-import type { NativeAttachmentOutput } from "../tool-server/tools/attachment";
+import type { NativeAttachmentOutput } from "../surface/native/tool-port";
 import type { SurfaceAdapter, SurfaceOperationResult } from "../surface/adapter";
 import type { RequestContext } from "../tool-server/types";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";

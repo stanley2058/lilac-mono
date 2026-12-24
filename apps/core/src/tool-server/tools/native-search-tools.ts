@@ -4,9 +4,9 @@ import {
   type ServerToolResult,
   type ServerToolFailure,
 } from "@stanley2058/lilac-plugin-runtime";
-import type { RequestContext } from "../../tool-server/types";
-import type { NativeSearchService } from "./search";
-import type { NativeStoreError, NativeStoreResult } from "./store";
+import type { RequestContext } from "../types";
+import type { NativeSearchService } from "../../surface/native/search";
+import type { NativeStoreError, NativeStoreResult } from "../../surface/native/store";
 
 function failureKind(code: string): ServerToolFailure["kind"] {
   switch (code) {

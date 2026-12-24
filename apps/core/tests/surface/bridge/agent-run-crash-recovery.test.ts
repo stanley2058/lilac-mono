@@ -32,10 +32,8 @@ import {
   createAgentRunCheckpoint,
   type AgentRunJournal,
 } from "../../../src/surface/bridge/agent-run-journal";
-import {
-  startBusAgentRunner,
-  type NativeRunnerLifecycle,
-} from "../../../src/surface/bridge/bus-agent-runner";
+import { startBusAgentRunner } from "../../../src/surface/bridge/bus-agent-runner";
+import type { NativeRunnerLifecycle } from "../../../src/surface/native/runner-port";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,

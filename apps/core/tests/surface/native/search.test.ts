@@ -6,7 +6,7 @@ import {
   type NativeSearchInput,
 } from "../../../src/surface/native/store-search";
 import { NativeSearchService } from "../../../src/surface/native/search";
-import { nativeSearchTool } from "../../../src/surface/native/search-tools";
+import { nativeSearchTool } from "../../../src/tool-server/tools/native-search-tools";
 import { Discovery } from "../../../src/tool-server/tools/discovery";
 import type { DiscoveryService } from "../../../src/discovery/discovery-service";
 

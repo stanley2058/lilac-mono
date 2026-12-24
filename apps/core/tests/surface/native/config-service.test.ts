@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
+import { ConfigFiles } from "../../../src/runtime/config-files";
 import { NativeConfigService } from "../../../src/surface/native/config-service";
 import { McpOAuthControlError, type McpOAuthControl } from "../../../src/mcp/oauth-control";
 
@@ -20,7 +21,7 @@ async function fixture(options: { mcpOAuth?: McpOAuthControl } = {}) {
   await fs.writeFile(path.join(dataDir, "mcp-config.yaml"), "configVersion: 1\nservers: {}\n");
   let reloads = 0;
   const service = new NativeConfigService({
-    dataDir,
+    files: new ConfigFiles({ dataDir }),
     ownerId: "owner",
     registry: {
       reload: async () => {

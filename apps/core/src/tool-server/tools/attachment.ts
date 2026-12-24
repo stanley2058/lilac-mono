@@ -37,6 +37,7 @@ import {
   type ResourceAccessError,
   type ScopedTransientResourceAccess,
 } from "../../resource";
+import type { NativeAttachmentOutput } from "../../surface/native/tool-port";
 import type { ToolResultArtifactStore } from "../../artifacts/tool-result-artifact-store";
 import { captureError, type CapturedError } from "../../shared/error-capture";
 
@@ -298,15 +299,6 @@ async function readOutboundAttachment(input: {
     signal: input.signal,
   });
 }
-
-export type NativeAttachmentOutput = (
-  context: RequestContext,
-  input: {
-    filename: string;
-    mediaType: string;
-    bytes: Uint8Array;
-  },
-) => Promise<ResultType<void, ServerToolFailure>>;
 
 type OutboundFile = {
   readonly filename: string;

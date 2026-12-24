@@ -26,6 +26,7 @@ import {
   startBusAgentRunner,
   resolveAgentRunModelResult,
 } from "../../../src/surface/bridge/bus-agent-runner";
+import { ConfigFiles } from "../../../src/runtime/config-files";
 import { getBuiltinSurfaceProtocol } from "../../../src/surface/builtin-surface-protocols";
 import type { ResolvedSurfaceProtocol } from "../../../src/surface/runtime-descriptor";
 import {
@@ -374,6 +375,8 @@ export async function createNativeIntegrationFixture(
       transcript,
       resourceAccess,
       getConfig: () => config,
+      resolveRunModel: resolveAgentRunModelResult,
+      configFiles: new ConfigFiles({ dataDir }),
       dataDir,
       workspaceRoot,
       denyPaths: [],

@@ -28,6 +28,7 @@ import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
 } from "../../src/surface/github/github-runtime-descriptor";
+import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type RegisteredBoundSurfaceRuntimeDescriptor,
@@ -258,6 +259,7 @@ const DISCORD_REFERENCE: ReferenceContract = {
     createDiscordSurfaceRuntimeDescriptor({
       adapter,
       getConfig: async () => parseCoreConfigV1ToUniversal({}),
+      projectDisplayMessages: subagentMessages,
       adapterIngress: {
         start: async () => {
           throw new Error("Reference descriptor lifecycle is unused");

@@ -37,6 +37,7 @@ import {
   createGithubWorkflowProgressPort,
   GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "../../src/surface/github/github-runtime-descriptor";
+import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   type RegisteredSurfacePlatform,
   type SurfaceAdapterIngress,
@@ -218,6 +219,7 @@ function discordDescriptor(
     adapterIngress: discordAdapterIngress(),
     createRelay: () => discordRelay(),
     getConfig: async () => parseCoreConfigV2ToUniversal({}),
+    projectDisplayMessages: subagentMessages,
   });
 }
 
@@ -314,6 +316,7 @@ describe("surface runtime descriptor factories", () => {
       adapterIngress,
       createRelay: () => relay,
       getConfig: async () => parseCoreConfigV2ToUniversal({}),
+      projectDisplayMessages: subagentMessages,
     });
 
     expect(descriptor).toEqual({

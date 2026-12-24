@@ -10,6 +10,7 @@ import {
   threadEventSchema,
   type NativeRpcInputs,
 } from "@stanley2058/lilac-client-protocol";
+import { ConfigFiles } from "../../runtime/config-files";
 import type { NativeAuthenticator, NativePrincipal } from "./auth";
 import { authFailure } from "./auth";
 import { NativeConfigService } from "./config-service";
@@ -143,7 +144,7 @@ function fixture(
             },
     },
     config: new NativeConfigService({
-      dataDir: "/unused",
+      files: new ConfigFiles({ dataDir: "/unused" }),
       ownerId: "owner",
       registry: { reload: async () => Result.ok([]), list: () => [] },
     }),
@@ -1127,7 +1128,7 @@ test("replies built from oversized values keep the limits of the contract", asyn
       })),
     }),
     config: new NativeConfigService({
-      dataDir: "/unused",
+      files: new ConfigFiles({ dataDir: "/unused" }),
       ownerId: "owner",
       registry: {
         reload: async () =>

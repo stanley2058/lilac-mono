@@ -11,6 +11,7 @@ import {
 import type { ThreadSendResult } from "../../../src/surface/thread-control";
 import type { TranscriptStore } from "../../../src/transcript/transcript-store";
 import { createDiscordThreadControl } from "../../../src/surface/discord/discord-thread-control";
+import { subagentMessages } from "../../../src/surface/native/subagents";
 import type { LimitOpts, MsgRef, SessionRef, SurfaceMessage } from "../../../src/surface/types";
 
 const CHANNEL_ID = "111111111111111111";
@@ -116,6 +117,7 @@ function control(
     port: createDiscordThreadControl({
       adapter,
       getConfig: async () => config,
+      projectDisplayMessages: subagentMessages,
       ...(options.relay ? { relay: options.relay } : {}),
       ...(options.router ? { router: options.router } : {}),
       transcriptStore: () => options.transcriptStore,

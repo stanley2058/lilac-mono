@@ -1,7 +1,7 @@
 import { Result } from "better-result";
 import { z } from "zod";
 import type { NativeSearchService } from "../../surface/native/search";
-import { nativeSearchToolAsync, isNativeSearchContext } from "../../surface/native/search-tools";
+import { nativeSearchToolAsync, isNativeSearchContext } from "./native-search-tools";
 import { serverToolFailure, type ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
 

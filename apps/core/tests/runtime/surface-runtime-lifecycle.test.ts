@@ -32,6 +32,7 @@ import {
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
 } from "../../src/surface/github/github-runtime-descriptor";
+import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type SurfaceRelayHandle,
@@ -181,6 +182,7 @@ function createRegistry(input: {
     createDiscordSurfaceRuntimeDescriptor({
       adapter: discordAdapter,
       getConfig: async () => parseCoreConfigV2ToUniversal({}),
+      projectDisplayMessages: subagentMessages,
       adapterIngress: {
         start:
           input.adapterIngressStart ??

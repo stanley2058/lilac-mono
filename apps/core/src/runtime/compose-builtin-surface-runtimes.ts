@@ -16,6 +16,7 @@ import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,
 } from "../surface/github/github-runtime-descriptor";
+import { subagentMessages } from "../surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type SurfaceRuntimeHealthPort,
@@ -64,6 +65,7 @@ export function composeBuiltinSurfaceRuntimes(input: ComposeBuiltinSurfaceRuntim
           createDiscordSurfaceRuntimeDescriptor({
             adapter: input.discordAdapter,
             getConfig: input.getConfig,
+            projectDisplayMessages: subagentMessages,
             ...(input.discordQuestionAnswers
               ? { questionAnswers: input.discordQuestionAnswers }
               : {}),

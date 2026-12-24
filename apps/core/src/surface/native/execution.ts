@@ -29,10 +29,10 @@ import {
   formatSurfaceMetadataLine,
   parseSurfaceMetadataLine,
 } from "../bridge/surface-metadata";
-import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../bridge/bus-agent-runner";
 import type { NativeInputRecord, NativeThreadRecord, NativeUploadRecord } from "./codec";
 import { nativeFailure, NativeStoreFailure } from "./errors";
 import { nativeSessionId } from "./native-protocol";
+import type { NativeRunnerLifecycle, NativeRunnerRequest } from "./runner-port";
 import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
