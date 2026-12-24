@@ -130,6 +130,84 @@ describe("WebNativeCache", () => {
     expect(await cache(factory).read(scope, "thread")).toBeUndefined();
   });
 
+  test("a stored copy that loads late does not replace a newer one", async () => {
+    const factory = new IDBFactory();
+    const seed = cache(factory);
+    await seed.commit(scope, "thread", patch());
+    seed.close();
+    const second = cache(factory);
+    const loading = second.read(scope, "thread");
+    const newer = patch(1, "newer");
+    newer.checkpoint = { ...newer.checkpoint, projectionRevision: 5, cursor: "cursor_5" };
+    const writing = second.commit(scope, "thread", newer);
+    expect((await loading)?.checkpoint.projectionRevision).toBe(5);
+    await writing;
+    const value = await second.read(scope, "thread");
+    expect(value?.checkpoint.projectionRevision).toBe(5);
+    expect(value?.slots[0]?.slot).toMatchObject({ messages: [{ parts: [{ text: "newer" }] }] });
+  });
+
+  test("a copy committed at any moment after the stored rows loaded is kept", async () => {
+    const newer = patch(1, "newer");
+    newer.checkpoint = { ...newer.checkpoint, projectionRevision: 5, cursor: "cursor_5" };
+    const put = IDBObjectStore.prototype.put;
+    for (let steps = 0; steps < 20; steps++) {
+      const factory = new IDBFactory();
+      const seed = cache(factory);
+      await seed.commit(scope, "thread", patch());
+      seed.close();
+      const second = cache(factory);
+      const written = Promise.withResolvers<void>();
+      const loading = spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (
+        this: IDBObjectStore,
+        ...args
+      ) {
+        this.transaction.addEventListener("complete", async () => {
+          for (let step = 0; step < steps; step++) await undefined;
+          await second.commit(scope, "thread", newer);
+          written.resolve();
+        });
+        return put.apply(this, args);
+      });
+      await second.read(scope, "thread");
+      await written.promise;
+      loading.mockRestore();
+      expect((await second.read(scope, "thread"))?.checkpoint.projectionRevision).toBe(5);
+    }
+  });
+
+  test.each(["remove", "purge"] as const)(
+    "%s during a load leaves no copy, also not one committed meanwhile",
+    async (action) => {
+      const factory = new IDBFactory();
+      const seed = cache(factory);
+      await seed.commit(scope, "thread", patch());
+      seed.close();
+      const second = cache(factory);
+      const loading = second.read(scope, "thread");
+      const writing = second.commit(scope, "thread", patch());
+      const cleared = action === "purge" ? second.purge(scope) : second.remove(scope, "thread");
+      expect(await loading).toBeUndefined();
+      await Promise.all([writing, cleared]);
+      expect(await second.read(scope, "thread")).toBeUndefined();
+    },
+  );
+
+  test("two loads of one thread count it once under the memory cap", async () => {
+    const factory = new IDBFactory();
+    const seed = cache(factory);
+    await seed.commit(scope, "one", patch());
+    await seed.commit(scope, "two", patch(1, "two"));
+    seed.close();
+    const second = cache(factory, { maxThreads: 2 });
+    await Promise.all([second.read(scope, "one"), second.read(scope, "one")]);
+    await second.read(scope, "two");
+    const reads = spyOn(IDBDatabase.prototype, "transaction");
+    expect(await second.read(scope, "one")).toBeDefined();
+    expect(await second.read(scope, "two")).toBeDefined();
+    expect(reads).not.toHaveBeenCalled();
+  });
+
   test("LRU eviction never stores an incomplete incremental checkpoint", async () => {
     const factory = new IDBFactory();
     const first = cache(factory, { maxThreads: 1 });

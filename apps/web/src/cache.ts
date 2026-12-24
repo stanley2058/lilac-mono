@@ -480,7 +480,11 @@ export class WebNativeCache implements NativeCache {
         slots: slots.sort((a, b) => a.slot.position - b.slot.position),
       };
     });
-    if (!loaded || epoch !== this.epoch) return undefined;
+    if (epoch !== this.epoch) return undefined;
+    // A copy committed while this one loaded is newer than the stored rows. An await between this
+    // check and the commit below would let another one in.
+    if (this.memory.has(scope, threadId)) return this.memory.read(scope, threadId);
+    if (!loaded) return undefined;
     await this.memory.commit(scope, threadId, {
       checkpoint: loaded.checkpoint,
       replace: true,

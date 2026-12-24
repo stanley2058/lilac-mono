@@ -61,6 +61,10 @@ export class MemoryNativeCache implements NativeCache {
     Map<string, { checkpoint: ReplayCheckpoint; slots: Map<string, CachedSlot> }>
   >();
 
+  has(scope: CacheScope, threadId: string): boolean {
+    return this.scopes.get(cacheProjectionKey(scope))?.has(threadId) ?? false;
+  }
+
   async read(scope: CacheScope, threadId: string): Promise<ThreadCheckpoint | undefined> {
     const value = this.scopes.get(cacheProjectionKey(scope))?.get(threadId);
     if (!value) return undefined;
