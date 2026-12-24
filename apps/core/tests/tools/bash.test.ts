@@ -17,8 +17,9 @@ import { getTestBlobStore } from "../helpers/blob-store";
 import { isAlive, SETSID, useShortGracePeriods } from "../ssh/remote-runner-hosts";
 import {
   BASH_NO_OUTPUT_TIMEOUT_MS,
-  executeBash,
+  executeBash as executeBashWithEnvironment,
   prepareBackgroundBashLaunch,
+  type BashToolInput,
   withLimitedBashOutput,
 } from "../../src/tools/bash-impl";
 import { getPreOverflowRawByteLimit } from "../../src/tools/bash-output-sanitizer";
@@ -39,6 +40,15 @@ import {
 // `read` builtin. It returns 1 for both EOF and a read error, and only the error prints a message.
 const STDIN_PROBE_COMMAND =
   'if [ -z "$(read -r _ 2>&1)" ]; then echo stdin_read_ok; else echo stdin_read_err; exit 7; fi';
+
+const environmentProvider = async () => ({});
+
+function executeBash(
+  input: BashToolInput,
+  options: Partial<Parameters<typeof executeBashWithEnvironment>[1]> = {},
+) {
+  return executeBashWithEnvironment(input, { environmentProvider, ...options });
+}
 
 type MockFetch = (
   input: Parameters<typeof fetch>[0],
@@ -340,6 +350,7 @@ rmdir "$media_dir"`,
         const background = await prepareBackgroundBashLaunch(
           { command },
           {
+            environmentProvider,
             context: { requestId: "r", sessionId: "s", requestClient: "native" },
             toolCallId: "call",
           },
@@ -654,6 +665,7 @@ rmdir "$media_dir"`,
   it("forwards control capability, profile, and current user through ordinary Bash", async () => {
     const config = parseCoreConfigV1ToUniversal({});
     const bash = bashToolWithCwd(process.cwd(), {
+      environmentProvider,
       nativeProfile: resolveSubagentPermissionProfile(config, "general"),
       controlCapability: "generic-control-capability",
     }).bash;
@@ -695,6 +707,7 @@ rmdir "$media_dir"`,
         const sessionId = `profile-bash-mode-${index}-${crypto.randomUUID()}`;
         const result = await executeTool(
           bashToolWithCwd(workspace, {
+            environmentProvider,
             nativeProfile: resolveSubagentPermissionProfile(config, testCase.profile),
           }).bash,
           { command: 'printf "%s" "${LILAC_RESTRICTED:-native}"' },
@@ -812,7 +825,7 @@ describe("executeRestrictedBash", () => {
     const sessionId = "restricted-primary-profile";
     try {
       const result = await executeTool(
-        bashToolWithCwd(workspace).bash,
+        bashToolWithCwd(workspace, { environmentProvider }).bash,
         { command: "printf written > primary.txt" },
         {
           requestId: "restricted-primary-profile",

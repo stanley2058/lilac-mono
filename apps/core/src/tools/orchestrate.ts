@@ -44,13 +44,15 @@ import {
 } from "./agent-targets";
 import {
   buildSubagentDelegationRegistration,
+  type SubagentDelegationHandle,
+  type SubagentDelegationRegistration,
+} from "../workflow/subagent-delegation";
+import {
   delegablePermissionProfiles,
   MODEL_PROVIDER_OPTIONS_DESCRIPTION,
   modelProviderOptionsInputSchema,
   parseSubagentDepth,
   subagentModelSelectionIssue,
-  type SubagentDelegationHandle,
-  type SubagentDelegationRegistration,
 } from "./subagent";
 import { adaptToolResultToHost } from "./tool-result-adapters";
 

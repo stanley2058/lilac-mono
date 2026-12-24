@@ -7,7 +7,7 @@ import type { createLogger } from "@stanley2058/lilac-utils";
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
-} from "../../../mcp/image-checkpoint";
+} from "../request-delivery/image-checkpoint";
 import { captureError } from "../../../shared/error-capture";
 import type { StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
 import {

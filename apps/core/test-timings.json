@@ -114,7 +114,7 @@
     "tests/surface/bridge/surface-real-bus.test.ts": 122,
     "tests/workflow/workflow-definition-store.test.ts": 121,
     "src/surface/native/rpc-services.test.ts": 120,
-    "tests/mcp/catalog.test.ts": 119,
+    "tests/plugins/tool-catalog.test.ts": 119,
     "tests/agent/core-named-continuation.test.ts": 118,
     "tests/surface/native/operator-integration.test.ts": 116,
     "tests/tools/web.test.ts": 116,

@@ -11,7 +11,7 @@ import {
   type BashBackgroundFields,
   type BashBackgroundOptions,
 } from "./bash-background";
-import { executeBash, type BashToolInput } from "./bash-impl";
+import { executeBash, type BashEnvironmentProvider, type BashToolInput } from "./bash-impl";
 import { jobSummarySchema } from "./job";
 import { executeRestrictedBash } from "./restricted-bash";
 
@@ -88,7 +88,15 @@ export const bashOutputSchema = z.object({
     .optional(),
 });
 
-export function bashTool() {
+type BashExecutionContext = {
+  requestId: string;
+  requestDeliveryId?: string;
+  sessionId: string;
+  requestClient: string;
+  currentTurnUserId?: string;
+};
+
+export function bashTool(environmentProvider: BashEnvironmentProvider) {
   return {
     bash: tool({
       description:
@@ -97,19 +105,10 @@ export function bashTool() {
       outputSchema: bashOutputSchema,
       execute: (input, { context, abortSignal, toolCallId }) =>
         executeBash(input, {
-          context,
+          environmentProvider,
+          context: context as BashExecutionContext | undefined,
           abortSignal,
           toolCallId,
-        } as {
-          context?: {
-            requestId: string;
-            requestDeliveryId?: string;
-            sessionId: string;
-            requestClient: string;
-            currentTurnUserId?: string;
-          };
-          abortSignal?: AbortSignal;
-          toolCallId?: string;
         }),
     }),
   };
@@ -129,7 +128,8 @@ type BashRequestContext = {
 
 export function bashToolWithCwd(
   defaultCwd: string,
-  opts?: {
+  opts: {
+    environmentProvider: BashEnvironmentProvider;
     artifacts?: ToolResultArtifactStore;
     outputConfig?: CoreConfig["tools"]["output"];
     onActivity?: () => void;
@@ -151,17 +151,18 @@ export function bashToolWithCwd(
       "cwd" in bashInput && typeof bashInput.cwd === "string" ? bashInput.cwd : undefined;
     const payload = { ...bashInput, cwd: suppliedCwd ?? defaultCwd };
     const restricted =
-      context?.safetyMode === "restricted" || opts?.nativeProfile?.execution === "restricted";
+      context?.safetyMode === "restricted" || opts.nativeProfile?.execution === "restricted";
     const restrictedContext = {
       ...context,
-      controlCapability: opts?.controlCapability,
-      workspaceWritable: opts?.nativeProfile?.workspaceWrites ?? true,
-      subagentProfile: opts?.nativeProfile?.name,
+      controlCapability: opts.controlCapability,
+      workspaceWritable: opts.nativeProfile?.workspaceWrites ?? true,
+      subagentProfile: opts.nativeProfile?.name,
     };
-    if (background && opts?.background) {
+    if (background && opts.background) {
       return startBackgroundBash({
         args: { ...payload, background, ...(label === undefined ? {} : { label }) },
         options: opts.background,
+        environmentProvider: opts.environmentProvider,
         context,
         toolCallId,
         ...(opts.controlCapability ? { controlCapability: opts.controlCapability } : {}),
@@ -176,38 +177,24 @@ export function bashToolWithCwd(
         context: restrictedContext,
         abortSignal,
         toolCallId,
-        artifacts: opts?.artifacts,
-        outputConfig: opts?.outputConfig,
+        artifacts: opts.artifacts,
+        outputConfig: opts.outputConfig,
       });
     }
     return executeBash(payload, {
-      context,
+      environmentProvider: opts.environmentProvider,
+      context: context as BashExecutionContext | undefined,
       abortSignal,
       toolCallId,
-      artifacts: opts?.artifacts,
-      outputConfig: opts?.outputConfig,
-      onActivity: opts?.onActivity,
-      controlCapability: opts?.controlCapability,
-      subagentProfile: opts?.nativeProfile?.name,
-    } as {
-      context?: {
-        requestId: string;
-        requestDeliveryId?: string;
-        sessionId: string;
-        requestClient: string;
-        currentTurnUserId?: string;
-      };
-      abortSignal?: AbortSignal;
-      toolCallId?: string;
-      artifacts?: ToolResultArtifactStore;
-      outputConfig?: CoreConfig["tools"]["output"];
-      onActivity?: () => void;
-      controlCapability?: string;
-      subagentProfile?: string;
+      artifacts: opts.artifacts,
+      outputConfig: opts.outputConfig,
+      onActivity: opts.onActivity,
+      controlCapability: opts.controlCapability,
+      subagentProfile: opts.nativeProfile?.name,
     });
   };
 
-  if (opts?.background) {
+  if (opts.background) {
     return {
       bash: tool({
         description: BASH_DESCRIPTION + describeBashBackground(opts.background),

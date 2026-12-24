@@ -14,13 +14,13 @@ import SuperJSON from "superjson";
 import { z } from "zod";
 
 import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
+import type { McpImageCheckpointReference } from "../../../mcp/binary-result-materializer";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 
 import {
   mcpImageCheckpointReferenceSchema,
   validMcpImageCheckpointReferences,
-  type McpImageCheckpointReference,
-} from "../../../mcp/image-checkpoint";
+} from "../request-delivery/image-checkpoint";
 
 const JOURNAL_SCHEMA_VERSION = 2 as const;
 // Schema 1 stored only full checkpoints; its events read as schema 2 snapshots.

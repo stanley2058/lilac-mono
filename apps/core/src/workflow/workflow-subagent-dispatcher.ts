@@ -9,7 +9,7 @@ import type {
   SubagentDelegationOutcome,
   SubagentDelegationRegistration,
   TrustedSubagentDelegationRegistration,
-} from "../tools/subagent";
+} from "./subagent-delegation";
 import { HEARTBEAT_SESSION_ID } from "../heartbeat/common";
 import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
 import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";

@@ -26,7 +26,7 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
 } from "../helpers/result-raw-bus";
-import type { TrustedSubagentDelegationRegistration } from "../../src/tools/subagent";
+import type { TrustedSubagentDelegationRegistration } from "../../src/workflow/subagent-delegation";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {
   applyWorkflowLiveParentDeliveryPolicy,

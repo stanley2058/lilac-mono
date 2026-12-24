@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import {
+  env,
   parseCoreConfigV1ToUniversal,
   parseCoreConfigV2ToUniversal,
   parseCoreConfigV3ToUniversal,
@@ -34,7 +35,12 @@ import {
 import { getTestBlobStore } from "../helpers/blob-store";
 import type { ResourceAccess } from "../../src/resource";
 import type { CoreToolPluginRuntime } from "../../src/plugins/types";
-import type { JobService } from "../../src/jobs/job-service";
+import {
+  clearGithubUserTokenSecret,
+  writeGithubUserTokenSecret,
+} from "../../src/github/github-user-token";
+import { JobService } from "../../src/jobs/job-service";
+import { SqliteJobStore } from "../../src/jobs/job-store";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 function createCoreToolPluginManager(
@@ -618,6 +624,82 @@ describe("core tool plugin manager", () => {
     const slack = await build({ runProfile: "primary", requestClient: "slack" });
     expect(slack.specs.has("job")).toBe(false);
     expect(bashDescription(slack)).not.toContain("Set background");
+  });
+
+  it("gives foreground and background Bash the configured GitHub credentials", async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
+    const dataDir = path.join(tmpRoot, "data");
+    await fs.mkdir(dataDir, { recursive: true });
+    const cfg = testConfig({});
+    const token = "github_pat_bashwiring1234567890";
+    const store = new SqliteJobStore({ dbPath: path.join(tmpRoot, "jobs.db") });
+    const jobs = new JobService({ store, logDir: path.join(tmpRoot, "logs") });
+    await writeGithubUserTokenSecret({
+      dataDir: env.dataDir,
+      token,
+      host: "github.example.test",
+      apiBaseUrl: "https://github.example.test/api/v3",
+      login: "octocat",
+    });
+    try {
+      const manager = createCoreToolPluginManager({
+        runtime: { bus: {} as LilacBus, config: cfg, jobs },
+        dataDir,
+      });
+      await manager.init();
+      const requestContext = {
+        requestId: "req:github-env",
+        requestDeliveryId: "delivery:github-env",
+        sessionId: "session",
+        requestClient: "native",
+        subagentDepth: 0,
+        subagentProfile: "primary" as const,
+        safetyMode: "trusted" as const,
+      };
+      const toolset = await manager.buildLevel1Toolset({
+        cwd: dataDir,
+        runProfile: "primary",
+        editingToolMode: "none",
+        subagentDepth: 0,
+        subagentConfig: cfg.agent.subagents,
+        requestContext,
+      });
+      const bash = getExecutableTool(
+        toolset.tools as Record<string, { execute?: (...args: readonly unknown[]) => unknown }>,
+        "bash",
+      );
+      const command = `test "$GH_TOKEN|$GITHUB_TOKEN|$LILAC_GITHUB_USER_TOKEN" = "${token}|${token}|${token}" && printf "%s token=<%s>" "$GH_HOST" "$GH_TOKEN"`;
+
+      const foreground = (await resolveExecuteResult(
+        bash.execute(
+          { command },
+          { context: requestContext, toolCallId: "bash-foreground", messages: [] },
+        ),
+      )) as { stdout: string; exitCode: number };
+      expect(foreground.exitCode).toBe(0);
+      expect(foreground.stdout).toStartWith("github.example.test token=<");
+      expect(foreground.stdout).not.toContain(token);
+
+      const started = (await resolveExecuteResult(
+        bash.execute(
+          { command, background: "service" },
+          { context: requestContext, toolCallId: "bash-background", messages: [] },
+        ),
+      )) as { job: { jobId: string } };
+      const ended = Promise.withResolvers<number | null>();
+      const checkJob = () => {
+        const job = store.get(started.job.jobId).unwrap();
+        if (job && job.endedAt !== null) ended.resolve(job.exitCode);
+      };
+      const unsubscribe = jobs.subscribe(checkJob);
+      checkJob();
+      expect(await ended.promise).toBe(0);
+      unsubscribe();
+    } finally {
+      await clearGithubUserTokenSecret(env.dataDir);
+      await jobs.close();
+      store.close();
+    }
   });
 
   it("threads direct attachment support metadata into read description", async () => {

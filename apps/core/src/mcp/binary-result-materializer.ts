@@ -12,7 +12,6 @@ import type { CallToolResult } from "@ai-sdk/mcp";
 import { errorCode } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import type { McpImageCheckpointReference } from "./image-checkpoint";
 import type { McpConvertedTool } from "./registry-types";
 
 type McpToModelOutput = NonNullable<McpConvertedTool["toModelOutput"]>;
@@ -68,6 +67,16 @@ type MaterializedBinary = {
   readonly localPath: string;
   readonly mediaType: string;
   readonly source: BinaryContent["source"];
+};
+
+export type McpImageCheckpointReference = {
+  toolCallId: string;
+  outputIndex: number;
+  localPath: string;
+  mediaType: string;
+  byteLength: number;
+  sha256: string;
+  filename?: string;
 };
 
 export type McpBinaryResultMaterializer = {

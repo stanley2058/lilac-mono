@@ -13,11 +13,11 @@ import { buildGeneratedMessage, generatedMessageMetadata } from "@stanley2058/li
 import { customCommandUserContent } from "./bus-agent-runner/generated-command-content";
 import { expandConversationReferencesForModel } from "./conversation-references";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
+import type { McpImageCheckpointReference } from "../../mcp/binary-result-materializer";
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
-  type McpImageCheckpointReference,
-} from "../../mcp/image-checkpoint";
+} from "./request-delivery/image-checkpoint";
 import {
   createCoreAgentComposition,
   resolveModelViewMediaTarget,
@@ -127,7 +127,7 @@ import {
 import type {
   SubagentDelegationRegistration,
   TrustedSubagentDelegationRegistration,
-} from "../../tools/subagent";
+} from "../../workflow/subagent-delegation";
 import type {
   WorkflowLiveParentBridge,
   WorkflowLiveParentCompletion,

@@ -1,10 +1,8 @@
-import { tool, type ModelMessage } from "ai";
+import { tool } from "ai";
 import { z } from "zod";
-import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import {
   subagentDelegateBaseInputSchema,
   subagentDelegateOutputSchema,
-  subagentTerminalStatusSchema,
   type SubagentDelegateOutput,
   type SubagentMode,
   type SubagentProfile,
@@ -29,13 +27,13 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
 import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
-import type { SurfaceProtocolRouting } from "../surface/protocol";
-import type {
-  AuthenticatedSurfaceOrigin,
-  AuthenticatedSurfaceOriginFor,
-  RegisteredSurfacePlatform,
-  SurfacePrincipal,
-} from "../surface/types";
+import {
+  buildSubagentDelegationRegistration,
+  type SubagentDelegationHandle,
+  type SubagentDelegationRegistration,
+  type SubagentRequestContext,
+} from "../workflow/subagent-delegation";
+import { normalizeToolDisplay, truncateEnd } from "../workflow/subagent-display";
 import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
 
 const modelReasoningEffortSchema = z.enum(MODEL_REASONING_EFFORTS);
@@ -208,28 +206,7 @@ export function delegablePermissionProfiles(
   return configured.filter((profile) => isPermissionProfileWithin(profile, parent));
 }
 
-type SubagentTerminalStatus = z.infer<typeof subagentTerminalStatusSchema>;
 export type { SubagentDelegateOutput, SubagentMode, SubagentProfile };
-
-type ChildToolStatus = "running" | "done";
-
-export type ChildToolState = {
-  toolCallId: string;
-  status: ChildToolStatus;
-  ok: boolean | null;
-  display: string;
-  updatedSeq: number;
-};
-
-type RequestContextLike = {
-  requestId: string;
-  sessionId: string;
-  requestClient: string;
-  subagentDepth?: number | string;
-  subagentProfile?: string;
-  requestInitiator?: SurfacePrincipal;
-  requestInitiatorSessionId?: string;
-};
 
 const requestContextSchema = z.object({
   requestId: z.string(),
@@ -281,7 +258,7 @@ async function captureSubagentOperation<T>(params: {
 
 function decodeRequestContext(
   context: unknown,
-): ResultType<RequestContextLike, SubagentDelegationError> {
+): ResultType<SubagentRequestContext, SubagentDelegationError> {
   const decoded = requestContextSchema.safeParse(context);
   if (decoded.success) {
     const initiator = decoded.data.requestInitiator;
@@ -307,19 +284,7 @@ function decodeRequestContext(
   );
 }
 
-function createAuthenticatedSurfaceOrigin<P extends RegisteredSurfacePlatform>(
-  protocol: SurfaceProtocolRouting<P>,
-  userId: string,
-  sessionId: string,
-): AuthenticatedSurfaceOriginFor<P> {
-  return {
-    platform: protocol.platform,
-    userId,
-    sessionRef: protocol.refs.createSessionRef(sessionId),
-  };
-}
-
-export function parseSubagentDepth(ctx: RequestContextLike): number {
+export function parseSubagentDepth(ctx: SubagentRequestContext): number {
   const raw = ctx.subagentDepth;
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return Math.max(0, Math.trunc(raw));
@@ -333,216 +298,11 @@ export function parseSubagentDepth(ctx: RequestContextLike): number {
   return 0;
 }
 
-function toAdapterPlatform(value: string): AdapterPlatform {
-  switch (value) {
-    case "discord":
-    case "github":
-    case "whatsapp":
-    case "slack":
-    case "telegram":
-    case "web":
-    case "unknown":
-      return value;
-    default:
-      return "unknown";
-  }
-}
-
 function generateSessionName(profile: SubagentProfile): string {
   const bytes = crypto.getRandomValues(new Uint8Array(4));
   const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${profile}-${token}`;
 }
-
-function truncateEnd(input: string, maxLen: number): string {
-  if (input.length <= maxLen) return input;
-  if (maxLen <= 3) return "...".slice(0, maxLen);
-  return input.slice(0, maxLen - 3) + "...";
-}
-
-function normalizeToolDisplay(display: string): string {
-  return display
-    .replace(/\s*\n+\s*/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function childToolIcon(state: ChildToolState): string {
-  if (state.status === "running") return ">";
-  if (state.ok) return "+";
-  return "x";
-}
-
-export function renderSubagentDisplay(params: {
-  profile: SubagentProfile;
-  children: ReadonlyMap<string, ChildToolState>;
-  model?: string;
-  reasoning?: ModelReasoningEffort;
-}): string {
-  const children = Array.from(params.children.values());
-  const total = children.length;
-  const done = children.filter((c) => c.status === "done").length;
-  let model: string | null = null;
-  if (params.model) {
-    model = params.reasoning ? `${params.model} [${params.reasoning}]` : params.model;
-  }
-  const header = `subagent (${[params.profile, model, `${done}/${total} done`]
-    .filter((part): part is string => part !== null)
-    .join("; ")})`;
-
-  if (children.length === 0) return header;
-
-  const recent = children
-    .filter((c) => c.updatedSeq > 0)
-    .sort((a, b) => b.updatedSeq - a.updatedSeq)
-    .slice(0, 3)
-    .sort((a, b) => a.updatedSeq - b.updatedSeq);
-
-  if (recent.length === 0) return header;
-
-  const lines = recent.map((c, idx) => {
-    const branch = idx === recent.length - 1 ? "`-" : "|-";
-    const display = normalizeToolDisplay(c.display || "tool");
-    return `${branch} ${childToolIcon(c)} ${truncateEnd(display, 120)}`;
-  });
-
-  return [header, ...lines].join("\n");
-}
-
-function buildDelegatedTaskPrompt(task: string): ModelMessage {
-  return {
-    role: "user",
-    content: task,
-  };
-}
-
-export type SubagentDelegationRegistration = {
-  mode: SubagentMode;
-  profile: SubagentProfile;
-  sessionName: string;
-  stableNamedContinuation: true;
-  task: string;
-  title?: string;
-  idleTimeoutMs: number;
-  depth: number;
-  parentRequestId: string;
-  parentSessionId: string;
-  parentRequestClient: string;
-  parentToolCallId: string;
-  childRequestId: string;
-  childSessionId: string;
-  parentHeaders: {
-    request_id: string;
-    session_id: string;
-    request_client: AdapterPlatform;
-  };
-  childHeaders: {
-    request_id: string;
-    session_id: string;
-    request_client: "unknown";
-    parent_request_id: string;
-    parent_tool_call_id: string;
-    subagent_profile: SubagentProfile;
-    subagent_depth: string;
-  };
-  initialMessages: ModelMessage[];
-  modelOverride?: string;
-  reasoningOverride?: ModelReasoningEffort;
-  /** Not yet validated against the child model's provider. */
-  providerOptionsOverride?: JSONObject;
-  authenticatedOrigin?: AuthenticatedSurfaceOrigin;
-};
-
-export type SubagentRequestContext = RequestContextLike;
-
-export function buildSubagentDelegationRegistration(input: {
-  readonly ctx: SubagentRequestContext;
-  readonly toolCallId: string;
-  readonly mode: SubagentMode;
-  readonly profile: SubagentProfile;
-  readonly sessionName: string;
-  readonly task: string;
-  readonly title?: string;
-  readonly idleTimeoutMs: number;
-  readonly depth: number;
-  readonly modelOverride?: string;
-  readonly reasoningOverride?: ModelReasoningEffort;
-  readonly providerOptionsOverride?: JSONObject;
-  /** A stable child request ID for a keyed follow-up; otherwise each assignment gets a new one. */
-  readonly childRequestId?: string;
-}): SubagentDelegationRegistration {
-  const { ctx, toolCallId, profile, sessionName } = input;
-  const childRequestId = input.childRequestId ?? `sub:${ctx.requestId}:${crypto.randomUUID()}`;
-  const childSessionId = `sub:${ctx.sessionId}:named:${sessionName}`;
-  let authenticatedOrigin: AuthenticatedSurfaceOrigin | undefined;
-  if (ctx.requestInitiator && ctx.requestInitiatorSessionId) {
-    const protocol = getBuiltinSurfaceProtocol(ctx.requestInitiator.platform);
-    authenticatedOrigin = createAuthenticatedSurfaceOrigin(
-      protocol,
-      ctx.requestInitiator.userId,
-      ctx.requestInitiatorSessionId,
-    );
-  }
-  return {
-    mode: input.mode,
-    profile,
-    sessionName,
-    stableNamedContinuation: true,
-    task: input.task,
-    title: input.title,
-    idleTimeoutMs: input.idleTimeoutMs,
-    depth: input.depth,
-    parentRequestId: ctx.requestId,
-    parentSessionId: ctx.sessionId,
-    parentRequestClient: ctx.requestClient,
-    parentToolCallId: toolCallId,
-    childRequestId,
-    childSessionId,
-    parentHeaders: {
-      request_id: ctx.requestId,
-      session_id: ctx.sessionId,
-      request_client: toAdapterPlatform(ctx.requestClient),
-    },
-    childHeaders: {
-      request_id: childRequestId,
-      session_id: childSessionId,
-      request_client: "unknown",
-      parent_request_id: ctx.requestId,
-      parent_tool_call_id: toolCallId,
-      subagent_profile: profile,
-      subagent_depth: String(input.depth),
-    },
-    initialMessages: [buildDelegatedTaskPrompt(input.task)],
-    ...(authenticatedOrigin ? { authenticatedOrigin } : {}),
-    modelOverride: input.modelOverride,
-    reasoningOverride: input.reasoningOverride,
-    ...(input.providerOptionsOverride
-      ? { providerOptionsOverride: input.providerOptionsOverride }
-      : {}),
-  };
-}
-
-export type TrustedSubagentDelegationRegistration = SubagentDelegationRegistration & {
-  projectRoot: string;
-  // Heartbeat has no surface principal; null preserves its authority through workflow recovery.
-  fallbackSurface: {
-    platform: SurfacePrincipal["platform"];
-    sessionId: string;
-    userId: string;
-  } | null;
-};
-
-export type SubagentDelegationOutcome = {
-  status: SubagentTerminalStatus;
-  finalText: string;
-  detail?: string;
-};
-
-export type SubagentDelegationHandle = {
-  runId: string;
-  completion: Promise<SubagentDelegationOutcome>;
-  cancel(detail: string): Promise<void>;
-};
 
 export function subagentTools(params: {
   idleTimeoutMs: number;

@@ -24,17 +24,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
+import { getGithubEnvForBash } from "../../github/github-auth";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import { applyPatchTool } from "../../tools/apply-patch";
 import { parsePatchResult } from "../../tools/apply-patch/apply-patch-core";
 import { bashToolWithCwd } from "../../tools/bash";
 import { fsTool, type ReadRemoteMedia } from "../../tools/fs/fs";
 import { readPublicRemoteMedia, readRemoteMedia } from "../../tools/fs/remote-media-download";
-import {
-  subagentTools,
-  type SubagentDelegationHandle,
-  type SubagentDelegationRegistration,
-} from "../../tools/subagent";
+import { subagentTools } from "../../tools/subagent";
+import type {
+  SubagentDelegationHandle,
+  SubagentDelegationRegistration,
+} from "../../workflow/subagent-delegation";
 import {
   summarizeApplyPatchFailure,
   summarizeBashFailure,
@@ -395,6 +396,7 @@ export const BUILTIN_LEVEL1_TOOLS = {
         ? resolveBackgroundJobModes(context)
         : null;
       return bashToolWithCwd(cwd, {
+        environmentProvider: getGithubEnvForBash,
         ...(backgroundModes && runtime.jobs
           ? { background: { service: runtime.jobs, modes: backgroundModes, runProfile } }
           : {}),

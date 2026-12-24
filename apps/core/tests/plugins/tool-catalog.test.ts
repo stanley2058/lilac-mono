@@ -7,7 +7,7 @@ import {
   createPortableToolSearch,
   formatCatalogNamespaceSummary,
   type CatalogToolCandidate,
-} from "../../src/mcp/catalog";
+} from "../../src/plugins/tool-catalog";
 import {
   assignCatalogToolNames,
   baseCatalogToolName,

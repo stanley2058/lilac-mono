@@ -7,7 +7,8 @@ import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 import { z } from "zod";
 
-import { materializeStoredMessagesV1 } from "../transcript/stored-message-materialization";
+import type { McpImageCheckpointReference } from "../../../mcp/binary-result-materializer";
+import { materializeStoredMessagesV1 } from "../../../transcript/stored-message-materialization";
 
 export const mcpImageCheckpointReferenceSchema = z.strictObject({
   toolCallId: z.string().min(1),
@@ -21,9 +22,7 @@ export const mcpImageCheckpointReferenceSchema = z.strictObject({
   byteLength: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   filename: z.string().optional(),
-});
-
-export type McpImageCheckpointReference = z.output<typeof mcpImageCheckpointReferenceSchema>;
+}) satisfies z.ZodType<McpImageCheckpointReference>;
 
 type ToolMessage = Extract<ModelMessage, { role: "tool" }>;
 type ToolResult = Extract<ToolMessage["content"][number], { type: "tool-result" }>;

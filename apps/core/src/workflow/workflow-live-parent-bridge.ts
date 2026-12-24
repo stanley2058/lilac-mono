@@ -25,7 +25,7 @@ import {
   CORE_TOOL_RESULT_RESOURCE_URI_PREFIX,
   type ToolResultArtifactStore,
 } from "../artifacts/tool-result-artifact-store";
-import { type ChildToolState, renderSubagentDisplay } from "../tools/subagent";
+import { type ChildToolState, renderSubagentDisplay } from "./subagent-display";
 import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
 import {
   DurableWorkflowStore,

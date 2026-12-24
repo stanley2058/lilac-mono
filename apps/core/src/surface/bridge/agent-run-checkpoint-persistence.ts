@@ -1,4 +1,4 @@
-import type { McpImageCheckpointRegistry } from "../../mcp/image-checkpoint";
+import type { McpImageCheckpointRegistry } from "./request-delivery/image-checkpoint";
 import type { ModelMessage } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { isDeepStrictEqual } from "node:util";

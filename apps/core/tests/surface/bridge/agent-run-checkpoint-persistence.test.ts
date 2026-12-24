@@ -30,7 +30,7 @@ import { createMcpBinaryResultMaterializer } from "../../../src/mcp/binary-resul
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
-} from "../../../src/mcp/image-checkpoint";
+} from "../../../src/surface/bridge/request-delivery/image-checkpoint";
 
 const directories: string[] = [];
 

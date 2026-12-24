@@ -41,7 +41,7 @@ import {
   type CatalogToolCandidate,
   type CatalogToolEntry,
   type UnifiedToolCatalogInvalid,
-} from "../mcp/catalog";
+} from "./tool-catalog";
 import {
   assignCatalogToolNames,
   baseCatalogToolName,

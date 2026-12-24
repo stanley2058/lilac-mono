@@ -11,7 +11,7 @@ import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols"
 import {
   buildSubagentDelegationRegistration,
   type TrustedSubagentDelegationRegistration,
-} from "../tools/subagent";
+} from "./subagent-delegation";
 import type { WorkflowRevision, WorkflowRun } from "./workflow-domain";
 import type { WorkflowRequestPolicy } from "./workflow-request-authority";
 

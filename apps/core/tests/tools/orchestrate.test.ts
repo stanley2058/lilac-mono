@@ -8,7 +8,7 @@ import { corePreparedRequestEnvelopeSchema } from "../../src/surface/bridge/requ
 import { SurfaceUnavailable } from "../../src/surface/adapter";
 import type { SurfaceThreadControlPort } from "../../src/surface/thread-control";
 import { createOrchestrateTool, type OrchestrateToolOptions } from "../../src/tools/orchestrate";
-import type { SubagentDelegationRegistration } from "../../src/tools/subagent";
+import type { SubagentDelegationRegistration } from "../../src/workflow/subagent-delegation";
 import { sha256 } from "../../src/workflow/workflow-definition";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
 import {

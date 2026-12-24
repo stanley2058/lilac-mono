@@ -5,7 +5,12 @@ import { z } from "zod";
 
 import { JOB_LIMITS, type JobMode, type JobOwner } from "../jobs/job-domain";
 import type { JobService } from "../jobs/job-service";
-import { prepareBackgroundBashLaunch, type BashToolInput, type BashToolOutput } from "./bash-impl";
+import {
+  prepareBackgroundBashLaunch,
+  type BashEnvironmentProvider,
+  type BashToolInput,
+  type BashToolOutput,
+} from "./bash-impl";
 import { redactSecrets } from "./bash-safety/format";
 import {
   JobToolInputInvalid,
@@ -100,6 +105,7 @@ export type RestrictedBackgroundTarget = {
 export async function startBackgroundBash(input: {
   readonly args: BashToolInput & { readonly background: JobMode; readonly label?: string };
   readonly options: BashBackgroundOptions;
+  readonly environmentProvider: BashEnvironmentProvider;
   readonly context: unknown;
   readonly toolCallId: string;
   readonly controlCapability?: string;
@@ -145,6 +151,7 @@ export async function startBackgroundBash(input: {
         toolCallId,
       })
     : await prepareBackgroundBashLaunch(args, {
+        environmentProvider: input.environmentProvider,
         context: {
           requestId: request.requestId,
           ...(request.requestDeliveryId ? { requestDeliveryId: request.requestDeliveryId } : {}),

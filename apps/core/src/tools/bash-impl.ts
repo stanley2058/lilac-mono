@@ -17,8 +17,6 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import { formatBlockedMessage, redactSecrets } from "./bash-safety/format";
 import { expandTilde } from "@stanley2058/lilac-fs";
 
-import { getGithubEnvForBash } from "../github/github-auth";
-
 import {
   formatRemoteDisplayPath,
   parseSshCwdTarget,
@@ -80,6 +78,11 @@ export type BashToolInput = {
 };
 
 export type BashStdinMode = "error" | "eof";
+
+/** Output hides the values of variables whose names contain `TOKEN`. */
+export type BashEnvironmentProvider = (params: {
+  readonly dataDir: string;
+}) => Promise<Record<string, string>>;
 
 export type BashSpawnErrno = "EACCES" | "ENOENT" | "ENOTDIR" | "EPERM";
 
@@ -844,7 +847,7 @@ async function persistTruncatedOutput(params: {
 
 function buildBashChildEnv(params: {
   toolEnv: Record<string, string>;
-  githubEnv: Record<string, string>;
+  providedEnv: Record<string, string>;
   vcsEnv: Record<string, string>;
   context?: {
     requestId: string;
@@ -861,7 +864,7 @@ function buildBashChildEnv(params: {
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ...params.toolEnv,
-    ...params.githubEnv,
+    ...params.providedEnv,
     ...params.vcsEnv,
     LILAC_REQUEST_ID: params.context?.requestId,
     LILAC_REQUEST_DELIVERY_ID: params.context?.requestDeliveryId,
@@ -911,11 +914,13 @@ export async function prepareBackgroundBashLaunch(
     dangerouslyAllow,
   }: Pick<BashToolInput, "command" | "cwd" | "stdinMode" | "dangerouslyAllow">,
   {
+    environmentProvider,
     context,
     toolCallId,
     controlCapability,
     subagentProfile,
   }: {
+    environmentProvider: BashEnvironmentProvider;
     context: {
       requestId: string;
       requestDeliveryId?: string;
@@ -965,7 +970,7 @@ export async function prepareBackgroundBashLaunch(
       };
     }
   }
-  const githubEnv = await getGithubEnvForBash({ dataDir: env.dataDir });
+  const providedEnv = await environmentProvider({ dataDir: env.dataDir });
   const vcsEnv = resolveVcsEnv({ dataDir: env.dataDir });
   const toolEnv = await loadToolEnv(env.dataDir);
   return {
@@ -976,7 +981,7 @@ export async function prepareBackgroundBashLaunch(
       cwd: resolvedCwd,
       env: buildBashChildEnv({
         toolEnv,
-        githubEnv,
+        providedEnv,
         vcsEnv,
         context,
         resolvedCwd,
@@ -986,7 +991,7 @@ export async function prepareBackgroundBashLaunch(
       }),
       literalSecrets: [
         ...Object.values(toolEnv),
-        ...Object.entries(githubEnv)
+        ...Object.entries(providedEnv)
           .filter(([name]) => name.includes("TOKEN"))
           .map(([, value]) => value),
       ].map(stripAnsiEscapeSequences),
@@ -998,6 +1003,7 @@ export async function prepareBackgroundBashLaunch(
 export async function executeBash(
   { command, cwd, timeoutMs, stdinMode, dangerouslyAllow }: BashToolInput,
   {
+    environmentProvider,
     context,
     abortSignal,
     toolCallId,
@@ -1012,6 +1018,7 @@ export async function executeBash(
     subagentProfile,
     spillFileOperations = DEFAULT_SPILL_FILE_OPERATIONS,
   }: {
+    environmentProvider: BashEnvironmentProvider;
     context?: {
       requestId: string;
       requestDeliveryId?: string;
@@ -1027,7 +1034,7 @@ export async function executeBash(
     controlCapability?: string;
     subagentProfile?: string;
     spillFileOperations?: BashSpillFileOperations;
-  } = {},
+  },
 ): Promise<BashToolOutput> {
   const cwdTarget = parseSshCwdTarget(cwd);
   let resolvedCwd: string;
@@ -1123,7 +1130,7 @@ export async function executeBash(
     }
   }
 
-  const githubEnv = await getGithubEnvForBash({ dataDir: env.dataDir });
+  const providedEnv = await environmentProvider({ dataDir: env.dataDir });
   const vcsEnv = resolveVcsEnv({ dataDir: env.dataDir });
 
   const controller = new AbortController();
@@ -1476,7 +1483,7 @@ export async function executeBash(
     const toolEnv = await loadToolEnv(env.dataDir);
     const outputSecrets = [
       ...Object.values(toolEnv),
-      ...Object.entries(githubEnv)
+      ...Object.entries(providedEnv)
         .filter(([name]) => name.includes("TOKEN"))
         .map(([, value]) => value),
     ].map(stripAnsiEscapeSequences);
@@ -1490,7 +1497,7 @@ export async function executeBash(
       detached: true,
       env: buildBashChildEnv({
         toolEnv,
-        githubEnv,
+        providedEnv,
         vcsEnv,
         context,
         resolvedCwd,

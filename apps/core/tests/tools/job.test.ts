@@ -87,6 +87,7 @@ describe("bash background and the job tool", () => {
     } = {},
   ) {
     const created = bashToolWithCwd(workspace, {
+      environmentProvider: async () => ({}),
       background: {
         service: jobs,
         modes: options.modes ?? ["await", "service"],

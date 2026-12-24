@@ -1,5 +1,4 @@
 export * from "./catalog-identity";
-export * from "./catalog";
 export * from "./config-file";
 export * from "./error-format";
 export * from "./config-types";

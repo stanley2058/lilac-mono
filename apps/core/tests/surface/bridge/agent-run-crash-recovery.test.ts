@@ -58,7 +58,7 @@ import {
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
 
-import { McpImageCheckpointRegistry } from "../../../src/mcp/image-checkpoint";
+import { McpImageCheckpointRegistry } from "../../../src/surface/bridge/request-delivery/image-checkpoint";
 import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";
 
 const directories: string[] = [];
