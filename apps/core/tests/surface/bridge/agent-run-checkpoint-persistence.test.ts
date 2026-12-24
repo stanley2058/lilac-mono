@@ -26,7 +26,7 @@ import {
   SqliteTranscriptStore,
 } from "../../../src/transcript/transcript-store";
 
-import { createMcpBinaryResultMaterializer } from "../../../src/mcp/binary-result-materializer";
+import { createMcpBinaryResultMaterializer } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,

@@ -18,7 +18,7 @@ import {
   writeMcpConfigFileAtomic,
   type McpConfigFileDependencies,
   type McpServerDefinition,
-} from "../../src/mcp";
+} from "../src";
 
 const temporaryDirectories: string[] = [];
 
@@ -52,10 +52,7 @@ function stdioServer(id: string, command = "bun"): McpServerDefinition {
 describe("MCP config parsing and serialization", () => {
   it("keeps the shipped example valid", async () => {
     const source = await readFile(
-      path.resolve(
-        import.meta.dir,
-        "../../../../packages/utils/config-templates/mcp-config.example.yaml",
-      ),
+      path.resolve(import.meta.dir, "../../utils/config-templates/mcp-config.example.yaml"),
       "utf8",
     );
 

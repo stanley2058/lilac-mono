@@ -14,7 +14,7 @@ import SuperJSON from "superjson";
 import { z } from "zod";
 
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import type { McpImageCheckpointReference } from "../../../mcp/binary-result-materializer";
+import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 
 import {

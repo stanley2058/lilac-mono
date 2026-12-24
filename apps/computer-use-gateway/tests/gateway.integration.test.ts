@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Result } from "better-result";
 import { z } from "zod";
-import { McpRegistry } from "../../core/src/mcp/registry";
-import { bindMcpToolToSession, hashMcpSession } from "../../core/src/mcp/session-context";
+import { McpRegistry } from "../../../packages/mcp/src/registry";
+import { bindMcpToolToSession, hashMcpSession } from "../../../packages/mcp/src/session-context";
 
 async function docker(args: string[], env = process.env) {
   const child = Bun.spawn(["docker", ...args], { env, stdout: "pipe", stderr: "pipe" });

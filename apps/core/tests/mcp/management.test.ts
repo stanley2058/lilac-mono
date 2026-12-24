@@ -18,7 +18,7 @@ import {
   type McpReloadOutcome,
   type McpServerStatus,
   type UniversalMcpConfig,
-} from "../../src/mcp";
+} from "@stanley2058/lilac-mcp";
 import { createBuiltinMcpPlugin } from "../../src/plugins/builtin/server-tools";
 import { McpManagement } from "../../src/tool-server/tools/mcp";
 

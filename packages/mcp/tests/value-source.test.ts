@@ -10,7 +10,7 @@ import {
   resolveMcpValueSource,
   resolveMcpValueSourceMap,
   validateHttpHeaders,
-} from "../../src/mcp";
+} from "../src";
 
 function expectOk<T, E extends Error>(result: import("better-result").Result<T, E>): T {
   if (result.status === "error") throw new Error(result.error.message);

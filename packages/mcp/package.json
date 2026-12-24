@@ -1,0 +1,35 @@
+{
+  "name": "@stanley2058/lilac-mcp",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./binary-result-materializer": "./src/binary-result-materializer.ts",
+    "./catalog-identity": "./src/catalog-identity.ts",
+    "./config": "./src/config.ts",
+    "./config-file": "./src/config-file.ts",
+    "./oauth-callback": "./src/oauth-callback.ts",
+    "./oauth-control": "./src/oauth-control.ts",
+    "./oauth-provider": "./src/oauth-provider.ts",
+    "./registry-types": "./src/registry-types.ts",
+    "./session-context": "./src/session-context.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "ai": "^7.0.130"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@ai-sdk/mcp": "^2.0.83",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ajv": "^8.20.0",
+    "better-result": "catalog:",
+    "zod": "^4.3.6"
+  }
+}

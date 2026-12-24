@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import type { MCPClientConfig } from "@ai-sdk/mcp";
-import { McpRegistry } from "../../src/mcp/registry";
-import type { McpRecoveryEvent } from "../../src/mcp/registry-types";
+import { McpRegistry } from "../src/registry";
+import type { McpRecoveryEvent } from "../src/registry-types";
 import {
   configSnapshot,
   FakeMcpClient,

@@ -42,7 +42,7 @@ import {
 } from "@stanley2058/lilac-utils";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import type { ConversationThreadToolService } from "../../conversation/thread-service";
-import type { McpRegistryApi } from "../../mcp/registry-types";
+import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import type { CoreResourceService } from "../../resource";
 import type { SqliteTranscriptStore } from "../../transcript/transcript-store";
 import type { SurfaceAdapterResolver } from "../runtime-descriptor";
@@ -51,7 +51,7 @@ import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
 import { agentIdentity } from "./identity";
 import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
-import type { McpOAuthControl } from "../../mcp/oauth-control";
+import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
 import { createNativeExecution, type NativeRunnerControl } from "./execution";
 import { nativeFailure } from "./errors";
 import { createNativeGateway } from "./gateway";

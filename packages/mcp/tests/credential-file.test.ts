@@ -14,7 +14,7 @@ import {
   updateMcpOAuthCredentialFile,
   writeMcpOAuthCredentialFileAtomicResult,
   type McpOAuthCredentialFileDependencies,
-} from "../../src/mcp";
+} from "../src";
 
 const temporaryDirectories: string[] = [];
 

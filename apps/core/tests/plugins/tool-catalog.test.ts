@@ -12,7 +12,7 @@ import {
   assignCatalogToolNames,
   baseCatalogToolName,
   catalogToolStableId,
-} from "../../src/mcp/catalog-identity";
+} from "@stanley2058/lilac-mcp/catalog-identity";
 
 function buildUnifiedToolCatalog(params: Parameters<typeof buildUnifiedToolCatalogResult>[0]) {
   const catalog = buildUnifiedToolCatalogResult(params);

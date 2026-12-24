@@ -7,7 +7,7 @@ import {
   MAX_MODEL_TOOL_NAME_LENGTH,
   parseCatalogToolStableId,
   type CatalogToolIdentity,
-} from "../../src/mcp";
+} from "../src";
 
 describe("source-neutral catalog identity", () => {
   it("round-trips a versioned stable identity without delimiter characters", () => {

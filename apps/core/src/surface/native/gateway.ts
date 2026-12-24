@@ -17,7 +17,7 @@ import { z } from "zod";
 import { createNativeMetrics, type NativeMetrics } from "./metrics";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { handleRemoteImage } from "./remote-image";
-import { MCP_OAUTH_NATIVE_CALLBACK_PATH } from "../../mcp/oauth-provider";
+import { MCP_OAUTH_NATIVE_CALLBACK_PATH } from "@stanley2058/lilac-mcp/oauth-provider";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin, NativePrincipal } from "./auth";
 import { nativeLoginClient, type NativeLoginClient } from "./auth-local";
 import type { NativeWebSessions } from "./auth-session";

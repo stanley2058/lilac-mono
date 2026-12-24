@@ -1,6 +1,6 @@
 import { QuestionContinuation } from "../../../question/question-continuation";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
-import type { McpImageCheckpointReference } from "../../../mcp/binary-result-materializer";
+import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import { McpImageCheckpointRegistry } from "../request-delivery/image-checkpoint";
 import { type ModelMessage, type ToolSet } from "ai";
 import type { DurableResolvedModelRequest, ModelReasoningEffort } from "@stanley2058/lilac-utils";

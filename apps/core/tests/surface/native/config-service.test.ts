@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mutateMcpConfigFile } from "../../../src/mcp/config-file";
+import { mutateMcpConfigFile } from "@stanley2058/lilac-mcp/config-file";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
 import { ConfigFiles } from "../../../src/runtime/config-files";
 import { NativeConfigService } from "../../../src/surface/native/config-service";
-import { McpOAuthControlError, type McpOAuthControl } from "../../../src/mcp/oauth-control";
+import { McpOAuthControlError, type McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
 
 const dirs: string[] = [];
 afterEach(async () => {

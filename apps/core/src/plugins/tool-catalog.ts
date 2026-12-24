@@ -8,7 +8,7 @@ import {
   catalogToolStableId,
   catalogToolNamespaceName,
   type CatalogToolIdentity,
-} from "../mcp/catalog-identity";
+} from "@stanley2058/lilac-mcp/catalog-identity";
 
 export type CatalogToolCandidate = {
   readonly identity: CatalogToolIdentity;

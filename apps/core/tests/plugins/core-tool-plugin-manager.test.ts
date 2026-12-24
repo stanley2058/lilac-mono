@@ -1,4 +1,4 @@
-import { hashMcpSession, withMcpSessionHeaders } from "../../src/mcp/session-context";
+import { hashMcpSession, withMcpSessionHeaders } from "@stanley2058/lilac-mcp/session-context";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -15,8 +15,8 @@ import { Result } from "better-result";
 
 import { createCoreToolPluginManager as createCoreToolPluginManagerResult } from "../../src/plugins";
 import { decodeCoreToolRequestMetadata } from "../../src/plugins/builtin/local-tools";
-import { McpRegistry } from "../../src/mcp";
-import { catalogToolStableId } from "../../src/mcp/catalog-identity";
+import { McpRegistry } from "@stanley2058/lilac-mcp";
+import { catalogToolStableId } from "@stanley2058/lilac-mcp/catalog-identity";
 import { selectedLevel1ToolNames } from "../../src/surface/bridge/bus-agent-runner";
 import type { ConversationThreadToolService } from "../../src/conversation/thread-service";
 import type { DiscoveryService } from "../../src/discovery/discovery-service";
@@ -31,7 +31,7 @@ import {
   mcpConfig,
   mcpToolDefinition,
   stdioDefinition,
-} from "../mcp/fixtures/registry-fixture";
+} from "../../../../packages/mcp/tests/fixtures/registry-fixture";
 import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
 import type { ResourceAccess } from "../../src/resource";
 import type { CoreToolPluginRuntime } from "../../src/plugins/types";

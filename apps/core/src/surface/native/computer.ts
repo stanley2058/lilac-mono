@@ -3,12 +3,12 @@ import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { z } from "zod";
-import type { McpRegistryApi } from "../../mcp/registry-types";
-import { bindMcpToolToSession } from "../../mcp/session-context";
+import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
+import { bindMcpToolToSession } from "@stanley2058/lilac-mcp/session-context";
 import { nativeFailure } from "./errors";
 import type { NativeStore } from "./store";
 import { connectBinaryWebSocket } from "@stanley2058/lilac-utils/binary-relay";
-import { hashMcpSession, LILAC_SESSION_HEADER } from "../../mcp/session-context";
+import { hashMcpSession, LILAC_SESSION_HEADER } from "@stanley2058/lilac-mcp/session-context";
 
 const viewerSchema = z.object({
   isError: z.literal(false).optional(),

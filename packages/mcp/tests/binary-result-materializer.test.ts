@@ -5,7 +5,7 @@ import path from "node:path";
 import type { CallToolResult } from "@ai-sdk/mcp";
 import { z } from "zod";
 
-import { createMcpBinaryResultMaterializer } from "../../src/mcp/binary-result-materializer";
+import { createMcpBinaryResultMaterializer } from "../src/binary-result-materializer";
 
 const contentOutputSchema = z.object({
   type: z.literal("content"),

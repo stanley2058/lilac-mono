@@ -398,6 +398,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/plugin-runtime", "@stanley2058/lilac-plugin-runtime"],
   ["packages/tool-results", "@stanley2058/lilac-tool-results"],
   ["packages/utils", "@stanley2058/lilac-utils"],
+  ["packages/mcp", "@stanley2058/lilac-mcp"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -1403,7 +1404,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       })),
       ...["binaryContent", "binaryContent.flatMap.<callback@1>"].map((exportName) => ({
         identity: {
-          module: "apps/core/src/mcp/binary-result-materializer.ts",
+          module: "packages/mcp/src/binary-result-materializer.ts",
           exportName,
         },
         category: "projection" as const,
@@ -2344,7 +2345,7 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
     [
       {
         identity: {
-          module: "apps/core/src/mcp/session-context.ts",
+          module: "packages/mcp/src/session-context.ts",
           exportName: "bindMcpToolToSession.execute",
         },
         reason:
@@ -3988,7 +3989,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/mcp/session-context.ts",
+            module: "packages/mcp/src/session-context.ts",
             exportName: "decodeMcpRequestMethod",
           },
           category: "wire" as const,
@@ -4241,28 +4242,28 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/mcp/config-file.ts",
+            module: "packages/mcp/src/config-file.ts",
             exportName: "isMissingFileError",
           },
           category: "projection",
         },
         {
           identity: {
-            module: "apps/core/src/mcp/config-file.ts",
+            module: "packages/mcp/src/config-file.ts",
             exportName: "validateMutationServerId",
           },
           category: "projection",
         },
         {
           identity: {
-            module: "apps/core/src/mcp/value-source.ts",
+            module: "packages/mcp/src/value-source.ts",
             exportName: "decodeJsonValue",
           },
           category: "projection",
         },
         {
           identity: {
-            module: "apps/core/src/mcp/registry.ts",
+            module: "packages/mcp/src/registry.ts",
             exportName: "decodeMcpServerInfo",
           },
           category: "projection",
@@ -4401,14 +4402,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
       ...routeRegistrations(root, [
         {
           identity: {
-            module: "apps/core/src/mcp/config-file.ts",
+            module: "packages/mcp/src/config-file.ts",
             exportName: "errorMessage",
           },
           reason: "Formats an opaque external exception without inspecting domain structure.",
         },
         {
           identity: {
-            module: "apps/core/src/mcp/value-source.ts",
+            module: "packages/mcp/src/value-source.ts",
             exportName: "errorMessage",
           },
           reason: "Formats an opaque external exception without inspecting domain structure.",
@@ -4662,7 +4663,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           }),
         ),
         {
-          module: "apps/core/src/mcp/config-file.ts",
+          module: "packages/mcp/src/config-file.ts",
           exportName: "withMcpConfigMutationLock",
         },
         ...[
@@ -5156,15 +5157,15 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         : []),
       ...routeRegistrations(root, [
         {
-          module: "apps/core/src/mcp/config-file.ts",
+          module: "packages/mcp/src/config-file.ts",
           exportName: "readMcpConfigFile",
         },
         {
-          module: "apps/core/src/mcp/config-file.ts",
+          module: "packages/mcp/src/config-file.ts",
           exportName: "writeMcpConfigFileAtomic",
         },
         {
-          module: "apps/core/src/mcp/config-file.ts",
+          module: "packages/mcp/src/config-file.ts",
           exportName: "mutateMcpConfigFile",
         },
         ...[
@@ -5173,7 +5174,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "writeMcpOAuthCredentialFileAtomicResult",
           "updateMcpOAuthCredentialFileResult",
         ].map((exportName) => ({
-          module: "apps/core/src/mcp/credential-file.ts",
+          module: "packages/mcp/src/credential-file.ts",
           exportName,
         })),
         ...[
@@ -5183,23 +5184,23 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "McpOAuthProvider.createPendingAuthorization",
           "McpOAuthProviderService.startAuthorizationResult",
         ].map((exportName) => ({
-          module: "apps/core/src/mcp/oauth-provider.ts",
+          module: "packages/mcp/src/oauth-provider.ts",
           exportName,
         })),
         {
-          module: "apps/core/src/mcp/value-source.ts",
+          module: "packages/mcp/src/value-source.ts",
           exportName: "resolveJsonPointer",
         },
         {
-          module: "apps/core/src/mcp/value-source.ts",
+          module: "packages/mcp/src/value-source.ts",
           exportName: "resolveMcpValueSource",
         },
         {
-          module: "apps/core/src/mcp/value-source.ts",
+          module: "packages/mcp/src/value-source.ts",
           exportName: "resolveMcpValueSourceMap",
         },
         {
-          module: "apps/core/src/mcp/value-source.ts",
+          module: "packages/mcp/src/value-source.ts",
           exportName: "validateHttpHeaders",
         },
         {
@@ -5400,7 +5401,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "7fc63c8574434ed6e0f8220f97fb1e9121dcf846a9ada138a10224a448ae6724";
+  "2f0042d30d95f9d1ad61a7fe8da9e5f306f3898e86626219f41a7b46cf9e5432";
 
 export const architectureManifest = {
   version: 1,

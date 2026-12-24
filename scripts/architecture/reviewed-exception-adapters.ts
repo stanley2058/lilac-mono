@@ -129,7 +129,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/mcp/modern-result-validation.ts",
+      module: "packages/mcp/src/modern-result-validation.ts",
       exportName: "preserveTransportPanic",
     },
     category: "defect-supervisor",
@@ -143,7 +143,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/mcp/oauth-provider.ts",
+      module: "packages/mcp/src/oauth-provider.ts",
       exportName: "McpOAuthProvider.clientInformationForSdkAttempt.err.<callback>",
     },
     category: "result-to-framework",

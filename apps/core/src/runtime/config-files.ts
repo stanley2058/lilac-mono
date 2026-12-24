@@ -28,8 +28,8 @@ import { errorCode } from "@stanley2058/lilac-utils/runtime-utils";
 
 import coreSchemaJson from "../generated/config-schemas/core-config.schema.json";
 import mcpSchemaJson from "../generated/config-schemas/mcp-config.schema.json";
-import { parseMcpConfigYaml } from "../mcp/config";
-import { withMcpConfigMutationLock } from "../mcp/config-file";
+import { parseMcpConfigYaml } from "@stanley2058/lilac-mcp/config";
+import { withMcpConfigMutationLock } from "@stanley2058/lilac-mcp/config-file";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 
 export type ConfigFileKind = "core" | "mcp";

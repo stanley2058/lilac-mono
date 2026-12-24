@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createMCPClient, type MCPTransport, type OAuthClientProvider } from "@ai-sdk/mcp";
 
-import { enforceModernMcpResultContract } from "../../src/mcp/modern-result-validation";
+import { enforceModernMcpResultContract } from "../src/modern-result-validation";
 
 function mockFetch(
   implementation: (

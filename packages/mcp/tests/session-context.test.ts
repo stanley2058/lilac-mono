@@ -6,8 +6,8 @@ import {
   hashMcpSession,
   LILAC_SESSION_HEADER,
   withMcpSessionHeaders,
-} from "../../src/mcp/session-context";
-import { enforceModernMcpResultContract } from "../../src/mcp/modern-result-validation";
+} from "../src/session-context";
+import { enforceModernMcpResultContract } from "../src/modern-result-validation";
 
 const messageSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),

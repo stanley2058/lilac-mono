@@ -17,7 +17,7 @@ import {
   resolveMcpOAuthCredentialPath,
   writeMcpOAuthCredentialFileAtomic,
   type UniversalMcpConfig,
-} from "../../src/mcp";
+} from "../src";
 
 const SERVER_URL = "https://mcp.example.test/service";
 const ISSUER = "https://auth.example.test";

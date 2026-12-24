@@ -6,8 +6,8 @@ import { DockerCli } from "../../../../computer-use-gateway/src/docker";
 import { ComputerLifecycle } from "../../../../computer-use-gateway/src/lifecycle";
 import { createComputerGatewayServer } from "../../../../computer-use-gateway/src/viewer-server";
 import { RunnerStore } from "../../../../computer-use-gateway/src/store";
-import { McpRegistry } from "../../../src/mcp/registry";
-import { hashMcpSession } from "../../../src/mcp/session-context";
+import { McpRegistry } from "../../../../../packages/mcp/src/registry";
+import { hashMcpSession } from "@stanley2058/lilac-mcp/session-context";
 import { startNativeBrowserFixture } from "./browser-fixture";
 
 const secret = randomBytes(24).toString("base64url");

@@ -7,7 +7,7 @@ import { parseDocument } from "yaml";
 
 import { decodeGithubAppSecret } from "../../core/src/github/github-app";
 import { decodeGithubUserTokenSecret } from "../../core/src/github/github-user-token";
-import { parseMcpConfigYaml } from "../../core/src/mcp/config";
+import { parseMcpConfigYaml } from "../../../packages/mcp/src/config";
 import {
   deleteConfigValue,
   getConfigValue,

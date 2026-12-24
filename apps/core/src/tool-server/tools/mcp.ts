@@ -21,7 +21,7 @@ import {
   type McpRegistryConfigStatus,
   type McpReloadOutcome,
   type McpServerStatus,
-} from "../../mcp";
+} from "@stanley2058/lilac-mcp";
 import type { ServerTool } from "../types";
 
 const emptyInputSchema = z.strictObject({});

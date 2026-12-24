@@ -1,5 +1,5 @@
-import type { McpRunScope } from "../mcp/registry-types";
-import { bindMcpToolToSession } from "../mcp/session-context";
+import type { McpRunScope } from "@stanley2058/lilac-mcp/registry-types";
+import { bindMcpToolToSession } from "@stanley2058/lilac-mcp/session-context";
 import type { ToolSet } from "ai";
 import type { ClaudeCodeToolCatalogMetadataMap } from "@stanley2058/lilac-claude-code-bridge";
 import {
@@ -46,12 +46,12 @@ import {
   assignCatalogToolNames,
   baseCatalogToolName,
   catalogToolStableId,
-} from "../mcp/catalog-identity";
+} from "@stanley2058/lilac-mcp/catalog-identity";
 import {
   createMcpBinaryResultMaterializer,
   type McpBinaryResultMaterializerOptions,
   wrapMcpToolWithBinaryMaterialization,
-} from "../mcp/binary-result-materializer";
+} from "@stanley2058/lilac-mcp/binary-result-materializer";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   hasBoundedBuiltinOutput,

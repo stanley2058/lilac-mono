@@ -7,7 +7,7 @@ import type {
   McpRegistryClient,
   McpServerDefinition,
   UniversalMcpConfig,
-} from "../../../src/mcp";
+} from "../../src";
 
 export function mcpToolDefinition(
   name: string,

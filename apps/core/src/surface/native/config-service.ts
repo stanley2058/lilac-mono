@@ -1,7 +1,11 @@
 import { Result, TaggedError } from "better-result";
-import type { McpRegistryApi, McpReloadOutcome, McpServerStatus } from "../../mcp/registry-types";
-import type { McpOAuthControl } from "../../mcp/oauth-control";
-import type { McpOAuthStartResult } from "../../mcp/oauth-provider";
+import type {
+  McpRegistryApi,
+  McpReloadOutcome,
+  McpServerStatus,
+} from "@stanley2058/lilac-mcp/registry-types";
+import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
+import type { McpOAuthStartResult } from "@stanley2058/lilac-mcp/oauth-provider";
 
 export type NativeConfigDocument = { kind: "core" | "mcp"; revision: string; text: string };
 type NativeConfigFileError = {

@@ -12,7 +12,7 @@ import { buildGeneratedMessage, generatedMessageMetadata } from "@stanley2058/li
 import { customCommandUserContent } from "./bus-agent-runner/generated-command-content";
 import { expandConversationReferencesForModel } from "./conversation-references";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
-import type { McpImageCheckpointReference } from "../../mcp/binary-result-materializer";
+import type { McpImageCheckpointReference } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,

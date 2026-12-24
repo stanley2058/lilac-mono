@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { env } from "@stanley2058/lilac-utils";
 
-import { createMcpBinaryResultMaterializer } from "../../src/mcp/binary-result-materializer";
+import { createMcpBinaryResultMaterializer } from "../src/binary-result-materializer";
 import {
   claimMcpFilesDirectory,
   claimPrivateDirectory,

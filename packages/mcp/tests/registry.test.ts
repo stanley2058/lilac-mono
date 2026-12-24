@@ -22,7 +22,7 @@ import {
   type McpRegistryTransportInput,
   type UniversalMcpConfig,
   writeMcpOAuthCredentialFileAtomic,
-} from "../../src/mcp";
+} from "../src";
 import {
   configSnapshot,
   deferred,

@@ -19,7 +19,7 @@ import {
   versionSchemaNode,
 } from "@stanley2058/lilac-utils/config-schema";
 import { CURRENT_CORE_CONFIG_VERSION } from "@stanley2058/lilac-utils/core-config/v3";
-import { mcpConfigInputSchemaV1 } from "../src/mcp/config";
+import { mcpConfigInputSchemaV1 } from "@stanley2058/lilac-mcp/config";
 
 const unsupportedPreprocessors: string[] = [];
 

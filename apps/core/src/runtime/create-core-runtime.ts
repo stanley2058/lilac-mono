@@ -206,7 +206,7 @@ import {
   type McpRegistry,
   type McpRegistryOptionsInvalid,
   type UniversalMcpConfig,
-} from "../mcp";
+} from "@stanley2058/lilac-mcp";
 import {
   type AgentRunCheckpointBlobRecoveryDecision,
   emptyAgentRunRecoveryJoin,

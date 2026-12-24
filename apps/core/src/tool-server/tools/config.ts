@@ -36,7 +36,7 @@ import {
   type ConfigFileKind,
   type ConfigFiles,
 } from "../../runtime/config-files";
-import type { McpRegistryApi } from "../../mcp/registry-types";
+import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import { defineServerTool, type ServerTool } from "../types";
 
 const fileSchema = z

@@ -6,14 +6,19 @@ import type { JSONRPCMessage, ListToolsResult, MCPTransport } from "@ai-sdk/mcp"
 import { asSchema, type ToolSet } from "ai";
 import { executeAtomicToolCall } from "@stanley2058/lilac-agent/atomic-tool-execution";
 
-import { wrapMcpToolWithOutputValidation } from "../../src/mcp/output-validation";
-import { McpRegistry } from "../../src/mcp/registry";
+import { wrapMcpToolWithOutputValidation } from "../../../../packages/mcp/src/output-validation";
+import { McpRegistry } from "../../../../packages/mcp/src/registry";
 import { assignOpaqueTool } from "../../src/plugins/manager";
 import {
   createMcpBinaryResultMaterializer,
   wrapMcpToolWithBinaryMaterialization,
-} from "../../src/mcp/binary-result-materializer";
-import { configSnapshot, deferred, httpDefinition, mcpConfig } from "./fixtures/registry-fixture";
+} from "@stanley2058/lilac-mcp/binary-result-materializer";
+import {
+  configSnapshot,
+  deferred,
+  httpDefinition,
+  mcpConfig,
+} from "../../../../packages/mcp/tests/fixtures/registry-fixture";
 
 class ToolTransport implements MCPTransport {
   supportsMcpToolParameterHeaders = true;

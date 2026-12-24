@@ -2,7 +2,11 @@ import { describe, expect, it } from "bun:test";
 
 import { Result } from "better-result";
 
-import { McpConfigError, createEmptyMcpConfig, type UniversalMcpConfig } from "../../src/mcp";
+import {
+  McpConfigError,
+  createEmptyMcpConfig,
+  type UniversalMcpConfig,
+} from "@stanley2058/lilac-mcp";
 import { startCoreMcpServices } from "../../src/runtime/create-core-runtime";
 
 function deferred<T>(): {
