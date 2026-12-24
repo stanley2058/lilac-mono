@@ -61,7 +61,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/conversation/thread-service.ts",
+      module: "packages/conversation-memory/src/thread-service.ts",
       exportName: "createConversationThreadToolService.resolvePersistenceOperation.err.<callback>",
     },
     category: "result-to-framework",
@@ -156,7 +156,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/discovery/discovery-service.ts",
+      module: "packages/conversation-memory/src/discovery-service.ts",
       exportName: "adaptDiscoverySearchInputResultToHost.err.<callback>",
     },
     category: "result-to-framework",
@@ -169,7 +169,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/discovery/discovery-service.ts",
+      module: "packages/conversation-memory/src/discovery-service.ts",
       exportName: "adaptDiscoverySearchResultToHost.err.<callback>",
     },
     category: "result-to-framework",
@@ -182,7 +182,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/discovery/discovery-service.ts",
+      module: "packages/conversation-memory/src/discovery-service.ts",
       exportName: "adaptDiscoveryCloseResultToHost.err.<callback>",
     },
     category: "result-to-framework",

@@ -3,13 +3,13 @@ import { describe, expect, it, spyOn } from "bun:test";
 import {
   startConversationThreadMaterializer,
   type ThreadMaterializerWorkerHost,
-} from "../../src/conversation/thread-materializer-worker";
-import type { ThreadMaterializerWorkerRequest } from "../../src/conversation/thread-materializer-worker-protocol";
+} from "../src/thread-materializer-worker";
+import type { ThreadMaterializerWorkerRequest } from "../src/thread-materializer-worker-protocol";
 import {
   startWorkerMemoryWatchdog,
   type WorkerMemoryUsage,
   type WorkerMemoryWatchdogEvent,
-} from "../../src/conversation/worker-memory-watchdog";
+} from "../src/worker-memory-watchdog";
 
 const MiB = 1024 * 1024;
 
@@ -349,10 +349,7 @@ describe("worker memory watchdog", () => {
   });
 
   it("emits worker-watchdog-exceeded cleanly from a real Bun Worker without throwing", async () => {
-    const watchdogModule = new URL(
-      "../../src/conversation/worker-memory-watchdog.ts",
-      import.meta.url,
-    ).href;
+    const watchdogModule = new URL("../src/worker-memory-watchdog.ts", import.meta.url).href;
     const script = `
       import { startWorkerMemoryWatchdog } from ${JSON.stringify(watchdogModule)};
       self.addEventListener("message", () => {});

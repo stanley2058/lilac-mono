@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { createConversationThreadEmbeddingAdapterResolver } from "../../src/conversation/thread-embedding";
+import { createConversationThreadEmbeddingAdapterResolver } from "../src/thread-embedding";
 
 describe("separate query embeddings", () => {
   it("routes queries separately while retaining document identity and refreshing config", async () => {

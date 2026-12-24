@@ -11,7 +11,7 @@ import { tool } from "ai";
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import { resolveOffsetTimeMs } from "../discovery/discovery-service";
+import { resolveOffsetTimeMs } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import {
   discordToolTargetRouting,
   parseDiscordMessageTarget,

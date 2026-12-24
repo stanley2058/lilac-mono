@@ -1,0 +1,45 @@
+{
+  "name": "@stanley2058/lilac-conversation-memory",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./discovery-service": "./src/discovery-service.ts",
+    "./thread-auto-inject-decision": "./src/thread-auto-inject-decision.ts",
+    "./thread-auto-inject-images": "./src/thread-auto-inject-images.ts",
+    "./thread-auto-inject-ranking": "./src/thread-auto-inject-ranking.ts",
+    "./thread-embedding": "./src/thread-embedding.ts",
+    "./thread-materializer": "./src/thread-materializer.ts",
+    "./thread-materializer-worker": "./src/thread-materializer-worker.ts",
+    "./thread-search-pool": "./src/thread-search-pool.ts",
+    "./thread-service": "./src/thread-service.ts",
+    "./thread-store": "./src/thread-store.ts",
+    "./thread-worker": "./src/thread-worker.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@stanley2058/lilac-workflow": "workspace:*",
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@ai-sdk/typesafe-ai": "^3.0.15",
+    "@stanley2058/lilac-client-protocol": "workspace:*",
+    "@stanley2058/lilac-discord-store": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-native-store": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "file-type": "^22.0.0",
+    "sqlite-vec": "0.1.9",
+    "zod": "^4.3.6"
+  }
+}

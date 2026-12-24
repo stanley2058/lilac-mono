@@ -4,8 +4,8 @@ import {
   createThreadMaterializer,
   ThreadMaterializerOperationFailed,
   type ThreadMaterializerScheduler,
-} from "../../src/conversation/thread-materializer";
-import type { ConversationThreadRepairKind } from "../../src/conversation/thread-store";
+} from "../src/thread-materializer";
+import type { ConversationThreadRepairKind } from "../src/thread-store";
 
 function deferred<T = void>(): {
   promise: Promise<T>;

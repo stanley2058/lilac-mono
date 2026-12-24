@@ -11,12 +11,12 @@ import {
   type ConversationThreadAutoInjectUsageAccumulator,
   type ConversationThreadSearchResult,
   type ConversationThreadToolService,
-} from "../../../conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   rankAutoInjectedThreadSearchResults,
   type RankedAutoInjectThread,
-} from "../../../conversation/thread-auto-inject-ranking";
-import { collectDecisionAutoInjectImages } from "../../../conversation/thread-auto-inject-images";
+} from "@stanley2058/lilac-conversation-memory/thread-auto-inject-ranking";
+import { collectDecisionAutoInjectImages } from "@stanley2058/lilac-conversation-memory/thread-auto-inject-images";
 import {
   createDecisionAutoInjectEvaluator,
   decideDecisionAutoInject,
@@ -25,7 +25,7 @@ import {
   type DecisionAutoInjectAnswers,
   type DecisionAutoInjectEvaluator,
   type DecisionAutoInjectUnavailable,
-} from "../../../conversation/thread-auto-inject-decision";
+} from "@stanley2058/lilac-conversation-memory/thread-auto-inject-decision";
 import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import { getParticipantUserIdsFromRaw, type AgentRunnerRaw } from "./raw";
 import { latestUserInput, shouldRunAutoInjectedThreadSearch } from "./text-units";

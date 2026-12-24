@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 
-import { ConversationThreadService } from "../../src/conversation/thread-service";
+import { ConversationThreadService } from "../src/thread-service";
 import {
   ConversationThreadSqliteDriverFailure,
   ConversationThreadStore,
   type ConversationThreadPersistenceDiagnostic,
-} from "../../src/conversation/thread-store";
+} from "../src/thread-store";
 
 const temporaryDirectories: string[] = [];
 

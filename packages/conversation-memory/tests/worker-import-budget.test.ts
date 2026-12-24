@@ -2,10 +2,9 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
-const CORE_ROOT = path.join(REPO_ROOT, "apps/core");
+const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
+const PACKAGE_ROOT = path.join(REPO_ROOT, "packages/conversation-memory");
 const UTILS_ROOT = path.join(REPO_ROOT, "packages/utils");
-const CLIENT_PROTOCOL_ROOT = path.join(REPO_ROOT, "packages/client-protocol");
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 
@@ -32,26 +31,9 @@ function resolveLocalFile(base: string): string | null {
   return null;
 }
 
-function resolveWorkspaceImport(specifier: string): string | null {
-  if (specifier === "@stanley2058/lilac-utils") return path.join(UTILS_ROOT, "index.ts");
-  if (specifier.startsWith("@stanley2058/lilac-utils/")) {
-    return resolveLocalFile(
-      path.join(UTILS_ROOT, specifier.slice("@stanley2058/lilac-utils/".length)),
-    );
-  }
-  if (specifier === "@stanley2058/lilac-client-protocol") {
-    return path.join(CLIENT_PROTOCOL_ROOT, "src/index.ts");
-  }
-  if (specifier.startsWith("@stanley2058/lilac-client-protocol/")) {
-    return resolveLocalFile(
-      path.join(
-        CLIENT_PROTOCOL_ROOT,
-        "src",
-        specifier.slice("@stanley2058/lilac-client-protocol/".length),
-      ),
-    );
-  }
-  return null;
+function resolveWorkspaceImport(specifier: string, importer: string): string | null {
+  if (!specifier.startsWith("@stanley2058/lilac-")) return null;
+  return fs.realpathSync(Bun.resolveSync(specifier, path.dirname(importer)));
 }
 
 function scanImportGraph(entryPath: string): {
@@ -98,7 +80,7 @@ function scanImportGraph(entryPath: string): {
         externalSpecifiers.set(imp.path, nextChain);
       }
 
-      const workspaceTarget = resolveWorkspaceImport(imp.path);
+      const workspaceTarget = resolveWorkspaceImport(imp.path, current);
       if (workspaceTarget && !files.has(workspaceTarget)) {
         files.add(workspaceTarget);
         fileChains.set(workspaceTarget, nextChain);
@@ -128,7 +110,7 @@ function probeRuntimeLoadedModules(entryPath: string): string[] {
       process.exit(0);
     `,
     ],
-    { cwd: CORE_ROOT },
+    { cwd: PACKAGE_ROOT },
   );
   expect(child.exitCode, child.stderr.toString()).toBe(0);
   const loaded = JSON.parse(child.stdout.toString().trim()) as string[];
@@ -179,7 +161,7 @@ const FORBIDDEN_UTILS_BARREL_CACHE_FRAGMENTS = [
 
 describe("worker import budget", () => {
   it("keeps thread-search-worker free of heavy barrels, config parsers, and AI SDKs", () => {
-    const graph = scanImportGraph(path.join(CORE_ROOT, "src/conversation/thread-search-worker.ts"));
+    const graph = scanImportGraph(path.join(PACKAGE_ROOT, "src/thread-search-worker.ts"));
 
     for (const forbiddenSpecifier of [
       "@stanley2058/lilac-utils",
@@ -220,7 +202,7 @@ describe("worker import budget", () => {
 
   it("keeps thread-materializer-worker-isolate free of heavy barrels and AI SDKs", () => {
     const graph = scanImportGraph(
-      path.join(CORE_ROOT, "src/conversation/thread-materializer-worker-isolate.ts"),
+      path.join(PACKAGE_ROOT, "src/thread-materializer-worker-isolate.ts"),
     );
 
     for (const forbiddenSpecifier of [
@@ -270,8 +252,8 @@ describe("worker import budget", () => {
 
   it("leaves AI SDKs, oRPC contracts, and the model catalog unloaded at runtime in SQLite worker entrypoints", () => {
     for (const entryPath of [
-      path.join(CORE_ROOT, "src/conversation/thread-search-worker.ts"),
-      path.join(CORE_ROOT, "src/conversation/thread-materializer-worker-isolate.ts"),
+      path.join(PACKAGE_ROOT, "src/thread-search-worker.ts"),
+      path.join(PACKAGE_ROOT, "src/thread-materializer-worker-isolate.ts"),
     ]) {
       const loaded = probeRuntimeLoadedModules(entryPath);
       const violations = loaded.filter((modPath) =>
@@ -282,7 +264,7 @@ describe("worker import budget", () => {
   });
 
   it("leaves provider SDKs and the model catalog unloaded at runtime in summarization worker", () => {
-    const entryPath = path.join(CORE_ROOT, "src/conversation/thread-summarization-worker.ts");
+    const entryPath = path.join(PACKAGE_ROOT, "src/thread-summarization-worker.ts");
     const loaded = probeRuntimeLoadedModules(entryPath);
     const violations = loaded.filter((modPath) =>
       FORBIDDEN_PROVIDER_SDK_CACHE_FRAGMENTS.some((fragment) => modPath.includes(fragment)),

@@ -169,7 +169,7 @@ import {
   type TranscriptSnapshot,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
-import { type ConversationThreadToolService } from "../../conversation/thread-service";
+import { type ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   createStoredMessageIdentityProjectionV1,
   materializeStoredMessagesV1,

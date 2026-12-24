@@ -6,12 +6,12 @@ import {
   startConversationThreadSummarizationWorker,
   type ConversationThreadWorkerFatalReporter,
   type ConversationThreadSummarizationWorkerTransport,
-} from "../../src/conversation/thread-worker";
+} from "../src/thread-worker";
 import type {
   ThreadSummarizationParentMessage,
   ThreadSummarizationResult,
   ThreadSummarizationWorkerRequest,
-} from "../../src/conversation/thread-summarization-worker-protocol";
+} from "../src/thread-summarization-worker-protocol";
 import { Result } from "better-result";
 
 class FakeWorker implements ConversationThreadSummarizationWorkerTransport {

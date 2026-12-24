@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { collectDecisionAutoInjectImages } from "../../src/conversation/thread-auto-inject-images";
+import { collectDecisionAutoInjectImages } from "../src/thread-auto-inject-images";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NMQEAAAjDMMC/ZzDBvlRA01vZJvwHAAAAAAAAAAAAbx2jxAE/i2AjOgAAAABJRU5ErkJggg==";

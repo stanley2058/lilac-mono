@@ -13,7 +13,7 @@ import {
   DISCOVERY_LIMIT_MAX,
   DISCOVERY_SURROUNDING_MAX,
   type DiscoveryService,
-} from "../../discovery/discovery-service";
+} from "@stanley2058/lilac-conversation-memory/discovery-service";
 
 const discoverySourceSchema = z.enum(["conversation", "prompt", "heartbeat"]);
 

@@ -4,11 +4,11 @@ import {
   autoInjectRankingTokens,
   countAutoInjectRankingTokens,
   rankAutoInjectedThreadSearchResults,
-} from "../../src/conversation/thread-auto-inject-ranking";
+} from "../src/thread-auto-inject-ranking";
 import type {
   ConversationThreadAutoInjectQueryPlan,
   ConversationThreadSearchResult,
-} from "../../src/conversation/thread-service";
+} from "../src/thread-service";
 
 const EXPANSION_MIN_CONFIDENCE = 0.57;
 

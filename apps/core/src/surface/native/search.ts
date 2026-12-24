@@ -1,5 +1,5 @@
 import { Result } from "better-result";
-import type { ConversationThreadToolService } from "../../conversation/thread-service";
+import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   resolveTimeWindow,
   compareGroups,
@@ -7,7 +7,7 @@ import {
   type DiscoveryService,
   type DiscoverySearchInput,
   type DiscoverySearchResult,
-} from "../../discovery/discovery-service";
+} from "@stanley2058/lilac-conversation-memory/discovery-service";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import {

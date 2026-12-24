@@ -7,7 +7,7 @@ import {
   runThreadSummarizationWorkerOperation,
   type ThreadSummarizationWorkerCleanup,
   type ThreadSummarizationWorkerCleanupFailure,
-} from "../../src/conversation/thread-summarization-worker";
+} from "../src/thread-summarization-worker";
 
 const CLEANUP_LABELS = ["thread-store", "surface-store"] as const;
 

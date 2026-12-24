@@ -3,7 +3,7 @@ import {
   ConversationThreadOperationFailed,
   type ConversationThreadAttachmentHydrator,
   type ConversationThreadSummaryAttachment,
-} from "../../conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import { consumeVerifiedResourceRead } from "@stanley2058/lilac-transcript/resource/service";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";

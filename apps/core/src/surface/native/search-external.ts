@@ -16,7 +16,7 @@ import type { CoreRequestOutputMetadata } from "@stanley2058/lilac-request-deliv
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { Result, type Result as ResultType } from "better-result";
-import type { ConversationThreadStore } from "../../conversation/thread-store";
+import type { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
 import { openAIMessagePhase } from "@stanley2058/lilac-utils";
 import type { DisplayMessage, DisplayPart } from "@stanley2058/lilac-client-protocol";
 import {

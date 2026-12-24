@@ -10,7 +10,10 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 
-import { DiscoveryService, type DiscoverySearchInput } from "../src/discovery/discovery-service";
+import {
+  DiscoveryService,
+  type DiscoverySearchInput,
+} from "@stanley2058/lilac-conversation-memory/discovery-service";
 import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { Discovery } from "../src/tool-server/tools/discovery";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";

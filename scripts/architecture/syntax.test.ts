@@ -534,7 +534,7 @@ describe("unified blob-storage seam syntax", () => {
     expect(
       await findings(
         "db.exec(`CREATE TABLE vectors (embedding BLOB NOT NULL)`);",
-        "apps/core/src/conversation/thread-store.ts",
+        "packages/conversation-memory/src/thread-store.ts",
       ),
     ).toEqual([]);
   });

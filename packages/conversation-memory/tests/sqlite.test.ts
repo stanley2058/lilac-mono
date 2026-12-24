@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ConversationThreadStore } from "../../src/conversation/thread-store";
-import { DiscoveryService } from "../../src/discovery/discovery-service";
+import { ConversationThreadStore } from "../src/thread-store";
+import { DiscoveryService } from "../src/discovery-service";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";

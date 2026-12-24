@@ -16,7 +16,7 @@ import {
 import type {
   ConversationThreadRunSummarizationResult,
   ConversationThreadToolService,
-} from "../../conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const searchInputSchema = z.object({

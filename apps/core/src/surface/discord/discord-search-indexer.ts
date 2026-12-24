@@ -2,8 +2,8 @@ import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createLogger, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import type { ThreadMaterializer } from "../../conversation/thread-materializer";
-import { classifyConversationThreadMessageUpdate } from "../../conversation/thread-store";
+import type { ThreadMaterializer } from "@stanley2058/lilac-conversation-memory/thread-materializer";
+import { classifyConversationThreadMessageUpdate } from "@stanley2058/lilac-conversation-memory/thread-store";
 import type { SurfaceAdapterEventSource } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";

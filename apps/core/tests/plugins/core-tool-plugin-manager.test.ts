@@ -18,8 +18,8 @@ import { decodeCoreToolRequestMetadata } from "../../src/plugins/builtin/local-t
 import { McpRegistry } from "@stanley2058/lilac-mcp";
 import { catalogToolStableId } from "@stanley2058/lilac-mcp/catalog-identity";
 import { selectedLevel1ToolNames } from "../../src/surface/bridge/bus-agent-runner";
-import type { ConversationThreadToolService } from "../../src/conversation/thread-service";
-import type { DiscoveryService } from "../../src/discovery/discovery-service";
+import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
+import type { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";

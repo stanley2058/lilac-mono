@@ -5,7 +5,7 @@ import {
   createDecisionAutoInjectEvaluatorForModel,
   decideDecisionAutoInject,
   selectDecisionAutoInjectModel,
-} from "../../src/conversation/thread-auto-inject-decision";
+} from "../src/thread-auto-inject-decision";
 
 describe("Decision auto-inject gate", () => {
   it("skips only confident negatives with low usefulness", () => {

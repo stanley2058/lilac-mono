@@ -188,6 +188,7 @@ COPY packages/request-delivery/package.json packages/request-delivery/package.js
 COPY packages/execution/package.json packages/execution/package.json
 COPY packages/discord-store/package.json packages/discord-store/package.json
 COPY packages/native-store/package.json packages/native-store/package.json
+COPY packages/conversation-memory/package.json packages/conversation-memory/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -302,6 +303,7 @@ COPY packages/request-delivery packages/request-delivery
 COPY packages/execution packages/execution
 COPY packages/discord-store packages/discord-store
 COPY packages/native-store packages/native-store
+COPY packages/conversation-memory packages/conversation-memory
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools

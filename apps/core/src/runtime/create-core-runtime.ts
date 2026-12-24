@@ -2,7 +2,7 @@ import { formatJobWakeText } from "@stanley2058/lilac-execution/jobs/job-events"
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import { ConversationThreadSearchPool } from "../conversation/thread-search-pool";
+import { ConversationThreadSearchPool } from "@stanley2058/lilac-conversation-memory/thread-search-pool";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { openNativeInstallation, type NativeInstallation } from "../surface/native/installation";
 import {
@@ -71,7 +71,7 @@ import {
 } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import { createDiscordEntityMapper } from "@stanley2058/lilac-discord-store/entity-mapper";
-import { DiscoveryService } from "../discovery/discovery-service";
+import { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import {
   createConversationThreadToolService,
   type ConversationThreadAttachmentHydrator,
@@ -79,7 +79,7 @@ import {
   ConversationThreadService,
   type ConversationThreadRunSummarizationInput,
   type ConversationThreadToolService,
-} from "../conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import { toReplyChainMessage } from "../surface/discord/request-composition/reply-chain";
 import {
   createCoreRequestDelivery,
@@ -92,12 +92,12 @@ import {
   DiscordRequestDeliveryFailed,
   type DiscordRequestDeliveryPort,
 } from "../surface/discord/discord-request-router/publish";
-import { ConversationThreadStore } from "../conversation/thread-store";
-import { createConversationThreadEmbeddingAdapterResolver } from "../conversation/thread-embedding";
+import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
+import { createConversationThreadEmbeddingAdapterResolver } from "@stanley2058/lilac-conversation-memory/thread-embedding";
 import {
   startConversationThreadMaterializer,
   type ConversationThreadMaterializer,
-} from "../conversation/thread-materializer-worker";
+} from "@stanley2058/lilac-conversation-memory/thread-materializer-worker";
 import {
   startConversationThreadSummarizationWorker,
   startConversationThreadWorker,
@@ -105,7 +105,7 @@ import {
   ConversationThreadSummarizationTransportError,
   type ConversationThreadSummarizationRuntimeOperation,
   type ConversationThreadSummarizationRunner,
-} from "../conversation/thread-worker";
+} from "@stanley2058/lilac-conversation-memory/thread-worker";
 
 import { readGithubAppSecretResult } from "../github/github-app";
 

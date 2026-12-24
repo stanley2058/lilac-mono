@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import {
   createConversationThreadAutoInjectUsageAccumulator,
   type ConversationThreadAutoInjectUsageAccumulator,
-} from "../../src/conversation/thread-service";
+} from "../src/thread-service";
 
 type PlannerUsage = Parameters<
   ConversationThreadAutoInjectUsageAccumulator["recordPlannerUsage"]

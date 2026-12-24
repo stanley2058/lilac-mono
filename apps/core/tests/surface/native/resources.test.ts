@@ -1,5 +1,5 @@
 import { heic, wideHeic } from "../../../../../packages/transcript/tests/resource/heic-fixture";
-import { buildThreadSummaryModelMessages } from "../../../src/conversation/thread-service";
+import { buildThreadSummaryModelMessages } from "@stanley2058/lilac-conversation-memory/thread-service";
 import { hydrateNativeConversationAttachments } from "../../../src/surface/native/conversation-attachments";
 import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 import { nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";

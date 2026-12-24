@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { createSerialJobQueue } from "../../src/conversation/thread-job-queue";
+import { createSerialJobQueue } from "../src/thread-job-queue";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;

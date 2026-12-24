@@ -45,7 +45,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import type { ConversationThreadToolService } from "../../conversation/thread-service";
+import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import type { CoreResourceService } from "@stanley2058/lilac-transcript/resource";
 import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";

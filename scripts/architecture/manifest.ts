@@ -406,6 +406,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/execution", "@stanley2058/lilac-execution"],
   ["packages/discord-store", "@stanley2058/lilac-discord-store"],
   ["packages/native-store", "@stanley2058/lilac-native-store"],
+  ["packages/conversation-memory", "@stanley2058/lilac-conversation-memory"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -446,7 +447,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
     "apps/core/scripts/bench-blob-storage.ts",
   ].map(locateModule),
   allowedBlobColumns: [
-    { ...locateModule("apps/core/src/conversation/thread-store.ts"), column: "embedding" },
+    { ...locateModule("packages/conversation-memory/src/thread-store.ts"), column: "embedding" },
   ],
 };
 
@@ -567,31 +568,31 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
     PATH_ROUTED,
     [
       {
-        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerRequest",
       },
       {
-        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerResponse",
       },
       {
-        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationParentMessage",
       },
       {
-        module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationWorkerMessage",
       },
       {
-        module: "apps/core/src/conversation/thread-worker.ts",
+        module: "packages/conversation-memory/src/thread-worker.ts",
         exportName: "ConversationThreadSummarizationRunner.runSummarization",
       },
       {
-        module: "apps/core/src/conversation/thread-worker.ts",
+        module: "packages/conversation-memory/src/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.postRequest",
       },
       {
-        module: "apps/core/src/conversation/thread-worker.ts",
+        module: "packages/conversation-memory/src/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.runSummarization",
       },
       ...["importCustomCommandModule", "invokeCustomCommand", "settleCustomCommand"].map(
@@ -1659,33 +1660,36 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "projection",
       },
       ...["decodeThreadSearchRequest", "decodeThreadSearchResponse"].map((exportName) => ({
-        identity: { module: "apps/core/src/conversation/thread-search-protocol.ts", exportName },
+        identity: {
+          module: "packages/conversation-memory/src/thread-search-protocol.ts",
+          exportName,
+        },
         category: "wire" as const,
       })),
       {
         identity: {
-          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerRequest",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerResponse",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationParentMessage",
         },
         category: "wire",
       },
       {
         identity: {
-          module: "apps/core/src/conversation/thread-summarization-worker-protocol.ts",
+          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
           exportName: "decodeThreadSummarizationWorkerMessage",
         },
         category: "wire",
@@ -2874,12 +2878,12 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
 const CORE_THREAD_PERSISTED_CODECS = [
   {
     identity: {
-      module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
+      module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
       exportName: "decodeConversationThreadSummaryRow",
     },
     inputParameter: 0,
     fixtureCatalog: {
-      module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
+      module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
       exportName: "conversationThreadSummaryRowCodecCases",
     },
     provenance: ["current", "migrated", "missing-defaulted"],
@@ -2893,7 +2897,7 @@ const CORE_THREAD_PERSISTED_CONSUMERS = [
   "ConversationThreadStore.searchAnyTerm",
   "ConversationThreadStore.searchSemantic",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "apps/core/src/conversation/thread-store.ts", exportName },
+  identity: { module: "packages/conversation-memory/src/thread-store.ts", exportName },
   codecs: [CORE_THREAD_PERSISTED_CODECS[0].identity],
 }));
 
@@ -3239,7 +3243,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     exportName: "nativeStoreTransaction",
   },
   {
-    module: "apps/core/src/conversation/thread-store.ts",
+    module: "packages/conversation-memory/src/thread-store.ts",
     exportName: "ConversationThreadStore.upsertSummary",
   },
   {
@@ -4139,7 +4143,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeConversationThreadSummaryRow",
         ].map((exportName) => ({
           identity: {
-            module: "apps/core/src/conversation/thread-summary-persistence-codec.ts",
+            module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
             exportName,
           },
           category: "persistence" as const,
@@ -4170,7 +4174,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         })),
         {
           identity: {
-            module: "apps/core/src/conversation/thread-materializer-worker.ts",
+            module: "packages/conversation-memory/src/thread-materializer-worker.ts",
             exportName: "startConversationThreadMaterializer.postRequest",
           },
           category: "projection",
@@ -4183,26 +4187,32 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           category: "projection",
         },
         ...[
-          ["apps/core/src/conversation/thread-store.ts", "signalConversationThreadStoreDefect"],
           [
-            "apps/core/src/conversation/thread-store.ts",
+            "packages/conversation-memory/src/thread-store.ts",
+            "signalConversationThreadStoreDefect",
+          ],
+          [
+            "packages/conversation-memory/src/thread-store.ts",
             "ConversationThreadStore.loadVectorExtension",
           ],
-          ["apps/core/src/conversation/thread-store.ts", "ConversationThreadStore.attachSurfaceDb"],
           [
-            "apps/core/src/conversation/thread-store.ts",
+            "packages/conversation-memory/src/thread-store.ts",
+            "ConversationThreadStore.attachSurfaceDb",
+          ],
+          [
+            "packages/conversation-memory/src/thread-store.ts",
             "ConversationThreadStore.hasRequiredSurfaceTables",
           ],
-          ["apps/core/src/conversation/thread-service.ts", "signalConversationThreadDefect"],
+          ["packages/conversation-memory/src/thread-service.ts", "signalConversationThreadDefect"],
           [
-            "apps/core/src/conversation/thread-service.ts",
+            "packages/conversation-memory/src/thread-service.ts",
             "classifyConversationThreadGenerationFailure",
           ],
           [
-            "apps/core/src/conversation/thread-service.ts",
+            "packages/conversation-memory/src/thread-service.ts",
             "captureConversationThreadSqliteOperation",
           ],
-          ["apps/core/src/conversation/thread-service.ts", "parseConversationThreadJson"],
+          ["packages/conversation-memory/src/thread-service.ts", "parseConversationThreadJson"],
           ["packages/surface-contracts/src/bridge-log.ts", "formatBridgeTaggedErrorForLog"],
           [
             "apps/core/src/surface/bridge/bus-agent-runner.ts",
@@ -4441,8 +4451,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           reason: "Formats an opaque external exception without inspecting domain structure.",
         },
         ...[
-          ["apps/core/src/discovery/discovery-service.ts", "DiscoveryService.searchResult.catch"],
-          ["apps/core/src/discovery/discovery-service.ts", "DiscoveryService.closeResult.catch"],
+          [
+            "packages/conversation-memory/src/discovery-service.ts",
+            "DiscoveryService.searchResult.catch",
+          ],
+          [
+            "packages/conversation-memory/src/discovery-service.ts",
+            "DiscoveryService.closeResult.catch",
+          ],
           ["apps/core/src/heartbeat/heartbeat-service.ts", "reloadHeartbeatCoreConfig"],
           ["apps/core/src/heartbeat/heartbeat-service.ts", "computeHeartbeatCronAtMs"],
           ["apps/core/src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
@@ -4943,7 +4959,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "DiscoveryService.searchResult",
           "DiscoveryService.closeResult",
         ].map((exportName) => ({
-          module: "apps/core/src/discovery/discovery-service.ts",
+          module: "packages/conversation-memory/src/discovery-service.ts",
           exportName,
         })),
         ...["reloadHeartbeatCoreConfig", "computeHeartbeatCronAtMs"].map((exportName) => ({
@@ -4992,7 +5008,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         ...["decodeThreadMaterializerWorkerRequest", "decodeThreadMaterializerWorkerResponse"].map(
           (exportName) => ({
-            module: "apps/core/src/conversation/thread-materializer-worker-protocol.ts",
+            module: "packages/conversation-memory/src/thread-materializer-worker-protocol.ts",
             exportName,
           }),
         ),
@@ -5070,15 +5086,15 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName,
         })),
         {
-          module: "apps/core/src/conversation/thread-service.ts",
+          module: "packages/conversation-memory/src/thread-service.ts",
           exportName: "ConversationThreadService.search",
         },
         {
-          module: "apps/core/src/conversation/thread-service.ts",
+          module: "packages/conversation-memory/src/thread-service.ts",
           exportName: "ConversationThreadService.read",
         },
         {
-          module: "apps/core/src/conversation/thread-service.ts",
+          module: "packages/conversation-memory/src/thread-service.ts",
           exportName: "ConversationThreadService.metadata",
         },
         {
@@ -5406,7 +5422,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "257e9167a0ccaa51f898af2e1e84d517714a2a029290c225c01c3f6e56cd0c4b";
+  "5131cfcf09311a1f746b31a73cfcd344d3cb92f780ea2e6ec35c07cbe6991cf2";
 
 export const architectureManifest = {
   version: 1,

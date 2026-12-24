@@ -1,4 +1,4 @@
-import { ConversationThreadSearchPool } from "../../src/conversation/thread-search-pool";
+import { ConversationThreadSearchPool } from "@stanley2058/lilac-conversation-memory/thread-search-pool";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -11,7 +11,7 @@ import * as nativeSource from "@stanley2058/lilac-native-store/conversation-sour
 import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
 import { NativeSearchService } from "../../src/surface/native/search";
 import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
-import { ConversationThreadStore } from "../../src/conversation/thread-store";
+import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
 import {
   ConversationThreadService,
   createConversationThreadAutoInjectUsageAccumulator,
@@ -19,11 +19,11 @@ import {
   createConversationThreadToolService,
   type ConversationThreadSummarizer,
   type ConversationThreadAttachmentHydrator,
-} from "../../src/conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import { ConversationThread } from "../../src/tool-server/tools/conversation-thread";
 import { maybeBuildAutoInjectedThreadSearchMessages } from "../../src/surface/bridge/bus-agent-runner";
 import { migratedNativeDb } from "../../../../packages/native-store/tests/helpers/migrated-native-dbs";
-import { migratedSearchDb } from "../helpers/migrated-search-db";
+import { migratedSearchDb } from "../../../../packages/conversation-memory/tests/helpers/migrated-search-db";
 
 let dir: string;
 let db: Database;

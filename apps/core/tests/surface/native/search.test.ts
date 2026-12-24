@@ -8,7 +8,7 @@ import {
 import { NativeSearchService } from "../../../src/surface/native/search";
 import { nativeSearchTool } from "../../../src/tool-server/tools/native-search-tools";
 import { Discovery } from "../../../src/tool-server/tools/discovery";
-import type { DiscoveryService } from "../../../src/discovery/discovery-service";
+import type { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 
 let db: Database;
 let store: NativeStore;

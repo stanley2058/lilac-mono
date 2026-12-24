@@ -20,11 +20,15 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/agent/claude-composition.ts", "canonicalClaudeExecutionCwd", "signal"],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "bridgeBusToAdapter.startRelay", "signal"],
   [
-    "apps/core/src/conversation/thread-summarization-worker.ts",
+    "packages/conversation-memory/src/thread-summarization-worker.ts",
     "runThreadSummarizationWorkerOperation",
     "signal",
   ],
-  ["apps/core/src/conversation/thread-worker.ts", "rethrowConversationThreadWorkerPanic", "signal"],
+  [
+    "packages/conversation-memory/src/thread-worker.ts",
+    "rethrowConversationThreadWorkerPanic",
+    "signal",
+  ],
   ["packages/utils/custom-command-manager.ts", "importCustomCommandModule", "signal"],
   ["packages/utils/custom-command-manager.ts", "invokeCustomCommand", "signal"],
   ["packages/utils/custom-command-manager.ts", "settleCustomCommand", "signal"],
@@ -131,7 +135,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "apps/core/src/conversation/thread-worker.ts",
+    "packages/conversation-memory/src/thread-worker.ts",
     "signalConversationThreadWorkerPanicToProcess.queueMicrotask.<callback@1>",
     "signal",
   ],

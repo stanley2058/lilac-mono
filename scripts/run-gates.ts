@@ -65,6 +65,7 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "apps/tool-bridge": 3,
   "apps/web": 2,
   "apps/installer": 2,
+  "packages/conversation-memory": 2,
   "packages/discord-store": 2,
   "packages/event-bus": 1,
   "packages/execution": 4,

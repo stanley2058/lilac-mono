@@ -11,11 +11,11 @@ import {
 import type {
   ConversationThreadAutoInjectUsageAccumulator,
   ConversationThreadToolService,
-} from "../../../src/conversation/thread-service";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   createDecisionAutoInjectEvaluator,
   createDecisionAutoInjectEvaluatorForModel,
-} from "../../../src/conversation/thread-auto-inject-decision";
+} from "@stanley2058/lilac-conversation-memory/thread-auto-inject-decision";
 import {
   AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH,
   appendGeneratedContextLineage,

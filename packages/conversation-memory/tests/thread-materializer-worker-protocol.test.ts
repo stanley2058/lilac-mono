@@ -4,11 +4,11 @@ import {
   decodeThreadMaterializerWorkerRequest,
   decodeThreadMaterializerWorkerResponse,
   type ThreadMaterializerWorkerRequest,
-} from "../../src/conversation/thread-materializer-worker-protocol";
+} from "../src/thread-materializer-worker-protocol";
 import {
   startConversationThreadMaterializer,
   type ThreadMaterializerWorkerHost,
-} from "../../src/conversation/thread-materializer-worker";
+} from "../src/thread-materializer-worker";
 
 class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
   readonly requests: ThreadMaterializerWorkerRequest[] = [];

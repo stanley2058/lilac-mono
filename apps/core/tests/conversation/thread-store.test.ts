@@ -27,19 +27,19 @@ import {
   filterUtilityModelAttachments,
   selectAutoInjectPlannerModel,
   type ConversationThreadQueryAboutnessSummarizer,
-} from "../../src/conversation/thread-service";
-import { ConversationThreadSummarizationRemoteError } from "../../src/conversation/thread-worker";
-import type { ConversationThreadEmbeddingAdapter } from "../../src/conversation/thread-embedding";
+} from "@stanley2058/lilac-conversation-memory/thread-service";
+import { ConversationThreadSummarizationRemoteError } from "@stanley2058/lilac-conversation-memory/thread-worker";
+import type { ConversationThreadEmbeddingAdapter } from "@stanley2058/lilac-conversation-memory/thread-embedding";
 import {
   classifyConversationThreadMessageUpdate,
   CONVERSATION_THREAD_SUMMARY_VERSION,
   ConversationThreadStore,
-} from "../../src/conversation/thread-store";
+} from "@stanley2058/lilac-conversation-memory/thread-store";
 import {
   DiscordSearchStore,
   type DiscordSearchIndexedMessage,
 } from "@stanley2058/lilac-discord-store/discord-search-store";
-import { migratedSearchDb } from "../helpers/migrated-search-db";
+import { migratedSearchDb } from "../../../../packages/conversation-memory/tests/helpers/migrated-search-db";
 import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import {

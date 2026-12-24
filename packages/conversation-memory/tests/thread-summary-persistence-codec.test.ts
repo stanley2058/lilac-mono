@@ -6,7 +6,7 @@ import {
   decodeConversationThreadImportance,
   decodeConversationThreadStringArray,
   decodeConversationThreadSummaryRow,
-} from "../../src/conversation/thread-summary-persistence-codec";
+} from "../src/thread-summary-persistence-codec";
 
 describe("conversation thread summary persistence codecs", () => {
   it("executes every exported six-case row compatibility assertion", () => {

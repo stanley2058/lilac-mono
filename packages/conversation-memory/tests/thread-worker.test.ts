@@ -8,9 +8,9 @@ import {
   startConversationThreadWorker,
   type ConversationThreadSummarizationWorkerTransport,
   type ConversationThreadWorkerScheduler,
-} from "../../src/conversation/thread-worker";
-import type { ThreadSummarizationWorkerRequest } from "../../src/conversation/thread-summarization-worker-protocol";
-import type { ConversationThreadRunSummarizationInput } from "../../src/conversation/thread-service";
+} from "../src/thread-worker";
+import type { ThreadSummarizationWorkerRequest } from "../src/thread-summarization-worker-protocol";
+import type { ConversationThreadRunSummarizationInput } from "../src/thread-service";
 
 function createControlledScheduler() {
   const scheduled: Array<{ task: () => void | Promise<void>; delayMs: number }> = [];

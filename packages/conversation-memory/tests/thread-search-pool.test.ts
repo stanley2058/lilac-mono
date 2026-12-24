@@ -8,14 +8,11 @@ import {
   ConversationThreadSearchPool,
   createThreadSearchTransport,
   type ThreadSearchTransport,
-} from "../../src/conversation/thread-search-pool";
-import type {
-  ThreadSearchRequest,
-  ThreadSearchResponse,
-} from "../../src/conversation/thread-search-protocol";
-import { ConversationThreadStore } from "../../src/conversation/thread-store";
-import { migratedNativeDb } from "../../../../packages/native-store/tests/helpers/migrated-native-dbs";
-import { migratedSearchDb } from "../helpers/migrated-search-db";
+} from "../src/thread-search-pool";
+import type { ThreadSearchRequest, ThreadSearchResponse } from "../src/thread-search-protocol";
+import { ConversationThreadStore } from "../src/thread-store";
+import { migratedNativeDb } from "../../native-store/tests/helpers/migrated-native-dbs";
+import { migratedSearchDb } from "./helpers/migrated-search-db";
 
 class Transport implements ThreadSearchTransport {
   requests: ThreadSearchRequest[] = [];

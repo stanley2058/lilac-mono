@@ -1,8 +1,8 @@
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { ConversationThreadToolService } from "../conversation/thread-service";
-import type { DiscoveryService } from "../discovery/discovery-service";
+import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
+import type { DiscoveryService } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   bestEffortAliasForDiscordChannelId,
