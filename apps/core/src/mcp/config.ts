@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -8,7 +8,7 @@ import {
   type McpServerDefinition,
   type UniversalMcpConfig,
 } from "./config-types";
-import { opaqueErrorMessage } from "./error-format";
+import { opaqueErrorMessage } from "@stanley2058/lilac-utils/mcp-error-format";
 import { configUi } from "@stanley2058/lilac-utils/core-config/ui-meta";
 
 export const mcpServerIdSchema = z

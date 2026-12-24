@@ -13,7 +13,7 @@ import {
 import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
 import { z } from "zod";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 function captureCodexFailure(cause: unknown): { readonly cause: Error | Panic } {
   if (Panic.is(cause)) return { cause };

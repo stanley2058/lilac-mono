@@ -4,8 +4,11 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { errorCode, isPanic, opaqueErrorMessage } from "@stanley2058/lilac-utils";
 
-import { projectRuntimeError } from "../runtime/error-format";
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import { projectRuntimeError } from "@stanley2058/lilac-utils/runtime-error-format";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   MAX_WORKFLOW_SOURCE_BYTES,

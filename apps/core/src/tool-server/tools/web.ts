@@ -58,8 +58,8 @@ import {
   type ProviderPageExtractor,
   type WebProviderEnvironment,
 } from "./web/provider-page-extraction";
-import { linkPreviewUrl, resolvePublicAddress } from "../../surface/native/public-resource";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { linkPreviewUrl, resolvePublicAddress } from "@stanley2058/lilac-utils/public-resource";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export {
   decodeFirecrawlScrapeResponse,

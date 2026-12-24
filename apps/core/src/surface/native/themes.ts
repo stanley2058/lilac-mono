@@ -4,7 +4,10 @@ import path from "node:path";
 import { Result } from "better-result";
 import { z } from "zod";
 import { createLogger, errorCode, opaqueErrorMessage } from "@stanley2058/lilac-utils";
-import { captureRuntimeError, projectCapturedRuntimeError } from "../../runtime/error-format";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import {
   MAX_INSTALLED_THEMES,
   styleDefinitionSchema,

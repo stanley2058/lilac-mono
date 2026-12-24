@@ -315,6 +315,7 @@
       "dependencies": {
         "@stanley2058/lilac-agent": "workspace:*",
         "@stanley2058/lilac-fs": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
         "ai": "^7.0.130",
         "better-result": "catalog:",
         "zod": "^4.3.6",
@@ -384,6 +385,7 @@
       "name": "@stanley2058/lilac-tool-results",
       "version": "0.0.0",
       "dependencies": {
+        "@stanley2058/lilac-agent": "workspace:*",
         "@stanley2058/lilac-blob-storage": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
         "ai": "^7.0.130",

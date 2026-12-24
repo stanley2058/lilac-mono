@@ -1,12 +1,18 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 
 import { z } from "zod";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { opaqueErrorMessage } from "@stanley2058/lilac-utils";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   boundWorkflowText,
   jsonValueSchema,

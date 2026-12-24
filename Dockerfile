@@ -200,10 +200,9 @@ COPY apps/tool-bridge/build.ts apps/tool-bridge/launcher.ts apps/tool-bridge/cli
      apps/tool-bridge/build-artifacts.ts apps/tool-bridge/invocation-runtime.ts \
      apps/tool-bridge/wire-codecs.ts apps/tool-bridge/native-launcher.go \
      apps/tool-bridge/tsconfig.json apps/tool-bridge/
-COPY apps/core/tsconfig.json apps/core/
-COPY apps/core/src/tool-server/client-arguments.ts apps/core/src/tool-server/client-protocol.ts \
-     apps/core/src/tool-server/
-COPY packages/plugin-runtime/types.ts packages/plugin-runtime/tsconfig.json packages/plugin-runtime/
+COPY packages/plugin-runtime/tool-server-client-arguments.ts \
+     packages/plugin-runtime/tool-server-client-protocol.ts packages/plugin-runtime/types.ts \
+     packages/plugin-runtime/tsconfig.json packages/plugin-runtime/
 COPY packages/utils/build-info.ts packages/utils/find-root.ts packages/utils/runtime-utils.ts \
      packages/utils/tsconfig.json packages/utils/
 RUN (cd apps/tool-bridge && bun build.ts --worker-only)

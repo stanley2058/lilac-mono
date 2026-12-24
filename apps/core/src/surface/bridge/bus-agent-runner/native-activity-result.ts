@@ -1,7 +1,7 @@
 import { isRecord } from "@stanley2058/lilac-utils";
 import { z } from "zod";
 
-import { redactSecrets } from "../../../tools/bash-safety/format";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { bashInputSchema, bashOutputSchema } from "../../../tools/bash";
 import {
   editedPathsForDisplay,

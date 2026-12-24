@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createAppAuth } from "@octokit/auth-app";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";

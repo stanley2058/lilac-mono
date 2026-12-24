@@ -7,7 +7,8 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
-    }
+    },
+    "./attachment-utils": "./src/attachment-utils.ts"
   },
   "type": "module",
   "private": false,

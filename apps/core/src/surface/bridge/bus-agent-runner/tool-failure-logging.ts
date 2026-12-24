@@ -8,7 +8,7 @@ import {
 import { isRecord } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { redactSecrets } from "../../../tools/bash-safety/format";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { bashOutputSchema } from "../../../tools/bash";
 
 const SENSITIVE_KEYS = new Set([

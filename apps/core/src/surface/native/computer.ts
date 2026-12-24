@@ -1,5 +1,5 @@
-import { captureError } from "../../shared/error-capture";
-import { rethrowPanic } from "../../mcp/error-format";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { z } from "zod";

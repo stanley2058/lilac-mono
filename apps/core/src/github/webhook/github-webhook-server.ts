@@ -1,5 +1,5 @@
-import { captureError } from "../../shared/error-capture.js";
-import { deriveRequestDeliveryId } from "../../shared/request-delivery-id";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import crypto from "node:crypto";
 import Elysia from "elysia";
 import type { BusMessageV2, LilacBus } from "@stanley2058/lilac-event-bus";
@@ -37,8 +37,8 @@ import {
 } from "../github-state";
 import { isMarkedGithubAgentComment, markGithubAgentComment } from "../github-comment-marker";
 import { parseGithubWorkflowActionReply } from "../../surface/github/github-actions";
-import { adaptEventPublishResultToHost } from "../../shared/event-bus-result";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { RequestDeliveryStoreError } from "../../surface/bridge/request-delivery/types";
 
 export const githubWebhookApi = {

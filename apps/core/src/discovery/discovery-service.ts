@@ -1,6 +1,9 @@
-import { captureError } from "../shared/error-capture.js";
-import { configureSqliteConnection } from "../shared/sqlite";
-import { parseTextSearchQuery, type TextSearchQuery } from "../shared/text-search-query";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
+import {
+  parseTextSearchQuery,
+  type TextSearchQuery,
+} from "@stanley2058/lilac-utils/text-search-query";
 import { Database } from "bun:sqlite";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +28,7 @@ import {
 } from "../surface/store/discord-search-store";
 import type { TranscriptDiscoveryRecord, TranscriptStore } from "../transcript/transcript-store";
 import { bestEffortAliasForDiscordChannelId } from "../surface/discord/discord-tool-targets";
-import { rethrowPanic } from "../mcp/error-format";
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 
 export const DISCOVERY_LIMIT_MAX = 100;
 export const DISCOVERY_SURROUNDING_MAX = 20;

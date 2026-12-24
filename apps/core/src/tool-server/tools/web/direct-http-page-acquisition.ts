@@ -9,8 +9,8 @@ import {
   type PageContentResult,
 } from "./page-content";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { fetchPublicUrl } from "../../../surface/native/public-resource";
-import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
+import { fetchPublicUrl } from "@stanley2058/lilac-utils/public-resource";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const PUBLIC_PAGE_UNAVAILABLE =
   "The page is unreachable, or it redirects to an address that restricted requests cannot fetch";

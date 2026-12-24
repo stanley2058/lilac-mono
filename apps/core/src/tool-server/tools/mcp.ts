@@ -6,7 +6,7 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import { defineServerTool } from "../types";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   MCP_CONFIG_VERSION,

@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { migratedDbTemplate } from "./migrated-db-template";
+import { migratedDbTemplate } from "../../../../packages/utils/tests/helpers/migrated-db-template";
 
 const copyWorkflowDb = migratedDbTemplate((path) => new DurableWorkflowStore(path).close());
 

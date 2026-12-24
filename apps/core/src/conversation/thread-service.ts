@@ -5,7 +5,7 @@ import {
 import type { ConversationThreadSearchPool } from "./thread-search-pool";
 import type { ThreadSearchOperation } from "./thread-search-protocol";
 import { SUMMARY_QUIET_MS } from "./thread-summary-policy";
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   AISDKError,
   generateText,
@@ -70,8 +70,8 @@ import {
   createDiscordAttachmentState,
 } from "../surface/discord/discord-attachment-content";
 import { isDiscordChannelAllowed } from "../surface/discord/discord-allowlist";
-import { isSqliteBusyError } from "../shared/sqlite";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { isSqliteBusyError } from "@stanley2058/lilac-utils/sqlite";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
 
 const SUMMARY_HEAD_MESSAGES = 40;

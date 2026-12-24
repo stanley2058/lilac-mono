@@ -4,8 +4,11 @@ import { gzipSync } from "node:zlib";
 import { remoteRunnerBinaryPath, type RemoteRunnerTarget } from "@stanley2058/lilac-remote-runner";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export type RemoteRunnerBinary = {
   readonly target: RemoteRunnerTarget;

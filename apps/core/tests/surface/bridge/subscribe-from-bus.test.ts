@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import {
   adaptSurfaceOperationToRelay,
   bridgeBusToAdapter as bridgeBusToAdapterImpl,
@@ -69,7 +69,7 @@ import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base"
 import {
   createInMemoryDeliveryBus as createInMemoryRawBus,
   type DeliveryObservation,
-} from "../../helpers/in-memory-delivery-bus";
+} from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 class FakeOutputStream {
   public readonly parts: SurfaceOutputPart[] = [];

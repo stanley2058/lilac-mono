@@ -18,7 +18,7 @@ import { CoreResourceService, consumeVerifiedResourceRead } from "../../../src/r
 import { NativeDisplayImages } from "../../../src/surface/native/display-image";
 import { Semaphore } from "../../../src/workflow/workflow-semaphore";
 import { ResourceOriginAdapterRegistry } from "../../../src/resource/origin";
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 
 const opened: TemporaryTranscriptStore[] = [];
 afterEach(() => {

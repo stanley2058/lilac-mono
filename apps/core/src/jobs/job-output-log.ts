@@ -3,7 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { captureRuntimeError } from "../runtime/error-format";
+import { captureRuntimeError } from "@stanley2058/lilac-utils/runtime-error-format";
 
 const logger = createLogger({ module: "background-jobs" });
 

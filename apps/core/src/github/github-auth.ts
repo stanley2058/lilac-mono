@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 

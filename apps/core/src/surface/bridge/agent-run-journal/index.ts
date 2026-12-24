@@ -13,7 +13,7 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import SuperJSON from "superjson";
 import { z } from "zod";
 
-import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { McpImageCheckpointReference } from "../../../mcp/binary-result-materializer";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 

@@ -40,8 +40,8 @@ import type { ReplyTargetResolution } from "../../src/surface/protocol";
 import { DiscordOutputStream } from "../../src/surface/discord/output/discord-output-stream";
 import { GithubOutputStream } from "../../src/surface/github/output/github-output-stream";
 import { clearGithubAck, getGithubAck, setGithubAck } from "../../src/github/github-state";
-import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
-import { getTestBlobStore } from "../helpers/blob-store";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
+import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
 
 type ProtocolLog = {
   readonly creates: string[];

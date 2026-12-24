@@ -4,8 +4,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { settlePromiseResult } from "@stanley2058/lilac-utils/runtime-utils";
-import { toolTemporaryDirectory } from "../shared/core-temporary-files";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const run = promisify(execFile);
 

@@ -1,7 +1,10 @@
 import { DEFAULT_FS_DENY_PATHS } from "../fs/deny-paths";
 
 import { createRemoteFileSystemHost } from "../../ssh/remote-filesystem-host";
-import { applyHunksResult, parsePatchResult } from "./apply-patch-core";
+import {
+  applyHunksResult,
+  parsePatchResult,
+} from "@stanley2058/lilac-coding-tools/apply-patch-core";
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const REMOTE_ALLOW_ALL_PATHS: readonly string[] = [];

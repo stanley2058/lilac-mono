@@ -26,8 +26,8 @@ import {
   formatToolPathForRequestContext,
   inferMimeTypeFromFilename,
   resolveToolPathForRequestContextResult,
-} from "../../shared/attachment-utils";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+} from "@stanley2058/lilac-fs/attachment-utils";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { AttachmentOutputLifecycle } from "../../tools/attachment-output-lifecycle";
 import {
   bindTransientResourceAccess,
@@ -38,8 +38,8 @@ import {
   type ScopedTransientResourceAccess,
 } from "../../resource";
 import type { NativeAttachmentOutput } from "../../surface/native/tool-port";
-import type { ToolResultArtifactStore } from "../../artifacts/tool-result-artifact-store";
-import { captureError, type CapturedError } from "../../shared/error-capture";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
+import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
 
 function attachmentFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({

@@ -288,9 +288,9 @@ import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown
 import {
   customCommandInvocationErrorText,
   type CustomCommandManager,
-} from "../../custom-commands/manager";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
-import { captureError } from "../../shared/error-capture";
+} from "@stanley2058/lilac-utils/custom-command-manager";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
 import { THREAD_SEND_DISPOSITIONS, type ThreadSendResult } from "../thread-control";
 import {

@@ -5,17 +5,26 @@ import { BufferedFileSink } from "@stanley2058/lilac-coding-tools/buffered-file-
 import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { AuthorizationHeaderRedactor } from "./bash-authorization-redactor";
-import { normalizeLiteralSecrets, REDACTION_PLACEHOLDER } from "./bash-literal-redactor";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { AuthorizationHeaderRedactor } from "@stanley2058/lilac-tool-results/authorization-redactor";
+import {
+  normalizeLiteralSecrets,
+  REDACTION_PLACEHOLDER,
+} from "@stanley2058/lilac-tool-results/literal-redactor";
 import {
   NON_PROP_NAME_PART,
   redactSecrets,
   SECRET_QUERY_VALUE_BODY,
   SECRET_VALUE_BODY,
   SECRET_VALUE_OPENING,
-} from "./bash-safety/format";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+} from "@stanley2058/lilac-tool-results/secret-redaction";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
 /** A line without a break is released at its last space from this length on. */

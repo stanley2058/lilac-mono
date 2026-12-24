@@ -2,7 +2,7 @@ import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import { isRecord } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { isAdapterPlatform } from "./is-adapter-platform";
+import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 
 export type RequiredRequestContext = {
   requestId: string;

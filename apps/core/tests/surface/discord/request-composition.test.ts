@@ -33,7 +33,7 @@ import type {
   SurfaceSession,
 } from "../../../src/surface/types";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
-import { getTestBlobStore } from "../../helpers/blob-store";
+import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import type { RegisterResourceInput, ResourceDescriptor } from "../../../src/resource/contracts";
 import { ResourceStoreFailure } from "../../../src/resource/errors";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";

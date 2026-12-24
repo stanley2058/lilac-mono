@@ -1,4 +1,4 @@
-import type { RunCorePrimaryLineage } from "../../../shared/core-primary-lineage";
+import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type { TranscriptStore } from "../../../transcript/transcript-store";
 
 export class LineageToolAuthority {

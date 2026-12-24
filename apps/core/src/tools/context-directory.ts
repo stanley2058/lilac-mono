@@ -13,7 +13,7 @@ import type { DiscordChannelScope } from "../surface/discord/discord-allowlist";
 import type { NativeSearchService } from "../surface/native/search";
 import { parseRequestId } from "../surface/bridge/request-ids";
 import { formatThreadRef } from "../surface/thread-ref";
-import { preserveToolPanic } from "./tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 /**
  * Sources return their best candidates before this module drops hidden channels, repeats, and

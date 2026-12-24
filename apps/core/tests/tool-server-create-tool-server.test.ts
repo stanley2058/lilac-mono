@@ -25,7 +25,7 @@ import {
   RequestControlAuthority,
 } from "../src/tool-server/request-control-authority";
 import { requestInvocationCwd } from "../src/tool-server/request-invocation-cwd";
-import { decodeToolInput } from "../src/tool-server/validation-error-message";
+import { decodeToolInput } from "@stanley2058/lilac-plugin-runtime";
 import { SSH } from "../src/tool-server/tools/ssh";
 import type { AuthenticatedRequestProjection } from "../src/surface/authenticated-request";
 

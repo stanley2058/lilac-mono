@@ -12,7 +12,10 @@ import {
   type PublishOptions,
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
-import { startResultForTest, type TestRawMessageHandler } from "../helpers/result-raw-bus";
+import {
+  startResultForTest,
+  type TestRawMessageHandler,
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { WorkflowEngine } from "../../src/workflow/workflow-engine";
 import { canonicalJsonSha256 } from "../../src/workflow/workflow-definition";

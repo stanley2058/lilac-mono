@@ -9,7 +9,7 @@ import {
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
 
-import { configureSqliteConnection } from "../../../shared/sqlite";
+import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
   RequestDeliveryCodecFailure,
   RequestDeliveryConflict,

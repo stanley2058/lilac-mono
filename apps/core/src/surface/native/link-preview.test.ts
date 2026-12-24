@@ -7,7 +7,7 @@ import {
   resolveLinkPreview,
 } from "./link-preview";
 import { parseLinkPreview } from "./link-preview-parser";
-import { PublicResourceFailure } from "./public-resource";
+import { PublicResourceFailure } from "@stanley2058/lilac-utils/public-resource";
 import { createLinkPreviewParser } from "./link-preview-worker-client";
 
 describe("link previews", () => {

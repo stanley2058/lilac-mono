@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   EventDeliveryStartFailed,
   lilacEventTypes,
@@ -40,9 +40,9 @@ import { parseRequestControlFromRaw } from "./bus-agent-runner/raw";
 import { resolveReplyDeliveryFromFinalText } from "./reply-directive";
 
 import type { TranscriptStore } from "../../transcript/transcript-store";
-import { consumerId } from "../../shared/event-bus-consumer";
-import { adaptEventPublishResultToHost } from "../../shared/event-bus-result";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { formatBridgeTaggedErrorForLog } from "./bridge-log";
 import {
   createRelayStreamState,

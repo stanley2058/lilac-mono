@@ -19,7 +19,7 @@ import type { NativeSearchService } from "../surface/native/search";
 import type { DiscoveryService } from "../discovery/discovery-service";
 import type { ConversationThreadToolService } from "../conversation/thread-service";
 import type { TranscriptStore } from "../transcript/transcript-store";
-import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import type { WorkflowProgressCardService } from "../workflow/workflow-progress-projector";
 import type { McpRegistryApi } from "../mcp/registry-types";

@@ -23,7 +23,7 @@ import {
   applyToolPositionals,
   parseToolBoolean as parseBooleanLike,
   toolFlagField as kebabToCamelCase,
-} from "../tool-server/client-arguments";
+} from "@stanley2058/lilac-plugin-runtime/tool-server-client-arguments";
 import {
   jsonObjectSchema,
   jsonValueSchema,
@@ -31,7 +31,7 @@ import {
   type ToolClientJsonValue,
   toolCallPayloadSchema as nestedToolResponseSchema,
   toolOutputFullSchema,
-} from "../tool-server/client-protocol";
+} from "@stanley2058/lilac-plugin-runtime/tool-server-client-protocol";
 
 import {
   Bash,
@@ -49,10 +49,13 @@ import {
   type IFileSystem,
 } from "just-bash";
 
-import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { JobInProcessLaunch } from "../jobs/job-service";
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { resolveRestrictedSessionTmpDir } from "../shared/attachment-utils";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { parseSshCwdTarget } from "../ssh/ssh-cwd";
 import {
   withLimitedBashOutput,
@@ -61,8 +64,11 @@ import {
   type BashToolOutput,
 } from "./bash-impl";
 import { sanitizeBashOutputText } from "./bash-output-sanitizer";
-import { redactSecrets } from "./bash-safety/format";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const WORKSPACE_MOUNT = "/workspace";
 const TMP_MOUNT = "/tmp";

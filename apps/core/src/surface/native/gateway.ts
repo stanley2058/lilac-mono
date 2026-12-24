@@ -15,7 +15,7 @@ import { createLogger } from "@stanley2058/lilac-utils";
 import { Result, TaggedError } from "better-result";
 import { z } from "zod";
 import { createNativeMetrics, type NativeMetrics } from "./metrics";
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { handleRemoteImage } from "./remote-image";
 import { MCP_OAUTH_NATIVE_CALLBACK_PATH } from "../../mcp/oauth-provider";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin, NativePrincipal } from "./auth";

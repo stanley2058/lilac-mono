@@ -13,7 +13,7 @@ import {
   isPathInside,
   resolveRestrictedSessionTmpDir,
   resolveToolPathForRequestContextResult,
-} from "../../shared/attachment-utils";
+} from "@stanley2058/lilac-fs/attachment-utils";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import { remoteReadFileBytes } from "../../tools/fs/remote-fs";
 import type { SessionSafetyMode } from "../session-policy";

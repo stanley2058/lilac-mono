@@ -3,7 +3,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils";
 
 import { createProcessHandlers } from "../../src/runtime/process-handlers";
-import { safeRuntimeErrorText } from "../../src/runtime/error-format";
+import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 
 function createLoggerStub() {
   return createLogger({

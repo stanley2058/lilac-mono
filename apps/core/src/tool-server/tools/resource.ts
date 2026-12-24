@@ -14,9 +14,9 @@ import {
   type ResourceMaterializeOptions,
   type ScopedTransientResourceAccess,
 } from "../../resource";
-import type { ToolResultArtifactStore } from "../../artifacts/tool-result-artifact-store";
-import { captureError } from "../../shared/error-capture";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   serverToolFailure,
   type ServerToolFailure,
@@ -28,7 +28,7 @@ import { z } from "zod/v4";
 import {
   formatToolPathForRequestContext,
   resolveToolPathForRequestContextResult,
-} from "../../shared/attachment-utils";
+} from "@stanley2058/lilac-fs/attachment-utils";
 import {
   defineServerTool,
   type RequestContext,

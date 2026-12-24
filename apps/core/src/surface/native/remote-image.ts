@@ -1,5 +1,9 @@
 import { Result } from "better-result";
-import { linkPreviewUrl, PublicResourceFailure, readPublicResource } from "./public-resource";
+import {
+  linkPreviewUrl,
+  PublicResourceFailure,
+  readPublicResource,
+} from "@stanley2058/lilac-utils/public-resource";
 
 export async function resolveRemoteImage(
   href: string,

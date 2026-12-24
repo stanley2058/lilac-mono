@@ -30,7 +30,7 @@ import coreSchemaJson from "../generated/config-schemas/core-config.schema.json"
 import mcpSchemaJson from "../generated/config-schemas/mcp-config.schema.json";
 import { parseMcpConfigYaml } from "../mcp/config";
 import { withMcpConfigMutationLock } from "../mcp/config-file";
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 
 export type ConfigFileKind = "core" | "mcp";
 export type ConfigFileDocument = { kind: ConfigFileKind; revision: string; text: string };

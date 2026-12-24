@@ -8,7 +8,7 @@ import {
   McpImageCheckpointRegistry,
   materializeMcpImageCheckpoint,
 } from "../request-delivery/image-checkpoint";
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
 import {
   AgentRunCheckpointOwnershipRollbackFailed,

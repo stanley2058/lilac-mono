@@ -25,7 +25,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,

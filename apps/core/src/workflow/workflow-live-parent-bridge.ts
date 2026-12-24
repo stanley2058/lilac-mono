@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   EventDeliveryStartFailed,
   lilacEventTypes,
@@ -24,9 +24,12 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import {
   CORE_TOOL_RESULT_RESOURCE_URI_PREFIX,
   type ToolResultArtifactStore,
-} from "../artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { type ChildToolState, renderSubagentDisplay } from "./subagent-display";
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowStore,
   signalDurableWorkflowReadErrorToHost,

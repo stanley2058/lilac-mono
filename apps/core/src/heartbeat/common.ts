@@ -1,10 +1,10 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { BusMessageV2 } from "@stanley2058/lilac-event-bus";
 import { isPanic, resolveHeartbeatPromptPaths, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { matchesMagicToken } from "../shared/magic-token";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import { matchesMagicToken } from "@stanley2058/lilac-utils/magic-token";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export const HEARTBEAT_SESSION_ID = "__heartbeat__";
 export const HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK";

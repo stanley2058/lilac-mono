@@ -2,7 +2,7 @@ import { Result } from "better-result";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createLilacBus, lilacEventTypes } from "@stanley2058/lilac-event-bus";
-import { createInMemoryDeliveryBus } from "../../../tests/helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { NativeStore } from "./store";
 import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./deferred-sends";
 

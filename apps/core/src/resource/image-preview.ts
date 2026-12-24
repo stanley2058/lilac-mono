@@ -1,8 +1,8 @@
 import { materializeBlobRead, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
-import { captureError } from "../shared/error-capture";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   RESOURCE_IMAGE_INLINE_MAX_BYTES,
   type ResourceImagePreview,

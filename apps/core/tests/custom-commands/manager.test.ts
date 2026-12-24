@@ -7,7 +7,7 @@ import type { CustomCommandResult } from "@stanley2058/lilac-utils";
 import {
   CustomCommandManager,
   type ParsedCustomCommandInvocation,
-} from "../../src/custom-commands/manager";
+} from "@stanley2058/lilac-utils/custom-command-manager";
 import {
   parseCustomCommandFromRaw,
   parseSessionConfigIdFromRaw,

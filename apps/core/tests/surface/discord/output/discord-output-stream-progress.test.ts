@@ -13,7 +13,7 @@ import {
   embedDescriptionsFromOptions,
   embedFieldValuesFromOptions,
 } from "./discord-output-stream-fixture";
-import { instantClock } from "../../../shared/instant-clock";
+import { instantClock } from "../../../../../../packages/utils/tests/instant-clock";
 
 describe.concurrent("compact subagent progress", () => {
   function entry(

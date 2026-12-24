@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { DecodedPersistedValue, PersistedDataError } from "@stanley2058/lilac-utils";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   decodeTranscriptMessages as decodePersistedTranscriptMessages,
   type DecodedTranscriptForeignKeyFailureRow,

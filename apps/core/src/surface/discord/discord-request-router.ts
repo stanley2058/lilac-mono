@@ -5,10 +5,14 @@ import {
   discordSkippedReply,
 } from "./skip-reply";
 import type { JobWakeDelivery } from "../../jobs/job-service";
-import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
-import { captureError } from "../../shared/error-capture";
-import { consumerId } from "../../shared/event-bus-consumer";
-import { RetryBudget, retryTemporary, type RetryClock } from "../../shared/retry-temporary";
+import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
+import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
 import {
   createLogger,
   extractAiErrorLogDetails,
@@ -123,7 +127,7 @@ import { decideActiveRequestRoute } from "./discord-request-router/decisions";
 import {
   customCommandInvocationErrorText,
   type CustomCommandManager,
-} from "../../custom-commands/manager";
+} from "@stanley2058/lilac-utils/custom-command-manager";
 import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "../bridge/bridge-log";
 import {
   relayJoinsActiveRequest,

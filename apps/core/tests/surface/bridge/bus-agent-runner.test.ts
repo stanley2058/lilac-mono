@@ -1,8 +1,8 @@
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import {
   createFreshOnlyLineage,
   type RunCorePrimaryLineage,
-} from "../../../src/shared/core-primary-lineage";
+} from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { describe, expect, it, jest } from "bun:test";
 import {
@@ -71,7 +71,7 @@ import {
   CustomCommandImportError,
   CustomCommandResultInvalidError,
   type CustomCommandExecutionError,
-} from "../../../src/custom-commands/manager";
+} from "@stanley2058/lilac-utils/custom-command-manager";
 import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";
 import { createAgentOutputActivityPublisher } from "../../../src/shared/agent-output-activity";
 import {

@@ -14,10 +14,7 @@ import {
   decodeFirecrawlScrapeResponse,
   FirecrawlScrapeResponseInvalid,
 } from "../src/tool-server/tools/web";
-import {
-  decodeToolInput,
-  ToolInputValidationError,
-} from "../src/tool-server/validation-error-message";
+import { decodeToolInput, ToolInputValidationError } from "@stanley2058/lilac-plugin-runtime";
 import { BridgeFnResponse } from "../src/tool-server/schema";
 import { normalizeSuccessfulToolValue } from "../src/tool-server/create-tool-server";
 

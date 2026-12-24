@@ -52,7 +52,7 @@ import {
   type McpBinaryResultMaterializerOptions,
   wrapMcpToolWithBinaryMaterialization,
 } from "../mcp/binary-result-materializer";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   hasBoundedBuiltinOutput,
   isAggregateOutputBudgetExempt,

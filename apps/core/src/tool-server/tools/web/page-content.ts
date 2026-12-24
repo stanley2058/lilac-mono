@@ -1,4 +1,4 @@
-import { createPageWorker } from "../../../shared/page-worker";
+import { createPageWorker } from "@stanley2058/lilac-utils/page-worker";
 import type { PageToParse } from "./page-parser";
 
 export type PageFormat = "markdown" | "text" | "html";

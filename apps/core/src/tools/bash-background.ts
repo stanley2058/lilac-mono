@@ -11,7 +11,7 @@ import {
   type BashToolInput,
   type BashToolOutput,
 } from "./bash-impl";
-import { redactSecrets } from "./bash-safety/format";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import {
   JobToolInputInvalid,
   JobToolUnavailable,
@@ -21,7 +21,7 @@ import {
   type JobLogFields,
 } from "./job";
 import { prepareRestrictedBackgroundLaunch, type RestrictedBashContext } from "./restricted-bash";
-import { adaptToolResultToHost } from "./tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "tool:bash-background" });
 

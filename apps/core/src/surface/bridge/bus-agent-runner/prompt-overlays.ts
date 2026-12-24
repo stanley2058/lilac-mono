@@ -1,5 +1,5 @@
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import {
   getDiscordSessionAliasValue,

@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import fs from "node:fs/promises";
 
 import { errorCode, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";

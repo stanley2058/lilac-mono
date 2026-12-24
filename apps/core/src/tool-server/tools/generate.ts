@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { env, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
 import {
   defineServerTool,
@@ -12,7 +12,7 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 function settleCapturedError<T, E>(
   result: ResultType<T, { readonly cause: Error | Panic }>,
@@ -49,7 +49,7 @@ import {
   inferExtensionFromMimeType,
   inferMimeTypeFromFilename,
   resolveToolPathForRequestContext,
-} from "../../shared/attachment-utils";
+} from "@stanley2058/lilac-fs/attachment-utils";
 
 function generateFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({

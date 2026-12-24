@@ -47,11 +47,15 @@ import {
 import { isDiscordSessionDividerText } from "../surface/discord/discord-session-divider";
 import { splitByDiscordWindowOldestToNewest } from "../surface/discord/merge-window";
 import { parseLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
-import { configureSqliteConnection } from "../shared/sqlite";
-import { CJK_RE, parseTextSearchQuery, type TextSearchQuery } from "../shared/text-search-query";
+import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
+import {
+  CJK_RE,
+  parseTextSearchQuery,
+  type TextSearchQuery,
+} from "@stanley2058/lilac-utils/text-search-query";
 import type { DiscordSearchIndexedMessage } from "../surface/store/discord-search-store";
 import type { DiscordIndexedAttachmentMeta } from "../surface/discord/discord-attachment";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const SEARCH_LIMIT_MAX = 50;
 const THREAD_DISCOVERY_GAP_MS = 60 * 60 * 1000;

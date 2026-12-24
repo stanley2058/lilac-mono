@@ -3,7 +3,7 @@ import { shouldReplayCorePrimaryHistory } from "../../../agent/core-primary-cont
 import {
   createFreshOnlyLineage,
   type RunCorePrimaryLineage,
-} from "../../../shared/core-primary-lineage";
+} from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { type ModelMessage } from "ai";
 import {
   corePrimaryLineageV2Schema,

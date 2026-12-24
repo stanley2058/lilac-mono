@@ -7,7 +7,10 @@ import {
   type RawBus,
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
-import { subscribeForTest, type TestRawMessageHandler } from "../helpers/result-raw-bus";
+import {
+  subscribeForTest,
+  type TestRawMessageHandler,
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {
   createWorkflowTestBlobStore,

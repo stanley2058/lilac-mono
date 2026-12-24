@@ -6,7 +6,7 @@ import {
   configuredCatalogProviders,
 } from "@stanley2058/lilac-utils";
 import { modelRuleDefaults } from "@stanley2058/lilac-utils/model-rules";
-import { captureError } from "../../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { ServerTool } from "@stanley2058/lilac-plugin-runtime";
 import {
   LEVEL1_TOOL_NAMES,
@@ -27,7 +27,7 @@ import { z } from "zod";
 import { getGithubEnvForBash } from "../../github/github-auth";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import { applyPatchTool } from "../../tools/apply-patch";
-import { parsePatchResult } from "../../tools/apply-patch/apply-patch-core";
+import { parsePatchResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashToolWithCwd } from "../../tools/bash";
 import { fsTool, type ReadRemoteMedia } from "../../tools/fs/fs";
 import { readPublicRemoteMedia, readRemoteMedia } from "../../tools/fs/remote-media-download";
@@ -57,7 +57,7 @@ import { defineLevel1Tool } from "./define-level1-tool";
 import { resolveBackgroundJobModes } from "./job";
 import { LOCAL_TOOLS_PLUGIN_ID } from "./plugin-ids";
 import { type CoreLevel1ToolSpec, type CoreToolPlugin } from "../types";
-import { isWebFetchAllowedForNativeProfile } from "../profile-authority";
+import { isWebFetchAllowedForNativeProfile } from "@stanley2058/lilac-plugin-runtime/profile-authority";
 
 type CoreToolBuildContext = Parameters<CoreLevel1ToolSpec["createTool"]>[0];
 

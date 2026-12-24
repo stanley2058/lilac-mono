@@ -588,12 +588,12 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
       },
       ...["importCustomCommandModule", "invokeCustomCommand", "settleCustomCommand"].map(
         (exportName) => ({
-          module: "apps/core/src/custom-commands/manager.ts",
+          module: "packages/utils/custom-command-manager.ts",
           exportName,
         }),
       ),
       {
-        module: "apps/core/src/custom-commands/manager.ts",
+        module: "packages/utils/custom-command-manager.ts",
         exportName: "CustomCommandManager.execute",
       },
       {
@@ -3671,7 +3671,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
       ...routeRegistrations(root, [
         {
           identity: {
-            module: "apps/core/src/shared/request-delivery-id.ts",
+            module: "packages/event-bus/request-delivery-id.ts",
             exportName: "normalizeRequestDeliveryId",
           },
           category: "persistence" as const,
@@ -4304,7 +4304,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/custom-commands/manager.ts",
+            module: "packages/utils/custom-command-manager.ts",
             exportName: "decodeCustomCommandModule",
           },
           category: "plugin",
@@ -4415,14 +4415,21 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/mcp/error-format.ts",
+            module: "packages/utils/mcp-error-format.ts",
             exportName: "safeMcpErrorText",
           },
           reason: "Redacts and bounds an opaque external exception for the compatibility response.",
         },
         {
           identity: {
-            module: "apps/core/src/mcp/error-format.ts",
+            module: "packages/utils/runtime-error-format.ts",
+            exportName: "captureRuntimeError",
+          },
+          reason: "Classifies an opaque caught exception into a closed set of capture kinds.",
+        },
+        {
+          identity: {
+            module: "packages/utils/mcp-error-format.ts",
             exportName: "opaqueErrorMessage",
           },
           reason: "Formats an opaque external exception without inspecting domain structure.",
@@ -4448,14 +4455,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
       ...routeRegistrations(root, [
         {
           identity: {
-            module: "apps/core/src/shared/sqlite.ts",
+            module: "packages/utils/sqlite.ts",
             exportName: "isSqliteBusyError",
           },
           reason: "Checks only the SQLite busy/locked error-message capability.",
         },
         {
           identity: {
-            module: "apps/core/src/shared/is-adapter-platform.ts",
+            module: "packages/event-bus/is-adapter-platform.ts",
             exportName: "isAdapterPlatform",
           },
           reason: "Checks exact membership in the closed adapter platform string union.",
@@ -4901,7 +4908,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: `createNativeSessionAuthenticator.${method}`,
         })),
         {
-          module: "apps/core/src/tool-server/client-arguments.ts",
+          module: "packages/plugin-runtime/tool-server-client-arguments.ts",
           exportName: "applyToolPositionals",
         },
         ...["resolveDiscordReferencedMessage", "resolveDiscordReferencedMessages"].map(
@@ -4946,7 +4953,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: "decodeToolServerHeaders",
         },
         ...["resolveToolPathForRequestContextResult", "decodeDataUrlResult"].map((exportName) => ({
-          module: "apps/core/src/shared/attachment-utils.ts",
+          module: "packages/fs/src/attachment-utils.ts",
           exportName,
         })),
         ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map((exportName) => ({
@@ -5393,7 +5400,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "14de1ee3e6b443928f5cb9ee30ad228e8f24aa07aaa22b9b11c230a9baf2e495";
+  "7fc63c8574434ed6e0f8220f97fb1e9121dcf846a9ada138a10224a448ae6724";
 
 export const architectureManifest = {
   version: 1,

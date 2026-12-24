@@ -12,7 +12,7 @@ import {
   parsePatchResult as parseCorePatchResult,
   type PatchHunk,
   type ApplyPatchError,
-} from "./apply-patch-core";
+} from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { remoteApplyPatch } from "./remote-apply-patch";
 
 const REMOTE_DENY_RELATIVE_DIRS = [".ssh", ".aws", ".gnupg"] as const;

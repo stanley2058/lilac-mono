@@ -11,7 +11,7 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 
-import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
@@ -35,7 +35,7 @@ import {
 } from "../../../src/transcript/transcript-store";
 import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
-import { getTestBlobStore } from "../../helpers/blob-store";
+import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
 
 const tempDirs: string[] = [];

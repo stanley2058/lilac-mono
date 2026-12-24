@@ -4,7 +4,7 @@ import { Result } from "better-result";
 import { isHeartbeatSessionId } from "../../heartbeat/common";
 import { TargetUnavailable } from "../../tools/agent-targets";
 import { createOrchestrateTool, formatOrchestrateToolArgs } from "../../tools/orchestrate";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { CoreLevel1ToolSpec, CoreToolPlugin } from "../types";
 import { markBoundedBuiltinOutput } from "../types";
 import { worksForConversationSurface } from "./conversation-surface";

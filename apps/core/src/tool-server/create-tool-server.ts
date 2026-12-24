@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import Elysia, { NotFoundError } from "elysia";
 import {
   createLogger,
@@ -37,7 +37,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
-import { isLevel2ContributionAllowedForNativeProfile } from "../plugins/profile-authority";
+import { isLevel2ContributionAllowedForNativeProfile } from "@stanley2058/lilac-plugin-runtime/profile-authority";
 
 import {
   BridgeFnRequest,

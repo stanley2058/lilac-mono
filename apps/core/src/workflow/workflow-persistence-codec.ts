@@ -10,7 +10,7 @@ import {
 import { Panic, Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   jsonValueSchema,
   workflowOperationSchema,

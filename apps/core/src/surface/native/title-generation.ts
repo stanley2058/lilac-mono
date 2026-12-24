@@ -6,7 +6,7 @@ import {
   resolveModelSlotResult,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { nativeFailure } from "./errors";
 import type { NativeStore } from "./store";
 

@@ -27,5 +27,5 @@ export function createAgentOutputActivityPublisher(params: {
     }
   };
 }
-import { captureError } from "./error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result } from "better-result";

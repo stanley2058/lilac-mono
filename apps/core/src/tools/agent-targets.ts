@@ -4,7 +4,7 @@ import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { isAdapterPlatform } from "../shared/is-adapter-platform";
+import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import type { NativeSearchService } from "../surface/native/search";
 import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
 import type { SurfaceThreadControlPort, ThreadControlCaller } from "../surface/thread-control";
@@ -12,7 +12,7 @@ import type { RegisteredSurfacePlatform } from "../surface/types";
 import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import { sha256 } from "../workflow/workflow-definition";
 import type { WorkflowOperation, WorkflowRun } from "../workflow/workflow-domain";
-import { preserveToolPanic } from "./tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export class TargetInputInvalid extends TaggedError("TargetInputInvalid")<{
   readonly message: string;

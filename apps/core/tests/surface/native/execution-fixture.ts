@@ -9,7 +9,7 @@ import {
   type LilacBus,
 } from "@stanley2058/lilac-event-bus";
 import { createNativeExecution } from "../../../src/surface/native/execution";
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import { NativeStore } from "../../../src/surface/native/store";
 import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
 

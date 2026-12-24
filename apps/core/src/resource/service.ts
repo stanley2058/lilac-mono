@@ -56,8 +56,8 @@ import {
 } from "./resource-mime";
 import type { ResourceOriginAdapterRegistry } from "./origin";
 import type { ResourceCacheAttachDecision, ResourceStore } from "./store";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
-import { captureError } from "../shared/error-capture";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 
 import { ResourceImagePreviews } from "./image-preview";
 

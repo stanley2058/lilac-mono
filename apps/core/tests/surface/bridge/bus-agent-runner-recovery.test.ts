@@ -1,5 +1,8 @@
 import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
-import { migratedTranscriptDb, TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import {
+  migratedTranscriptDb,
+  TemporaryTranscriptStore,
+} from "../../helpers/migrated-transcript-db";
 import {
   createNativeOutputPublisher,
   NativeOutputPublishFailed,
@@ -52,7 +55,7 @@ import {
 } from "../../../src/surface/bridge/request-delivery";
 import type { AuthenticatedSurfaceOrigin } from "../../../src/surface/types";
 import { HEARTBEAT_SESSION_ID } from "../../../src/heartbeat/common";
-import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
+import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import {
   type RunnerParams,
   scriptedAgent,

@@ -14,11 +14,12 @@ import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lila
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
-import { createInMemoryDeliveryBus } from "../../helpers/in-memory-delivery-bus";
-import { migratedNativeDb, migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
+import { migratedNativeDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
 import { createRealCoreBusFixture } from "../../helpers/real-core-bus";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
+import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
 import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { SqliteAgentRunJournal } from "../../../src/surface/bridge/agent-run-journal";

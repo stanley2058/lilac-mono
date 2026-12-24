@@ -18,7 +18,7 @@ import {
   hashCoreNamedExecutionScope,
   prepareCoreNamedHistoryView,
 } from "../../src/agent/core-named-continuation";
-import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
 import {
   type CoreClaudeBindingReadError,
   SqliteTranscriptStore,

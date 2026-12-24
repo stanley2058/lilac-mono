@@ -1,5 +1,5 @@
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
-import { linkPreviewUrl } from "./public-resource";
+import { linkPreviewUrl } from "@stanley2058/lilac-utils/public-resource";
 
 export type LinkPreview = NativeRpcOutputs["links"]["preview"];
 

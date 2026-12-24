@@ -10,10 +10,10 @@ import {
   retryGithubRequest,
 } from "../../src/github/github-api";
 import * as githubAuth from "../../src/github/github-auth";
-import { RetryBudget } from "../../src/shared/retry-temporary";
+import { RetryBudget } from "@stanley2058/lilac-utils/retry-temporary";
 import { SurfacePermissionDenied, SurfaceRateLimited } from "../../src/surface/adapter";
 import { classifyGithubSurfaceError } from "../../src/surface/github/github-adapter";
-import { instantClock } from "../shared/instant-clock";
+import { instantClock } from "../../../../packages/utils/tests/instant-clock";
 
 function decodedError(
   result: Awaited<ReturnType<typeof decodeGithubApiErrorResponse>>,

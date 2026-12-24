@@ -1,6 +1,6 @@
 import { autoInjectPlannerContext, decisionAutoInjectContext } from "./text-units";
 import { buildGeneratedMessage, generatedMessageMetadata } from "@stanley2058/lilac-agent";
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { type ModelMessage } from "ai";
 import { Result, type Result as ResultType } from "better-result";
 import type { CoreConfig } from "@stanley2058/lilac-utils";

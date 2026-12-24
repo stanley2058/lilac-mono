@@ -1,6 +1,6 @@
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { ConversationThreadRepairKind } from "./thread-store";
 
 const DEFAULT_DEBOUNCE_MS = 100;

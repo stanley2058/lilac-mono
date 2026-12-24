@@ -21,8 +21,11 @@ import {
   observeBestEffortProcessCleanup,
 } from "./ssh-command";
 import { requireConfiguredSshHost, requireConfiguredSshHostResult } from "./ssh-config";
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "ssh-exec" });
 

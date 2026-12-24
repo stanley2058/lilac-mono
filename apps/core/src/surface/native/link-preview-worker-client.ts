@@ -1,4 +1,4 @@
-import { createPageWorker } from "../../shared/page-worker";
+import { createPageWorker } from "@stanley2058/lilac-utils/page-worker";
 import type { LinkPreview } from "./link-preview-parser";
 
 const PARSE_TIMEOUT_MS = 3000;

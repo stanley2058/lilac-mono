@@ -9,7 +9,7 @@ import { createMemoryBlobStore, type BlobRefV1 } from "@stanley2058/lilac-blob-s
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
-import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import { persistBlobBackedAgentRunCheckpoint } from "../../../src/surface/bridge/agent-run-checkpoint-persistence";
 import {
   agentRunCheckpointV1Schema,

@@ -3,7 +3,7 @@ import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils/tagged-error-log";
 import { Panic, Result, TaggedError } from "better-result";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   decodeThreadMaterializerWorkerRequest,
   type ThreadMaterializerWorkerRequest,

@@ -1,6 +1,6 @@
 import { isMarkedGithubAgentComment } from "../../github/github-comment-marker";
 import type { DiscordSearchService } from "../../surface/store/discord-search-store";
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";
 import fs from "node:fs/promises";
 import { basename } from "node:path";
@@ -15,7 +15,7 @@ import {
 
 import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
 
-import { isAdapterPlatform } from "../../shared/is-adapter-platform";
+import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
   hasCacheBurstProvider,
   SurfacePermissionDenied,
@@ -45,7 +45,7 @@ import type { RequestContext } from "../types";
 import { discordSkippedReply } from "../../surface/discord/skip-reply";
 import type { RecentAgentWriteSnapshot, TranscriptStore } from "../../transcript/transcript-store";
 import { isHeartbeatSessionId } from "../../transcript/heartbeat-handoff";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import type { DiscordChannelScope } from "../../surface/discord/discord-allowlist";
 import {
@@ -57,7 +57,7 @@ import {
   formatToolPathForRequestContext,
   inferMimeTypeFromFilename,
   resolveToolPathForRequestContextResult,
-} from "../../shared/attachment-utils";
+} from "@stanley2058/lilac-fs/attachment-utils";
 import type { DiscordAttachmentMeta } from "../../surface/discord/discord-attachment";
 import {
   projectDiscordMessage,

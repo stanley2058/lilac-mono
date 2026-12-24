@@ -13,7 +13,7 @@ import {
   readSanitizedStreamTextCapped,
   readSanitizedStreamTextCappedResult,
 } from "../../src/tools/bash-output-sanitizer";
-import { redactLiteralSecrets } from "../../src/tools/bash-safety/format";
+import { redactLiteralSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 
 async function sanitizeChunks(
   chunks: readonly string[],

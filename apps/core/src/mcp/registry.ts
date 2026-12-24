@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withMcpSessionHeaders } from "./session-context";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
-import { captureError } from "../shared/error-capture.js";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -21,7 +21,7 @@ import { z } from "zod";
 import { catalogToolStableId, type CatalogToolIdentity } from "./catalog-identity";
 import type { McpServerDefinition } from "./config-types";
 import { McpConfigError, readMcpConfigFile } from "./config-file";
-import { rethrowPanic, safeMcpErrorText } from "./error-format";
+import { rethrowPanic, safeMcpErrorText } from "@stanley2058/lilac-utils/mcp-error-format";
 import {
   BLOCKED_INITIALIZATION_MESSAGE,
   enforceModernMcpResultContract,

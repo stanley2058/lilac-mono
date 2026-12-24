@@ -8,9 +8,9 @@ import {
   captureRuntimeError,
   projectCapturedRuntimeError,
   projectRuntimeError,
-} from "../runtime/error-format";
-import { toolTemporaryDirectory } from "../shared/core-temporary-files";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const DEFAULT_CONNECT_TIMEOUT_SECS = 10;
 const HARD_KILL_DELAY_MS = 2000;

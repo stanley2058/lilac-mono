@@ -47,10 +47,10 @@ import {
   adaptToolResultArtifactReadToUnavailablePolicy,
   TOOL_RESULT_UNAVAILABLE_MESSAGE,
   type ToolResultArtifactStore,
-} from "../../artifacts/tool-result-artifact-store";
-import type { ToolResultOutput } from "../../artifacts/tool-result-output-normalizer";
-import { toolTemporaryDirectory } from "../../shared/core-temporary-files";
-import { inferMimeTypeFromFilename } from "../../shared/attachment-utils";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
+import type { ToolResultOutput } from "@stanley2058/lilac-tool-results/core-output-normalizer";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
+import { inferMimeTypeFromFilename } from "@stanley2058/lilac-fs/attachment-utils";
 import {
   RESOURCE_MAX_BYTES,
   RESOURCE_MEDIA_INLINE_MAX_BYTES,
@@ -65,7 +65,7 @@ import {
 } from "../../resource/resource-mime";
 import type { ResourceAccess, VerifiedResourceRead } from "../../resource/service";
 import { bindTransientResourceAccess, isCoreToolResultResourceUri } from "../../resource/transient";
-import { adaptToolResultToHost } from "../tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import {
   remoteFuzzySearch,

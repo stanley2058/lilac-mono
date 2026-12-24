@@ -9,11 +9,14 @@ import {
 import { isRecord } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import { formatRemoteDisplayPath, parseSshCwdTarget } from "../ssh/ssh-cwd";
 import { bashInputSchema } from "./bash";
-import { redactSecrets } from "./bash-safety/format";
-import { preserveToolPanic } from "./tool-result-adapters";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 function safeValidateSync(
   schema: FlexibleSchema<unknown> | z.ZodType<unknown> | undefined,

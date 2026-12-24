@@ -3,7 +3,7 @@ import { bashInputSchema } from "@stanley2058/lilac-coding-tools/schemas";
 import { tool } from "ai";
 import { z } from "zod";
 
-import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import {
   bashBackgroundInputSchema,
   describeBashBackground,

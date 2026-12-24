@@ -1,4 +1,7 @@
-import { isPossibleMagicTokenPrefix, matchesMagicToken } from "../../shared/magic-token";
+import {
+  isPossibleMagicTokenPrefix,
+  matchesMagicToken,
+} from "@stanley2058/lilac-utils/magic-token";
 
 export const NO_REPLY_TOKEN = "NO_REPLY";
 

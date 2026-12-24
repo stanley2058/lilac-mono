@@ -4,7 +4,7 @@
 import {
   normalizeLiteralSecrets,
   REDACTION_PLACEHOLDER,
-} from "../../src/tools/bash-literal-redactor";
+} from "@stanley2058/lilac-tool-results/literal-redactor";
 
 type AnsiState = "plain" | "escape" | "csi" | "osc" | "osc-escape";
 const SENSITIVE_ASSIGNMENT_KEY_PARTS = [

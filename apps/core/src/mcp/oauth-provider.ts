@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createHash, randomBytes } from "node:crypto";
 
 import {
@@ -33,7 +33,7 @@ import {
   type McpValueSource,
   type UniversalMcpConfig,
 } from "./config-types";
-import { rethrowPanic, safeMcpErrorText } from "./error-format";
+import { rethrowPanic, safeMcpErrorText } from "@stanley2058/lilac-utils/mcp-error-format";
 import { resolveMcpValueSource, type McpValueResolutionContext } from "./value-source";
 
 export const MCP_OAUTH_CALLBACK_URL = "http://localhost:1456/mcp/oauth/callback";

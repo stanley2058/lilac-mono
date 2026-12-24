@@ -6,6 +6,9 @@
   "module": "index.ts",
   "exports": {
     ".": "./index.ts",
+    "./profile-authority": "./profile-authority.ts",
+    "./tool-server-client-arguments": "./tool-server-client-arguments.ts",
+    "./tool-server-client-protocol": "./tool-server-client-protocol.ts",
     "./types": "./types.ts"
   },
   "scripts": {
@@ -15,8 +18,8 @@
     "@types/bun": "^1.5.0"
   },
   "dependencies": {
-    "ai": "^7.0.130",
     "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
     "better-result": "catalog:",
     "zod": "^4.3.6"
   },

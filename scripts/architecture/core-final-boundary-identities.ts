@@ -551,9 +551,9 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "apps/core/src/conversation/thread-store.ts",
     "ConversationThreadStore.loadVectorExtension.catch",
   ],
-  ["apps/core/src/runtime/error-format.ts", "formatRuntimeErrorForLog"],
-  ["apps/core/src/runtime/error-format.ts", "projectRuntimeError"],
-  ["apps/core/src/runtime/error-format.ts", "safeRuntimeErrorText"],
+  ["packages/utils/runtime-error-format.ts", "formatRuntimeErrorForLog"],
+  ["packages/utils/runtime-error-format.ts", "projectRuntimeError"],
+  ["packages/utils/runtime-error-format.ts", "safeRuntimeErrorText"],
   [
     "apps/core/src/shared/agent-output-activity.ts",
     "createAgentOutputActivityPublisher.<callback>.catch.<callback@1>",
@@ -626,7 +626,7 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
 ] as const;
 
 export const CORE_FINAL_CAPTURE_IDENTITIES = [
-  ["apps/core/src/tools/apply-patch/apply-patch-core.ts", "captureApplyPatchOperation.catch"],
+  ["packages/coding-tools/src/apply-patch-core.ts", "captureApplyPatchOperation.catch"],
   ["apps/core/src/tools/bash-output-sanitizer.ts", "captureBashOutputOperation.catch"],
   ["apps/core/src/tools/bash-output-sanitizer.ts", "captureBashOutputPromise.catch"],
   ["apps/core/src/tools/tool-env.ts", "captureToolEnvFileOperation.catch"],

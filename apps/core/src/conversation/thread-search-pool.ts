@@ -7,7 +7,7 @@ import {
 } from "@stanley2058/lilac-utils/persistence";
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils/tagged-error-log";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   decodeThreadSearchResponse,
   type ThreadSearchOperation,

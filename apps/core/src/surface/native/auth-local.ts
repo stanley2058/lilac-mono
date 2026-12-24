@@ -14,7 +14,7 @@ import {
   type NativeLogin,
   type NativePrincipal,
 } from "./auth";
-import { isPublicLinkAddress } from "./public-resource";
+import { isPublicLinkAddress } from "@stanley2058/lilac-utils/public-resource";
 
 export type NativeLocalAuthConfig = {
   ownerUserId: string;

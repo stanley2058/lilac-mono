@@ -1,11 +1,11 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result } from "better-result";
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
 import { createLogger, isPanic } from "@stanley2058/lilac-utils";
 import type { Panic } from "better-result";
 
-import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS,

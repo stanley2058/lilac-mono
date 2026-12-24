@@ -14,7 +14,7 @@ import {
   removeToolTemporaryFiles,
   sweepMcpFiles,
   toolTemporaryDirectory,
-} from "../../src/shared/core-temporary-files";
+} from "@stanley2058/lilac-utils/core-temporary-files";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

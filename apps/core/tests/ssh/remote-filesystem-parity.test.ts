@@ -6,7 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FileSystem, fzfFileSearch, type ReadFileOptions } from "@stanley2058/lilac-fs";
 import type { Result as ResultType } from "better-result";
 
-import { applyHunksResult, parsePatchResult } from "../../src/tools/apply-patch/apply-patch-core";
+import {
+  applyHunksResult,
+  parsePatchResult,
+} from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { remoteApplyPatch } from "../../src/tools/apply-patch/remote-apply-patch";
 import {
   remoteEditFile,

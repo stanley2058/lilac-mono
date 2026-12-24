@@ -11,7 +11,7 @@ import {
   type NativeRuntime,
 } from "../surface/native/runtime";
 import { maintainWorkflowArtifactPublications } from "../workflow/workflow-artifact-store";
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { LogLevel } from "@stanley2058/simple-module-logger";
 import {
   configureTelemetry,
@@ -60,8 +60,11 @@ import {
   startBusAgentRunner,
 } from "../surface/bridge/bus-agent-runner";
 import { startDiscordSearchIndexer } from "../surface/discord/discord-search-indexer";
-import { removeToolTemporaryFiles, sweepMcpFiles } from "../shared/core-temporary-files";
-import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
+import {
+  removeToolTemporaryFiles,
+  sweepMcpFiles,
+} from "@stanley2058/lilac-utils/core-temporary-files";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { DiscordSearchService, DiscordSearchStore } from "../surface/store/discord-search-store";
 import { DiscordSurfaceStore } from "../surface/store/discord-surface-store";
 import { createDiscordEntityMapper } from "../entity/entity-mapper";
@@ -146,7 +149,7 @@ import {
 } from "../surface/bridge/agent-run-journal";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../plugins";
 import { createDiscordContextReportProvider } from "./discord-context-report";
-import { CustomCommandManager } from "../custom-commands/manager";
+import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { handleCoreConfigWatchEvent } from "./core-config-watch";
 import { publishConfigSchemas } from "./config-schemas";
 import {
@@ -154,7 +157,7 @@ import {
   projectCapturedRuntimeError,
   projectRuntimeError,
   safeRuntimeErrorText,
-} from "./error-format";
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import {
   connectAndValidateSurfaceAdapters,
   createSurfaceWorkflowProgressPortMap,
@@ -184,7 +187,7 @@ import { QuestionService } from "../question/question-service";
 import {
   adaptToolResultArtifactStoreInitToHost,
   createToolResultArtifactStore,
-} from "../artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 import {
   AttachmentOutputLifecycleError,
   type AttachmentOutputLifecycle,

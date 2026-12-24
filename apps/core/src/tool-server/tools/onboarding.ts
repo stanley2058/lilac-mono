@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { $ } from "bun";
 import { z } from "zod";
 import path from "node:path";
@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { createHash } from "node:crypto";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 type OnboardingCapturedFailure = {
   readonly cause: Error | Panic;

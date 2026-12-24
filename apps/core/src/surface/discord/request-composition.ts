@@ -1,7 +1,7 @@
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
-import { createFreshOnlyLineage } from "../../shared/core-primary-lineage";
+import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "../../transcript/surface-projection-messages";
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";

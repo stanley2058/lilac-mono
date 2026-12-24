@@ -13,7 +13,7 @@ import {
   type JobRecord,
 } from "../jobs/job-domain";
 import type { JobService } from "../jobs/job-service";
-import { adaptToolResultToHost } from "./tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "tool:job" });
 

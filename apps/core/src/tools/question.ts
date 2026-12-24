@@ -9,7 +9,7 @@ import {
   QuestionUnavailable,
 } from "../question/question-domain";
 import type { QuestionService } from "../question/question-service";
-import { adaptToolResultToHost } from "./tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const questionRequestContextSchema = z.object({
   requestId: z.string().min(1),

@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   lilacEventTypes,
   type CmdRequestMessageData,
@@ -17,7 +17,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   buildHeartbeatRequestMessages,
@@ -26,8 +26,8 @@ import {
   isHeartbeatSessionId,
   resolveHeartbeatModelOverride,
 } from "./common";
-import { consumerId } from "../shared/event-bus-consumer";
-import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
+import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { computeNextCronAtMs } from "../workflow/cron";
 
 type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;

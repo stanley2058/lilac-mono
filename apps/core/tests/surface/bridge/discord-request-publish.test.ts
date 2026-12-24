@@ -10,7 +10,7 @@ import {
   publishBusRequest,
   type DiscordRequestDeliveryPort,
 } from "../../../src/surface/discord/discord-request-router/publish";
-import { getTestBlobStore } from "../../helpers/blob-store";
+import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import type { SurfaceMessage } from "../../../src/surface/types";
 import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
 import { resolveAuthenticatedRequestSafetyMode } from "../../../src/surface/builtin-surface-protocols";

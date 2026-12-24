@@ -18,7 +18,7 @@ import {
   toolFlagField as kebabToCamelCase,
   toolFieldFlag as camelToKebabCase,
   type ToolPrimaryPositional as PrimaryPositional,
-} from "@stanley2058/lilac-core/tool-server/client-arguments";
+} from "@stanley2058/lilac-plugin-runtime/tool-server-client-arguments";
 
 import { readToolBuildId, readToolBuildInfo } from "./build-artifacts";
 

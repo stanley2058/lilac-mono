@@ -51,7 +51,11 @@ import type {
 } from "../../types";
 import { isSubagentToolDisplay, mergeSubagentToolStatus } from "../../subagent-tool-status";
 import type { MarkdownTableRenderOptions } from "./markdown-table-renderer";
-import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
+import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
 
 import {
   DiscordEmbedSyncFailed,

@@ -1,4 +1,4 @@
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import fs from "node:fs/promises";
@@ -13,7 +13,7 @@ import {
   type PageContent,
   type PageContentResult,
 } from "./page-content";
-import { adaptToolResultToHost } from "../../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export interface BrowserPageAcquisition {
   acquire(input: PageAcquisitionInput, opts?: { signal?: AbortSignal }): Promise<PageContentResult>;

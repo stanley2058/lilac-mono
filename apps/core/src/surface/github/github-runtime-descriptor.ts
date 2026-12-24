@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";

@@ -19,7 +19,7 @@ import type {
   WorkflowProgressSendFailure,
 } from "../surface/runtime-descriptor";
 import type { SurfaceRefInvalid } from "../surface/protocol";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowStore,
   signalDurableWorkflowReadErrorToHost,

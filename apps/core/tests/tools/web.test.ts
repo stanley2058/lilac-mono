@@ -3,7 +3,7 @@ import { createLogger } from "@stanley2058/lilac-utils";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { Result } from "better-result";
 
-import { fetchPublicUrl, resolvePublicAddress } from "../../src/surface/native/public-resource";
+import { fetchPublicUrl, resolvePublicAddress } from "@stanley2058/lilac-utils/public-resource";
 import { Web, type WebDependencies } from "../../src/tool-server/tools/web";
 import {
   createDefaultWebSearchProviders,

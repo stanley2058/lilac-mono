@@ -1,11 +1,11 @@
 import { CoreClaudeAttemptLifecycle } from "./claude-attempt-lifecycle";
 import { migrateTranscriptSchema } from "./transcript-migrations";
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   configureSqliteConnection,
   enableIncrementalVacuum,
   reclaimFreePages,
-} from "../shared/sqlite";
+} from "@stanley2058/lilac-utils/sqlite";
 import { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import JSON from "superjson";
@@ -56,7 +56,7 @@ import type {
 import { mergeProjectedSurfaceMessages } from "./surface-projection-messages";
 import type { MsgRef } from "../surface/types";
 import { projectBuiltinSurfaceMessageRef } from "../surface/builtin-surface-protocols";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   decodeCoreLineageManifestRow as decodePersistedCoreLineageManifestRow,
   decodeCoreSurfaceProjectionRow as decodePersistedCoreSurfaceProjectionRow,

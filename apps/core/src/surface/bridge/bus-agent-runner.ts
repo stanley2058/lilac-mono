@@ -1,7 +1,7 @@
 import { recoverAnthropicThinking } from "../../agent/anthropic-thinking-recovery";
 import { createModelMediaFilter } from "../../agent/model-media-filter";
 import { findCatalogModel } from "@stanley2058/lilac-utils";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { planJobEventBoundary } from "../../jobs/job-events";
 import type { JobService } from "../../jobs/job-service";
 import type { QuestionService } from "../../question/question-service";
@@ -28,8 +28,8 @@ import {
 import { createCoreClaudeComposition } from "../../agent/claude-composition";
 /* oxlint-disable eslint/no-control-regex */
 
-import { captureError } from "../../shared/error-capture";
-import { consumerId } from "../../shared/event-bus-consumer";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 
 import {
   type CallWarning,
@@ -117,12 +117,12 @@ import type { BuiltLevel1Toolset, CoreToolPluginManager } from "../../plugins";
 import type {
   ToolResultArtifactSteps,
   ToolResultArtifactStore,
-} from "../../artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { createAgentOutputActivityPublisher } from "../../shared/agent-output-activity";
 import {
   createToolResultOutputNormalizer,
   normalizeSubagentFinalText,
-} from "../../artifacts/tool-result-output-normalizer";
+} from "@stanley2058/lilac-tool-results/core-output-normalizer";
 import type {
   SubagentDelegationRegistration,
   TrustedSubagentDelegationRegistration,
@@ -273,7 +273,7 @@ import { selectNativeRunMessages } from "../native/turn-transcript";
 import type {
   CustomCommandExecutionError,
   CustomCommandManager,
-} from "../../custom-commands/manager";
+} from "@stanley2058/lilac-utils/custom-command-manager";
 import { type CoreNamedClaudeRuntime } from "../../agent/core-named-continuation";
 import { type CorePrimaryClaudeRuntime } from "../../agent/core-primary-continuation";
 import {

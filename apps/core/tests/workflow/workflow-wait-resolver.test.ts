@@ -20,7 +20,7 @@ import {
   testDeliveriesRemainOpenOnPolicyStop,
   testDeliveryActions,
   type TestRawMessageHandler,
-} from "../helpers/result-raw-bus";
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { canonicalJsonSha256, sha256 } from "../../src/workflow/workflow-definition";
 import { type WorkflowWait } from "../../src/workflow/workflow-domain";

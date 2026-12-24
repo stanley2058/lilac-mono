@@ -2,8 +2,8 @@ import {
   claimMcpFilesDirectory,
   claimPrivateDirectory,
   mcpRequestDigest,
-} from "../shared/core-temporary-files";
-import { captureError } from "../shared/error-capture.js";
+} from "@stanley2058/lilac-utils/core-temporary-files";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";

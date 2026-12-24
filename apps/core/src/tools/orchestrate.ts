@@ -11,7 +11,7 @@ import {
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 import { Result, type Result as ResultType } from "better-result";
 
-import { deriveRequestDeliveryId } from "../shared/request-delivery-id";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
 import type { ThreadInterruptResult, ThreadSendResult } from "../surface/thread-control";
 import { formatThreadRef, parseThreadRef, type ThreadRef } from "../surface/thread-ref";
@@ -53,7 +53,7 @@ import {
   parseSubagentDepth,
   subagentModelSelectionIssue,
 } from "./subagent";
-import { adaptToolResultToHost } from "./tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { parseDiscordMessageTarget } from "../surface/discord/discord-tool-targets";
 
 export const orchestrateActions = ["send", "interrupt", "create"] as const;

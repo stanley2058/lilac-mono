@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   type DeliveryDisposition,
   type EventDeliveryDoneError,
@@ -16,7 +16,10 @@ import {
   opaqueErrorMessage,
 } from "@stanley2058/lilac-utils";
 
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
 import type { WorkflowWait } from "./workflow-domain";
 import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";

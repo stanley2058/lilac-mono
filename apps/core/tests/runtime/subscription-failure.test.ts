@@ -21,7 +21,7 @@ import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store"
 import { startWorkflowActionResolver } from "../../src/workflow/workflow-action-resolver";
 import { WorkflowLiveParentBridge } from "../../src/workflow/workflow-live-parent-bridge";
 import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
-import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 
 const cleanups: (() => unknown)[] = [];

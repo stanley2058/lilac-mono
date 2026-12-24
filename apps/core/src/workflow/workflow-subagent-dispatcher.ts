@@ -11,8 +11,11 @@ import type {
   TrustedSubagentDelegationRegistration,
 } from "./subagent-delegation";
 import { HEARTBEAT_SESSION_ID } from "../heartbeat/common";
-import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS, DurableWorkflowStore } from "./durable-workflow-store";
 import {
   canonicalJsonSha256,

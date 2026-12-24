@@ -15,7 +15,7 @@ import type { SurfaceAdapter } from "../../adapter";
 import type { MsgRef, SurfaceMessage } from "../../types";
 import type { TranscriptStore } from "../../../transcript/transcript-store";
 import type { ResourceRegistry } from "../../../resource";
-import { adaptEventPublishResultToHost } from "../../../shared/event-bus-result";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import type { DiscordAttachmentCacheAccess } from "../discord-attachment";
 import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
 import {

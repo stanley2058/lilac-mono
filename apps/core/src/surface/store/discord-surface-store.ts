@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 
 import { dropLegacyDiscordMessageCacheTables } from "./migrations/drop-legacy-discord-message-cache-tables";
-import { configureSqliteConnection } from "../../shared/sqlite";
+import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 
 export type DbDiscordSession = {
   channel_id: string;

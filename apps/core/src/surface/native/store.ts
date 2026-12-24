@@ -49,7 +49,7 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Result, type Result as ResultType } from "better-result";
 import type { NativeOutputProjectionState } from "./output-projection-codec";
-import { configureSqliteConnection, SQL_WHITESPACE } from "../../shared/sqlite";
+import { configureSqliteConnection, SQL_WHITESPACE } from "@stanley2058/lilac-utils/sqlite";
 import { nativeThreadCapabilities, type NativeThreadGrant } from "./authority";
 import {
   decodeNativeRecord,

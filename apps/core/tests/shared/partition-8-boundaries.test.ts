@@ -7,7 +7,7 @@ import {
   RestrictedToolPathError,
   resolveToolPathForRequestContext,
   resolveToolPathForRequestContextResult,
-} from "../../src/shared/attachment-utils";
+} from "@stanley2058/lilac-fs/attachment-utils";
 import {
   decodeRequiredRequestContext,
   RequestContextInvalidError,

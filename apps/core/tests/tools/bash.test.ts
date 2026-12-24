@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Panic } from "better-result";
 
-import { getTestBlobStore } from "../helpers/blob-store";
+import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
 import { isAlive, SETSID, useShortGracePeriods } from "../ssh/remote-runner-hosts";
 import {
   BASH_NO_OUTPUT_TIMEOUT_MS,
@@ -29,12 +29,12 @@ import {
   prepareRestrictedBackgroundLaunch,
   RESTRICTED_BASH_WALL_TIMEOUT_MS,
 } from "../../src/tools/restricted-bash";
-import { resolveRestrictedSessionTmpDir } from "../../src/shared/attachment-utils";
-import { toolTemporaryDirectory } from "../../src/shared/core-temporary-files";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import {
   createToolResultArtifactStore,
   type ToolResultArtifactStore,
-} from "../../src/artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 
 // uutils `cat` (the default on Ubuntu 26.04) exits 0 on an unreadable stdin, so probe with the
 // `read` builtin. It returns 1 for both EOF and a read error, and only the error prints a message.

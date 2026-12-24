@@ -7,7 +7,7 @@ import { Result } from "better-result";
 import {
   createFreshOnlyLineage,
   type RunCorePrimaryLineage,
-} from "../../../src/shared/core-primary-lineage";
+} from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type {
   ConversationThreadAutoInjectUsageAccumulator,
   ConversationThreadToolService,

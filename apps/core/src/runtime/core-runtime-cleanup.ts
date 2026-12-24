@@ -1,6 +1,9 @@
 import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { projectRuntimeError, safeRuntimeErrorText } from "./error-format";
+import {
+  projectRuntimeError,
+  safeRuntimeErrorText,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 
 export type CoreRuntimeCleanupFailure = {
   readonly label: string;

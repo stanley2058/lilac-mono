@@ -16,7 +16,7 @@ import {
   type CoreConfig,
   type ResolvedTranscriptionModel,
 } from "@stanley2058/lilac-utils";
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { nativeFailure } from "./errors";
 
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;

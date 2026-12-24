@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Buffer } from "node:buffer";
 
@@ -29,7 +29,7 @@ import {
   isTextExtractableMimeType,
   normalizeMimeType,
 } from "../../resource/inline-attachment";
-import { inferMimeTypeFromFilename } from "../../shared/attachment-utils";
+import { inferMimeTypeFromFilename } from "@stanley2058/lilac-fs/attachment-utils";
 import type {
   CoreOwnedBlobIntegrityError,
   CoreOwnedBlobReference,

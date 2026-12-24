@@ -7,7 +7,7 @@ import { Panic, Result } from "better-result";
 import { AiSdkPiAgent, type AiSdkPiAgentOptions } from "@stanley2058/lilac-agent";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../../../src/plugins";
 import { createRequestMessageCache } from "../../../src/tool-server/request-message-cache";
-import { testDeliveriesRemainOpenOnPolicyStop } from "../../helpers/result-raw-bus";
+import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import {
   panicCommand,
   fictionalModelConfig,

@@ -51,7 +51,7 @@ import {
   type RunIdentity,
   type TargetError,
 } from "./agent-targets";
-import { redactSecrets } from "./bash-safety/format";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import {
   listDiscordThreads,
   parseTimeCursor,
@@ -63,7 +63,7 @@ import {
   type ThreadRow,
 } from "./context-directory";
 import { truncateDisplayPath, truncateDisplayText } from "./tool-args-display";
-import { adaptToolResultToHost } from "./tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const DEFAULT_LIMIT = 20;
 const DEFAULT_MAX_CHARS = 2_000;

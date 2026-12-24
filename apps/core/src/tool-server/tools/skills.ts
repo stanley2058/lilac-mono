@@ -15,7 +15,7 @@ import {
   type DiscoveredSkill,
   env,
 } from "@stanley2058/lilac-utils";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { requestInvocationCwd } from "../request-invocation-cwd";
 
 function skillDiscoveryCwd(opts: ServerToolCallOptions | undefined): string {

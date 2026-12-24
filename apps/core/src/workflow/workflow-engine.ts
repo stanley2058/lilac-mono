@@ -1,7 +1,7 @@
 import { decodeWorkflowCallInput, type DecodedWorkflowCallInput } from "./workflow-call-input";
 import { Semaphore } from "./workflow-semaphore";
-import { normalizeRequestDeliveryId } from "../shared/request-delivery-id";
-import { captureError } from "../shared/error-capture";
+import { normalizeRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -28,7 +28,10 @@ import {
   type DurableResolvedModelRequest,
 } from "@stanley2058/lilac-utils";
 
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowStore,
   signalDurableWorkflowReadErrorToHost,
@@ -73,7 +76,7 @@ import {
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
 import { workflowConsumerId } from "./workflow-consumer-id";
-import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 
 const WORKFLOW_LEASE_STALE_MS = 60_000;
 const WORKFLOW_LEASE_HEARTBEAT_MS = 20_000;

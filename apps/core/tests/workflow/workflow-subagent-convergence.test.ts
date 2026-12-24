@@ -25,7 +25,7 @@ import {
   subscribeForTest,
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
-} from "../helpers/result-raw-bus";
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { TrustedSubagentDelegationRegistration } from "../../src/workflow/subagent-delegation";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {
@@ -37,10 +37,10 @@ import {
 import { WorkflowSubagentDispatcher } from "../../src/workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "../../src/workflow/workflow-engine";
 import { readWorkflowSourceArtifact } from "../../src/workflow/workflow-artifact-store";
-import { createToolResultArtifactStore } from "../../src/artifacts/tool-result-artifact-store";
+import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
-import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
 

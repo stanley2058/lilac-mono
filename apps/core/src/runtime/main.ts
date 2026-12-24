@@ -7,7 +7,7 @@ import {
   formatRuntimeErrorForLog,
   projectCapturedRuntimeError,
   projectRuntimeError,
-} from "./error-format";
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import { createProcessHandlers } from "./process-handlers";
 
 const logger = createLogger({

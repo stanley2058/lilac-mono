@@ -11,12 +11,18 @@ import { fileTypeFromBuffer } from "file-type";
 import fs from "node:fs/promises";
 import { basename } from "node:path";
 import { z } from "zod/v4";
-import { inferMimeTypeFromFilename, resolveToolPath } from "../shared/attachment-utils";
+import { inferMimeTypeFromFilename, resolveToolPath } from "@stanley2058/lilac-fs/attachment-utils";
 import { requireRequestContext } from "../shared/req-context";
-import { adaptEventPublishResultToHost } from "../shared/event-bus-result";
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { AttachmentOutputLifecycle } from "./attachment-output-lifecycle";
 
 export {

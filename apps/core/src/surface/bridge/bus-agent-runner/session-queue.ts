@@ -16,7 +16,7 @@ import {
   type AgentInputQueueId,
   type HistoryProviderState,
 } from "@stanley2058/lilac-agent";
-import type { RunCorePrimaryLineage } from "../../../shared/core-primary-lineage";
+import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type { WorkflowLiveParentBridge } from "../../../workflow/workflow-live-parent-bridge";
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "../../../heartbeat/common";

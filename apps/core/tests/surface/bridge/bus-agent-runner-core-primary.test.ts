@@ -23,7 +23,7 @@ import {
   type ClaudeNativeSessionStart,
   type MaterializedClaudeCodeRun,
 } from "@stanley2058/lilac-claude-code-bridge";
-import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import {
   degradeCorePrimaryLineageForMutation,
   resolveCoreClaudeCompactionSummaryModel,
@@ -41,7 +41,7 @@ import { DiscordRequestDeliveryFailed } from "../../../src/surface/discord/disco
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
-import { getTestBlobStore } from "../../helpers/blob-store";
+import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
 import type { ResourceAccess } from "../../../src/resource/service";
 import type { MsgRef } from "../../../src/surface/types";

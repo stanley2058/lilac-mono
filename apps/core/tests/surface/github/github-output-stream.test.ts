@@ -9,7 +9,7 @@ import {
 } from "../../../src/surface/adapter";
 import { isMarkedGithubAgentComment } from "../../../src/github/github-comment-marker";
 import { GithubOutputStream } from "../../../src/surface/github/output/github-output-stream";
-import { instantClock } from "../../shared/instant-clock";
+import { instantClock } from "../../../../../packages/utils/tests/instant-clock";
 
 type StreamApi = ConstructorParameters<typeof GithubOutputStream>[1];
 

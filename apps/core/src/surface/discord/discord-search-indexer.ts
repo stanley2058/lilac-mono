@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createLogger, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 

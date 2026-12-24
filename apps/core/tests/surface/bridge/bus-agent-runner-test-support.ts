@@ -24,7 +24,7 @@ import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-s
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { startBusAgentRunner as startBusAgentRunnerProduction } from "../../../src/surface/bridge/bus-agent-runner";
 import { createCorePrimaryClaudeRuntime as createCorePrimaryClaudeRuntimeResult } from "../../../src/agent/core-primary-continuation";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
+import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { type BuiltLevel1Toolset, type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -62,13 +62,13 @@ import type {
   SurfaceSelf,
   SurfaceSession,
 } from "../../../src/surface/types";
-import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
 import {
   subscribeForTest,
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
-} from "../../helpers/result-raw-bus";
+} from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 
 export function createCorePrimaryClaudeRuntime(
   input: Parameters<typeof createCorePrimaryClaudeRuntimeResult>[0],

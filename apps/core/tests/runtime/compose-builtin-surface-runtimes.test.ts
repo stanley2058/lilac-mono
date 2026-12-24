@@ -16,7 +16,7 @@ import type {
   SurfaceRuntimeDescriptor,
   SurfaceRuntimeHealthPort,
 } from "../../src/surface/runtime-descriptor";
-import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 function createComposition(input: {
   readonly webhookSecret?: string;

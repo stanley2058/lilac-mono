@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.ts";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result } from "better-result";
 import { AsyncLocalStorage } from "node:async_hooks";
 

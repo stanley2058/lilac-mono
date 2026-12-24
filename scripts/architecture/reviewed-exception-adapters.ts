@@ -116,7 +116,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/mcp/error-format.ts",
+      module: "packages/utils/mcp-error-format.ts",
       exportName: "rethrowPanic",
     },
     category: "defect-supervisor",
@@ -195,7 +195,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/shared/attachment-utils.ts",
+      module: "packages/fs/src/attachment-utils.ts",
       exportName: "resolveToolPathForRequestContext.err.<callback>",
     },
     category: "result-to-framework",
@@ -208,7 +208,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/shared/attachment-utils.ts",
+      module: "packages/fs/src/attachment-utils.ts",
       exportName: "decodeDataUrl.err.<callback>",
     },
     category: "result-to-framework",

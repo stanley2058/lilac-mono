@@ -19,7 +19,12 @@
     "./tool-result-media": {
       "import": "./src/tool-result-media.ts",
       "types": "./src/tool-result-media.ts"
-    }
+    },
+    "./authorization-redactor": "./src/authorization-redactor.ts",
+    "./core-artifact-store": "./src/core-artifact-store.ts",
+    "./core-output-normalizer": "./src/core-output-normalizer.ts",
+    "./literal-redactor": "./src/literal-redactor.ts",
+    "./secret-redaction": "./src/secret-redaction.ts"
   },
   "type": "module",
   "private": false,
@@ -34,6 +39,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",
     "ai": "^7.0.130",

@@ -4,7 +4,10 @@ import {
   createBashOutputSanitizer,
   sanitizeBashOutputText,
 } from "../../src/tools/bash-output-sanitizer";
-import { formatBlockedMessage, redactSecrets } from "../../src/tools/bash-safety/format";
+import {
+  formatBlockedMessage,
+  redactSecrets,
+} from "@stanley2058/lilac-tool-results/secret-redaction";
 
 describe("bash output redaction", () => {
   it("redacts dynamically injected tool environment values wherever they appear", () => {

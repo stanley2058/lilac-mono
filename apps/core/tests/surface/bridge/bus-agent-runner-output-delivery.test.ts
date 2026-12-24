@@ -1,4 +1,4 @@
-import { migratedTranscriptDb } from "../../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
 import { discordSkippedReply, skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import {
   AgentRunJournalSqliteFailure,
@@ -25,7 +25,7 @@ import { Result } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { projectTranscriptMessagesForPersistence } from "../../../src/surface/bridge/bus-agent-runner";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
+import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { createCoreToolPluginManager } from "../../../src/plugins";
 import { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import { createStoredMessageIdentityProjectionV1 } from "../../../src/transcript/stored-message-materialization";

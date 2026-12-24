@@ -8,11 +8,11 @@ import { mediaInputOptions, probeMedia } from "../../resource/media-probe";
 import { readVideoInputSchema, type ReadVideoInput } from "@stanley2058/lilac-coding-tools/schemas";
 import { expandTilde, isDeniedPathIn, nodeFileSystemHost } from "@stanley2058/lilac-fs";
 import { settlePromiseResult } from "@stanley2058/lilac-utils/runtime-utils";
-import type { ToolResultOutput } from "../../artifacts/tool-result-output-normalizer";
+import type { ToolResultOutput } from "@stanley2058/lilac-tool-results/core-output-normalizer";
 import { RESOURCE_MAX_BYTES, type ResourceAccess } from "../../resource";
-import { toolTemporaryDirectory } from "../../shared/core-temporary-files";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
-import { preserveToolPanic } from "../tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const run = promisify(execFile);
 const MAX_FRAMES = 32;

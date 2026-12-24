@@ -2,13 +2,13 @@ import type { Logger } from "@stanley2058/simple-module-logger";
 import { Result, TaggedError } from "better-result";
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   captureRuntimeError,
   formatRuntimeErrorForLog,
   projectCapturedRuntimeError,
   safeRuntimeErrorText,
-} from "./error-format";
+} from "@stanley2058/lilac-utils/runtime-error-format";
 
 export type ProcessSignal = "SIGINT" | "SIGTERM";
 

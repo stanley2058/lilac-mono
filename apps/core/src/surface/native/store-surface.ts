@@ -7,7 +7,7 @@ import {
 } from "@stanley2058/lilac-client-protocol";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
-import { SQL_WHITESPACE } from "../../shared/sqlite";
+import { SQL_WHITESPACE } from "@stanley2058/lilac-utils/sqlite";
 import type { LimitOpts, SurfaceReactionDetail, SurfaceSessionParticipantsResult } from "../types";
 import type { ThreadTimelineView } from "../thread-control";
 import { decodeNativeRecord, type NativePersistedRow } from "./codec";

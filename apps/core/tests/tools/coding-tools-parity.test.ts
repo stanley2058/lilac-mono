@@ -35,7 +35,7 @@ import { Result } from "better-result";
 
 import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
-import { applyHunks, applyHunksResult } from "../../src/tools/apply-patch/apply-patch-core";
+import { applyHunks, applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashInputSchema } from "../../src/tools/bash";
 import {
   editFileInputZod,

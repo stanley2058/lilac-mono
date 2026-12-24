@@ -1,7 +1,7 @@
 import type { StoredResourceProviderTarget } from "../transcript/stored-message-materialization";
 import type { ResolvedModelPlan, ModelCapabilityInfo } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset } from "../plugins";
-import type { RunCorePrimaryLineage } from "../shared/core-primary-lineage";
+import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import {
   buildExperimentalDownloadForAnthropicFallback,
   isAnthropicModelSpec,

@@ -15,10 +15,10 @@ import {
   subscribeForTest,
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
-} from "./helpers/result-raw-bus";
+} from "../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { RequestContext } from "../src/tool-server/types";
 import { Attachment } from "../src/tool-server/tools/attachment";
-import { resolveRestrictedSessionTmpDir } from "../src/shared/attachment-utils";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { Result } from "better-result";
 import {
   ResourceTooLarge,
@@ -29,8 +29,8 @@ import {
 import {
   createToolResultArtifactStore,
   type ToolResultArtifactStore,
-} from "../src/artifacts/tool-result-artifact-store";
-import { getTestBlobStore } from "./helpers/blob-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
+import { getTestBlobStore } from "../../../packages/blob-storage/tests/helpers/blob-store";
 
 async function callValue(
   tool: Attachment,

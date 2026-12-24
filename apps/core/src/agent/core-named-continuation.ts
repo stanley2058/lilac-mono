@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createHash } from "node:crypto";
 
 import { modelMessageSchema, type ModelMessage } from "ai";

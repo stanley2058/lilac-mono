@@ -21,7 +21,10 @@ import {
   startHeartbeatServiceResult,
 } from "../../src/heartbeat/heartbeat-service";
 import { getHeartbeatQuietState } from "../../src/heartbeat/common";
-import { startResultForTest, stopResultForTest } from "../helpers/result-raw-bus";
+import {
+  startResultForTest,
+  stopResultForTest,
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 
 async function startHeartbeatService(
   params: Omit<Parameters<typeof startHeartbeatServiceResult>[0], "reportFatalError">,

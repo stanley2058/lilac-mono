@@ -5,8 +5,14 @@ import path from "node:path";
 import { z } from "zod";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "tool:env" });
 

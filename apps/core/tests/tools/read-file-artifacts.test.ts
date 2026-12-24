@@ -3,12 +3,12 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { getTestBlobStore } from "../helpers/blob-store";
+import { getTestBlobStore } from "../../../../packages/blob-storage/tests/helpers/blob-store";
 import {
   createToolResultArtifactStore,
   legacyToolResultUri,
   TOOL_RESULT_UNAVAILABLE_MESSAGE,
-} from "../../src/artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { fsTool } from "../../src/tools/fs/fs";
 
 function resultValue<T>(

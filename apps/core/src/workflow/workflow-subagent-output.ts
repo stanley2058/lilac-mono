@@ -1,7 +1,7 @@
 import {
   coreToolResultArtifactIdFromUri,
   type ToolResultArtifactStore,
-} from "../artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 
 const TOOL_RESULT_ENVELOPE =
   /^(?<head>[\s\S]*)\n\n\[tool result truncated: \d+ characters omitted\]\nComplete output: (?<uri>(?:tool-result|resource):\/\/[^\s]+)\nUse (?:read|read_file) with this URI and start: \{ "type": "offset", "offset": 0 \}\. Reuse the returned nextStart unchanged while more content remains\.\n\n(?<tail>[\s\S]*)$/u;

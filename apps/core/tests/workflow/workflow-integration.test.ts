@@ -29,7 +29,7 @@ import {
   stopResultForTest,
   subscribeForTest,
   type TestRawMessageHandler,
-} from "../helpers/result-raw-bus";
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type {
   ContentOpts,
   LimitOpts,

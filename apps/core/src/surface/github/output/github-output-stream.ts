@@ -12,7 +12,11 @@ import {
 
 import { markGithubAgentComment } from "../../../github/github-comment-marker";
 import { githubReplyPrefix } from "../../../github/github-ids";
-import { RetryBudget, retryTemporary, type RetryClock } from "../../../shared/retry-temporary";
+import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
 
 export const COMMENT_LOOKUP_PAGE_SIZE = 100;
 const COMMENT_LOOKUP_CLOCK_SKEW_MS = 5 * 60 * 1_000;

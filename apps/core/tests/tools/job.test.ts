@@ -6,7 +6,7 @@ import path from "node:path";
 import type { JobRecord } from "../../src/jobs/job-domain";
 import { JobService } from "../../src/jobs/job-service";
 import { SqliteJobStore } from "../../src/jobs/job-store";
-import { resolveRestrictedSessionTmpDir } from "../../src/shared/attachment-utils";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { bashBackgroundInputSchema } from "../../src/tools/bash-background";
 import { bashToolWithCwd } from "../../src/tools/bash";
 import { createJobTool, formatJobToolArgs } from "../../src/tools/job";

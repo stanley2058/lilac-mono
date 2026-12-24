@@ -9,7 +9,7 @@ import { Result } from "better-result";
 import {
   createToolResultArtifactStore,
   legacyToolResultUri,
-} from "../src/artifacts/tool-result-artifact-store";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
 import {
   ResourceAlreadyExists,
   ResourceCancelled,
@@ -18,8 +18,8 @@ import {
   type MaterializedResource,
   type ResourceAccess,
 } from "../src/resource";
-import { getTestBlobStore } from "./helpers/blob-store";
-import { resolveRestrictedSessionTmpDir } from "../src/shared/attachment-utils";
+import { getTestBlobStore } from "../../../packages/blob-storage/tests/helpers/blob-store";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { Resource } from "../src/tool-server/tools/resource";
 import { bindRequestInvocationCwd } from "../src/tool-server/request-invocation-cwd";
 

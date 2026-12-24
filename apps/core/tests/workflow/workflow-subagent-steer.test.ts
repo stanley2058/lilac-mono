@@ -21,7 +21,7 @@ import { createOrchestrateTool } from "../../src/tools/orchestrate";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { WorkflowEngine } from "../../src/workflow/workflow-engine";
 import { WorkflowSubagentDispatcher } from "../../src/workflow/workflow-subagent-dispatcher";
-import { createInMemoryDeliveryBus } from "../helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";

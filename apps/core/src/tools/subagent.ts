@@ -25,7 +25,10 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
 import {
   buildSubagentDelegationRegistration,
@@ -34,7 +37,10 @@ import {
   type SubagentRequestContext,
 } from "../workflow/subagent-delegation";
 import { normalizeToolDisplay, truncateEnd } from "../workflow/subagent-display";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const modelReasoningEffortSchema = z.enum(MODEL_REASONING_EFFORTS);
 

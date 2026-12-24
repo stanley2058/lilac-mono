@@ -20,13 +20,13 @@ import {
   outReqTopic,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import { scriptedModelConfig } from "./bus-agent-runner-test-support";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 
-import { createInMemoryDeliveryBus } from "../../helpers/in-memory-delivery-bus";
+import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import {
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,

@@ -1,4 +1,4 @@
-import { captureError } from "../../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 import {
   getDiscordUserAliasValue,

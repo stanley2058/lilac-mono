@@ -5,7 +5,7 @@ import {
   MAX_PAGE_BYTES,
   readPublicResource,
   requestPublicResource,
-} from "./public-resource";
+} from "@stanley2058/lilac-utils/public-resource";
 import { handleRemoteImage, resolveRemoteImage } from "./remote-image";
 
 const cleanup: (() => void)[] = [];

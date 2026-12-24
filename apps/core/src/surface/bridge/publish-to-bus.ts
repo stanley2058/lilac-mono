@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type {
   EventPublishContractInvalid,
   EventPublishTransportFailed,
@@ -21,7 +21,7 @@ import {
 } from "./adapter-event-projection";
 import { toBusDiscordCommandInvokedData } from "../discord/discord-command-projection";
 import type { TranscriptStore } from "../../transcript/transcript-store";
-import { adaptEventPublishResultToHost } from "../../shared/event-bus-result";
+import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "./bridge-log";
 
 export async function bridgeAdapterToBus(params: {

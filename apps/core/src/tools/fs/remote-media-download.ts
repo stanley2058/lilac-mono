@@ -2,8 +2,8 @@ import { createDownload } from "ai";
 import { opaqueErrorMessage } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError } from "better-result";
 
-import { captureError } from "../../shared/error-capture";
-import { fetchPublicUrl } from "../../surface/native/public-resource";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { fetchPublicUrl } from "@stanley2058/lilac-utils/public-resource";
 import type { ReadRemoteMedia } from "./fs";
 
 export class RemoteMediaTooLarge extends TaggedError("RemoteMediaTooLarge")<{

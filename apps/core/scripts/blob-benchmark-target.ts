@@ -14,7 +14,7 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { preserveToolPanic } from "../src/tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export type BlobBenchmarkTarget =
   | {

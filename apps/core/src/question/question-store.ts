@@ -3,8 +3,14 @@ import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/li
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { adaptToolResultToHost, preserveToolPanic } from "../tools/tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   questionAnswersSchema,
   questionInputSchema,

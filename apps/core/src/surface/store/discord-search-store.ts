@@ -1,4 +1,4 @@
-import { captureError } from "../../shared/error-capture";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Database } from "bun:sqlite";
 import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
@@ -26,7 +26,7 @@ import type {
   SurfaceMessage,
   SurfacePlatform,
 } from "../types";
-import { configureSqliteConnection } from "../../shared/sqlite";
+import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 
 export const DISCORD_SEARCH_NEW_MESSAGE_HEAL_LIMIT = 50;
 export const DISCORD_SEARCH_HEAL_CAP = 300;

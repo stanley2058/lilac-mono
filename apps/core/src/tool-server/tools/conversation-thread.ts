@@ -13,7 +13,7 @@ import type {
   ConversationThreadRunSummarizationResult,
   ConversationThreadToolService,
 } from "../../conversation/thread-service";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const searchInputSchema = z.object({
   surface: z

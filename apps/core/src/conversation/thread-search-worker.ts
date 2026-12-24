@@ -3,7 +3,7 @@ import {
   classifyBunSqliteError,
   type PersistedDataError,
 } from "@stanley2058/lilac-utils/persistence";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   ConversationThreadStore,
   describeThreadStoreFailure,

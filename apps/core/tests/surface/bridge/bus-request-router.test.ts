@@ -1,4 +1,4 @@
-import { TemporaryTranscriptStore } from "../../helpers/migrated-native-dbs";
+import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 import { parseRequestId } from "../../../src/surface/bridge/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -25,7 +25,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
-import { CustomCommandManager } from "../../../src/custom-commands/manager";
+import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
 import { resolveAuthenticatedRequestSafetyMode } from "../../../src/surface/builtin-surface-protocols";
 
@@ -51,7 +51,7 @@ import {
   DiscordRequestDeliveryFailed,
   publishSingleMessagePrompt,
 } from "../../../src/surface/discord/discord-request-router/publish";
-import { getTestBlobStore } from "../../helpers/blob-store";
+import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import {
   SurfaceInvalidInput,
   SurfacePermissionDenied,
@@ -77,7 +77,7 @@ import {
 import type { ModelMessage } from "ai";
 import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
-import { instantClock } from "../../shared/instant-clock";
+import { instantClock } from "../../../../../packages/utils/tests/instant-clock";
 import { ResourceStoreFailure, type ResourceRegistry } from "../../../src/resource";
 
 type DeliveryAttempt = Extract<EventDeliveryContext, { attempt: unknown }>["attempt"];

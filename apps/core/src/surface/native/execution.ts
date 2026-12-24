@@ -18,7 +18,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 import { CUSTOM_COMMAND_TEXT_PREFIX } from "@stanley2058/lilac-utils/custom-commands";
-import type { CustomCommandManager } from "../../custom-commands/manager";
+import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import type { TranscriptSnapshot, TranscriptStore } from "../../transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "../authenticated-request";
 import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";

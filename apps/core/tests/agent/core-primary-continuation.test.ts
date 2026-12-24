@@ -25,7 +25,7 @@ import {
   selectCorePrimaryClaudePrefix,
   shouldReplayCorePrimaryHistory,
 } from "../../src/agent/core-primary-continuation";
-import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   type CoreClaudeBindingReadError,

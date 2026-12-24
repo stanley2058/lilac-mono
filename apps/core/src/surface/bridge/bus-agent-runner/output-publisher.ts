@@ -8,7 +8,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureRuntimeError } from "../../../runtime/error-format";
+import { captureRuntimeError } from "@stanley2058/lilac-utils/runtime-error-format";
 
 export const AGENT_OUTPUT_FLUSH_INTERVAL_MS = 40;
 export const AGENT_OUTPUT_FLUSH_BYTES = 4 * 1024;

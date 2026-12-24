@@ -1,5 +1,9 @@
-import { linkPreviewUrl, type PublicResourceFailure, readPublicResource } from "./public-resource";
-export { isPublicLinkAddress, linkPreviewUrl } from "./public-resource";
+import {
+  linkPreviewUrl,
+  type PublicResourceFailure,
+  readPublicResource,
+} from "@stanley2058/lilac-utils/public-resource";
+export { isPublicLinkAddress, linkPreviewUrl } from "@stanley2058/lilac-utils/public-resource";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { oembedPage, oembedSource } from "./link-oembed";
 import type { LinkPreview } from "./link-preview-parser";

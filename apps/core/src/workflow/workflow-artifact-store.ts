@@ -13,7 +13,7 @@ import {
 } from "@stanley2058/lilac-blob-storage";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowInvariantViolation,
   type DurableWorkflowReadError,

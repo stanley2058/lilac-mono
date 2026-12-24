@@ -1,5 +1,5 @@
 import { nativeSessionId } from "../../../src/surface/native/native-protocol";
-import { resolveRestrictedSessionTmpDir } from "../../../src/shared/attachment-utils";
+import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, open, readFile, symlink, writeFile, rm } from "node:fs/promises";

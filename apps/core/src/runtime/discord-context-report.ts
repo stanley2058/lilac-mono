@@ -1,6 +1,6 @@
 import type { ToolSet } from "ai";
 import { isPluginPanic, safePluginExceptionCause } from "@stanley2058/lilac-plugin-runtime";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { computeInputCompactionBudget } from "@stanley2058/lilac-agent";
 import {
   deriveSubagentIdleTimeoutMs,

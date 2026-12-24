@@ -5,7 +5,7 @@ import { isHeartbeatSessionId } from "../../heartbeat/common";
 import { canWakeJobPlatform } from "../../jobs/job-domain";
 import type { BackgroundJobModes } from "../../tools/bash-background";
 import { createJobTool, formatJobToolArgs, JobToolUnavailable } from "../../tools/job";
-import { adaptToolResultToHost } from "../../tools/tool-result-adapters";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { CoreLevel1ToolSpec, CoreToolPlugin } from "../types";
 import { markBoundedBuiltinOutput } from "../types";
 import { JOB_PLUGIN_ID, LOCAL_TOOLS_PLUGIN_ID } from "./plugin-ids";

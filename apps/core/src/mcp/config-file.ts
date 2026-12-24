@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
@@ -13,8 +13,8 @@ import {
   type UniversalMcpConfig,
 } from "./config-types";
 import { mcpServerIdSchema, parseMcpConfigYaml, serializeMcpConfigYaml } from "./config";
-import { opaqueErrorMessage, rethrowPanic } from "./error-format";
-import { adaptToolResultToHost } from "../tools/tool-result-adapters";
+import { opaqueErrorMessage, rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const errorCodeSchema = z.object({ code: z.string() });
 const mutationQueues = new Map<string, Promise<void>>();

@@ -1,4 +1,4 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import Redis from "ioredis";
 import { isPanic } from "@stanley2058/lilac-utils";
 import fs from "node:fs/promises";
@@ -15,7 +15,10 @@ import {
   type LilacBus,
 } from "@stanley2058/lilac-event-bus";
 import { loadOrCreateCoreDeadLetterKey, type CoreDeadLetterKeyError } from "./core-dead-letter-key";
-import { captureRuntimeError, projectCapturedRuntimeError } from "./error-format";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
 import { createCoreRuntimeCleanupSupervisor } from "./core-runtime-cleanup";
 
 type CoreEventBusLogSink = {

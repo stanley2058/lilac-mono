@@ -40,7 +40,7 @@ import {
   toDurableResolvedModelPlan,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
-import type { CustomCommandManager } from "../../custom-commands/manager";
+import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import type { ConversationThreadToolService } from "../../conversation/thread-service";
 import type { McpRegistryApi } from "../../mcp/registry-types";
 import type { CoreResourceService } from "../../resource";
@@ -55,8 +55,8 @@ import type { McpOAuthControl } from "../../mcp/oauth-control";
 import { createNativeExecution, type NativeRunnerControl } from "./execution";
 import { nativeFailure } from "./errors";
 import { createNativeGateway } from "./gateway";
-import { captureError } from "../../shared/error-capture";
-import { consumerId } from "../../shared/event-bus-consumer";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { createNativeOperator, NATIVE_OPERATOR_PORT } from "./operator";
 import type { NativeAuthenticator } from "./auth";
 import { createNativeMetrics } from "./metrics";

@@ -14,7 +14,7 @@ import {
 } from "../surface/question";
 import type { SurfaceQuestionResolver } from "../surface/runtime-descriptor";
 import type { SurfaceOperationError } from "../surface/adapter";
-import { isAdapterPlatform } from "../shared/is-adapter-platform";
+import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
   QuestionCancelled,
   QuestionInterrupted,

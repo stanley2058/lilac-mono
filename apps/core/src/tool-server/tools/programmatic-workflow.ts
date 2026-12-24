@@ -5,7 +5,7 @@ import { env } from "@stanley2058/lilac-utils";
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import { preserveToolPanic } from "../../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   serverToolFailure,
   type ServerToolFailure,
@@ -13,7 +13,7 @@ import {
 } from "@stanley2058/lilac-plugin-runtime";
 import { defineServerTool } from "../types";
 
-import { isAdapterPlatform } from "../../shared/is-adapter-platform";
+import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
   DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS,
   DurableWorkflowStore,

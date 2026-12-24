@@ -19,9 +19,9 @@ import {
   type ToolResultArtifactReadWindow,
   type ToolResultArtifactStart,
   type ToolResultArtifactStore,
-} from "../artifacts/tool-result-artifact-store";
-import { captureError } from "../shared/error-capture";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+} from "@stanley2058/lilac-tool-results/core-artifact-store";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { MaterializedResource } from "./contracts";
 import {
   ResourceAlreadyExists,

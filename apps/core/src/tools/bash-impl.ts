@@ -14,7 +14,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { formatBlockedMessage, redactSecrets } from "./bash-safety/format";
+import {
+  formatBlockedMessage,
+  redactSecrets,
+} from "@stanley2058/lilac-tool-results/secret-redaction";
 import { expandTilde } from "@stanley2058/lilac-fs";
 
 import {
@@ -30,13 +33,19 @@ import {
   createBashOutputSanitizer,
   readSanitizedStreamTextCapped,
 } from "./bash-output-sanitizer";
-import { toolTemporaryDirectory } from "../shared/core-temporary-files";
+import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import { loadToolEnv } from "./tool-env";
-import type { ToolResultArtifactStore } from "../artifacts/tool-result-artifact-store";
+import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { JobProcessLaunch } from "../jobs/job-service";
 import type { JobSummary } from "./job";
-import { captureRuntimeError, projectCapturedRuntimeError } from "../runtime/error-format";
-import { adaptToolResultToHost, preserveToolPanic } from "./tool-result-adapters";
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";

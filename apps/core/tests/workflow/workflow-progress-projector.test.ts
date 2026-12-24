@@ -16,7 +16,10 @@ import {
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
 import { Panic, Result } from "better-result";
-import { subscribeForTest, type TestRawMessageHandler } from "../helpers/result-raw-bus";
+import {
+  subscribeForTest,
+  type TestRawMessageHandler,
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
 import {
   SurfaceMessageNotFound,

@@ -1,10 +1,10 @@
-import { captureError } from "../shared/error-capture.js";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { isPanic, opaqueErrorCause, opaqueErrorMessage } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "../tools/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 function stripComment(line: string): string {
   const idx = line.indexOf("#");

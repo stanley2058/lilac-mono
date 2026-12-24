@@ -22,7 +22,7 @@ import {
   stopResultForTest,
   type TestRawMessageHandler,
   type TestRawSubscription,
-} from "../helpers/result-raw-bus";
+} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { requireBusOk } from "../helpers/real-core-bus";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {

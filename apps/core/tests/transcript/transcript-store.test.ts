@@ -25,7 +25,7 @@ import {
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
 import type { ResourceId } from "../../src/resource/contracts";
-import { migratedTranscriptDb } from "../helpers/migrated-native-dbs";
+import { migratedTranscriptDb } from "../helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   computeCorePrimaryClaudeTerminalHead as computeCorePrimaryClaudeTerminalHeadResult,

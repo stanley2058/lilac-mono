@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import { fetchPublicUrl } from "../../src/surface/native/public-resource";
+import { fetchPublicUrl } from "@stanley2058/lilac-utils/public-resource";
 import {
   readPublicRemoteMedia,
   RemoteMediaTooLarge,
