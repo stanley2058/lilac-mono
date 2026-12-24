@@ -70,6 +70,50 @@ test("age pruning deletes a native thread's rows only once the whole thread is i
   }
 });
 
+test("each transcript of an active direct session expires by its own age", async () => {
+  const f = await fixture({
+    retention: {
+      maxAgeMs: { kind: "bounded", value: 30 * 24 * 60 * 60 * 1_000 },
+      maxRequests: { kind: "bounded", value: 1 },
+    },
+  });
+  try {
+    f.save("dm-old", "native", "native:dm");
+    f.save("dm-recent", "native", "native:dm");
+    f.save("dm-new", "native", "native:dm");
+    f.save("thread-old");
+    f.save("thread-new");
+    f.age("dm-old", "thread-old");
+
+    f.store.applyRetention(Date.now(), ["native:dm"]);
+    expect(f.present("dm-old")).toBe(false);
+    expect(["dm-recent", "dm-new", "thread-old", "thread-new"].every(f.present)).toBe(true);
+  } finally {
+    f.store.close();
+  }
+});
+
+test("every reference to a transcript is indexed, so deleting one scans no table", async () => {
+  const f = await fixture();
+  try {
+    using db = new Database(f.path);
+    const unindexed = db
+      .query<{ child: string }, []>(
+        `SELECT tables.name || '.' || fk."from" AS child
+         FROM sqlite_schema tables, pragma_foreign_key_list(tables.name) fk
+         WHERE tables.type = 'table' AND fk."table" = 'request_transcripts' AND NOT EXISTS (
+           SELECT 1 FROM pragma_index_list(tables.name) indexes, pragma_index_info(indexes.name) part
+           WHERE indexes.partial = 0 AND part.seqno = 0 AND part.name = fk."from"
+         ) ORDER BY child`,
+      )
+      .all()
+      .map(({ child }) => child);
+    expect(unindexed).toEqual([]);
+  } finally {
+    f.store.close();
+  }
+});
+
 test("transcripts expire without another save", async () => {
   const f = await fixture();
   try {

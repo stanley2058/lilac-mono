@@ -1341,7 +1341,14 @@ export async function createCoreRuntime(
           logger.warn("Native surface maintenance deferred", { error: error.message }),
       });
       await maintainMcpFiles();
-      transcriptStore?.applyRetention();
+      const directSessionIds = nativeRuntime?.listDirectSessionIds().match({
+        ok: (ids) => ids,
+        err: (error) => {
+          logger.warn("Direct message transcript expiry deferred", formatTaggedErrorForLog(error));
+          return [];
+        },
+      });
+      transcriptStore?.applyRetention(Date.now(), directSessionIds);
       const [
         maintained,
         maintainedBlobs,

@@ -4547,6 +4547,19 @@ export class NativeStore {
     );
   }
 
+  listDirectThreadIds(): NativeStoreResult<string[]> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.ok(
+        this.db
+          .query<{ id: string }, []>(
+            "SELECT id FROM native_records WHERE kind='thread' AND json_extract(data_json,'$.value.kind')='dm'",
+          )
+          .all()
+          .map(({ id }) => id),
+      ),
+    );
+  }
+
   listInputReceipts(
     actorId: string,
     threadId: string,

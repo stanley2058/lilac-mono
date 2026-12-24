@@ -53,16 +53,19 @@ output.
 ### Shorter transcript retention
 
 `agent.transcriptRetention.maxAge` now defaults to `30d` instead of `180d`, and it also applies to native
-threads. Core deletes the transcripts of a native thread when its newest one reaches that age. The thread keeps
-its messages, and a later run sees them without the earlier tool calls. Core deletes the old transcripts at its
-first start, and this cannot be undone. To keep transcripts longer, set `maxAge` before the upgrade. A version 1
-configuration has no such setting, so convert it to version 2 or 3 first. After a rollback, an older Core refuses
-the next message in a native thread whose transcripts are deleted.
+threads. Core deletes the transcripts of a native thread when its newest one reaches that age. In a DM, which
+rarely goes idle, Core deletes the transcript of each turn when it reaches that age. The thread keeps its
+messages, and a later run sees the messages of a deleted turn without its tool calls. Core deletes the old
+transcripts at its first start, and those of an active DM about a minute later. This cannot be undone. To keep
+transcripts longer, set `maxAge` before the upgrade. A version 1 configuration has no such setting, so convert it
+to version 2 or 3 first. After a rollback, an older Core refuses the next message in a native thread whose
+transcripts are deleted.
 
 At its first start, Core also rewrites `agent-transcripts.db` once with `VACUUM`, so that it can return free
 space to the disk in small steps. This needs free disk space of up to twice the size of the file. If it fails,
-Core logs a warning, continues, and tries again at the next start. The schema version does not change, so older
-builds with the same version can open the file.
+Core logs a warning, continues, and tries again at the next start. Core also adds indexes to this file, so that
+it can delete many transcripts quickly. The schema version does not change, so older builds with the same version
+can open the file.
 
 ### SQLite write-ahead log
 

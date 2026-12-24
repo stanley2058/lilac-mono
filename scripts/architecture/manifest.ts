@@ -4543,6 +4543,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               "createNativeRuntime.startIngress",
               "createNativeRuntime.recover",
               "createNativeRuntime.maintain",
+              "createNativeRuntime.listDirectSessionIds",
             ].map((exportName) => ({ module: "src/surface/native/runtime.ts", exportName })),
             {
               module: "src/surface/bridge/bus-agent-runner.ts",
@@ -4687,6 +4688,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               "NativeStore.terminalInputProjection",
               "NativeStore.listCanonicalRequestIds",
               "NativeStore.listExpiredThreadIds",
+              "NativeStore.listDirectThreadIds",
               "NativeStore.listInputReceipts",
               "NativeStore.listUsers",
               "NativeStore.listParticipants",

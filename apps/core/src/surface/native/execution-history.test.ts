@@ -294,6 +294,21 @@ describe("native turn transcripts", () => {
     }
   });
 
+  test("a DM run keeps the shown text of an expired turn in its context window", async () => {
+    const { f, finish, send } = harness("turn", true);
+    try {
+      const { input } = await send(1_000);
+      await finish();
+      await send(2_000);
+      await finish();
+      show(f, input.turnId, "shown reply");
+      mockMissingTranscripts(f, [input.requestId]);
+      expect((await send(3_000)).history).toEqual(["m1", "shown reply", "m2", "a2", "m3"]);
+    } finally {
+      f.close();
+    }
+  });
+
   test("an expired compact command keeps its shown text without the run instruction", async () => {
     const { f, send } = harness("turn");
     try {

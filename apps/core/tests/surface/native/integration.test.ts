@@ -374,6 +374,17 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("lists only DMs as direct sessions", async () => {
+    const fixture = await createNativeIntegrationFixture();
+    try {
+      fixture.store.createThread("owner", { commandId: "thread" }).unwrap();
+      const direct = fixture.store.ensureDirectThread("owner").unwrap();
+      expect(fixture.runtime.listDirectSessionIds().unwrap()).toEqual([`native:${direct.id}`]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("startup keeps the links of a reply and of other sends, and removes the link of a deleted send", async () => {
     const fixture = await createNativeIntegrationFixture({ realBus: true });
     const { runtime, store, transcript } = fixture;

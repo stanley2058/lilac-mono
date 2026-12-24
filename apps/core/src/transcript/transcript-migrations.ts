@@ -662,6 +662,31 @@ export function migrateTranscriptSchema(db: Database, host: TranscriptMigrationH
       CREATE INDEX IF NOT EXISTS idx_surface_message_to_request_deleted
       ON surface_message_to_request(deleted_ts) WHERE deleted_ts IS NOT NULL
     `);
+    // Without these, SQLite scans each table for every transcript that retention deletes.
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_lineage_request_alias_refs_referenced
+      ON core_lineage_request_alias_refs(referenced_request_id)
+    `);
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_named_claude_attempts_source
+      ON core_named_claude_attempts(source_terminal_request_id)
+    `);
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_named_claude_attempts_terminal
+      ON core_named_claude_attempts(terminal_request_id)
+    `);
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_primary_claude_attempts_terminal
+      ON core_primary_claude_attempts(terminal_request_id)
+    `);
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_named_claude_bindings_terminal
+      ON core_named_claude_bindings(terminal_request_id)
+    `);
+    db.run(`
+      CREATE INDEX IF NOT EXISTS idx_core_primary_claude_bindings_terminal
+      ON core_primary_claude_bindings(terminal_request_id)
+    `);
     const foreignKeyFailures = db
       .query<DecodedTranscriptForeignKeyFailureRow, []>("PRAGMA foreign_key_check")
       .all()

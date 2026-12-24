@@ -556,12 +556,12 @@ const transcriptRetentionSchema = z
     maxAge: retentionDurationSchema
       .default(DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS)
       .describe(
-        "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+        "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. In a DM, the transcript of each turn is deleted at this age. Later runs then see only the messages of a deleted turn, without its tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
       ),
     maxRequests: retentionCountSchema
       .default(DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS)
       .describe(
-        "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are always kept and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
+        "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are exempt from this limit and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
       ),
   })
   .default({

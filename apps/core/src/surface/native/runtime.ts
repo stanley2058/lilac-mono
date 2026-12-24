@@ -64,7 +64,7 @@ import { createNativeOperator, NATIVE_OPERATOR_PORT } from "./operator";
 import type { NativeAuthenticator } from "./auth";
 import { createNativeMetrics } from "./metrics";
 import type { NativeInstallation } from "./installation";
-import { nativeThreadId } from "./native-protocol";
+import { nativeSessionId, nativeThreadId } from "./native-protocol";
 import { createNativeOutputPublisher, createNativeBusOutputSink } from "./output";
 import { projectNativeOutput } from "./output-projection";
 import { HtmlPreviewReply, NativeHtmlPreviews } from "./html-preview";
@@ -987,6 +987,9 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       return Result.ok(undefined);
     });
   }
+  function listDirectSessionIds() {
+    return store.listDirectThreadIds().map((ids) => ids.map(nativeSessionId));
+  }
   function scopedResources(request: NativeRunnerRequest) {
     return resources.scopedAccess(parseNativeRequestEnvelope(request)?.starterUserId ?? "");
   }
@@ -1059,6 +1062,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     recover,
     recoverOperator,
     maintain,
+    listDirectSessionIds,
     updateCatalog,
   });
 }

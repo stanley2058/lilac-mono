@@ -1694,9 +1694,12 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return Result.ok(undefined);
   }
 
-  /** Runs after each save, and in Core maintenance so that rows also expire while nothing is saved. */
-  applyRetention(now = Date.now()): void {
-    this.pruneRetentionInTransaction(now).match({
+  /**
+   * Runs after each save, and in Core maintenance so that rows also expire while nothing is saved.
+   * A direct session never goes idle as a whole, so each of its rows expires by its own age.
+   */
+  applyRetention(now = Date.now(), directSessionIds: readonly string[] = []): void {
+    this.pruneRetentionInTransaction(now, directSessionIds).match({
       ok: (pruned) => this.emitDeferredTranscriptEvents(pruned),
       err: (error) =>
         this.emitLifecycleDiagnostic("warn", "transcript retention prune failed", {
@@ -1709,6 +1712,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   /** Prunes in its own transaction so retention work never holds or fails a transcript save. */
   private pruneRetentionInTransaction(
     now: number,
+    directSessionIds: readonly string[],
   ): ResultType<readonly DeferredTranscriptEvent[], TranscriptStoreSqliteDriverFailure> {
     return runBunSqliteTransaction<
       readonly DeferredTranscriptEvent[],
@@ -1716,7 +1720,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       TranscriptStoreSqliteDriverFailure
     >(
       this.db,
-      () => Result.ok(this.pruneRetention(now)),
+      () => Result.ok(this.pruneRetention(now, directSessionIds)),
       (cause) => classifyTranscriptSqliteDriverFailure("prune-retention", cause),
     );
   }
@@ -5835,7 +5839,10 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return finish();
   }
 
-  private pruneRetention(now: number): readonly DeferredTranscriptEvent[] {
+  private pruneRetention(
+    now: number,
+    directSessionIds: readonly string[],
+  ): readonly DeferredTranscriptEvent[] {
     const events: DeferredTranscriptEvent[] = [];
     const retention = this.getRetention();
 
@@ -5901,9 +5908,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
            )`,
         [cutoff],
       );
-      // A native thread keeps all of its rows until its newest one is too old. A run that starts just
-      // before that loses nothing it needs, since a missing row is rebuilt from the visible messages.
-      const deleteExpired = this.db.query<unknown, [number, number]>(
+      // Any other native thread keeps all of its rows until its newest one is too old. A run that
+      // starts just before that loses nothing it needs, since a missing row is rebuilt from the
+      // visible messages.
+      const directSessions = globalThis.JSON.stringify(directSessionIds);
+      const deleteExpired = this.db.query<unknown, [number, number, string]>(
         `DELETE FROM request_transcripts
          WHERE updated_ts < ?
            AND NOT EXISTS (
@@ -5915,11 +5924,12 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
                SELECT active_ref.session_id FROM core_native_transcript_refs active_ref
                JOIN request_transcripts active ON active.request_id = active_ref.request_id
                WHERE active.updated_ts >= ?
+                 AND active_ref.session_id NOT IN (SELECT value FROM json_each(?))
              )
            )`,
       );
       // Deleting a request releases the requests it used, which can be expired too.
-      while (deleteExpired.run(cutoff, cutoff).changes > 0);
+      while (deleteExpired.run(cutoff, cutoff, directSessions).changes > 0);
     }
 
     if (retention.maxRequests.kind !== "bounded") return events;
