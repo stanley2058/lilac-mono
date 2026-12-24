@@ -252,6 +252,40 @@ describe("native RPC service projection", () => {
     expect(unavailable.selectedThread).toBeUndefined();
   });
 
+  test("search returns the phrase first, with an excerpt that shows it", async () => {
+    using state = fixture();
+    const input = state.store
+      .acceptInput("owner", {
+        threadId: state.thread.id,
+        commandId: "phrase",
+        text: `${"Earlier words. ".repeat(40)}Well, you know.`,
+        historyGeneration: 0,
+        mode: "prompt",
+        attachmentIds: [],
+        skillIds: [],
+      })
+      .unwrap();
+    state.store
+      .appendMessage(
+        state.thread.id,
+        0,
+        input.turnId!,
+        {
+          id: "scattered",
+          role: "assistant",
+          metadata: { createdAt: Date.now() + 1000 },
+          parts: [{ type: "text", text: "know what you want" }],
+        },
+        "evt_scattered",
+      )
+      .unwrap();
+    const found = (await state.services.search.query(principal, { query: "you know" })).unwrap();
+    expect(found.items.map((item) => item.excerpt)).toEqual([
+      "…Earlier words. Earlier words. Well, you know.",
+      "know what you want",
+    ]);
+  });
+
   test("uncached catch-up returns recent turns and a deferred range", async () => {
     using state = fixture();
     for (let index = 0; index < 9; index += 1) {

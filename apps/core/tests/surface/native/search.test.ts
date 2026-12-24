@@ -1,7 +1,10 @@
 import { beforeEach, afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { NativeStore } from "../../../src/surface/native/store";
-import { NativeSearchStore } from "../../../src/surface/native/store-search";
+import {
+  NativeSearchStore,
+  type NativeSearchInput,
+} from "../../../src/surface/native/store-search";
 import { NativeSearchService } from "../../../src/surface/native/search";
 import { nativeSearchTool } from "../../../src/surface/native/search-tools";
 import { Discovery } from "../../../src/tool-server/tools/discovery";
@@ -85,6 +88,58 @@ describe("native search authority", () => {
     expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
       expect.objectContaining(location),
     ]);
+  });
+  test("phraseFirst puts older phrase matches ahead of newer scattered ones on every page", () => {
+    const created = thread("alice", "You know", "unrelated");
+    const append = (id: string, createdAt: number, text: string) =>
+      store
+        .appendMessage(
+          created.id,
+          0,
+          created.turnId,
+          { id, role: "assistant", metadata: { createdAt }, parts: [{ type: "text", text }] },
+          `evt_${id}`,
+        )
+        .unwrap();
+    append("phrase_old", 1001, "as You Know already");
+    append("phrase_new", 1002, "you know it");
+    append("scattered_old", 1003, "know what you want");
+    append("scattered_new", 1004, "your unknown");
+    const texts = (input: Partial<NativeSearchInput>) =>
+      messages
+        .searchMessages("alice", { query: "you  know", limit: 10, ...input })
+        .unwrap()
+        .map((row) => row.text);
+    const byDate = [
+      "your unknown",
+      "know what you want",
+      "you know it",
+      "as You Know already",
+      "unrelated",
+    ];
+    // The title also has the phrase, which must not lift the messages that do not.
+    const byPhrase = [
+      "you know it",
+      "as You Know already",
+      "your unknown",
+      "know what you want",
+      "unrelated",
+    ];
+    expect(texts({})).toEqual(byDate);
+    expect(texts({ phraseFirst: true })).toEqual(byPhrase);
+    expect(texts({ phraseFirst: true, limit: 2, offset: 1 })).toEqual(byPhrase.slice(1, 3));
+    expect(texts({ phraseFirst: true, perThread: 1 })).toEqual(["you know it"]);
+
+    // A malformed visible turn sends the query through the legacy projection.
+    db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
+      created.id,
+      JSON.stringify({
+        version: 1,
+        value: { turnId: "turn_bad", messages: [{ id: "m_bad", role: "user", parts: [1] }] },
+      }),
+    );
+    expect(texts({ limit: 4 })).toEqual(byDate.slice(0, 4));
+    expect(texts({ phraseFirst: true, limit: 2, offset: 1 })).toEqual(byPhrase.slice(1, 3));
   });
   test("a per-thread cap leaves room for other threads and keeps text matches", () => {
     const quiet = thread("alice", "quiet", "older needle");

@@ -35,6 +35,8 @@ export type NativeSearchInput = {
    * come before ones that match only by thread title, ahead of `direction`.
    */
   perThread?: number;
+  /** Put messages whose text has the query words side by side, in order, ahead of `direction`. */
+  phraseFirst?: boolean;
 };
 
 /**
@@ -103,6 +105,15 @@ function validTurnJsonSql(dataJsonExpr: string): string {
       SELECT 1 FROM json_each(m.value, '$.parts') p WHERE p.type != 'object'
     ) END
   ))`;
+}
+
+export function searchTerms(query: string): string[] {
+  return query.trim().split(/\s+/u).filter(Boolean).slice(0, 32);
+}
+
+function phraseMatch(terms: readonly string[], input: NativeSearchInput): ReaderClause {
+  if (!input.phraseFirst || terms.length < 2) return { sql: "0 = 1", values: [] };
+  return { sql: "instr(lower(text),lower(?))>0", values: [terms.join(" ")] };
 }
 
 function quoteFtsTrigram(term: string): string {
@@ -572,14 +583,16 @@ export class NativeSearchStore {
       filters.push("createdAt<=?");
       values.push(params.input.beforeTs);
     }
+    const phrase = phraseMatch(params.terms, params.input);
     values.push(
+      ...phrase.values,
       Math.min(500, Math.max(1, params.input.limit)),
       Math.max(0, params.input.offset ?? 0),
     );
     return decodeSearchRows(
       this.params.db
         .query(
-          `${projection.sql} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
+          `${projection.sql} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY ${phrase.sql} DESC, createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
         )
         .all(...values),
       searchHitRowSchema,
@@ -734,7 +747,7 @@ export class NativeSearchStore {
     reader: SearchReader,
     input: NativeSearchInput,
   ): NativeStoreResult<NativeSearchHitRow[]> {
-    const terms = input.query.trim().split(/\s+/u).filter(Boolean).slice(0, 32);
+    const terms = searchTerms(input.query);
     if (terms.length === 0) return Result.err(nativeFailure("invalid", "Search query is required"));
 
     this.ensureSearchIndex();
@@ -777,15 +790,17 @@ export class NativeSearchStore {
       values.push(term, term);
     }
     const perThread = input.perThread ?? Number.MAX_SAFE_INTEGER;
+    const phrase = phraseMatch(terms, input);
     values.push(
       ...terms,
+      ...phrase.values,
       perThread,
       Math.min(500, Math.max(1, input.limit)),
       Math.max(0, input.offset ?? 0),
     );
 
     const directionSql = input.direction === "asc" ? "ASC" : "DESC";
-    const textMatchFirst = input.perThread === undefined ? "" : "textMatch DESC, ";
+    const bestMatchFirst = `phraseMatch DESC, ${input.perThread === undefined ? "" : "textMatch DESC, "}`;
     const cteSections = [
       ...source.cteParts,
       `candidates AS (
@@ -805,20 +820,21 @@ export class NativeSearchStore {
             WHERE ${filters.join(" AND ")}
           )`,
       `scored AS (
-            SELECT *, (${terms.map(() => "instr(lower(text), lower(?)) > 0").join(" OR ")}) AS textMatch
+            SELECT *, (${terms.map(() => "instr(lower(text), lower(?)) > 0").join(" OR ")}) AS textMatch,
+              (${phrase.sql}) AS phraseMatch
             FROM candidates
           )`,
       `ranked AS (
             SELECT *, row_number() OVER (
               PARTITION BY threadId
-              ORDER BY textMatch DESC, createdAt ${directionSql}, turn_position DESC, msg_index DESC
+              ORDER BY phraseMatch DESC, textMatch DESC, createdAt ${directionSql}, turn_position DESC, msg_index DESC
             ) AS threadRank
             FROM scored
           )`,
       `matched AS (
             SELECT * FROM ranked
             WHERE threadRank <= ?
-            ORDER BY ${textMatchFirst}createdAt ${directionSql}, threadId, turn_position DESC, msg_index DESC
+            ORDER BY ${bestMatchFirst}createdAt ${directionSql}, threadId, turn_position DESC, msg_index DESC
             LIMIT ? OFFSET ?
           )`,
       `thread_ordinals AS (
@@ -844,7 +860,7 @@ export class NativeSearchStore {
               matched.turn_position AS turnPosition
             FROM matched
             JOIN thread_ordinals ON thread_ordinals.id = matched.rowId
-            ORDER BY ${textMatchFirst}matched.createdAt ${directionSql}, matched.threadId, matched.turn_position DESC, matched.msg_index DESC`,
+            ORDER BY ${bestMatchFirst}matched.createdAt ${directionSql}, matched.threadId, matched.turn_position DESC, matched.msg_index DESC`,
       )
       .all(...values);
     return decodeSearchRows(rows, searchHitRowSchema);

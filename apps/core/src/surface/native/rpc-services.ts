@@ -40,6 +40,7 @@ import type { NativeStore } from "./store";
 import type { NativeTitleGeneration } from "./title-generation";
 import type { NativeVoice } from "./voice";
 import type { NativeSearchStore } from "./store-search";
+import { searchExcerpt } from "./search-excerpt";
 import { ReactorNameBudget, type NativeSurfaceStore } from "./store-surface";
 import { cutResourceName } from "./output-projection";
 import { cutReplyList } from "./reply-limits";
@@ -1262,6 +1263,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             threadId: input.threadId,
             limit: limit + 1,
             offset,
+            phraseFirst: true,
           });
           return Result.ok({
             items: rows.slice(0, limit).map((row) => ({
@@ -1270,7 +1272,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
               messageId: row.messageId,
               position: row.turnPosition,
               title: row.title,
-              excerpt: row.text.slice(0, 2048),
+              excerpt: searchExcerpt(row.text, input.query),
               surface: "native" as const,
             })),
             ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}),
