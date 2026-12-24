@@ -224,7 +224,17 @@ describe("link previews", () => {
   });
   test("drops a page that parses too slowly, stays responsive, and parses the next page", async () => {
     const signal = new AbortController().signal;
-    const parse = createLinkPreviewParser(1500);
+    const parse = createLinkPreviewParser(60_000);
+    // The next page also waits for a new worker to start, so only the slow page gets a short deadline.
+    const setTimer = globalThis.setTimeout;
+    let deadlines = 0;
+    using _timers = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign(
+        (handler: () => void, delayMs?: number) =>
+          setTimer(handler, delayMs === 60_000 && deadlines++ === 0 ? 1_500 : delayMs),
+        setTimer,
+      ),
+    );
     let ticks = 0;
     const ticker = setInterval(() => ticks++, 10);
     const [slow, next] = await Promise.all([
@@ -235,7 +245,8 @@ describe("link previews", () => {
     expect(slow).toEqual({});
     expect(ticks).toBeGreaterThan(20);
     expect(next.title).toBe("Next");
-  });
+    expect(deadlines).toBe(2);
+  }, 30_000);
   test("bounds how many pages wait for the worker", async () => {
     const parse = createLinkPreviewParser();
     const signal = new AbortController().signal;
