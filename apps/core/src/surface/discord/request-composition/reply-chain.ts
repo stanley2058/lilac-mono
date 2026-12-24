@@ -6,10 +6,10 @@ import type {
   SurfaceAdapter,
   SurfaceOperationResult,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import { projectDiscordMessage } from "../discord-message-projection";
-export { getForwardSnapshotTextFromRaw } from "../discord-message-projection";
+import { projectDiscordMessage } from "@stanley2058/lilac-discord-store/discord-message-projection";
+export { getForwardSnapshotTextFromRaw } from "@stanley2058/lilac-discord-store/discord-message-projection";
 
-import { splitByDiscordWindowOldestToNewest } from "../merge-window";
+import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
 
 import type { MergedChunk, ReplyChainMessage } from "./types";
 

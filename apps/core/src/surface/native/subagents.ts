@@ -15,15 +15,15 @@ import type {
 } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import type { NativeStore } from "./store";
-import type { NativeAgentStreamRecord } from "./codec";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
+import type { NativeAgentStreamRecord } from "@stanley2058/lilac-native-store/codec";
 import { activityPartData } from "./output-projection";
 import {
   nativeToolActivityLabel,
   nativeToolActivityDetail,
   nativeToolActivityResult,
 } from "@stanley2058/lilac-execution/native-activity-result";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 
 export type SubagentSnapshot = {
   messages: readonly ModelMessage[];

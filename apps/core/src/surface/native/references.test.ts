@@ -5,8 +5,8 @@ import {
   REFERENCE_SNIPPET_LENGTH,
   type ConversationReference,
 } from "@stanley2058/lilac-client-protocol";
-import { NativeStore } from "./store";
-import { NativeSurfaceStore } from "./store-surface";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 import { NativeReferences } from "./references";
 import { NativeExternalThreads } from "./search-external";
 import { Result } from "better-result";

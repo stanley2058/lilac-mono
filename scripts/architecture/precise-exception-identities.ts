@@ -333,16 +333,16 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["apps/core/src/surface/discord/discord-request-router/common.ts", "getDiscordFlags", "signal"],
   [
-    "apps/core/src/surface/discord/discord-attachment-content.ts",
+    "packages/discord-store/src/discord-attachment-content.ts",
     "appendDiscordAttachmentsToUserContent",
     "signal",
   ],
   [
-    "apps/core/src/surface/discord/discord-attachment-content.ts",
+    "packages/discord-store/src/discord-attachment-content.ts",
     "downloadDiscordAttachment",
     "signal",
   ],
-  ["apps/core/src/surface/discord/discord-attachment-content.ts", "resolveOwnedFileData", "signal"],
+  ["packages/discord-store/src/discord-attachment-content.ts", "resolveOwnedFileData", "signal"],
   [
     "apps/core/src/surface/bridge/publish-to-bus.ts",
     "bridgeAdapterToBus.subscribe.<callback@1>",

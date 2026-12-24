@@ -15,7 +15,7 @@ import { Result } from "better-result";
 import { createNativeLocalAuthenticator } from "./auth-local";
 import { createNativeGateway, type NativeGatewayOptions } from "./gateway";
 import { nativeRpcValue, type NativeRpcServices } from "./rpc";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { createNativeMetrics, type NativeMetricSink } from "./metrics";
 import { BinaryRelay } from "@stanley2058/lilac-utils/binary-relay";
 

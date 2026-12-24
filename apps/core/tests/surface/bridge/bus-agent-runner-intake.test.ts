@@ -30,7 +30,7 @@ import {
   testDeliveriesRemainOpenOnPolicyStop,
 } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
-import { nativeFailure } from "../../../src/surface/native/errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import {
   acceptedRunnerDelivery,
   fictionalModelConfig,

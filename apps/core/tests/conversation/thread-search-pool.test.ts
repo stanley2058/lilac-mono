@@ -14,7 +14,7 @@ import type {
   ThreadSearchResponse,
 } from "../../src/conversation/thread-search-protocol";
 import { ConversationThreadStore } from "../../src/conversation/thread-store";
-import { migratedNativeDb } from "../helpers/migrated-native-dbs";
+import { migratedNativeDb } from "../../../../packages/native-store/tests/helpers/migrated-native-dbs";
 import { migratedSearchDb } from "../helpers/migrated-search-db";
 
 class Transport implements ThreadSearchTransport {

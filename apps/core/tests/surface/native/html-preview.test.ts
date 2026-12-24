@@ -8,7 +8,7 @@ import {
   integrationValue,
   nativeFixtureTextResponse,
 } from "./integration-fixture";
-import type { NativeStore } from "../../../src/surface/native/store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 function waitForStore(store: NativeStore, predicate: () => boolean): Promise<void> {
   if (predicate()) return Promise.resolve();

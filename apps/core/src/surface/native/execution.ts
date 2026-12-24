@@ -30,11 +30,15 @@ import {
   formatSurfaceMetadataLine,
   parseSurfaceMetadataLine,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
-import type { NativeInputRecord, NativeThreadRecord, NativeUploadRecord } from "./codec";
-import { nativeFailure, NativeStoreFailure } from "./errors";
+import type {
+  NativeInputRecord,
+  NativeThreadRecord,
+  NativeUploadRecord,
+} from "@stanley2058/lilac-native-store/codec";
+import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeRunnerLifecycle, NativeRunnerRequest } from "./runner-port";
-import { nullableAuthority, type NativeStore } from "./store";
+import { nullableAuthority, type NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";

@@ -23,13 +23,13 @@ import {
   takeDiscordCurrentBlobReferences,
   type DiscordBusUserContentPart,
   type DiscordStoredUserContentPart,
-} from "../../../src/surface/discord/discord-attachment-content";
+} from "@stanley2058/lilac-discord-store/discord-attachment-content";
 import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import type {
   DiscordAttachmentCacheAccess,
   DiscordAttachmentCacheEntry,
   DiscordAttachmentCacheKey,
-} from "../../../src/surface/discord/discord-attachment";
+} from "@stanley2058/lilac-discord-store/discord-attachment";
 
 const originalFetch = globalThis.fetch;
 const PNG_BYTES = new Uint8Array(

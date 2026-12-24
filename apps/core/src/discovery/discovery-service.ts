@@ -25,7 +25,7 @@ import {
   type DiscordDiscoveryCursor,
   type DiscordDiscoveryTotals,
   type DiscordSearchStore,
-} from "../surface/store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-search-store";
 import type {
   TranscriptDiscoveryRecord,
   TranscriptStore,

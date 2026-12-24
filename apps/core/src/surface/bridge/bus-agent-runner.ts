@@ -285,7 +285,7 @@ import type {
   SurfacePrincipal,
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import { NativeStoreFailure } from "../native/errors";
+import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeOutputPublisher } from "../native/output";
 import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../native/runner-port";
 import { selectNativeRunMessages } from "../native/turn-transcript";

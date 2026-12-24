@@ -10,11 +10,11 @@ import { Result, type Result as ResultType } from "better-result";
 import type { Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { isCostlyMarkdown } from "./markdown-cost";
 import type { NativeLiveFileService } from "./resources-live";
 import type { NativeResourceService } from "./resources";
-import type { NativeStore } from "./store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const MAX_PREVIEWS_PER_TURN = 8;
 const MAX_PAGE_BYTES = 16 * 1024 * 1024;

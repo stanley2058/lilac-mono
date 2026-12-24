@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
-import { NativeStore } from "../../src/surface/native/store";
-import * as nativeSource from "../../src/surface/native/conversation-source";
-import { NativeSearchStore } from "../../src/surface/native/store-search";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import * as nativeSource from "@stanley2058/lilac-native-store/conversation-source";
+import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
 import { NativeSearchService } from "../../src/surface/native/search";
-import { DiscordSearchStore } from "../../src/surface/store/discord-search-store";
+import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { ConversationThreadStore } from "../../src/conversation/thread-store";
 import {
   ConversationThreadService,
@@ -22,7 +22,7 @@ import {
 } from "../../src/conversation/thread-service";
 import { ConversationThread } from "../../src/tool-server/tools/conversation-thread";
 import { maybeBuildAutoInjectedThreadSearchMessages } from "../../src/surface/bridge/bus-agent-runner";
-import { migratedNativeDb } from "../helpers/migrated-native-dbs";
+import { migratedNativeDb } from "../../../../packages/native-store/tests/helpers/migrated-native-dbs";
 import { migratedSearchDb } from "../helpers/migrated-search-db";
 
 let dir: string;

@@ -353,7 +353,7 @@ must be on `PATH`; Homebrew's `rustup` installs it in `/opt/homebrew/opt/rustup/
 does not link.
 
 - `bun run build:remote-runner` builds the target for this machine into
-  `apps/remote-runner/dist/<target>/lilac-remote`. Core's test script runs it first, because the SSH
+  `apps/remote-runner/dist/<target>/lilac-remote`. The execution and Core test scripts run it first, because the SSH
   tests drive the real binary through a shim that stands in for `ssh`.
 - `bun run build:remote-runner -- --all` builds every target, as the Docker image does. Linux targets
   link with `rust-lld`. macOS targets need `zig` on `PATH` when built off a Mac.

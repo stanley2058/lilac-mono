@@ -3,7 +3,7 @@ import type { ReadyTurnSlot } from "@stanley2058/lilac-client-protocol";
 import { displayMessageSchema } from "@stanley2058/lilac-client-protocol";
 import type { NativeOutputEvent, NativeOutputPayload } from "@stanley2058/lilac-event-bus";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
-import { nativeOutputProjectionStateSchema } from "./output-projection-codec";
+import { nativeOutputProjectionStateSchema } from "@stanley2058/lilac-native-store/output-projection-codec";
 import { projectNativeOutput } from "./output-projection";
 
 function slot(): ReadyTurnSlot {

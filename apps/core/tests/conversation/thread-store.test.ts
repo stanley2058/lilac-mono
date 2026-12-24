@@ -38,9 +38,9 @@ import {
 import {
   DiscordSearchStore,
   type DiscordSearchIndexedMessage,
-} from "../../src/surface/store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-search-store";
 import { migratedSearchDb } from "../helpers/migrated-search-db";
-import { DiscordSurfaceStore } from "../../src/surface/store/discord-surface-store";
+import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import {
   ConversationThread,

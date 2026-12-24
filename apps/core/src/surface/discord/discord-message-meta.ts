@@ -13,11 +13,11 @@ import type {
   SurfaceSessionParticipant,
   SurfaceSessionParticipantActivity,
 } from "@stanley2058/lilac-surface-contracts/types";
-import type { DiscordAttachmentMeta } from "./discord-attachment";
+import type { DiscordAttachmentMeta } from "@stanley2058/lilac-discord-store/discord-attachment";
 import {
   buildDiscordTaggedTextFromContentAndEmbeds,
   type DiscordEmbedTextMeta,
-} from "./discord-embed-text";
+} from "@stanley2058/lilac-discord-store/discord-embed-text";
 
 export function getChannelName<T extends { isDMBased?: () => boolean } | { name?: string }>(
   channel: T | null,

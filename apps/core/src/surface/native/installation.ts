@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import path from "node:path";
 import type { NativeSurfaceConfig } from "@stanley2058/lilac-utils";
 import { Result, TaggedError } from "better-result";
-import { NativeStore, type NativeStoreError } from "./store";
+import { NativeStore, type NativeStoreError } from "@stanley2058/lilac-native-store/store";
 import type { NativeAuthenticator, NativeAuthError, NativeLogin } from "./auth";
 import { authFailure } from "./auth";
 import { createNativeLocalAuthenticator, type NativeLoginClient } from "./auth-local";

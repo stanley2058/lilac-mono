@@ -37,8 +37,8 @@ import {
   isDiscordSessionDividerSurfaceMessageAnyAuthor,
   isDiscordSessionDividerSurfaceMessage,
   isDiscordSessionDividerText,
-} from "./discord-session-divider";
-import { normalizeDiscordRaw } from "./discord-raw-normalizer";
+} from "@stanley2058/lilac-discord-store/discord-session-divider";
+import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -59,9 +59,9 @@ import {
   getDiscordOwnedBlobReferences,
   getDiscordRequestBlobHandles,
   rememberDiscordRequestBlobHandles,
-} from "./discord-attachment-content";
-import type { DiscordAttachmentCacheAccess } from "./discord-attachment";
-import type { DiscordMessageCacheAccess } from "../store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-attachment-content";
+import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
+import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   prepareStoredMessagesForBus,
   type DiscordStoredBlobPreparationError,
@@ -93,7 +93,7 @@ import type {
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
-} from "./discord-request-router/directives";
+} from "@stanley2058/lilac-discord-store/directives";
 import {
   deleteRequestBlobHandles,
   type DiscordRequestBlobCleanupFailed,

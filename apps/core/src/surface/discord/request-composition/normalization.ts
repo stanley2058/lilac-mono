@@ -1,7 +1,10 @@
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
 import type { TranscriptSnapshot } from "@stanley2058/lilac-transcript/transcript-store";
-import { discordRelayMetadata, type DiscordRelayRaw } from "../discord-relay";
+import {
+  discordRelayMetadata,
+  type DiscordRelayRaw,
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 

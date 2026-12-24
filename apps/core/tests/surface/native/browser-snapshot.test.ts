@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULT_DM_CONTEXT_GAP_MS, replayReplySchema } from "@stanley2058/lilac-client-protocol";
-import { NativeStore } from "../../../src/surface/native/store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { browserSnapshotSourceHash, restoreNativeBrowserSnapshot } from "./browser-snapshot";
 
@@ -182,7 +182,7 @@ test("snapshot key changes with seed, schema, dependency, and shared source chan
     "apps/core/tests/surface/native/browser-seed.ts",
     "apps/core/tests/surface/native/browser-seed-long.ts",
     "apps/core/tests/surface/native/browser-snapshot.ts",
-    "apps/core/src/surface/native/store.ts",
+    "packages/native-store/src/store.ts",
     "packages/client-protocol/native.ts",
   ];
   try {

@@ -15,8 +15,11 @@ import type {
   SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
-import { selectVisibleDiscordAttachments, type DiscordAttachmentMeta } from "./discord-attachment";
-import { normalizeDiscordRaw } from "./discord-raw-normalizer";
+import {
+  selectVisibleDiscordAttachments,
+  type DiscordAttachmentMeta,
+} from "@stanley2058/lilac-discord-store/discord-attachment";
+import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 
 const DISCORD_ATTACHMENT_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 

@@ -186,6 +186,8 @@ COPY packages/workflow/package.json packages/workflow/package.json
 COPY packages/transcript/package.json packages/transcript/package.json
 COPY packages/request-delivery/package.json packages/request-delivery/package.json
 COPY packages/execution/package.json packages/execution/package.json
+COPY packages/discord-store/package.json packages/discord-store/package.json
+COPY packages/native-store/package.json packages/native-store/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -298,6 +300,8 @@ COPY packages/workflow packages/workflow
 COPY packages/transcript packages/transcript
 COPY packages/request-delivery packages/request-delivery
 COPY packages/execution packages/execution
+COPY packages/discord-store packages/discord-store
+COPY packages/native-store packages/native-store
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools

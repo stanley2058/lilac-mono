@@ -14,8 +14,8 @@ import {
 import { QUESTION_INACTIVITY_TIMEOUT_MS } from "@stanley2058/lilac-request-delivery/question-service";
 import type { SurfaceQuestionPort } from "@stanley2058/lilac-surface-contracts/question";
 import { nativeSurfaceError } from "./adapter";
-import { nativeFailure } from "./errors";
-import type { NativeStore } from "./store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 function questionFailure(error: { message: string }): QuestionUnavailable {
   return new QuestionUnavailable({ message: error.message });

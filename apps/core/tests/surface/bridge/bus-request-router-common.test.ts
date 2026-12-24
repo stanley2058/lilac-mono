@@ -11,7 +11,7 @@ import {
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
-} from "../../../src/surface/discord/discord-request-router/directives";
+} from "@stanley2058/lilac-discord-store/directives";
 
 const EMPTY_DISCORD_FLAGS = {};
 

@@ -1,10 +1,10 @@
 import { beforeEach, afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { NativeStore } from "../../../src/surface/native/store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   NativeSearchStore,
   type NativeSearchInput,
-} from "../../../src/surface/native/store-search";
+} from "@stanley2058/lilac-native-store/store-search";
 import { NativeSearchService } from "../../../src/surface/native/search";
 import { nativeSearchTool } from "../../../src/tool-server/tools/native-search-tools";
 import { Discovery } from "../../../src/tool-server/tools/discovery";

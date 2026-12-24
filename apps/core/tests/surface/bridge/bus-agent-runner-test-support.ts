@@ -39,7 +39,7 @@ import {
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
 } from "@stanley2058/lilac-request-delivery";
-import { normalizeDiscordRaw } from "../../../src/surface/discord/discord-raw-normalizer";
+import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
   ResolvedSurfaceProtocol,

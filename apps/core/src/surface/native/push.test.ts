@@ -4,9 +4,9 @@ import { Database } from "bun:sqlite";
 import { Result } from "better-result";
 import { WebPushError, type sendNotification } from "web-push";
 import { NativePush, allowedPushEndpoint, PUSH_ESCALATION_MS } from "./push";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeSurfaceAdapter } from "./adapter";
-import { NativeSurfaceStore } from "./store-surface";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 function fixture(
   send: typeof sendNotification = async () => ({ statusCode: 201, headers: {}, body: "" }),

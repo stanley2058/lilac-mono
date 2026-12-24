@@ -17,9 +17,9 @@ import {
 import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
 import { remoteReadFileBytes } from "@stanley2058/lilac-execution/fs/remote-fs";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
-import type { NativeThreadRecord, NativeUser } from "./codec";
+import type { NativeThreadRecord, NativeUser } from "@stanley2058/lilac-native-store/codec";
 import { NATIVE_TEXT_PREVIEW_BYTES, textPreview } from "./resource-preview";
-import { nativeFailure, type NativeStoreFailure } from "./errors";
+import { nativeFailure, type NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { isCostlyMarkdown } from "./markdown-cost";
 
 type NativeFileError = NativeStoreFailure | PersistedDataError;

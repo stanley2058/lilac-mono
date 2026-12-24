@@ -3,7 +3,7 @@ import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ConversationThreadSearchPool } from "../conversation/thread-search-pool";
-import { nativeFailure } from "../surface/native/errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { openNativeInstallation, type NativeInstallation } from "../surface/native/installation";
 import {
   createNativeRuntime,
@@ -65,9 +65,12 @@ import {
   sweepMcpFiles,
 } from "@stanley2058/lilac-utils/core-temporary-files";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import { DiscordSearchService, DiscordSearchStore } from "../surface/store/discord-search-store";
-import { DiscordSurfaceStore } from "../surface/store/discord-surface-store";
-import { createDiscordEntityMapper } from "../entity/entity-mapper";
+import {
+  DiscordSearchService,
+  DiscordSearchStore,
+} from "@stanley2058/lilac-discord-store/discord-search-store";
+import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
+import { createDiscordEntityMapper } from "@stanley2058/lilac-discord-store/entity-mapper";
 import { DiscoveryService } from "../discovery/discovery-service";
 import {
   createConversationThreadToolService,

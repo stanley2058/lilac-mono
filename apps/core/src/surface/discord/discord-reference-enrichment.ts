@@ -3,11 +3,11 @@ import { Result, type Result as ResultType } from "better-result";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
-import { projectDiscordMessage } from "./discord-message-projection";
+import { projectDiscordMessage } from "@stanley2058/lilac-discord-store/discord-message-projection";
 import {
   DISCORD_REFERENCE_TYPE_DEFAULT,
   DISCORD_REFERENCE_TYPE_FORWARD,
-} from "./discord-raw-normalizer";
+} from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 
 export function surfaceMessageKey(msg: SurfaceMessage): string {
   return `${msg.ref.channelId}:${msg.ref.messageId}`;

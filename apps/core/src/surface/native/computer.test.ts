@@ -4,7 +4,7 @@ import { Result } from "better-result";
 import { createMCPClient } from "@ai-sdk/mcp";
 import { createGatewayHandler } from "../../../../computer-use-gateway/src/server";
 import { withMcpSessionHeaders, hashMcpSession } from "@stanley2058/lilac-mcp/session-context";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeComputer, decodeComputerViewer } from "./computer";
 
 const ready = {

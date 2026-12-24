@@ -14,14 +14,14 @@ import { ConfigFiles } from "../../runtime/config-files";
 import type { NativeAuthenticator, NativePrincipal } from "./auth";
 import { authFailure } from "./auth";
 import { NativeConfigService } from "./config-service";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { NativeCatalogService } from "./catalogs";
 import { NativeReferences } from "./references";
 import { createNativeRpcServices, type NativeRpcServiceOptions } from "./rpc-services";
 import { NativeExternalThreads } from "./search-external";
-import { NativeStore } from "./store";
-import { NativeSurfaceStore } from "./store-surface";
-import { NativeSearchStore } from "./store-search";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
+import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
 
 const principal: NativePrincipal = {
   userId: "owner",

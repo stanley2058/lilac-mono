@@ -13,7 +13,7 @@ import { createNativeGateway } from "./gateway";
 import { NativePush } from "./push";
 import type { NativeRpcServices } from "./rpc";
 import { nativeViewer } from "./rpc-services";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const origin = "http://localhost";
 const DAY = 24 * 60 * 60;

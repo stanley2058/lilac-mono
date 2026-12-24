@@ -25,8 +25,8 @@ import {
   DEFAULT_SUMMARIZATION_WORKER_MAX_ISOLATE_BYTES,
   startWorkerMemoryWatchdog,
 } from "./worker-memory-watchdog";
-import { createDiscordEntityMapper } from "../entity/entity-mapper";
-import { DiscordSurfaceStore } from "../surface/store/discord-surface-store";
+import { createDiscordEntityMapper } from "@stanley2058/lilac-discord-store/entity-mapper";
+import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 
 const logger = createLogger({ module: "conversation-thread-worker-isolate" });
 logger.debug("conversation thread summarization worker isolate booted");

@@ -1,7 +1,7 @@
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
-import { nativeFailure } from "./errors";
-import type { NativeStore, NativeStoreResult } from "./store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeStore, NativeStoreResult } from "@stanley2058/lilac-native-store/store";
 
 export function subscribeNativeDeferredSends(options: {
   bus: LilacBus;

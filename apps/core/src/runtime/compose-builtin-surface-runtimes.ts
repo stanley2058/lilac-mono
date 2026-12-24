@@ -14,7 +14,10 @@ import {
   createDiscordSurfaceRuntimeDescriptor,
 } from "../surface/discord/discord-runtime-descriptor";
 import type { DiscordQuestionAnswerSource } from "../surface/discord/discord-question-port";
-import type { DiscordRelayPort, DiscordRouterView } from "../surface/discord/discord-relay";
+import type {
+  DiscordRelayPort,
+  DiscordRouterView,
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,

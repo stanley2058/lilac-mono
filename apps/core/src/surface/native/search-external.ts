@@ -38,9 +38,9 @@ import {
   stripSurfaceMetadataLines,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
-import type { NativeUser } from "./codec";
-import { nativeFailure } from "./errors";
-import type { NativeStoreError } from "./store";
+import type { NativeUser } from "@stanley2058/lilac-native-store/codec";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeStoreError } from "@stanley2058/lilac-native-store/store";
 
 export type ExternalThreadDisplay = {
   id: string;

@@ -23,10 +23,13 @@ import {
 } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { nativeSurfaceError } from "./adapter";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import { nativeFailure, NativeStoreFailure } from "./errors";
+import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { withReadableFiles } from "./readable-files";
-import { NATIVE_AUTO_STEER_COMMAND_PREFIX, type NativeStore } from "./store";
-import type { NativeSurfaceStore } from "./store-surface";
+import {
+  NATIVE_AUTO_STEER_COMMAND_PREFIX,
+  type NativeStore,
+} from "@stanley2058/lilac-native-store/store";
+import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 export type NativeThreadControlDependencies = {
   readonly store: NativeStore;

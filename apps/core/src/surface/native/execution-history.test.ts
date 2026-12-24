@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
+import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import { selectNativeRunMessages } from "./turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";

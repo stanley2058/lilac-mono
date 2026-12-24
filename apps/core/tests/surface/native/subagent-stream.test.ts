@@ -13,7 +13,7 @@ import {
   type ReplayReply,
 } from "@stanley2058/lilac-client-protocol";
 import { createNativeIntegrationFixture, integrationValue } from "./integration-fixture";
-import { seedNativeSubagent } from "./subagent-fixture";
+import { seedNativeSubagent } from "../../../../../packages/native-store/tests/subagent-fixture";
 
 async function fixture() {
   const f = await createNativeIntegrationFixture();

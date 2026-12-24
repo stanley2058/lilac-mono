@@ -25,7 +25,10 @@ import {
   createDiscordThreadControl,
   type ProjectDiscordDisplayMessages,
 } from "./discord-thread-control";
-import type { DiscordRelayPort, DiscordRouterView } from "./discord-relay";
+import type {
+  DiscordRelayPort,
+  DiscordRouterView,
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
 type DiscordWorkflowProgressOperation = "check-message" | "send" | "edit";

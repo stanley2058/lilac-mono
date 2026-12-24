@@ -1,5 +1,5 @@
 // The per-character stages that the run-scanning stages in
-// src/tools/bash-output-sanitizer.ts replaced. The equivalence test holds the faster stages to
+// src/bash-output-sanitizer.ts replaced. The equivalence test holds the faster stages to
 // this behavior, write by write.
 import {
   normalizeLiteralSecrets,

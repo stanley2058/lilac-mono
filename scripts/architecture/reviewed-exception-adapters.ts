@@ -273,7 +273,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/discord/discord-attachment-content.ts",
+      module: "packages/discord-store/src/discord-attachment-content.ts",
       exportName: "limitDiscordAttachmentStream.transform.err",
     },
     category: "result-to-framework",

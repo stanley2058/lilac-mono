@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createLilacBus, lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./deferred-sends";
 
 for (const state of ["resolved", "failed", "cancelled"] as const) {

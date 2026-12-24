@@ -11,8 +11,11 @@ import type { WorkflowCard } from "@stanley2058/lilac-client-protocol";
 import { Surface } from "../../tool-server/tools/surface";
 import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { NativeSurfaceAdapter } from "./adapter";
-import { NativeStore } from "./store";
-import { NativeSurfaceStore, ReactorNameBudget } from "./store-surface";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import {
+  NativeSurfaceStore,
+  ReactorNameBudget,
+} from "@stanley2058/lilac-native-store/store-surface";
 import {
   createNativeSurfaceRuntimeDescriptor,
   createNativeWorkflowProgressPort,

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { Result } from "better-result";
 import type { DisplayMessage, NativeQuestion } from "@stanley2058/lilac-client-protocol";
 import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { NativeStore } from "../../../src/surface/native/store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   directMessageHistory,
   longArticles,

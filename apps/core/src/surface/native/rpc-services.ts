@@ -27,21 +27,27 @@ import type { ModelReasoningEffort, DurableResolvedModelRequest } from "@stanley
 import type { NativeAuthenticator, NativePrincipal } from "./auth";
 import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeCatalogService } from "./catalogs";
-import type { NativeUploadRecord, NativeUser as StoredUser } from "./codec";
-import { agentIdentity, nativeUserDisplay } from "./identity";
+import type {
+  NativeUploadRecord,
+  NativeUser as StoredUser,
+} from "@stanley2058/lilac-native-store/codec";
+import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import type { NativeConfigService } from "./config-service";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeExecution } from "./execution";
 import type { NativeResourceService } from "./resources";
 import type { ThemeEntry } from "@stanley2058/lilac-client-protocol";
 import { nativeRpcValue, type NativeRpcServices, type NativeServiceError } from "./rpc";
 import type { NativeExternalThreads } from "./search-external";
-import type { NativeStore } from "./store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { NativeTitleGeneration } from "./title-generation";
 import type { NativeVoice } from "./voice";
-import type { NativeSearchStore } from "./store-search";
-import { searchExcerpt } from "./search-excerpt";
-import { ReactorNameBudget, type NativeSurfaceStore } from "./store-surface";
+import type { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
+import { searchExcerpt } from "@stanley2058/lilac-native-store/search-excerpt";
+import {
+  ReactorNameBudget,
+  type NativeSurfaceStore,
+} from "@stanley2058/lilac-native-store/store-surface";
 import { cutResourceName } from "./output-projection";
 import { cutReplyList } from "./reply-limits";
 

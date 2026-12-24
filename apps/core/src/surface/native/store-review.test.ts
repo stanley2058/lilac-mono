@@ -5,9 +5,9 @@ import { replayReplySchema, turnPageSchema } from "@stanley2058/lilac-client-pro
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import type { NativeInput, ReadyTurnSlot, TurnPage } from "@stanley2058/lilac-client-protocol";
 import { projectNativeOutput } from "./output-projection";
-import { NativeStore } from "./store";
-import { NativeSurfaceStore } from "./store-surface";
-import { wireActivityPart } from "./activity-text";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
+import { wireActivityPart } from "../../../../../packages/native-store/src/activity-text";
 
 function fixture() {
   const db = new Database(":memory:");

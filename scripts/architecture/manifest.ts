@@ -404,6 +404,8 @@ export const ACTIVE_WORKSPACES = [
   ["packages/transcript", "@stanley2058/lilac-transcript"],
   ["packages/request-delivery", "@stanley2058/lilac-request-delivery"],
   ["packages/execution", "@stanley2058/lilac-execution"],
+  ["packages/discord-store", "@stanley2058/lilac-discord-store"],
+  ["packages/native-store", "@stanley2058/lilac-native-store"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -431,7 +433,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   materializationModules: [
     "apps/core/src/agent/anthropic-fallback-media.ts",
     "apps/core/src/surface/bridge/generated-output-materialization.ts",
-    "apps/core/src/surface/discord/discord-attachment-content.ts",
+    "packages/discord-store/src/discord-attachment-content.ts",
     "packages/request-delivery/src/prepare-bus-messages.ts",
     "packages/transcript/src/resource/service.ts",
     "packages/transcript/src/resource/image-preview.ts",
@@ -1585,7 +1587,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
           "persistence",
         ],
         [
-          "apps/core/src/surface/store/discord-search-store.ts",
+          "packages/discord-store/src/discord-search-store.ts",
           "decodeCachedBlobReference",
           "persistence",
         ],
@@ -2832,12 +2834,12 @@ const WAVE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[]
 
 const CORE_NATIVE_RECORD_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/surface/native/codec.ts",
+    module: "packages/native-store/src/codec.ts",
     exportName: "decodeNativeRecord",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/surface/native/codec.ts",
+    module: "packages/native-store/src/codec.ts",
     exportName: "nativeRecordCodecCases",
   },
   provenance: ["current"],
@@ -2852,16 +2854,16 @@ const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
     "NativeStore.replay",
     "NativeStore.displayStatus",
   ].map((exportName) => ({
-    module: "apps/core/src/surface/native/store.ts",
+    module: "packages/native-store/src/store.ts",
     exportName,
   })),
-  { module: "apps/core/src/surface/native/store-surface.ts", exportName: "decodeMessageRow" },
+  { module: "packages/native-store/src/store-surface.ts", exportName: "decodeMessageRow" },
   ...[
     "readNativeConversationThreads",
     "readNativeConversationMessages",
     "readNativeDmContextGapMs",
   ].map((exportName) => ({
-    module: "apps/core/src/surface/native/conversation-source.ts",
+    module: "packages/native-store/src/conversation-source.ts",
     exportName,
   })),
 ].map((identity): PersistedStoreConsumerRegistration => ({
@@ -3233,7 +3235,7 @@ const UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY = {
 
 const CORE_SQLITE_TRANSACTION_CONSUMERS = [
   {
-    module: "apps/core/src/surface/native/store.ts",
+    module: "packages/native-store/src/store.ts",
     exportName: "nativeStoreTransaction",
   },
   {
@@ -3887,7 +3889,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           category: "projection" as const,
         })),
         ...["decodeNativeRecord", "decodeNativeRecord.andThen.<callback@1>"].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/codec.ts", exportName },
+          identity: { module: "packages/native-store/src/codec.ts", exportName },
           category: "persistence" as const,
         })),
         {
@@ -3907,11 +3909,11 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeNativeTurnTimingProjection",
           "decodeNativeAttachmentProjection",
         ].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/conversation-source.ts", exportName },
+          identity: { module: "packages/native-store/src/conversation-source.ts", exportName },
           category: "projection" as const,
         })),
         ...["decodeSearchRows", "decodeSearchCount"].map((exportName) => ({
-          identity: { module: "apps/core/src/surface/native/store-search.ts", exportName },
+          identity: { module: "packages/native-store/src/store-search.ts", exportName },
           category: "projection" as const,
         })),
         ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
@@ -4556,11 +4558,11 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeNativeAttachmentProjection",
           "readNativeConversationAttachments",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/conversation-source.ts",
+          module: "packages/native-store/src/conversation-source.ts",
           exportName,
         })),
         { module: "apps/core/src/surface/native/gateway.ts", exportName: "validateNativeFrame" },
-        { module: "apps/core/src/surface/native/store.ts", exportName: "nullableAuthority" },
+        { module: "packages/native-store/src/store.ts", exportName: "nullableAuthority" },
         ...[
           "createNativeRuntime",
           "createNativeRuntime.startOutput",
@@ -4634,7 +4636,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeSurfaceStore.personalizeMessage",
           "NativeSurfaceStore.personalizePart",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/store-surface.ts",
+          module: "packages/native-store/src/store-surface.ts",
           exportName,
         })),
         ...[
@@ -4795,7 +4797,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeStore.listPendingMutations",
           "NativeStore.pruneReplay",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/store.ts",
+          module: "packages/native-store/src/store.ts",
           exportName,
         })),
         ...[
@@ -4804,7 +4806,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeSearchStore.searchMessages",
           "NativeSearchStore.readThread",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/store-search.ts",
+          module: "packages/native-store/src/store-search.ts",
           exportName,
         })),
         ...[
@@ -5404,7 +5406,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "ae8973c5c092dad77af94d51949db708936f7391b1e237b87209350143b5b38c";
+  "257e9167a0ccaa51f898af2e1e84d517714a2a029290c225c01c3f6e56cd0c4b";
 
 export const architectureManifest = {
   version: 1,

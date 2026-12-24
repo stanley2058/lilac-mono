@@ -3,7 +3,7 @@ import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types"
 
 import type { SessionMode } from "./common";
 import { stripLeadingModelOverrideDirective } from "./common";
-import { stripLeadingContinueDirective } from "./directives";
+import { stripLeadingContinueDirective } from "@stanley2058/lilac-discord-store/directives";
 
 export type PendingMentionReplyBatchItem = {
   msgRef: MsgRefFor<"discord">;

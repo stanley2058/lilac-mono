@@ -59,20 +59,20 @@ import type {
   ConversationThreadEmbeddingAdapterResolver,
   ConversationThreadEmbeddingUsageEvent,
 } from "./thread-embedding";
-import type { EntityMapper } from "../entity/entity-mapper";
+import type { EntityMapper } from "@stanley2058/lilac-discord-store/entity-mapper";
 import {
   hashIndexedDiscordAttachments,
   toIndexedDiscordAttachments,
   type DiscordAttachmentMeta,
-} from "../surface/discord/discord-attachment";
+} from "@stanley2058/lilac-discord-store/discord-attachment";
 import {
   appendDiscordAttachmentsToUserContent,
   createDiscordAttachmentState,
-} from "../surface/discord/discord-attachment-content";
+} from "@stanley2058/lilac-discord-store/discord-attachment-content";
 import { isDiscordChannelAllowed } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import { isSqliteBusyError } from "@stanley2058/lilac-utils/sqlite";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
+import { stripLeadingContinueDirective } from "@stanley2058/lilac-discord-store/directives";
 
 const SUMMARY_HEAD_MESSAGES = 40;
 const SUMMARY_TAIL_MESSAGES = 160;

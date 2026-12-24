@@ -43,11 +43,11 @@ import {
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
 import { toBusDiscordCommandInvokedData } from "../../../src/surface/discord/discord-command-projection";
-import { DiscordSurfaceStore } from "../../../src/surface/store/discord-surface-store";
+import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import {
   DiscordSearchService,
   DiscordSearchStore,
-} from "../../../src/surface/store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-search-store";
 import { startDiscordSearchIndexer } from "../../../src/surface/discord/discord-search-indexer";
 import { composeRequestMessages } from "../../../src/surface/discord/request-composition";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";

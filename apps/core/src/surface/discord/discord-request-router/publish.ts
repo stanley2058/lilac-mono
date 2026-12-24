@@ -16,8 +16,8 @@ import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contract
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import type { DiscordAttachmentCacheAccess } from "../discord-attachment";
-import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
+import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
+import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   collectCoreRequestInputHandles,
   corePreparedEnvelopeFromCommand,

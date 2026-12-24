@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { Result } from "better-result";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { createNativeOperator, OPERATOR_GRACE_MS } from "./operator";
 import { createNativeExecution } from "./execution";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { NativeSearchStore } from "./store-search";
+import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

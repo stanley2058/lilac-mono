@@ -10,8 +10,8 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { createNativeExecution } from "../../../src/surface/native/execution";
 import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
-import { NativeStore } from "../../../src/surface/native/store";
-import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 export function value<T, E>(result: ResultType<T, E>): T {
   return result.match({

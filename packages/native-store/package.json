@@ -1,0 +1,38 @@
+{
+  "name": "@stanley2058/lilac-native-store",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./codec": "./src/codec.ts",
+    "./conversation-source": "./src/conversation-source.ts",
+    "./errors": "./src/errors.ts",
+    "./identity": "./src/identity.ts",
+    "./message-ownership": "./src/message-ownership.ts",
+    "./output-projection-codec": "./src/output-projection-codec.ts",
+    "./search-excerpt": "./src/search-excerpt.ts",
+    "./store": "./src/store.ts",
+    "./store-search": "./src/store-search.ts",
+    "./store-surface": "./src/store-surface.ts",
+    "./upload-staging": "./src/upload-staging.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-client-protocol": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "@stanley2058/lilac-workflow": "workspace:*",
+    "better-result": "catalog:",
+    "zod": "^4.3.6"
+  }
+}

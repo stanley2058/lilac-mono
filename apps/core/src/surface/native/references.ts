@@ -1,5 +1,5 @@
 import { Result } from "better-result";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import {
   referencedConversations,
   referenceHref,
@@ -7,8 +7,8 @@ import {
   REFERENCE_SNIPPET_LENGTH,
   type ConversationReference,
 } from "@stanley2058/lilac-client-protocol";
-import type { NativeStore, NativeStoreResult } from "./store";
-import type { NativeSurfaceStore } from "./store-surface";
+import type { NativeStore, NativeStoreResult } from "@stanley2058/lilac-native-store/store";
+import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 import type { NativeExternalThreads } from "./search-external";
 import { cutReplyList } from "./reply-limits";
 import {

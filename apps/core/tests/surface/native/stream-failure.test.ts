@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
-import { nativeFailure } from "../../../src/surface/native/errors";
-import { NativeStore } from "../../../src/surface/native/store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { createNativeIntegrationFixture } from "./integration-fixture";
 
 let fixture: Awaited<ReturnType<typeof createNativeIntegrationFixture>>;

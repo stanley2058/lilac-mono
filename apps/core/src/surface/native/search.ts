@@ -10,14 +10,18 @@ import {
 } from "../../discovery/discovery-service";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
-import { NativeStore, type NativeStoreResult, type NativeStoreError } from "./store";
+import {
+  NativeStore,
+  type NativeStoreResult,
+  type NativeStoreError,
+} from "@stanley2058/lilac-native-store/store";
 import {
   NativeSearchStore,
   type NativeSearchInput,
   type NativeSearchMessage,
-} from "./store-search";
+} from "@stanley2058/lilac-native-store/store-search";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 
 type SearchHit = {
   threadId: string;

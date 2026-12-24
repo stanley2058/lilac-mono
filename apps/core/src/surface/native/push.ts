@@ -3,8 +3,8 @@ import type { Database } from "bun:sqlite";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import { Result } from "better-result";
 import type { NativeRpcInputs, NativeThread } from "@stanley2058/lilac-client-protocol";
-import { nativeFailure } from "./errors";
-import { nativeStoreTransaction, type NativeStore } from "./store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { nativeStoreTransaction, type NativeStore } from "@stanley2058/lilac-native-store/store";
 
 type Subscription = {
   endpoint: string;

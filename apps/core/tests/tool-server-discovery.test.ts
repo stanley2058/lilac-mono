@@ -11,7 +11,7 @@ import {
 } from "@stanley2058/lilac-utils";
 
 import { DiscoveryService, type DiscoverySearchInput } from "../src/discovery/discovery-service";
-import { DiscordSearchStore } from "../src/surface/store/discord-search-store";
+import { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { Discovery } from "../src/tool-server/tools/discovery";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 

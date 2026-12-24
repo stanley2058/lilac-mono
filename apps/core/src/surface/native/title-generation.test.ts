@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Result } from "better-result";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
-import { NativeStore } from "./store";
-import { decodeNativeRecord } from "./codec";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { decodeNativeRecord } from "@stanley2058/lilac-native-store/codec";
 import {
   createNativeTitleGeneration,
   parseNativeTitle,

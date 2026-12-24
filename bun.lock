@@ -40,10 +40,12 @@
         "@stanley2058/lilac-claude-code-bridge": "workspace:*",
         "@stanley2058/lilac-client-protocol": "workspace:*",
         "@stanley2058/lilac-coding-tools": "workspace:*",
+        "@stanley2058/lilac-discord-store": "workspace:*",
         "@stanley2058/lilac-event-bus": "workspace:*",
         "@stanley2058/lilac-execution": "workspace:*",
         "@stanley2058/lilac-fs": "workspace:*",
         "@stanley2058/lilac-mcp": "workspace:*",
+        "@stanley2058/lilac-native-store": "workspace:*",
         "@stanley2058/lilac-plugin-runtime": "workspace:*",
         "@stanley2058/lilac-request-delivery": "workspace:*",
         "@stanley2058/lilac-surface-contracts": "workspace:*",
@@ -334,6 +336,27 @@
       "name": "@stanley2058/lilac-computer-use-runner",
       "version": "0.0.0",
     },
+    "packages/discord-store": {
+      "name": "@stanley2058/lilac-discord-store",
+      "dependencies": {
+        "@stanley2058/lilac-blob-storage": "workspace:*",
+        "@stanley2058/lilac-event-bus": "workspace:*",
+        "@stanley2058/lilac-fs": "workspace:*",
+        "@stanley2058/lilac-surface-contracts": "workspace:*",
+        "@stanley2058/lilac-transcript": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
+        "ai": "^7.0.130",
+        "better-result": "catalog:",
+        "file-type": "^22.0.0",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+      },
+      "peerDependencies": {
+        "typescript": "^7.1.2",
+      },
+    },
     "packages/event-bus": {
       "name": "@stanley2058/lilac-event-bus",
       "dependencies": {
@@ -407,6 +430,24 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
         "ai": "^7.0.130",
+      },
+      "peerDependencies": {
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/native-store": {
+      "name": "@stanley2058/lilac-native-store",
+      "dependencies": {
+        "@stanley2058/lilac-blob-storage": "workspace:*",
+        "@stanley2058/lilac-client-protocol": "workspace:*",
+        "@stanley2058/lilac-surface-contracts": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
+        "@stanley2058/lilac-workflow": "workspace:*",
+        "better-result": "catalog:",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
       },
       "peerDependencies": {
         "typescript": "^7.1.2",
@@ -1246,6 +1287,8 @@
 
     "@stanley2058/lilac-core": ["@stanley2058/lilac-core@workspace:apps/core"],
 
+    "@stanley2058/lilac-discord-store": ["@stanley2058/lilac-discord-store@workspace:packages/discord-store"],
+
     "@stanley2058/lilac-event-bus": ["@stanley2058/lilac-event-bus@workspace:packages/event-bus"],
 
     "@stanley2058/lilac-execution": ["@stanley2058/lilac-execution@workspace:packages/execution"],
@@ -1255,6 +1298,8 @@
     "@stanley2058/lilac-installer": ["@stanley2058/lilac-installer@workspace:apps/installer"],
 
     "@stanley2058/lilac-mcp": ["@stanley2058/lilac-mcp@workspace:packages/mcp"],
+
+    "@stanley2058/lilac-native-store": ["@stanley2058/lilac-native-store@workspace:packages/native-store"],
 
     "@stanley2058/lilac-plugin-runtime": ["@stanley2058/lilac-plugin-runtime@workspace:packages/plugin-runtime"],
 

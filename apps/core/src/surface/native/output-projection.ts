@@ -7,7 +7,10 @@ import type {
 } from "@stanley2058/lilac-client-protocol";
 import type { NativeOutputEvent, NativeOutputPayload } from "@stanley2058/lilac-event-bus";
 
-import type { NativeOutputProjectionState, NativePartProvenance } from "./output-projection-codec";
+import type {
+  NativeOutputProjectionState,
+  NativePartProvenance,
+} from "@stanley2058/lilac-native-store/output-projection-codec";
 
 interface ProjectedTurn {
   readonly slot: ReadyTurnSlot;

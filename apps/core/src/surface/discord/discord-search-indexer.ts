@@ -6,7 +6,7 @@ import type { ThreadMaterializer } from "../../conversation/thread-materializer"
 import { classifyConversationThreadMessageUpdate } from "../../conversation/thread-store";
 import type { SurfaceAdapterEventSource } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
-import type { DiscordSearchService } from "../store/discord-search-store";
+import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";
 
 type DiscordSearchIndexerService = Pick<
   DiscordSearchService,

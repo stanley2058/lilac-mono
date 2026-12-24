@@ -8,7 +8,7 @@ import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import type { NativeStore } from "../../../src/surface/native/store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   createNativeIntegrationFixture,
   integrationValue,

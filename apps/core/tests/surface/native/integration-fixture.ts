@@ -15,7 +15,7 @@ import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { migratedNativeDb } from "../../helpers/migrated-native-dbs";
+import { migratedNativeDb } from "../../../../../packages/native-store/tests/helpers/migrated-native-dbs";
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { createRealCoreBusFixture } from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
@@ -65,7 +65,7 @@ import {
 import type { CoreToolPluginManager, BuiltLevel1Toolset } from "../../../src/plugins";
 import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
-import type { NativeStore } from "../../../src/surface/native/store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";
 

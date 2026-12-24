@@ -1,0 +1,42 @@
+{
+  "name": "@stanley2058/lilac-discord-store",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./directives": "./src/directives.ts",
+    "./discord-attachment": "./src/discord-attachment.ts",
+    "./discord-attachment-content": "./src/discord-attachment-content.ts",
+    "./discord-embed-text": "./src/discord-embed-text.ts",
+    "./discord-message-projection": "./src/discord-message-projection.ts",
+    "./discord-raw-normalizer": "./src/discord-raw-normalizer.ts",
+    "./discord-relay": "./src/discord-relay.ts",
+    "./discord-search-store": "./src/discord-search-store.ts",
+    "./discord-session-divider": "./src/discord-session-divider.ts",
+    "./discord-surface-store": "./src/discord-surface-store.ts",
+    "./entity-mapper": "./src/entity-mapper.ts",
+    "./merge-window": "./src/merge-window.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-blob-storage": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-fs": "workspace:*",
+    "@stanley2058/lilac-surface-contracts": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "file-type": "^22.0.0",
+    "zod": "^4.3.6"
+  }
+}

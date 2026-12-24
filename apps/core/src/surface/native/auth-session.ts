@@ -14,7 +14,7 @@ import {
 } from "./auth";
 import type { NativeClerkAuthenticator } from "./auth-clerk";
 import { describeDevice } from "./device-name";
-import { nativeStoreTransaction } from "./store";
+import { nativeStoreTransaction } from "@stanley2058/lilac-native-store/store";
 
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;

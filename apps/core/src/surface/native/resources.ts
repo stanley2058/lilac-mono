@@ -1,6 +1,6 @@
 import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeAuthError } from "./auth";
-import { agentIdentity, nativeUserDisplay } from "./identity";
+import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { readPreviewPrefix, textPreview } from "./resource-preview";
 import { isHeic } from "@stanley2058/lilac-transcript/resource/heic";
 import { classifyResourcePrefix } from "@stanley2058/lilac-transcript/resource/resource-mime";
@@ -30,10 +30,18 @@ import {
   type VerifiedResourceRead,
 } from "@stanley2058/lilac-transcript/resource/service";
 import type { ResourceStore } from "@stanley2058/lilac-transcript/resource/store";
-import type { NativeThreadRecord, NativeUploadRecord, NativeUser } from "./codec";
-import { nativeFailure, type NativeStoreFailure, type NativeStoreFailureCode } from "./errors";
+import type {
+  NativeThreadRecord,
+  NativeUploadRecord,
+  NativeUser,
+} from "@stanley2058/lilac-native-store/codec";
+import {
+  nativeFailure,
+  type NativeStoreFailure,
+  type NativeStoreFailureCode,
+} from "@stanley2058/lilac-native-store/errors";
 import { cutResourceName } from "./output-projection";
-import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
+import { NATIVE_UPLOAD_STAGING_MS } from "@stanley2058/lilac-native-store/upload-staging";
 import {
   DISPLAY_SOURCE_MAX_BYTES,
   type DisplaySize,

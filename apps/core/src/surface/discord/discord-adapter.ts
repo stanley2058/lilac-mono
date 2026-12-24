@@ -86,9 +86,15 @@ import {
   type SurfaceChannelScope,
   type SurfaceFallbackCapture,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import { createDiscordEntityMapper, type EntityMapper } from "../../entity/entity-mapper";
-import { DiscordSurfaceStore, type DbDiscordMessageRelation } from "../store/discord-surface-store";
-import { splitByDiscordWindowOldestToNewest } from "./merge-window";
+import {
+  createDiscordEntityMapper,
+  type EntityMapper,
+} from "@stanley2058/lilac-discord-store/entity-mapper";
+import {
+  DiscordSurfaceStore,
+  type DbDiscordMessageRelation,
+} from "@stanley2058/lilac-discord-store/discord-surface-store";
+import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
 import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
@@ -249,7 +255,7 @@ export function classifyDiscordSurfaceNotFound(
   return classified instanceof SurfaceMessageNotFound ? classified : null;
 }
 import { isDiscordChannelAllowed } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
-import { buildDiscordSessionDividerText } from "./discord-session-divider";
+import { buildDiscordSessionDividerText } from "@stanley2058/lilac-discord-store/discord-session-divider";
 import {
   formatDiscordMessageRequestId,
   formatDiscordSlashRequestId,
@@ -308,7 +314,7 @@ import {
   type DiscordRelayOutputRecorder,
   type DiscordRelayRaw,
   type DiscordRelaySource,
-} from "./discord-relay";
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import type { DiscordContextReportProvider } from "./discord-context-command";
 
 export {

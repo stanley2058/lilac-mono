@@ -1,6 +1,6 @@
 import { Result } from "better-result";
 import type { ResourcePreview } from "@stanley2058/lilac-client-protocol";
-import { nativeFailure, type NativeStoreFailure } from "./errors";
+import { nativeFailure, type NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 
 export const NATIVE_TEXT_PREVIEW_BYTES = 65_536;
 

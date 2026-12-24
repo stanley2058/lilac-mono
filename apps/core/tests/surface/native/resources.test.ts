@@ -1,15 +1,15 @@
 import { heic, wideHeic } from "../../../../../packages/transcript/tests/resource/heic-fixture";
 import { buildThreadSummaryModelMessages } from "../../../src/conversation/thread-service";
 import { hydrateNativeConversationAttachments } from "../../../src/surface/native/conversation-attachments";
-import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
-import { nativeUserDisplay } from "../../../src/surface/native/identity";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
+import { nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { authFailure } from "../../../src/surface/native/auth";
-import { nativeFailure } from "../../../src/surface/native/errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
-import { NativeStore } from "../../../src/surface/native/store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   NativeResourceService,
   NativeUploadSettlementFailed,

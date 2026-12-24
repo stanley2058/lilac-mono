@@ -1,4 +1,4 @@
-import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
+import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import type { JobService, JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import { NativeQuestions } from "./questions";
@@ -7,7 +7,11 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import { nativeStoreTransaction, type NativeMessageLink, type NativeStoreError } from "./store";
+import {
+  nativeStoreTransaction,
+  type NativeMessageLink,
+  type NativeStoreError,
+} from "@stanley2058/lilac-native-store/store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeOutputPublisher } from "./output";
@@ -48,12 +52,12 @@ import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transc
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
-import { agentIdentity } from "./identity";
+import { agentIdentity } from "@stanley2058/lilac-native-store/identity";
 import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
 import { createNativeExecution, type NativeRunnerControl } from "./execution";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { createNativeGateway } from "./gateway";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
@@ -86,8 +90,8 @@ import {
   type ExternalOutputs,
 } from "./search-external";
 import { hydrateNativeConversationAttachments } from "./conversation-attachments";
-import { NativeSearchStore } from "./store-search";
-import { NativeSurfaceStore } from "./store-surface";
+import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 export function nativeRuntimeFailureToHost(error: Error): never {
   throw error;

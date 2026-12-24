@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Result } from "better-result";
 import { authFailure, nativeBearer, type NativeAuthenticator, type NativePrincipal } from "./auth";
 import type { NativeExecution } from "./execution";
-import type { NativeStore } from "./store";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 export const NATIVE_OPERATOR_PORT = 8788;
 export const OPERATOR_GRACE_MS = 30_000;

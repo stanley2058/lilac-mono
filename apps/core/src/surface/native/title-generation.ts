@@ -7,8 +7,8 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { nativeFailure } from "./errors";
-import type { NativeStore } from "./store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const titleSchema = z.strictObject({
   title: z

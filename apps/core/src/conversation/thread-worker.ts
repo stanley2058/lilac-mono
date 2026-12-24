@@ -25,8 +25,8 @@ import {
   type ConversationThreadRunSummarizationInput,
 } from "./thread-service";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
-import type { DiscordAttachmentMeta } from "../surface/discord/discord-attachment";
-import { projectDiscordMessage } from "../surface/discord/discord-message-projection";
+import type { DiscordAttachmentMeta } from "@stanley2058/lilac-discord-store/discord-attachment";
+import { projectDiscordMessage } from "@stanley2058/lilac-discord-store/discord-message-projection";
 import {
   createWorkerMemoryTracker,
   DEFAULT_SUMMARIZATION_WORKER_MAX_ISOLATE_BYTES,

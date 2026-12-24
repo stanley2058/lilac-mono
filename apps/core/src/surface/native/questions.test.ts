@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { nativeContract, replayReplySchema } from "@stanley2058/lilac-client-protocol";
 import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeQuestions } from "./questions";
 import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 

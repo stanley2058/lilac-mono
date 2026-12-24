@@ -7,7 +7,7 @@ import { startDiscordSearchIndexer } from "../../../src/surface/discord/discord-
 import type {
   DiscordSearchIndexedMessage,
   DiscordSearchMessageMutation,
-} from "../../../src/surface/store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-search-store";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
 class FakeAdapter {

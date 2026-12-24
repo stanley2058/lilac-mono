@@ -16,7 +16,10 @@ import {
   formatGenericRequestId,
   formatQueuedRequestId,
 } from "@stanley2058/lilac-surface-contracts/request-ids";
-import { sanitizeUserToken, stripLeadingBotMentionPrefix } from "./directives";
+import {
+  sanitizeUserToken,
+  stripLeadingBotMentionPrefix,
+} from "@stanley2058/lilac-discord-store/directives";
 
 export type SessionMode = "mention" | "active";
 

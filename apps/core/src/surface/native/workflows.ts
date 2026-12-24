@@ -6,10 +6,10 @@ import {
   buildWorkflowProgressCard,
   buildWorkflowProgressViewResult,
 } from "@stanley2058/lilac-workflow/workflow-progress-view";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import type { NativeStore } from "./store";
-import type { NativeSurfaceStore } from "./store-surface";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
+import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 type WorkflowRunPage = { items: WorkflowRunSummary[]; nextCursor?: string };
 

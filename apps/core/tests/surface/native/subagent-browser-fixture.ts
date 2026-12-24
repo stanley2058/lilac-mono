@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { Result } from "better-result";
 import { createNativeIntegrationFixture, integrationValue } from "./integration-fixture";
-import { seedNativeSubagent } from "./subagent-fixture";
+import { seedNativeSubagent } from "../../../../../packages/native-store/tests/subagent-fixture";
 
 const fixture = await createNativeIntegrationFixture({
   port: 8791,

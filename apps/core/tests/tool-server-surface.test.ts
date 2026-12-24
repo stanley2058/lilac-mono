@@ -24,7 +24,7 @@ import { GITHUB_AGENT_COMMENT_MARKER } from "../src/github/github-comment-marker
 import {
   DiscordSearchService,
   DiscordSearchStore,
-} from "../src/surface/store/discord-search-store";
+} from "@stanley2058/lilac-discord-store/discord-search-store";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
   SqliteTranscriptStore,

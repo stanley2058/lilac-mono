@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
-import { NativeStore } from "../../../src/surface/native/store";
-import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 import { NativeWorkflows } from "../../../src/surface/native/workflows";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-import { seedNativeSubagent } from "./subagent-fixture";
+import { seedNativeSubagent } from "../../../../../packages/native-store/tests/subagent-fixture";
 import { seedNativeWorkflowRun } from "../../../../../packages/workflow/tests/workflow-fixture";
 
 let database: Database;

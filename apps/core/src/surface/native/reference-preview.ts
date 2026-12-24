@@ -5,8 +5,8 @@ import type {
   ReplayCheckpoint,
 } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import type { NativeStoreResult } from "./store";
-import { nativeFailure } from "./errors";
+import type { NativeStoreResult } from "@stanley2058/lilac-native-store/store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 
 export type ReferencePage = {
   title: string;

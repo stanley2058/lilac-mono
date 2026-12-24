@@ -10,7 +10,7 @@ import {
 } from "@stanley2058/lilac-client-protocol";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { WorkflowOperation, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
-import { NativeStore } from "./store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeSubagents, subagentMessages, type SubagentSnapshot } from "./subagents";
 
 const databases: Database[] = [];

@@ -6,7 +6,7 @@ import {
   readNativeConversationAttachments,
   readNativeConversationTurnTimings,
   readNativeDmContextGapMs,
-} from "../surface/native/conversation-source";
+} from "@stanley2058/lilac-native-store/conversation-source";
 import { startsContextWindow } from "@stanley2058/lilac-client-protocol/outline";
 import {
   countAutoInjectRankingTokens,
@@ -44,17 +44,17 @@ import {
   type DecodedConversationThreadSummaryRow,
   type PersistedConversationThreadSummaryRow,
 } from "./thread-summary-persistence-codec";
-import { isDiscordSessionDividerText } from "../surface/discord/discord-session-divider";
-import { splitByDiscordWindowOldestToNewest } from "../surface/discord/merge-window";
-import { parseLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";
+import { isDiscordSessionDividerText } from "@stanley2058/lilac-discord-store/discord-session-divider";
+import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
+import { parseLeadingContinueDirective } from "@stanley2058/lilac-discord-store/directives";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
   CJK_RE,
   parseTextSearchQuery,
   type TextSearchQuery,
 } from "@stanley2058/lilac-utils/text-search-query";
-import type { DiscordSearchIndexedMessage } from "../surface/store/discord-search-store";
-import type { DiscordIndexedAttachmentMeta } from "../surface/discord/discord-attachment";
+import type { DiscordSearchIndexedMessage } from "@stanley2058/lilac-discord-store/discord-search-store";
+import type { DiscordIndexedAttachmentMeta } from "@stanley2058/lilac-discord-store/discord-attachment";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const SEARCH_LIMIT_MAX = 50;

@@ -5,8 +5,8 @@ import {
   type ConversationThreadSummaryAttachment,
 } from "../../conversation/thread-service";
 import { consumeVerifiedResourceRead } from "@stanley2058/lilac-transcript/resource/service";
-import type { NativeStore } from "./store";
-import type { NativeSurfaceStore } from "./store-surface";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
+import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 import type { NativeResourceService } from "./resources";
 import { canInlineConversationAttachment } from "@stanley2058/lilac-transcript/resource/inline-attachment";
 

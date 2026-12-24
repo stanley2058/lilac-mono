@@ -2,7 +2,7 @@ import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapte
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { buildAssistantOnlyMessageFromTranscript } from "../request-composition/normalization";
-import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
+import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 
 import { compareMessagePosition, normalizeGateText } from "./common";
 import type { BufferedMessage } from "./gate";

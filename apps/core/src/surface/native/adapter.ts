@@ -1,5 +1,5 @@
 import { heartbeatDeferredHandoffRequestId } from "@stanley2058/lilac-transcript/heartbeat-handoff";
-import { isNativeServiceMessage } from "./message-ownership";
+import { isNativeServiceMessage } from "@stanley2058/lilac-native-store/message-ownership";
 import { randomUUID } from "node:crypto";
 import {
   displayMessageSchema,
@@ -48,8 +48,11 @@ import type {
   SurfaceSessionParticipantsResult,
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { NativeResourceService, NativeResourceError } from "./resources";
-import type { NativeStore, NativeStoreError } from "./store";
-import type { NativeSurfaceStore, NativeSurfaceMessage } from "./store-surface";
+import type { NativeStore, NativeStoreError } from "@stanley2058/lilac-native-store/store";
+import type {
+  NativeSurfaceStore,
+  NativeSurfaceMessage,
+} from "@stanley2058/lilac-native-store/store-surface";
 
 export type NativeAdapterRequest = {
   readonly principalId: string;

@@ -48,7 +48,10 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { normalizeDiscordRaw, type NormalizedDiscordRaw } from "./discord-raw-normalizer";
+import {
+  normalizeDiscordRaw,
+  type NormalizedDiscordRaw,
+} from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   CoreOwnedBlobIntegrityError,
@@ -118,8 +121,8 @@ import {
   publishSurfaceOutputReanchor as publishSurfaceOutputReanchorImpl,
   resolveCorrelatedOriginMessage,
 } from "./discord-request-router/publish";
-import type { DiscordAttachmentCacheAccess } from "./discord-attachment";
-import type { DiscordMessageCacheAccess } from "../store/discord-search-store";
+import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
+import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   ResourceIdCollisionExhausted,
   ResourceStoreFailure,
@@ -144,12 +147,12 @@ import {
   type DiscordRelayAdmission,
   type DiscordRelayOutputRecorder,
   type DiscordRelayRaw,
-} from "./discord-relay";
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
-} from "./discord-request-router/directives";
+} from "@stanley2058/lilac-discord-store/directives";
 import {
   isDiscordContextTextCommand,
   type DiscordContextReportProvider,

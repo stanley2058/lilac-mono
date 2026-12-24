@@ -8,8 +8,8 @@ import {
   parseCoreConfigV2ToUniversal,
   parseCoreConfigV3ToUniversal,
 } from "@stanley2058/lilac-utils";
-import { decodeNativeRecord } from "../../../src/surface/native/codec";
-import { NativeStore } from "../../../src/surface/native/store";
+import { decodeNativeRecord } from "@stanley2058/lilac-native-store/codec";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { createNativeIntegrationFixture } from "./integration-fixture";
 
 const initial = {

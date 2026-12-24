@@ -1,5 +1,5 @@
 import { isMarkedGithubAgentComment } from "../../github/github-comment-marker";
-import type { DiscordSearchService } from "../../surface/store/discord-search-store";
+import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";
 import fs from "node:fs/promises";
@@ -65,11 +65,11 @@ import {
   inferMimeTypeFromFilename,
   resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
-import type { DiscordAttachmentMeta } from "../../surface/discord/discord-attachment";
+import type { DiscordAttachmentMeta } from "@stanley2058/lilac-discord-store/discord-attachment";
 import {
   projectDiscordMessage,
   getDiscordMessageKind,
-} from "../../surface/discord/discord-message-projection";
+} from "@stanley2058/lilac-discord-store/discord-message-projection";
 import {
   resolveDiscordReferencedMessage,
   resolveDiscordReferencedMessages,

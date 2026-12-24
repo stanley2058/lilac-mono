@@ -3,9 +3,12 @@ import type { BusMessageV2, CorePrimaryLineageV2 } from "@stanley2058/lilac-even
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
-import type { DiscordAttachmentCacheAccess, DiscordAttachmentMeta } from "../discord-attachment";
-import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
-import type { DiscordRelayRaw } from "../discord-relay";
+import type {
+  DiscordAttachmentCacheAccess,
+  DiscordAttachmentMeta,
+} from "@stanley2058/lilac-discord-store/discord-attachment";
+import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
+import type { DiscordRelayRaw } from "@stanley2058/lilac-discord-store/discord-relay";
 
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";

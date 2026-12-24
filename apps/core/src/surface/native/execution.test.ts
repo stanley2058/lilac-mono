@@ -15,7 +15,7 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { selectNativeRunMessages } from "./turn-transcript";
-import { NATIVE_AUTO_STEER_COMMAND_PREFIX } from "./store";
+import { NATIVE_AUTO_STEER_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import { createNativeThreadControl } from "./thread-control";
 import { parseNativeRequestMetadata } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import {

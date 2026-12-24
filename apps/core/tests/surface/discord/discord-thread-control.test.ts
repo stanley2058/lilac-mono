@@ -7,7 +7,7 @@ import {
   discordRelayNonce,
   type DiscordRelayPort,
   type DiscordRouterView,
-} from "../../../src/surface/discord/discord-relay";
+} from "@stanley2058/lilac-discord-store/discord-relay";
 import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { createDiscordThreadControl } from "../../../src/surface/discord/discord-thread-control";

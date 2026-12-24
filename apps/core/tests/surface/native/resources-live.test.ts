@@ -7,7 +7,7 @@ import { join, relative as relativePath } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { FileSystem } from "@stanley2058/lilac-fs";
 import { Result } from "better-result";
-import { NativeStore } from "../../../src/surface/native/store";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   NativeLiveFileService,
   rewriteNativePublishedFileLinks,

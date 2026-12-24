@@ -5,8 +5,8 @@ import { Result } from "better-result";
 import { z } from "zod";
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import { bindMcpToolToSession } from "@stanley2058/lilac-mcp/session-context";
-import { nativeFailure } from "./errors";
-import type { NativeStore } from "./store";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { connectBinaryWebSocket } from "@stanley2058/lilac-utils/binary-relay";
 import { hashMcpSession, LILAC_SESSION_HEADER } from "@stanley2058/lilac-mcp/session-context";
 

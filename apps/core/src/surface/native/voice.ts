@@ -17,7 +17,7 @@ import {
   type ResolvedTranscriptionModel,
 } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { nativeFailure } from "./errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const CLEANUP_TIMEOUT_MS = 30_000;
