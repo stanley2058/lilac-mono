@@ -886,12 +886,12 @@ export const coreManifest: Manifest<P> = {
             {
               path: "agent.transcriptRetention.maxAge",
               label: "Keep for",
-              help: "Deletes completed request transcripts older than this duration. A web thread keeps all of its transcripts until its last run is this old. In a DM, the transcript of each turn is deleted on its own. The messages stay, but later runs no longer see the tool calls of a deleted transcript. Applies independently of Keep at most; `mo` equals 30 days, and no limit turns off age pruning.",
+              help: "Deletes run transcripts older than this, dropping tool-call history while keeping messages. Web threads expire after their last run; DM turns expire individually.",
             },
             {
               path: "agent.transcriptRetention.maxRequests",
               label: "Keep at most",
-              help: "Maximum completed request transcripts to keep. Transcripts that a conversation still uses are exempt from this limit and do not count. Applies independently of Keep for; use no limit to remove the count cap.",
+              help: "Maximum run transcripts to keep before pruning the oldest. Transcripts still used by a conversation aren't counted or deleted.",
             },
           ],
         },
