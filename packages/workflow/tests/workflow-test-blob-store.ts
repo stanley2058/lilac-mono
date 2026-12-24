@@ -4,7 +4,7 @@ import {
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
 
-import type { WorkflowArtifactReference } from "../../src/workflow/workflow-domain";
+import type { WorkflowArtifactReference } from "../src/workflow-domain";
 
 export async function createWorkflowTestBlobStore(): Promise<BlobStore> {
   const created = await createMemoryBlobStore();

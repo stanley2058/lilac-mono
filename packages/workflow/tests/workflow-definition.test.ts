@@ -4,7 +4,7 @@ import {
   canonicalJson,
   validateWorkflowArgsUnchecked,
   validateWorkflowSourceUnchecked,
-} from "../../src/workflow/workflow-definition";
+} from "../src/workflow-definition";
 
 const validateWorkflowArgsResult = validateWorkflowArgsUnchecked;
 const validateWorkflowSourceResult = validateWorkflowSourceUnchecked;

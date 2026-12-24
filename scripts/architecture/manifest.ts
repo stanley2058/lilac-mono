@@ -400,6 +400,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/utils", "@stanley2058/lilac-utils"],
   ["packages/mcp", "@stanley2058/lilac-mcp"],
   ["packages/surface-contracts", "@stanley2058/lilac-surface-contracts"],
+  ["packages/workflow", "@stanley2058/lilac-workflow"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -433,7 +434,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
     "apps/core/src/resource/image-preview.ts",
     "apps/core/src/surface/native/resources.ts",
     "apps/core/src/tool-server/tools/attachment.ts",
-    "apps/core/src/workflow/workflow-artifact-store.ts",
+    "packages/workflow/src/workflow-artifact-store.ts",
     "packages/tool-results/src/blob-tool-result-artifact-store.ts",
     "apps/core/src/transcript/stored-message-materialization.ts",
     "apps/core/scripts/blob-benchmark-target.ts",
@@ -2975,12 +2976,12 @@ const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
 
 const CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/workflow/workflow-artifact-persistence-codec.ts",
+    module: "packages/workflow/src/workflow-artifact-persistence-codec.ts",
     exportName: "decodeWorkflowValueArtifact",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/workflow/workflow-artifact-persistence-codec.ts",
+    module: "packages/workflow/src/workflow-artifact-persistence-codec.ts",
     exportName: "workflowValueArtifactCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -3010,12 +3011,12 @@ const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER = {
 
 const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
   identity: {
-    module: "apps/core/src/workflow/workflow-persistence-codec.ts",
+    module: "packages/workflow/src/workflow-persistence-codec.ts",
     exportName: "decodeWorkflowPersistenceRow",
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/workflow/workflow-persistence-codec.ts",
+    module: "packages/workflow/src/workflow-persistence-codec.ts",
     exportName: "workflowPersistenceRowCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -3048,7 +3049,7 @@ const CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS = [
   "decodeWorkflowActionOutboxRow",
   "decodeWorkflowArtifactRow",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "apps/core/src/workflow/workflow-store-rows.ts", exportName },
+  identity: { module: "packages/workflow/src/workflow-store-rows.ts", exportName },
   codecs: [CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity],
 }));
 
@@ -3089,13 +3090,13 @@ const CORE_WORKFLOW_STORE_READ_RESULT_APIS = [
   "DurableWorkflowStore.getWorkflowArtifactPublication",
   "DurableWorkflowStore.listWorkflowArtifactPublications",
 ].map((exportName) => ({
-  module: "apps/core/src/workflow/durable-workflow-store.ts",
+  module: "packages/workflow/src/durable-workflow-store.ts",
   exportName,
 }));
 
 const CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER = {
   identity: {
-    module: "apps/core/src/workflow/workflow-artifact-store.ts",
+    module: "packages/workflow/src/workflow-artifact-store.ts",
     exportName: "readWorkflowValueArtifact",
   },
   codecs: [CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity],
@@ -3276,23 +3277,23 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     exportName,
   })),
   {
-    module: "apps/core/src/workflow/durable-workflow-store.ts",
+    module: "packages/workflow/src/durable-workflow-store.ts",
     exportName: "DurableWorkflowStore.createInvocation",
   },
   {
-    module: "apps/core/src/workflow/durable-workflow-store.ts",
+    module: "packages/workflow/src/durable-workflow-store.ts",
     exportName: "DurableWorkflowStore.applySurfaceAction",
   },
   {
-    module: "apps/core/src/workflow/durable-workflow-store.ts",
+    module: "packages/workflow/src/durable-workflow-store.ts",
     exportName: "runWorkflowTransaction",
   },
   {
-    module: "apps/core/src/workflow/workflow-migrations.ts",
+    module: "packages/workflow/src/workflow-migrations.ts",
     exportName: "applyWorkflowSchemaMigrations",
   },
   {
-    module: "apps/core/src/workflow/workflow-migrations.ts",
+    module: "packages/workflow/src/workflow-migrations.ts",
     exportName: "applyWorkflowBlobStorageSchema26Migration",
   },
   ...[
@@ -3378,7 +3379,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-action-resolver.ts",
+      module: "packages/workflow/src/workflow-action-resolver.ts",
       exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3386,7 +3387,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-engine.ts",
+      module: "packages/workflow/src/workflow-engine.ts",
       exportName: "WorkflowEngine.subscribeLifecycle",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3394,7 +3395,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-engine.ts",
+      module: "packages/workflow/src/workflow-engine.ts",
       exportName: "WorkflowEngine.startWakeSubscription",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3402,7 +3403,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-engine.ts",
+      module: "packages/workflow/src/workflow-engine.ts",
       exportName: "WorkflowEngine.waitForAgentRequest",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3410,7 +3411,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.start",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3418,7 +3419,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.ensureChildOutputSubscription",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3426,7 +3427,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.replayChildToolCalls",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3434,7 +3435,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-progress-projector.ts",
+      module: "packages/workflow/src/workflow-progress-projector.ts",
       exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -3442,7 +3443,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-wait-resolver.ts",
+      module: "packages/workflow/src/workflow-wait-resolver.ts",
       exportName: "WorkflowWaitResolver.startWorkflowWaitSubscriptionResult",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
@@ -4123,7 +4124,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
       ...routeRegistrations<BoundaryDecoder>(root, [
         {
           identity: {
-            module: "apps/core/src/workflow/workflow-call-input.ts",
+            module: "packages/workflow/src/workflow-call-input.ts",
             exportName: "decodeWorkflowCallInput",
           },
           category: "projection" as const,
@@ -4229,14 +4230,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeWorkflowPersistenceRow",
         ].map((exportName) => ({
           identity: {
-            module: "apps/core/src/workflow/workflow-persistence-codec.ts",
+            module: "packages/workflow/src/workflow-persistence-codec.ts",
             exportName,
           },
           category: "persistence" as const,
         })),
         {
           identity: {
-            module: "apps/core/src/workflow/workflow-migrations.ts",
+            module: "packages/workflow/src/workflow-migrations.ts",
             exportName: "decodeStagedWorkflowArtifactReference",
           },
           category: "persistence",
@@ -4278,14 +4279,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/workflow/workflow-action-resolver.ts",
+            module: "packages/workflow/src/workflow-action-resolver.ts",
             exportName: "decodeWorkflowActionOutboxEvent",
           },
           category: "persistence",
         },
         {
           identity: {
-            module: "apps/core/src/workflow/workflow-action-resolver.ts",
+            module: "packages/workflow/src/workflow-action-resolver.ts",
             exportName: "decodeWorkflowSurfaceAction",
           },
           category: "projection",
@@ -5044,7 +5045,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "commitAdoptedPublication.useConcurrentCanonical",
           "reconcilePublication",
         ].map((exportName) => ({
-          module: "apps/core/src/workflow/workflow-artifact-store.ts",
+          module: "packages/workflow/src/workflow-artifact-store.ts",
           exportName,
         })),
         ...[
@@ -5052,7 +5053,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "completeWorkflowArtifactPublication",
           "removeWorkflowArtifactPublication",
         ].map((method) => ({
-          module: "apps/core/src/workflow/durable-workflow-store.ts",
+          module: "packages/workflow/src/durable-workflow-store.ts",
           exportName: `DurableWorkflowStore.${method}`,
         })),
         ...CORE_SQLITE_TRANSACTION_CONSUMERS.map(({ identity }) => identity),
@@ -5205,23 +5206,23 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: "validateHttpHeaders",
         },
         {
-          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          module: "packages/workflow/src/workflow-action-resolver.ts",
           exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
         },
         {
-          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          module: "packages/workflow/src/workflow-action-resolver.ts",
           exportName: "startWorkflowActionResolver.stopWorkflowActionSubscriptionResult",
         },
         {
-          module: "apps/core/src/workflow/workflow-action-resolver.ts",
+          module: "packages/workflow/src/workflow-action-resolver.ts",
           exportName: "captureWorkflowActionOutboxPublication",
         },
         {
-          module: "apps/core/src/workflow/workflow-progress-projector.ts",
+          module: "packages/workflow/src/workflow-progress-projector.ts",
           exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
         },
         {
-          module: "apps/core/src/workflow/workflow-progress-projector.ts",
+          module: "packages/workflow/src/workflow-progress-projector.ts",
           exportName: "WorkflowProgressProjector.stopWorkflowProgressSubscriptionResult",
         },
         ...[
@@ -5239,27 +5240,27 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "reconcileTimersResult",
           "captureWorkflowWaitResolverWakeupPublication",
         ].map((exportName) => ({
-          module: "apps/core/src/workflow/workflow-wait-resolver.ts",
+          module: "packages/workflow/src/workflow-wait-resolver.ts",
           exportName: `WorkflowWaitResolver.${exportName}`,
         })),
         {
-          module: "apps/core/src/workflow/workflow-engine.ts",
+          module: "packages/workflow/src/workflow-engine.ts",
           exportName: "WorkflowEngine.startWakeSubscription",
         },
         {
-          module: "apps/core/src/workflow/workflow-engine.ts",
+          module: "packages/workflow/src/workflow-engine.ts",
           exportName: "runWorkflowTimerTick",
         },
         {
-          module: "apps/core/src/workflow/workflow-engine.ts",
+          module: "packages/workflow/src/workflow-engine.ts",
           exportName: "captureWorkflowTerminalReceiptAdoption",
         },
         {
-          module: "apps/core/src/workflow/workflow-engine.ts",
+          module: "packages/workflow/src/workflow-engine.ts",
           exportName: "captureWorkflowIdleCancellationPublication",
         },
         {
-          module: "apps/core/src/workflow/workflow-engine.ts",
+          module: "packages/workflow/src/workflow-engine.ts",
           exportName: "fetchWorkflowTerminalReceipt",
         },
       ]),
@@ -5402,7 +5403,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "954d8811abff68b29af987c01fe2eb2c5f04c8107d0e747689d0b90e621a507b";
+  "0cf38f7b99f50d5adfbf668f7d57d4ca53fe175ae374ad9d86586545c7c28fe5";
 
 export const architectureManifest = {
   version: 1,

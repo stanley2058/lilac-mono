@@ -28,7 +28,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import { computeNextCronAtMs } from "../workflow/cron";
+import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
 
 type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;
 

@@ -32,6 +32,7 @@ type Workspace = {
   readonly dir: string;
   readonly name: string;
   readonly dependencies: readonly string[];
+  readonly isolatedTests: boolean;
 };
 
 type Options = {
@@ -66,7 +67,10 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "apps/installer": 2,
   "packages/event-bus": 1,
   "packages/fs": 2,
+  "packages/mcp": 2,
+  "packages/surface-contracts": 2,
   "packages/utils": 2,
+  "packages/workflow": 2,
 };
 
 const CPUS = availableParallelism();
@@ -104,7 +108,8 @@ export async function discoverWorkspaces(root = ROOT): Promise<Workspace[]> {
         const target = dirByName.get(name);
         return target ? [target] : [];
       });
-      return { dir, name: String(manifest.name), dependencies };
+      const isolatedTests = Object.hasOwn(manifest.scripts ?? {}, "test:isolated");
+      return { dir, name: String(manifest.name), dependencies, isolatedTests };
     })
     .toSorted((left, right) => left.dir.localeCompare(right.dir));
 }
@@ -178,9 +183,9 @@ export function buildGates(
         "bun",
         `--cwd=${workspace.dir}`,
         "run",
-        // Local Core workers share modules across test files. CI gives each file its own, which
-        // exposes a test that passes only because of an earlier file.
-        core && options.mode === "ci" ? "test:isolated" : "test",
+        // Local workers share modules across test files. CI gives each file its own, which exposes a
+        // test that passes only because of an earlier file.
+        workspace.isolatedTests && options.mode === "ci" ? "test:isolated" : "test",
         "--",
         "--only-failures",
         ...shard,

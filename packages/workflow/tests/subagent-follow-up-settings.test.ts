@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 
-import { followUpRunSettings } from "../../src/workflow/subagent-follow-up";
-import type { WorkflowRequestPolicy } from "../../src/workflow/workflow-request-authority";
+import { followUpRunSettings } from "../src/subagent-follow-up";
+import type { WorkflowRequestPolicy } from "../src/workflow-request-authority";
 
 const policy = {
   model: "fast",

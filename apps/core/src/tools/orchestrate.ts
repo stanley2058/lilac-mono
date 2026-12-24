@@ -24,16 +24,16 @@ import {
 } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { SubagentReader } from "../surface/native/subagents";
-import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
-import { followUpRunSettings } from "../workflow/subagent-follow-up";
-import { sha256 } from "../workflow/workflow-definition";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { followUpRunSettings } from "@stanley2058/lilac-workflow/subagent-follow-up";
+import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
 import {
   SUBAGENT_RUN_ID_PREFIX,
   type WorkflowOperation,
   type WorkflowRun,
-} from "../workflow/workflow-domain";
-import type { WorkflowProgressCardService } from "../workflow/workflow-progress-projector";
-import { cancelWorkflowRun } from "../workflow/workflow-run-cancel";
+} from "@stanley2058/lilac-workflow/workflow-domain";
+import type { WorkflowProgressCardService } from "@stanley2058/lilac-workflow/workflow-progress-projector";
+import { cancelWorkflowRun } from "@stanley2058/lilac-workflow/workflow-run-cancel";
 import {
   createAgentTargets,
   denied,
@@ -52,7 +52,7 @@ import {
   buildSubagentDelegationRegistration,
   type SubagentDelegationHandle,
   type SubagentDelegationRegistration,
-} from "../workflow/subagent-delegation";
+} from "@stanley2058/lilac-workflow/subagent-delegation";
 import {
   delegablePermissionProfiles,
   MODEL_PROVIDER_OPTIONS_DESCRIPTION,

@@ -2,7 +2,7 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { expect, test } from "bun:test";
 import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
-import { seedNativeWorkflowRun } from "./workflow-fixture";
+import { seedNativeWorkflowRun } from "../../../../../packages/workflow/tests/workflow-fixture";
 
 function fixtureModel(mode: "sync" | "deferred") {
   return new MockLanguageModelV4({

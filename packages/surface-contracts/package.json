@@ -33,7 +33,8 @@
     "./types": "./src/types.ts"
   },
   "scripts": {
-    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate"
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun test --parallel=2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"

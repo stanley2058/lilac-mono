@@ -9,8 +9,11 @@ import type { ModelMessage } from "ai";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 import { isGeneratedMessage } from "@stanley2058/lilac-agent";
-import type { DurableWorkflowStore, SubagentFollowUp } from "../../workflow/durable-workflow-store";
-import type { WorkflowRun } from "../../workflow/workflow-domain";
+import type {
+  DurableWorkflowStore,
+  SubagentFollowUp,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
+import type { WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import type { TranscriptStore } from "../../transcript/transcript-store";
 import type { NativeStore } from "./store";
 import type { NativeAgentStreamRecord } from "./codec";

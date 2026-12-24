@@ -5,19 +5,19 @@ import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import {
   canonicalJsonSha256,
   sha256,
   WORKFLOW_RUNTIME_VERSION,
-} from "../../src/workflow/workflow-definition";
+} from "@stanley2058/lilac-workflow/workflow-definition";
 import type {
   WorkflowOperation,
   WorkflowRevision,
   WorkflowRun,
-} from "../../src/workflow/workflow-domain";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
-import { workflowSourceArtifactReferenceForTest } from "../workflow/workflow-test-blob-store";
+} from "@stanley2058/lilac-workflow/workflow-domain";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
+import { workflowSourceArtifactReferenceForTest } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 
 export const CONFIG = parseCoreConfigV3ToUniversal({ configVersion: 3 });
 // The catalog lists claude-code only where its credentials exist, so CI pins it.

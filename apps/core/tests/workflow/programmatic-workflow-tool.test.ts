@@ -17,11 +17,11 @@ import {
 
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
-import { writeWorkflowValueArtifact } from "../../src/workflow/workflow-artifact-store";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { workflowStoreValue } from "./workflow-store-test-helpers";
-import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { writeWorkflowValueArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
+import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 

@@ -10,18 +10,18 @@ import {
 import {
   subscribeForTest,
   type TestRawMessageHandler,
-} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+} from "../../event-bus/tests/helpers/result-raw-bus";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import {
   createWorkflowTestBlobStore,
   workflowArtifactReferenceForTest,
 } from "./workflow-test-blob-store";
-import { canonicalJsonSha256, sha256 } from "../../src/workflow/workflow-definition";
-import { type WorkflowCompletionTarget } from "../../src/workflow/workflow-domain";
+import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
+import { type WorkflowCompletionTarget } from "../src/workflow-domain";
 import {
   compileWorkflowSourceResult,
   parseWorkflowCallSiteManifestUnchecked,
-} from "../../src/workflow/workflow-source-compiler";
+} from "../src/workflow-source-compiler";
 
 export function compileWorkflowSource(source: string, sourceSha256: string): string {
   const result = compileWorkflowSourceResult(source, sourceSha256);

@@ -2,7 +2,7 @@ import { Result } from "better-result";
 
 import { decodeHeic, isHeic, MAX_IMAGE_PIXELS } from "../../resource/heic";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { Semaphore } from "../../workflow/workflow-semaphore";
+import { Semaphore } from "@stanley2058/lilac-workflow/workflow-semaphore";
 
 /** Long edge of the web display copy: sharp in message tiles on 3x displays at about 30 KB. */
 export const DISPLAY_IMAGE_EDGE = 1024;

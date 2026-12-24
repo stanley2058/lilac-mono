@@ -12,9 +12,9 @@ import type {
   ThreadControlCaller,
 } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
-import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
-import { sha256 } from "../workflow/workflow-definition";
-import type { WorkflowOperation, WorkflowRun } from "../workflow/workflow-domain";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
+import type { WorkflowOperation, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export class TargetInputInvalid extends TaggedError("TargetInputInvalid")<{

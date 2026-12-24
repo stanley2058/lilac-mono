@@ -1,8 +1,8 @@
-import { workflowStoreValue } from "./workflow-store-test-helpers";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   createWorkflowTestBlobStore,
   workflowValueArtifactReferenceForTest,
-} from "./workflow-test-blob-store";
+} from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Result } from "better-result";
 import { Logger } from "@stanley2058/simple-module-logger";
@@ -26,23 +26,23 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import type { TrustedSubagentDelegationRegistration } from "../../src/workflow/subagent-delegation";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import type { TrustedSubagentDelegationRegistration } from "@stanley2058/lilac-workflow/subagent-delegation";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import {
   applyWorkflowLiveParentDeliveryPolicy,
   WorkflowLiveParentBridge,
   WorkflowLiveParentChildActivityFailed,
   WorkflowLiveParentRunEventFailed,
-} from "../../src/workflow/workflow-live-parent-bridge";
-import { WorkflowSubagentDispatcher } from "../../src/workflow/workflow-subagent-dispatcher";
-import { WorkflowEngine } from "../../src/workflow/workflow-engine";
-import { readWorkflowSourceArtifact } from "../../src/workflow/workflow-artifact-store";
+} from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { readWorkflowSourceArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
 import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 const roots: string[] = [];

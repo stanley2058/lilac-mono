@@ -2378,8 +2378,8 @@ describe.concurrent("permanent architecture governance", () => {
     );
     for (const required of [
       "apps/core/src/surface/bridge/bus-agent-runner.ts#startBusAgentRunner:subscribeTopic",
-      "apps/core/src/workflow/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
-      "apps/core/src/workflow/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
+      "packages/workflow/src/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
+      "packages/workflow/src/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
     ]) {
       expect(consumers).toContain(required);
     }
@@ -2396,7 +2396,7 @@ describe.concurrent("permanent architecture governance", () => {
     );
 
     for (const required of [
-      "apps/core/src/workflow/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->apps/core/src/workflow/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
+      "packages/workflow/src/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->packages/workflow/src/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
       "packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#decodeBlobToolResultArtifactMetadata->packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#blobToolResultArtifactMetadataCodecCases",
       "packages/utils/codex-oauth.ts#decodeCodexTokens->packages/utils/codex-oauth.ts#codexTokensCodecCases",
     ]) {
@@ -2418,7 +2418,7 @@ describe.concurrent("permanent architecture governance", () => {
       "apps/tui/src/auth.ts#decodeOperatorSession:wire",
       "apps/core/src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue:plugin",
       "apps/core/src/surface/bridge/bus-agent-runner/raw.ts#parseRequestControlFromRaw:projection",
-      "apps/core/src/workflow/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
+      "packages/workflow/src/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
       "apps/tool-bridge/client.ts#projectBridgeFailure:wire",
       "packages/plugin-runtime/server-tool-result.ts#decodeServerToolResult:plugin",
       "packages/plugin-runtime/server-tool-result.ts#transform.<callback@1>@2:plugin",
@@ -2943,7 +2943,10 @@ describe.concurrent("gate infrastructure", () => {
     const { devDependencies } = JSON.parse(
       readFileSync(path.join(REPOSITORY_ROOT, "package.json"), "utf8"),
     );
-    for (const crate of ["scripts/architecture/native", "apps/core/native/workflow-parser"]) {
+    for (const crate of [
+      "scripts/architecture/native",
+      "packages/workflow/native/workflow-parser",
+    ]) {
       const manifest = readFileSync(path.join(REPOSITORY_ROOT, crate, "Cargo.toml"), "utf8");
       const { dependencies } = Bun.TOML.parse(manifest) as {
         dependencies: Record<string, string | { version: string }>;

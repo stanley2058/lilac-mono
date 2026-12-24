@@ -1,15 +1,8 @@
-import type { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
-import type {
-  WorkflowOperation,
-  WorkflowRevision,
-  WorkflowRun,
-} from "../../../src/workflow/workflow-domain";
-import {
-  canonicalJsonSha256,
-  WORKFLOW_RUNTIME_VERSION,
-} from "../../../src/workflow/workflow-definition";
-import { normalizeWorkflowResourcePolicy } from "../../workflow/workflow-store-test-helpers";
-import { workflowArtifactReferenceForTest } from "../../workflow/workflow-test-blob-store";
+import type { DurableWorkflowStore } from "../src/durable-workflow-store";
+import type { WorkflowOperation, WorkflowRevision, WorkflowRun } from "../src/workflow-domain";
+import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../src/workflow-definition";
+import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
+import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
 
 export function seedNativeWorkflowRun(
   workflows: DurableWorkflowStore,

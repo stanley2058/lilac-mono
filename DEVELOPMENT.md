@@ -51,7 +51,7 @@ Discord channel/server allowlists before starting Core. The
 [config migrations](docs/core-config-migrations.md) documents version changes.
 
 Build the library that parses workflow scripts. Core does not start without it. This needs `cargo`.
-Build it again after you pull a change to `apps/core/native`:
+Build it again after you pull a change to `packages/workflow/native`:
 
 ```sh
 bun run build:workflow-parser
@@ -367,10 +367,10 @@ differences outside them.
 
 ### Workflow parser
 
-`apps/core/native/workflow-parser` is a Rust crate that builds the shared library Core loads through
+`packages/workflow/native/workflow-parser` is a Rust crate that builds the shared library Core loads through
 `bun:ffi` to check workflow scripts and find their host calls. `bun run build:workflow-parser` builds it
-into the crate's `dist` directory. Core's test script, `test:e2e` and the Docker image build it too. The library and
-`apps/core/src/workflow/workflow-parser.ts` ship together, so their JSON answers need no version.
+into the crate's `dist` directory. The workflow and Core test scripts, `test:e2e` and the Docker image build it too. The library and
+`packages/workflow/src/workflow-parser.ts` ship together, so their JSON answers need no version.
 
 The crate and the architecture lint both use the `tsrs` crates. When you upgrade `tsrs` in the root
 `package.json`, change the versions in both `Cargo.toml` files.

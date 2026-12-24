@@ -1,6 +1,9 @@
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
 import { Result } from "better-result";
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import {
+  normalizeWorkflowResourcePolicy,
+  workflowStoreValue,
+} from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -21,13 +24,13 @@ import {
   testDeliveryActions,
   type TestRawMessageHandler,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { canonicalJsonSha256, sha256 } from "../../src/workflow/workflow-definition";
-import { type WorkflowWait } from "../../src/workflow/workflow-domain";
-import { shouldSuppressRouterForWorkflowReply } from "../../src/workflow/workflow-router-suppression";
-import { WorkflowWaitResolver } from "../../src/workflow/workflow-wait-resolver";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { canonicalJsonSha256, sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
+import { type WorkflowWait } from "@stanley2058/lilac-workflow/workflow-domain";
+import { shouldSuppressRouterForWorkflowReply } from "@stanley2058/lilac-workflow/workflow-router-suppression";
+import { WorkflowWaitResolver } from "@stanley2058/lilac-workflow/workflow-wait-resolver";
+import { workflowArtifactReferenceForTest } from "../../../../packages/workflow/tests/workflow-test-blob-store";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
   readonly retiredGroups: Array<{

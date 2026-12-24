@@ -40,8 +40,8 @@ import {
 import type { SurfaceToolTargetRouting } from "@stanley2058/lilac-surface-contracts/protocol";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { TranscriptStore } from "../transcript/transcript-store";
-import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
-import type { WorkflowOperation, WorkflowRun } from "../workflow/workflow-domain";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import type { WorkflowOperation, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   createAgentTargets,
   denied,

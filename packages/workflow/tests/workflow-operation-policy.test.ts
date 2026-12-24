@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { canonicalJsonSha256 } from "../../src/workflow/workflow-definition";
-import { resolveWorkflowAgentOperationInputResult } from "../../src/workflow/workflow-operation-policy";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
+import { resolveWorkflowAgentOperationInputResult } from "../src/workflow-operation-policy";
 
 async function resolveWorkflowAgentOperationInput(
   input: Parameters<typeof resolveWorkflowAgentOperationInputResult>[0],

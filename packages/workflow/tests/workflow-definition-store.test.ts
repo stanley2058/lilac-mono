@@ -3,11 +3,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { WorkflowDefinitionStore } from "../../src/workflow/workflow-definition-store";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { WorkflowDefinitionStore } from "../src/workflow-definition-store";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
-import type { WorkflowArtifactReference } from "../../src/workflow/workflow-domain";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import type { WorkflowArtifactReference } from "../src/workflow-domain";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 
 async function storeResultValue<T>(
   resultPromise: Promise<import("better-result").Result<T, Error>>,

@@ -49,6 +49,7 @@
         "@stanley2058/lilac-surface-contracts": "workspace:*",
         "@stanley2058/lilac-tool-results": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
+        "@stanley2058/lilac-workflow": "workspace:*",
         "@stanley2058/simple-module-logger": "^0.0.4",
         "@tavily/core": "^0.7.2",
         "@types/jsdom": "^28.0.3",
@@ -56,7 +57,6 @@
         "ai": "^7.0.130",
         "ajv": "^8.20.0",
         "better-result": "catalog:",
-        "cron-parser": "^5.5.0",
         "discord.js": "^14.26.2",
         "elysia": "^1.4.29",
         "exa-js": "^2.11.0",
@@ -452,6 +452,28 @@
         "ai": "^7.0.130",
         "better-result": "catalog:",
         "yaml": "2.9.0",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+      },
+      "peerDependencies": {
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/workflow": {
+      "name": "@stanley2058/lilac-workflow",
+      "dependencies": {
+        "@stanley2058/lilac-blob-storage": "workspace:*",
+        "@stanley2058/lilac-client-protocol": "workspace:*",
+        "@stanley2058/lilac-coding-tools": "workspace:*",
+        "@stanley2058/lilac-event-bus": "workspace:*",
+        "@stanley2058/lilac-surface-contracts": "workspace:*",
+        "@stanley2058/lilac-tool-results": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
+        "ai": "^7.0.130",
+        "better-result": "catalog:",
+        "cron-parser": "^5.5.0",
         "zod": "^4.3.6",
       },
       "devDependencies": {
@@ -1174,6 +1196,8 @@
     "@stanley2058/lilac-utils": ["@stanley2058/lilac-utils@workspace:packages/utils"],
 
     "@stanley2058/lilac-web": ["@stanley2058/lilac-web@workspace:apps/web"],
+
+    "@stanley2058/lilac-workflow": ["@stanley2058/lilac-workflow@workspace:packages/workflow"],
 
     "@stanley2058/simple-module-logger": ["@stanley2058/simple-module-logger@0.0.4", "", {}, "sha512-fsovKnanqDc2vFroFfdKItu/t28KL8qk10YGzFEuBS4yVFceKD6DNY4LTRvsnGixxtVPV1CBm7QrbPEzHhKcow=="],
 

@@ -9,7 +9,7 @@ import { jsonObjectSchema } from "./workflow-domain";
 /** `bun run build:workflow-parser` puts the library here, in a checkout and in the image. */
 const LIBRARY_FILE = path.join(
   import.meta.dir,
-  `../../native/workflow-parser/dist/liblilac_workflow_parser.${suffix}`,
+  `../native/workflow-parser/dist/liblilac_workflow_parser.${suffix}`,
 );
 
 const definitionSchema = z.strictObject({

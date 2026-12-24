@@ -1,24 +1,27 @@
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { lilacEventTypes, type LilacMessageForTopic } from "@stanley2058/lilac-event-bus";
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import {
+  normalizeWorkflowResourcePolicy,
+  workflowStoreValue,
+} from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import {
   canonicalJsonSha256,
   WORKFLOW_RUNTIME_VERSION,
-} from "../../src/workflow/workflow-definition";
+} from "@stanley2058/lilac-workflow/workflow-definition";
 import {
   type WorkflowOperation,
   type WorkflowRevision,
   type WorkflowRun,
   type WorkflowSurfaceBinding,
-} from "../../src/workflow/workflow-domain";
+} from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   applyWorkflowBlobStorageSchema26Migration,
   applyWorkflowSchemaMigrations,
@@ -26,14 +29,14 @@ import {
   WORKFLOW_BLOB_MIGRATION_COMMAND,
   WORKFLOW_MIGRATION_VERSIONS,
   WORKFLOW_SCHEMA_VERSION,
-} from "../../src/workflow/workflow-migrations";
-import { workflowResolvedModelRequestSchema } from "../../src/workflow/workflow-request-authority";
-import { workflowSourceArtifactReferenceForTest } from "./workflow-test-blob-store";
+} from "../../../../packages/workflow/src/workflow-migrations";
+import { workflowResolvedModelRequestSchema } from "@stanley2058/lilac-workflow/workflow-request-authority";
+import { workflowSourceArtifactReferenceForTest } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { createLilacBus, type RawBus } from "@stanley2058/lilac-event-bus";
 import { z } from "zod";
-import { WorkflowEngine } from "../../src/workflow/workflow-engine";
-import { WorkflowWaitResolver } from "../../src/workflow/workflow-wait-resolver";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { WorkflowWaitResolver } from "@stanley2058/lilac-workflow/workflow-wait-resolver";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,

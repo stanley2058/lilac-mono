@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 
-import { validateWorkflowSourceUnchecked } from "../../src/workflow/workflow-definition";
+import { validateWorkflowSourceUnchecked } from "../src/workflow-definition";
 
 function validateWorkflowSource(input: Parameters<typeof validateWorkflowSourceUnchecked>[0]) {
   const result = validateWorkflowSourceUnchecked(input);
@@ -11,7 +11,7 @@ function validateWorkflowSource(input: Parameters<typeof validateWorkflowSourceU
 
 const SKILL_DIRECTORY = path.resolve(
   import.meta.dir,
-  "../../../../packages/utils/builtin-skills/workflow-authoring",
+  "../../utils/builtin-skills/workflow-authoring",
 );
 const SKILL_PATH = path.join(SKILL_DIRECTORY, "SKILL.md");
 

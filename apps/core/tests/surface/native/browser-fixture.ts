@@ -7,8 +7,8 @@ import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./int
 import type { seedNativeBrowserFixture } from "./browser-seed";
 import { restoreNativeBrowserSnapshot } from "./browser-snapshot";
 import type { NativeStore } from "../../../src/surface/native/store";
-import type { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
-import { seedNativeWorkflowRun } from "./workflow-fixture";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { seedNativeWorkflowRun } from "../../../../../packages/workflow/tests/workflow-fixture";
 import { seedNativeSubagent } from "./subagent-fixture";
 import type { SqliteTranscriptStore } from "../../../src/transcript/transcript-store";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";

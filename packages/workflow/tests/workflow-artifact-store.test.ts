@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
 
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import {
   deleteWorkflowArtifactIfUnreferenced,
   readWorkflowValueArtifact,
   writeWorkflowValueArtifact,
   WorkflowArtifactValueTooLarge,
-} from "../../src/workflow/workflow-artifact-store";
+} from "../src/workflow-artifact-store";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
-import type { JsonValue } from "../../src/workflow/workflow-domain";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import type { JsonValue } from "../src/workflow-domain";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 
 describe("workflow artifact store", () => {
   it("stores one durable blob for one content-addressed value identity", async () => {

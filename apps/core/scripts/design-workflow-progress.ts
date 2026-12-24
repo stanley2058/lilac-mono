@@ -1,11 +1,11 @@
-import type { WorkflowRevision, WorkflowRun } from "../src/workflow/workflow-domain";
+import type { WorkflowRevision, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   buildWorkflowProgressCard,
   renderWorkflowProgressView,
   toSurfaceActions,
   type WorkflowProgressCounts,
   type WorkflowProgressView,
-} from "../src/workflow/workflow-progress-view";
+} from "@stanley2058/lilac-workflow/workflow-progress-view";
 
 const now = Date.parse("2026-09-19T09:00:00Z");
 const hash = "a".repeat(64);

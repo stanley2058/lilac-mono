@@ -7,7 +7,7 @@ import { Result } from "better-result";
 
 import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createContextTool, type ContextToolOptions } from "../../src/tools/context";
-import { workflowStoreValue } from "../workflow/workflow-store-test-helpers";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   CONFIG,
   createTargetFixture,

@@ -17,12 +17,12 @@ import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-servi
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordRelayPolicy } from "../../src/surface/discord/discord-runtime-descriptor";
 import { bridgeBusToAdapter } from "../../src/surface/bridge/subscribe-from-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { startWorkflowActionResolver } from "../../src/workflow/workflow-action-resolver";
-import { WorkflowLiveParentBridge } from "../../src/workflow/workflow-live-parent-bridge";
-import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { startWorkflowActionResolver } from "@stanley2058/lilac-workflow/workflow-action-resolver";
+import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {

@@ -9,7 +9,7 @@ import {
   subagentSummarySchema,
 } from "@stanley2058/lilac-client-protocol";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { WorkflowOperation, WorkflowRun } from "../../workflow/workflow-domain";
+import type { WorkflowOperation, WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
 import { NativeStore } from "./store";
 import { NativeSubagents, subagentMessages, type SubagentSnapshot } from "./subagents";
 

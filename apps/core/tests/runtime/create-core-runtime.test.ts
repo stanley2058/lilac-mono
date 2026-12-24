@@ -59,8 +59,8 @@ import {
   resolveBuiltinSurfaceProtocolSafetyMode,
 } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { SurfaceProtocolRouting } from "@stanley2058/lilac-surface-contracts/protocol";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { applyWorkflowSchemaMigrations } from "../../src/workflow/workflow-migrations";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { applyWorkflowSchemaMigrations } from "../../../../packages/workflow/src/workflow-migrations";
 
 const unusedEvidenceBlobStore: Pick<BlobStore, "startUpload"> = {
   startUpload: async () => {

@@ -1,11 +1,11 @@
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import type { DurableWorkflowStore } from "../../workflow/durable-workflow-store";
-import type { WorkflowRun, WorkflowRunState } from "../../workflow/workflow-domain";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import type { WorkflowRun, WorkflowRunState } from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   buildWorkflowProgressCard,
   buildWorkflowProgressViewResult,
-} from "../../workflow/workflow-progress-view";
+} from "@stanley2058/lilac-workflow/workflow-progress-view";
 import { nativeFailure } from "./errors";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeStore } from "./store";

@@ -11,7 +11,7 @@ import {
   resolveSubagentConversation,
   selectWorkspaceSystemPrompt,
 } from "../../../src/surface/bridge/bus-agent-runner/subagent-prompt";
-import { DurableWorkflowSqliteDriverFailure } from "../../../src/workflow/durable-workflow-store";
+import { DurableWorkflowSqliteDriverFailure } from "@stanley2058/lilac-workflow/durable-workflow-store";
 
 describe("subagent permission profile prompts", () => {
   const config = parseCoreConfigV3ToUniversal({

@@ -19,21 +19,21 @@ import {
   DurableWorkflowStore,
   type CreateWorkflowInvocationError,
   type DurableWorkflowReadError,
-} from "../../workflow/durable-workflow-store";
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import {
   canonicalJsonSha256,
   sha256,
   validateWorkflowArgsUnchecked,
   workflowDefinitionNameSchema,
   WORKFLOW_RUNTIME_VERSION,
-} from "../../workflow/workflow-definition";
-import { WorkflowDefinitionStore } from "../../workflow/workflow-definition-store";
-import { cancelWorkflowRun } from "../../workflow/workflow-run-cancel";
+} from "@stanley2058/lilac-workflow/workflow-definition";
+import { WorkflowDefinitionStore } from "@stanley2058/lilac-workflow/workflow-definition-store";
+import { cancelWorkflowRun } from "@stanley2058/lilac-workflow/workflow-run-cancel";
 import type {
   ResolvedWorkflowDefinition,
   WorkflowDefinitionStoreFailed,
-} from "../../workflow/workflow-definition-store";
-import { computeNextCronAtMs } from "../../workflow/cron";
+} from "@stanley2058/lilac-workflow/workflow-definition-store";
+import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
 import {
   jsonObjectSchema,
   workflowRunStateSchema,
@@ -41,15 +41,15 @@ import {
   type WorkflowRevision,
   type WorkflowRun,
   type WorkflowTrigger,
-} from "../../workflow/workflow-domain";
+} from "@stanley2058/lilac-workflow/workflow-domain";
 import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
-import type { WorkflowProgressCardService } from "../../workflow/workflow-progress-projector";
+import type { WorkflowProgressCardService } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { zodObjectToCliLines } from "./zod-cli";
 import {
   readWorkflowValueArtifact,
   type WorkflowArtifactReadError,
-} from "../../workflow/workflow-artifact-store";
-import { redactWorkflowValue } from "../../workflow/workflow-progress-view";
+} from "@stanley2058/lilac-workflow/workflow-artifact-store";
+import { redactWorkflowValue } from "@stanley2058/lilac-workflow/workflow-progress-view";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 

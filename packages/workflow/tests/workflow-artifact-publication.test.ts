@@ -8,17 +8,17 @@ import {
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
 import { Result } from "better-result";
-import { MemoryBlobBackend } from "../../../../packages/blob-storage/src/memory-backend";
-import { SupervisedBlobStore } from "../../../../packages/blob-storage/src/store";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { encodeWorkflowValueArtifact } from "../../src/workflow/workflow-artifact-persistence-codec";
+import { MemoryBlobBackend } from "../../blob-storage/src/memory-backend";
+import { SupervisedBlobStore } from "../../blob-storage/src/store";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
+import { encodeWorkflowValueArtifact } from "../src/workflow-artifact-persistence-codec";
 import {
   maintainWorkflowArtifactPublications,
   readWorkflowValueArtifact,
   writeWorkflowValueArtifact,
-} from "../../src/workflow/workflow-artifact-store";
-import type { WorkflowArtifactReference } from "../../src/workflow/workflow-domain";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+} from "../src/workflow-artifact-store";
+import type { WorkflowArtifactReference } from "../src/workflow-domain";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 
 const roots: string[] = [];
 const openStores = new Set<{ blobStore: BlobStore; workflowStore: DurableWorkflowStore }>();

@@ -2,13 +2,13 @@ import { suffix } from "bun:ffi";
 import { copyFileSync, mkdirSync, renameSync } from "node:fs";
 import path from "node:path";
 
-const CRATE = path.resolve(import.meta.dir, "../apps/core/native/workflow-parser");
+const CRATE = path.resolve(import.meta.dir, "../packages/workflow/native/workflow-parser");
 const LIBRARY = `liblilac_workflow_parser.${suffix}`;
 const DIST = path.join(CRATE, "dist");
 
 if (!Bun.which("cargo")) {
   throw new Error(
-    "The workflow parser needs 'cargo' on PATH. Install Rust with rustup; apps/core/native/workflow-parser/rust-toolchain.toml selects the version.",
+    "The workflow parser needs 'cargo' on PATH. Install Rust with rustup; packages/workflow/native/workflow-parser/rust-toolchain.toml selects the version.",
   );
 }
 const build = Bun.spawnSync({

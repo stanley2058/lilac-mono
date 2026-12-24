@@ -5,10 +5,10 @@ import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "../../../src/surface/native/store";
 import { NativeSurfaceStore } from "../../../src/surface/native/store-surface";
 import { NativeWorkflows } from "../../../src/surface/native/workflows";
-import { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
-import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { seedNativeSubagent } from "./subagent-fixture";
-import { seedNativeWorkflowRun } from "./workflow-fixture";
+import { seedNativeWorkflowRun } from "../../../../../packages/workflow/tests/workflow-fixture";
 
 let database: Database;
 let store: NativeStore;

@@ -1,9 +1,9 @@
-import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { createNativeOutputPublisher } from "../../../src/surface/native/output";
-import { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
-import { WorkflowLiveParentBridge } from "../../../src/workflow/workflow-live-parent-bridge";
-import { WorkflowSubagentDispatcher } from "../../../src/workflow/workflow-subagent-dispatcher";
-import { WorkflowEngine } from "../../../src/workflow/workflow-engine";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { subagentTools } from "../../../src/tools/subagent";
 import { describe, expect, it, jest, spyOn } from "bun:test";
 import path from "node:path";
@@ -53,7 +53,7 @@ import {
   transcriptResultValue,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
-import { waitFor } from "../../workflow/workflow-engine-fixtures";
+import { waitFor } from "../../../../../packages/workflow/tests/workflow-engine-fixtures";
 
 useTestBlobStore();
 

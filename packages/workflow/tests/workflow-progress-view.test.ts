@@ -4,25 +4,25 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
-import { canonicalJsonSha256 } from "../../src/workflow/workflow-definition";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
 import {
   type WorkflowOperation,
   type WorkflowRevision,
   type WorkflowRun,
-} from "../../src/workflow/workflow-domain";
+} from "../src/workflow-domain";
 import {
   buildWorkflowProgressCard,
   buildWorkflowProgressViewResult,
   renderWorkflowProgressView,
   type WorkflowProgressView,
-} from "../../src/workflow/workflow-progress-view";
+} from "../src/workflow-progress-view";
 import {
   workflowArtifactReferenceForTest,
   workflowValueArtifactReferenceForTest,
 } from "./workflow-test-blob-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 
 const SOURCE_HASH = "a".repeat(64);
 const SCHEMA_HASH = "b".repeat(64);

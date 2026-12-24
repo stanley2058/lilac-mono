@@ -17,7 +17,7 @@ import { designWorkflowViews } from "../../core/scripts/design-workflow-progress
 import {
   workflowRunStateSchema,
   workflowOperationStateSchema,
-} from "../../core/src/workflow/workflow-domain";
+} from "../../../packages/workflow/src/workflow-domain";
 import { SubagentContext, subagentContextValue } from "../src/components/subagent-context";
 import { MessageIdentityContext } from "../src/components/message-identity";
 import { Turn } from "../src/components/Timeline";

@@ -126,15 +126,15 @@ import {
 import type {
   SubagentDelegationRegistration,
   TrustedSubagentDelegationRegistration,
-} from "../../workflow/subagent-delegation";
+} from "@stanley2058/lilac-workflow/subagent-delegation";
 import type {
   WorkflowLiveParentBridge,
   WorkflowLiveParentCompletion,
-} from "../../workflow/workflow-live-parent-bridge";
-import type { WorkflowSubagentDispatcher } from "../../workflow/workflow-subagent-dispatcher";
-import type { DurableWorkflowStore } from "../../workflow/durable-workflow-store";
-import type { WorkflowUsage } from "../../workflow/workflow-domain";
-import type { WorkflowRequestPolicy } from "../../workflow/workflow-request-authority";
+} from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import type { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import type { WorkflowUsage } from "@stanley2058/lilac-workflow/workflow-domain";
+import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
 import {
   createRequestMessageCache,
   type RequestIdentityAliasTargetOccupied,
@@ -357,7 +357,7 @@ import {
   type RunningAgentControlTarget,
   userInputText,
 } from "./bus-agent-runner/controls";
-import { subagentFollowUpRegistration } from "../../workflow/subagent-follow-up";
+import { subagentFollowUpRegistration } from "@stanley2058/lilac-workflow/subagent-follow-up";
 import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
 export { mergeToSingleUserMessage } from "./bus-agent-runner/controls";
 export {

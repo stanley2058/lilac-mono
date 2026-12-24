@@ -43,7 +43,7 @@ runs:
       if: inputs.rust == 'true'
       shell: bash
       run: rustup toolchain install
-      working-directory: apps/core/native/workflow-parser
+      working-directory: packages/workflow/native/workflow-parser
 
     - name: Cache the remote runner and workflow parser builds
       if: inputs.rust == 'true'
@@ -51,7 +51,7 @@ runs:
       with:
         workspaces: |
           apps/remote-runner
-          apps/core/native/workflow-parser
+          packages/workflow/native/workflow-parser
         shared-key: core-native
 
     # scripts/architecture/native/rust-toolchain.toml pins the compiler and rustfmt.

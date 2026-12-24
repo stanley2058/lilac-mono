@@ -1,6 +1,6 @@
 import type { CommandArgument } from "@stanley2058/lilac-client-protocol";
 
-// Mirrors the custom command text parser in apps/core/src/custom-commands/manager.ts so the composer
+// Mirrors the custom command text parser in packages/utils/custom-command-manager.ts so the composer
 // rejects the same input Core would reject at submit.
 
 export type ArgumentSuggestion = {

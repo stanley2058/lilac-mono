@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 
-import { sha256, validateWorkflowSourceUnchecked } from "../../src/workflow/workflow-definition";
-import { loadWorkflowParser, locateWorkflowCallSites } from "../../src/workflow/workflow-parser";
+import { sha256, validateWorkflowSourceUnchecked } from "../src/workflow-definition";
+import { loadWorkflowParser, locateWorkflowCallSites } from "../src/workflow-parser";
 import {
   compileWorkflowSourceResult,
   parseWorkflowCallSiteManifestUnchecked,
-} from "../../src/workflow/workflow-source-compiler";
+} from "../src/workflow-source-compiler";
 
 function workflow(input: { before?: string; description?: string; body?: string } = {}) {
   return `import { defineWorkflow } from "@lilac/workflow";
@@ -61,7 +61,7 @@ describe("workflow parser", () => {
   });
 
   it.skipIf(process.platform !== "linux")("works in a small address space", () => {
-    const moduleFile = path.join(import.meta.dir, "../../src/workflow/workflow-parser.ts");
+    const moduleFile = path.join(import.meta.dir, "../src/workflow-parser.ts");
     const script = `
       const { parseWorkflowDefinition } = await import(${JSON.stringify(moduleFile)});
       const parsed = parseWorkflowDefinition(${JSON.stringify(workflow())});

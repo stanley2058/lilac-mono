@@ -8,8 +8,8 @@ import { corePreparedRequestEnvelopeSchema } from "../../src/surface/bridge/requ
 import { SurfaceUnavailable } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createOrchestrateTool, type OrchestrateToolOptions } from "../../src/tools/orchestrate";
-import type { SubagentDelegationRegistration } from "../../src/workflow/subagent-delegation";
-import { sha256 } from "../../src/workflow/workflow-definition";
+import type { SubagentDelegationRegistration } from "@stanley2058/lilac-workflow/subagent-delegation";
+import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
 import {
   CONFIG,

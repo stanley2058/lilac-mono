@@ -15,7 +15,7 @@ import { createNativeTitleGeneration, type NativeTitleGenerator } from "./title-
 import { createNativeVoice } from "./voice";
 import { NativeSubagents, type SubagentReader } from "./subagents";
 import { NativeWorkflows } from "./workflows";
-import type { DurableWorkflowStore } from "../../workflow/durable-workflow-store";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import path from "node:path";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import { FileSystem } from "@stanley2058/lilac-fs";

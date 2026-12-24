@@ -18,13 +18,13 @@ import {
   startBusAgentRunner,
 } from "../../src/surface/bridge/bus-agent-runner";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { WorkflowEngine } from "../../src/workflow/workflow-engine";
-import { WorkflowSubagentDispatcher } from "../../src/workflow/workflow-subagent-dispatcher";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { workflowStoreValue } from "./workflow-store-test-helpers";
-import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
+import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 const roots: string[] = [];

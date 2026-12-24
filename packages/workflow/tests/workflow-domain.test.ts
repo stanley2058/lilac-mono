@@ -13,7 +13,7 @@ import {
   workflowSurfaceBindingSchema,
   workflowTriggerSchema,
   workflowWaitSchema,
-} from "../../src/workflow/workflow-domain";
+} from "../src/workflow-domain";
 import { workflowSourceArtifactReferenceForTest } from "./workflow-test-blob-store";
 
 function normalizeWorkflowResourcePolicy(input: unknown) {

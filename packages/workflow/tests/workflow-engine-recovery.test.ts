@@ -15,14 +15,14 @@ import {
 import {
   startResultForTest,
   type TestRawMessageHandler,
-} from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { WorkflowEngine } from "../../src/workflow/workflow-engine";
-import { canonicalJsonSha256 } from "../../src/workflow/workflow-definition";
-import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../../src/workflow/workflow-domain";
-import { WorkflowWaitResolver } from "../../src/workflow/workflow-wait-resolver";
-import { readWorkflowValueArtifact } from "../../src/workflow/workflow-artifact-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+} from "../../event-bus/tests/helpers/result-raw-bus";
+import { DurableWorkflowStore } from "../src/durable-workflow-store";
+import { WorkflowEngine } from "../src/workflow-engine";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
+import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
+import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
+import { readWorkflowValueArtifact } from "../src/workflow-artifact-store";
+import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 import {
   parseWorkflowCallSiteManifest,
   blobStore,

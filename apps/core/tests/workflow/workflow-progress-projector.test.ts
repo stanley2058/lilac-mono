@@ -1,5 +1,8 @@
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import {
+  normalizeWorkflowResourcePolicy,
+  workflowStoreValue,
+} from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
@@ -20,7 +23,7 @@ import {
   subscribeForTest,
   type TestRawMessageHandler,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
+import { workflowArtifactReferenceForTest } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import {
   SurfaceMessageNotFound,
   SurfaceOperationPartiallyCompleted,
@@ -52,11 +55,11 @@ import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/t
 import {
   DurableWorkflowSqliteDriverFailure,
   DurableWorkflowStore,
-} from "../../src/workflow/durable-workflow-store";
-import { startWorkflowActionResolver as startWorkflowActionResolverProduction } from "../../src/workflow/workflow-action-resolver";
-import { sha256 } from "../../src/workflow/workflow-definition";
-import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { startWorkflowActionResolver as startWorkflowActionResolverProduction } from "@stanley2058/lilac-workflow/workflow-action-resolver";
+import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
+import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 

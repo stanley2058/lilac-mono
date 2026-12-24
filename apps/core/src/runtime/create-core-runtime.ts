@@ -10,7 +10,7 @@ import {
   nativeRuntimeResultToHost,
   type NativeRuntime,
 } from "../surface/native/runtime";
-import { maintainWorkflowArtifactPublications } from "../workflow/workflow-artifact-store";
+import { maintainWorkflowArtifactPublications } from "@stanley2058/lilac-workflow/workflow-artifact-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { LogLevel } from "@stanley2058/simple-module-logger";
 import {
@@ -110,16 +110,16 @@ import { SqliteTranscriptStore } from "../transcript/transcript-store";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../resource";
 import { startHeartbeatServiceResult, type HeartbeatService } from "../heartbeat/heartbeat-service";
 
-import { DurableWorkflowStore } from "../workflow/durable-workflow-store";
-import { startWorkflowActionResolver } from "../workflow/workflow-action-resolver";
-import { WorkflowProgressProjector } from "../workflow/workflow-progress-projector";
-import { WorkflowEngine } from "../workflow/workflow-engine";
-import { checkWorkflowParser } from "../workflow/workflow-parser";
-import { WorkflowWaitResolver } from "../workflow/workflow-wait-resolver";
-import { WorkflowTriggerScheduler } from "../workflow/workflow-trigger-scheduler";
-import { shouldSuppressRouterForWorkflowReply } from "../workflow/workflow-router-suppression";
-import { WorkflowLiveParentBridge } from "../workflow/workflow-live-parent-bridge";
-import { WorkflowSubagentDispatcher } from "../workflow/workflow-subagent-dispatcher";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { startWorkflowActionResolver } from "@stanley2058/lilac-workflow/workflow-action-resolver";
+import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { checkWorkflowParser } from "@stanley2058/lilac-workflow/workflow-parser";
+import { WorkflowWaitResolver } from "@stanley2058/lilac-workflow/workflow-wait-resolver";
+import { WorkflowTriggerScheduler } from "@stanley2058/lilac-workflow/workflow-trigger-scheduler";
+import { shouldSuppressRouterForWorkflowReply } from "@stanley2058/lilac-workflow/workflow-router-suppression";
+import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 
 import { createToolServer } from "../tool-server/create-tool-server";
 import { resolveConversationThreadSummarizationToolOperation } from "../tool-server/tools/conversation-thread";

@@ -74,7 +74,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.registerParent",
     },
     category: "result-to-framework",
@@ -88,7 +88,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.registerParent.then.<callback@1>",
     },
     category: "result-to-framework",
@@ -102,7 +102,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/workflow/workflow-live-parent-bridge.ts",
+      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.registerParent.catch.<callback@1>",
     },
     category: "result-to-framework",

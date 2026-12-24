@@ -1,4 +1,4 @@
-import { workflowStoreValue } from "./workflow-store-test-helpers";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -24,18 +24,18 @@ import {
   type TestRawSubscription,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import { requireBusOk } from "../helpers/real-core-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import {
   applyWorkflowEventDeliveryPolicy,
   WorkflowEngine,
   WorkflowOutputDeliveryFailed,
   WorkflowWakeDeliveryFailed,
   workflowAgentRequestId,
-} from "../../src/workflow/workflow-engine";
-import type { WorkflowRequestPolicy } from "../../src/workflow/workflow-request-authority";
-import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../../src/workflow/workflow-domain";
-import { workflowConsumerId } from "../../src/workflow/workflow-consumer-id";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+} from "@stanley2058/lilac-workflow/workflow-engine";
+import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
+import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "@stanley2058/lilac-workflow/workflow-domain";
+import { workflowConsumerId } from "../../../../packages/workflow/src/workflow-consumer-id";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import {
   blobStore,
   HeartbeatTrackingWorkflowStore,
@@ -48,7 +48,7 @@ import {
   compileTestWorkflow,
   agentWorkflowSource,
   firstOperationId,
-} from "./workflow-engine-fixtures";
+} from "../../../../packages/workflow/tests/workflow-engine-fixtures";
 
 describe("WorkflowEngine", () => {
   it("creates boot-unique workflow consumer identities", () => {

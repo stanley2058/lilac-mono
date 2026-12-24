@@ -20,7 +20,7 @@ import { catalogToolStableId } from "@stanley2058/lilac-mcp/catalog-identity";
 import { selectedLevel1ToolNames } from "../../src/surface/bridge/bus-agent-runner";
 import type { ConversationThreadToolService } from "../../src/conversation/thread-service";
 import type { DiscoveryService } from "../../src/discovery/discovery-service";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
@@ -41,7 +41,7 @@ import {
 } from "../../src/github/github-user-token";
 import { JobService } from "../../src/jobs/job-service";
 import { SqliteJobStore } from "../../src/jobs/job-store";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 function createCoreToolPluginManager(
   params: Parameters<typeof createCoreToolPluginManagerResult>[0],

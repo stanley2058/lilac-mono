@@ -1,4 +1,7 @@
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import {
+  normalizeWorkflowResourcePolicy,
+  workflowStoreValue,
+} from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { rmSync } from "node:fs";
@@ -16,20 +19,20 @@ import {
   type RawDeliveryHandler,
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { computeNextCronAtMs, computeNextCronAtMsResult } from "../../src/workflow/cron";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { computeNextCronAtMs, computeNextCronAtMsResult } from "@stanley2058/lilac-workflow/cron";
 import {
   canonicalJsonSha256,
   WORKFLOW_RUNTIME_VERSION,
-} from "../../src/workflow/workflow-definition";
-import type { WorkflowTrigger } from "../../src/workflow/workflow-domain";
-import type { WorkflowProgressCardService } from "../../src/workflow/workflow-progress-projector";
-import { formatWorkflowErrorForLog } from "../../src/workflow/workflow-error-log";
-import { WorkflowTriggerScheduler } from "../../src/workflow/workflow-trigger-scheduler";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
+} from "@stanley2058/lilac-workflow/workflow-definition";
+import type { WorkflowTrigger } from "@stanley2058/lilac-workflow/workflow-domain";
+import type { WorkflowProgressCardService } from "@stanley2058/lilac-workflow/workflow-progress-projector";
+import { formatWorkflowErrorForLog } from "../../../../packages/workflow/src/workflow-error-log";
+import { WorkflowTriggerScheduler } from "@stanley2058/lilac-workflow/workflow-trigger-scheduler";
+import { workflowArtifactReferenceForTest } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 
 import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "../helpers/real-core-bus";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 class SchedulerLogFailure extends TaggedError("SchedulerLogFailure")<{
   readonly cause: unknown;

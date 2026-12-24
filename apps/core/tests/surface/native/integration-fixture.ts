@@ -1,6 +1,6 @@
 import { skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import type { JobService } from "../../../src/jobs/job-service";
-import { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +17,7 @@ import { Result, type Result as ResultType } from "better-result";
 import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { migratedNativeDb } from "../../helpers/migrated-native-dbs";
 import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
-import { migratedWorkflowDb } from "../../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { createRealCoreBusFixture } from "../../helpers/real-core-bus";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";

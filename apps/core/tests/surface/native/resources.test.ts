@@ -16,7 +16,7 @@ import {
 } from "../../../src/surface/native/resources";
 import { CoreResourceService, consumeVerifiedResourceRead } from "../../../src/resource/service";
 import { NativeDisplayImages } from "../../../src/surface/native/display-image";
-import { Semaphore } from "../../../src/workflow/workflow-semaphore";
+import { Semaphore } from "@stanley2058/lilac-workflow/workflow-semaphore";
 import { ResourceOriginAdapterRegistry } from "../../../src/resource/origin";
 import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
 

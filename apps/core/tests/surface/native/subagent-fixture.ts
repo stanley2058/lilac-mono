@@ -1,15 +1,15 @@
 import type { NativeStore } from "../../../src/surface/native/store";
-import type { DurableWorkflowStore } from "../../../src/workflow/durable-workflow-store";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type {
   WorkflowRun,
   WorkflowRevision,
   WorkflowOperation,
-} from "../../../src/workflow/workflow-domain";
+} from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   canonicalJsonSha256,
   WORKFLOW_RUNTIME_VERSION,
-} from "../../../src/workflow/workflow-definition";
-import { workflowSourceArtifactReferenceForTest } from "../../workflow/workflow-test-blob-store";
+} from "@stanley2058/lilac-workflow/workflow-definition";
+import { workflowSourceArtifactReferenceForTest } from "../../../../../packages/workflow/tests/workflow-test-blob-store";
 
 export function seedNativeSubagent(
   store: NativeStore,

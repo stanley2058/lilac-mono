@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Panic, Result } from "better-result";
 
-import { sha256 } from "../../src/workflow/workflow-definition";
+import { sha256 } from "../src/workflow-definition";
 import {
   decodeWorkflowSandboxOutputLine,
   startWorkflowSandbox as startWorkflowSandboxResult,
   type WorkflowSandboxRun,
   type WorkflowSandboxRuntimeProbes,
-} from "../../src/workflow/workflow-sandbox";
+} from "../src/workflow-sandbox";
 import {
   compileWorkflowSourceResult,
   parseWorkflowCallSiteManifestUnchecked,
-} from "../../src/workflow/workflow-source-compiler";
-import type { JsonValue } from "../../src/workflow/workflow-domain";
+} from "../src/workflow-source-compiler";
+import type { JsonValue } from "../src/workflow-domain";
 
 const parseWorkflowCallSiteManifestResult = parseWorkflowCallSiteManifestUnchecked;
 

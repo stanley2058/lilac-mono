@@ -35,7 +35,7 @@ import { subagentTools } from "../../tools/subagent";
 import type {
   SubagentDelegationHandle,
   SubagentDelegationRegistration,
-} from "../../workflow/subagent-delegation";
+} from "@stanley2058/lilac-workflow/subagent-delegation";
 import {
   summarizeApplyPatchFailure,
   summarizeBashFailure,

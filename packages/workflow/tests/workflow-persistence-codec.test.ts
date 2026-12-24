@@ -4,7 +4,7 @@ import {
   decodeWorkflowPersistenceRow,
   workflowPersistenceRowFamilyFixtures,
   workflowPersistenceRowCodecCases,
-} from "../../src/workflow/workflow-persistence-codec";
+} from "../src/workflow-persistence-codec";
 
 describe("workflow persistence row codec catalog", () => {
   it("executes and classifies all six outcomes for every persisted row family", () => {

@@ -1,6 +1,6 @@
 import { createRealCoreBusFixture } from "../helpers/real-core-bus";
-import { workflowStoreValue } from "./workflow-store-test-helpers";
-import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
+import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
+import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -42,10 +42,10 @@ import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/dis
 import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
-import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import { startWorkflowActionResolver } from "../../src/workflow/workflow-action-resolver";
-import { WorkflowEngine } from "../../src/workflow/workflow-engine";
-import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
+import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { startWorkflowActionResolver } from "@stanley2058/lilac-workflow/workflow-action-resolver";
+import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createRequestMessageCache } from "../../src/tool-server/request-message-cache";
 import {
@@ -62,7 +62,7 @@ import { RequestControlAuthority } from "../../src/tool-server/request-control-a
 import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { SqliteAgentRunJournal } from "../../src/surface/bridge/agent-run-journal";
 import { createCoreRequestDelivery } from "../../src/surface/bridge/request-delivery";
-import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";
+import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 function serverToolValue<T>(result: ServerToolResult<T>): T {
   return result.match({

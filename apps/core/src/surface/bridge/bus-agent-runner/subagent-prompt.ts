@@ -4,8 +4,8 @@ import { Result, type Result as ResultType } from "better-result";
 import type {
   DurableWorkflowReadError,
   DurableWorkflowStore,
-} from "../../../workflow/durable-workflow-store";
-import { SUBAGENT_RUN_ID_PREFIX } from "../../../workflow/workflow-domain";
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { SUBAGENT_RUN_ID_PREFIX } from "@stanley2058/lilac-workflow/workflow-domain";
 import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 
 const TOOLS_AUTHORITY_GUIDANCE =

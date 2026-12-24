@@ -17,7 +17,7 @@ import {
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 import { blobRefV1Schema } from "@stanley2058/lilac-blob-storage";
-import { workflowResolvedModelRequestSchema } from "../../workflow/workflow-request-authority";
+import { workflowResolvedModelRequestSchema } from "@stanley2058/lilac-workflow/workflow-request-authority";
 import { nativeOutputProjectionStateSchema } from "./output-projection-codec";
 
 const id = z.string().min(1).max(128);

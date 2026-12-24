@@ -182,6 +182,7 @@ COPY packages/plugin-runtime/package.json packages/plugin-runtime/package.json
 COPY packages/tool-results/package.json packages/tool-results/package.json
 COPY packages/mcp/package.json packages/mcp/package.json
 COPY packages/surface-contracts/package.json packages/surface-contracts/package.json
+COPY packages/workflow/package.json packages/workflow/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -243,8 +244,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # share a Debian release, so the library finds the glibc it was linked with.
 FROM rust:1.100-slim-trixie AS workflow-parser
 WORKDIR /build
-COPY apps/core/native/workflow-parser/Cargo.toml apps/core/native/workflow-parser/Cargo.lock ./
-COPY apps/core/native/workflow-parser/src src
+COPY packages/workflow/native/workflow-parser/Cargo.toml packages/workflow/native/workflow-parser/Cargo.lock ./
+COPY packages/workflow/native/workflow-parser/src src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     cargo build --release --locked \
@@ -290,12 +291,13 @@ COPY apps/remote-runner/index.ts apps/remote-runner/package.json apps/remote-run
 COPY packages/tool-results packages/tool-results
 COPY packages/mcp packages/mcp
 COPY packages/surface-contracts packages/surface-contracts
+COPY packages/workflow packages/workflow
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools
 COPY --from=tool-worker /app/apps/tool-bridge/dist/ /app/apps/tool-bridge/dist/
 COPY --from=remote-runner /build/apps/remote-runner/dist/ /app/apps/remote-runner/dist/
-COPY --from=workflow-parser /build/dist/ /app/apps/core/native/workflow-parser/dist/
+COPY --from=workflow-parser /build/dist/ /app/packages/workflow/native/workflow-parser/dist/
 
 # Keep the launcher and resident worker outside the lilac-writable application build tree.
 COPY --from=native-launcher --chmod=0755 /build/tools /usr/local/bin/tools

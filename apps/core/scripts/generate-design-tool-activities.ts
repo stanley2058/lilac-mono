@@ -16,7 +16,10 @@ import {
 import { summarizeToolFailure } from "../src/surface/bridge/bus-agent-runner/tool-failure-logging";
 import { activityPartData } from "../src/surface/native/output-projection";
 import { subagentMessages } from "../src/surface/native/subagents";
-import { renderSubagentDisplay, type ChildToolState } from "../src/workflow/subagent-display";
+import {
+  renderSubagentDisplay,
+  type ChildToolState,
+} from "@stanley2058/lilac-workflow/subagent-display";
 import { formatToolArgsForDisplayWithSpecs } from "../src/tools/tool-args-display";
 import { designWorkflowProgress } from "./design-workflow-progress";
 

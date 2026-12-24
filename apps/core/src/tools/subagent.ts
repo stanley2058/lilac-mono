@@ -35,8 +35,8 @@ import {
   type SubagentDelegationHandle,
   type SubagentDelegationRegistration,
   type SubagentRequestContext,
-} from "../workflow/subagent-delegation";
-import { normalizeToolDisplay, truncateEnd } from "../workflow/subagent-display";
+} from "@stanley2058/lilac-workflow/subagent-delegation";
+import { normalizeToolDisplay, truncateEnd } from "@stanley2058/lilac-workflow/subagent-display";
 import {
   adaptToolResultToHost,
   preserveToolPanic,
