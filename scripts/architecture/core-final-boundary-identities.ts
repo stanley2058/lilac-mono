@@ -393,8 +393,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   ["apps/core/src/runtime/create-core-runtime.ts", "createCoreRuntime.start.catch.<callback@1>"],
   ["apps/core/src/runtime/residual-discord-router.ts", "normalizeRouterDoneDefect"],
-  ["apps/core/src/tools/attachment.ts", "normalizeAttachmentAddFilesInput"],
-  ["apps/core/src/tools/attachment.ts", "attachmentTools.execute@2"],
   ["apps/core/src/agent/core-named-continuation.ts", "hashCoreNamedExecutionScope"],
   [
     "packages/workflow/src/durable-workflow-store.ts",
@@ -621,7 +619,6 @@ export const CORE_FINAL_CAPTURE_IDENTITIES = [
   ["apps/core/src/runtime/process-handlers.ts", "createProcessHandlers.superviseFatal.catch"],
   ["apps/core/src/runtime/main.ts", "catch"],
   ["apps/core/src/runtime/main.ts", "handleProcessSignal.catch"],
-  ["apps/core/src/tools/attachment.ts", "captureAttachmentOperation.catch"],
   [
     "packages/mcp/src/registry.ts",
     "McpRegistry.initializeCandidate.withDeadline.<callback@2>.onUncaughtError",

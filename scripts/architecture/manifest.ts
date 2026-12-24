@@ -4329,20 +4329,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           },
           category: "plugin",
         },
-        {
-          identity: {
-            module: "apps/core/src/shared/req-context.ts",
-            exportName: "decodeRequiredRequestContext",
-          },
-          category: "request",
-        },
-        {
-          identity: {
-            module: "apps/core/src/shared/req-context.ts",
-            exportName: "requireRequestContext",
-          },
-          category: "request",
-        },
       ]),
       ...(root === "packages/blob-storage"
         ? ([
@@ -4971,10 +4957,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName,
         })),
         {
-          module: "apps/core/src/shared/req-context.ts",
-          exportName: "decodeRequiredRequestContext",
-        },
-        {
           module: "apps/core/src/shared/tool-server-context.ts",
           exportName: "decodeToolServerHeaders",
         },
@@ -5426,7 +5408,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "7f64a9b655f24c8a15ceb04998721ab499bcc575e3a83fc24366800430b9dc9b";
+  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
 
 export const architectureManifest = {
   version: 1,

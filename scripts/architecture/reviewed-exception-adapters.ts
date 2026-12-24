@@ -221,19 +221,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/shared/req-context.ts",
-      exportName: "requireRequestContext",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "legacy caller exception contract",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
       module: "apps/core/src/shared/tool-server-context.ts",
       exportName: "requireToolServerHeaders",
     },

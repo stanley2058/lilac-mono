@@ -120,7 +120,6 @@
     "tests/plugins/question-plugin.test.ts": 1,
     "tests/runtime/core-config-watch.test.ts": 1,
     "tests/runtime/mcp-startup.test.ts": 1,
-    "tests/shared/partition-8-boundaries.test.ts": 1,
     "tests/surface/bridge/adapter-event-projection.test.ts": 1,
     "tests/surface/bridge/anthropic-tool-search.test.ts": 1,
     "tests/surface/bridge/bus-agent-runner-formatting.test.ts": 1,
