@@ -20,9 +20,13 @@ import {
   type ToolServerHealthSnapshot,
 } from "../src/tool-server/create-tool-server";
 import type { RequestContext, ServerTool, ServerToolListResult } from "../src/tool-server/types";
-import { RequestControlAuthority } from "../src/tool-server/request-control-authority";
+import {
+  HEARTBEAT_LEVEL2_CALLABLES,
+  RequestControlAuthority,
+} from "../src/tool-server/request-control-authority";
 import { requestInvocationCwd } from "../src/tool-server/request-invocation-cwd";
 import { decodeToolInput } from "../src/tool-server/validation-error-message";
+import { SSH } from "../src/tool-server/tools/ssh";
 import type { AuthenticatedRequestProjection } from "../src/surface/authenticated-request";
 
 const originalMemoryUsage = process.memoryUsage;
@@ -1231,6 +1235,44 @@ describe("createToolServer", () => {
     );
     expect(await allowedCall.json()).toMatchObject({ status: "ok", value: { ok: true } });
     expect(called).toEqual(["surface.messages.send"]);
+  });
+
+  it("offers the SSH tools to heartbeat runs", async () => {
+    await using server = await initToolServer({
+      tools: [new SSH()],
+      requestMessageCache: {
+        get: () => undefined,
+        getOrigin: () => undefined,
+      },
+      authorizeControlRequest: () => ({
+        kind: "heartbeat" as const,
+        principal: null,
+        authenticatedOrigin: null,
+        allowedCallables: HEARTBEAT_LEVEL2_CALLABLES,
+        profile: "primary" as const,
+        canonicalCwd: "/canonical-workspace",
+        safetyMode: "trusted" as const,
+      }),
+    });
+    const headers = {
+      "x-lilac-request-id": "heartbeat:request-1",
+      "x-lilac-session-id": "__heartbeat__",
+      "x-lilac-request-client": "unknown",
+      "x-lilac-cwd": "/canonical-workspace",
+      "x-lilac-control-capability": "heartbeat-capability-token",
+    };
+
+    const list = (await (await getPath(server, "/list", headers)).json()) as {
+      tools: { callableId: string }[];
+    };
+    expect(list.tools.map((entry) => entry.callableId).sort()).toEqual([
+      "ssh.hosts",
+      "ssh.probe",
+      "ssh.run",
+    ]);
+
+    const hosts = await callTool(server, "ssh.hosts", {}, headers);
+    expect(await hosts.json()).toMatchObject({ status: "ok" });
   });
 
   let tmpRoot: string | null = null;

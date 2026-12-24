@@ -31,6 +31,9 @@ export const HEARTBEAT_LEVEL2_CALLABLES = [
   "surface.messages.list",
   "surface.messages.read",
   "surface.messages.send",
+  "ssh.hosts",
+  "ssh.probe",
+  "ssh.run",
 ] as const;
 
 export type RequestControlPolicy = RequestControlPolicyBase &
