@@ -3399,7 +3399,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = [
       exportName: "bridgeBusToAdapter",
     },
     apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
+    operations: ["subscribeTopic", "fetchTopic"],
   },
   {
     identity: {

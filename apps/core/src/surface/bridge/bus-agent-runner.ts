@@ -7533,6 +7533,8 @@ export async function startBusAgentRunner(params: {
           terminalPanic = panic;
         },
       );
+      // A run that failed or returned early must also send later input to the next run.
+      if (state.activeRun) state.activeRun.acceptsInput = false;
       const runFailure = runResult.match({
         ok: () => null,
         err: (error) => error,

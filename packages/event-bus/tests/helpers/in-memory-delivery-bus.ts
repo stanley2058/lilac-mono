@@ -80,6 +80,7 @@ export function createInMemoryDeliveryBus(
   >();
   const outputExpiryByTopic = new Map<string, number>();
   let sequence = 0;
+  let lastTs = 0;
   const deliverySubs = new Set<InMemoryDeliverySubscription>();
 
   const deliver = async (
@@ -170,11 +171,13 @@ export function createInMemoryDeliveryBus(
           : opts.headers;
       const id = `${Date.now()}-${sequence}`;
       sequence += 1;
+      // Subscribers order events of different topics by time, so none may share a millisecond.
+      lastTs = Math.max(Date.now(), lastTs + 1);
       const stored: Message<unknown> = {
         topic: opts.topic,
         id,
         type: opts.type,
-        ts: Date.now(),
+        ts: lastTs,
         key: opts.key,
         headers,
         data: message.data,
@@ -189,8 +192,10 @@ export function createInMemoryDeliveryBus(
         : undefined;
       if (replayDeadline !== undefined) outputExpiryByTopic.set(opts.topic, replayDeadline);
 
-      for (const subscription of deliverySubs) {
-        if (subscription.topic !== opts.topic) continue;
+      // One that starts during a delivery replays this message from the topic if its offset asks for it.
+      const receivers = [...deliverySubs];
+      for (const subscription of receivers) {
+        if (subscription.topic !== opts.topic || !deliverySubs.has(subscription)) continue;
         await deliver(subscription, stored);
       }
 

@@ -1,11 +1,14 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   EventDeliveryStartFailed,
+  EventFetchContractInvalid,
   lilacEventTypes,
   outReqTopic,
+  type Cursor,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStopFailed,
+  type EventFetchTransportFailed,
   type LilacBus,
 } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -143,7 +146,7 @@ class EvtRequestReplyTargetInvalid extends TaggedError("EvtRequestReplyTargetInv
 }> {}
 
 class EvtRequestRelayStartFailed extends TaggedError("EvtRequestRelayStartFailed")<{
-  readonly cause: EventDeliveryStartFailed;
+  readonly cause: EventDeliveryStartFailed | EventFetchTransportFailed;
   readonly message: string;
 }> {}
 
@@ -225,6 +228,7 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
 }
 
 const RELAY_START_RETRY_MS = 500;
+const OUTPUT_SCAN_BATCH = 1_000;
 const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
 
 type ResultSubscription = {
@@ -441,6 +445,8 @@ type ActiveRelay = {
   stopTyping(): Promise<void>;
   stop(): Promise<void>;
   cancel(): Promise<void>;
+  hasEnded(): boolean;
+  readonly ended: Promise<void>;
   startedAt: number;
   firstOutLogged: boolean;
   reanchor(input: {
@@ -448,6 +454,11 @@ type ActiveRelay = {
     mode?: "steer" | "interrupt";
     replyTo?: MsgRef;
   }): Promise<void>;
+};
+
+type RelayedRuns = {
+  readonly outputStarts: Set<Cursor | undefined>;
+  readonly at: number;
 };
 
 export function mergeContinuationText(existing: string, continuation: string): string {
@@ -515,6 +526,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   >();
   const TERMINAL_LIFECYCLE_TTL_MS = 5 * 60 * 1000;
+  // A late steer runs again under the same request ID, so one output stream can hold several runs.
+  // The position where a run's output starts identifies it, also when its reply event is repeated.
+  const relayedRunsByRequestId = new Map<string, RelayedRuns>();
+  // An entry exists for as long as a loop starts the request's waiting relays one after another.
+  const waitingRelays = new Map<
+    string,
+    { readonly inputs: RelayInput[]; readonly done: Promise<void> }
+  >();
+  const stopping = new AbortController();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
     for (const [rid, terminal] of terminalLifecycleByRequestId) {
@@ -522,6 +542,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         terminalLifecycleByRequestId.delete(rid);
       }
     }
+    for (const [rid, runs] of relayedRunsByRequestId) {
+      if (activeRelays.has(rid) || waitingRelays.has(rid)) continue;
+      if (nowMs - runs.at > TERMINAL_LIFECYCLE_TTL_MS) relayedRunsByRequestId.delete(rid);
+    }
+  };
+  const rememberRelayedRun = (requestId: string, outputStart: Cursor | undefined) => {
+    const outputStarts = relayedRunsByRequestId.get(requestId)?.outputStarts ?? new Set();
+    outputStarts.add(outputStart);
+    relayedRunsByRequestId.set(requestId, { outputStarts, at: Date.now() });
+  };
+  const registerRelay = (relay: ActiveRelay) => {
+    // Its output can already be complete, so it may end while it starts.
+    if (!relay.hasEnded()) activeRelays.set(relay.requestId, relay);
   };
   let ingressStopped = false;
   const failIngress = (error: Error) => {
@@ -595,6 +628,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         return Result.ok(undefined);
       }
       if (!matchesRelay(relay, requestClient, sessionId)) return correlationError(msg.type);
+
+      // The cancel is for the newest run. The active relay posts an earlier answer that is complete,
+      // and the cancelled run publishes its own final text.
+      if (waitingRelays.get(requestId)?.inputs.length) return Result.ok(undefined);
 
       const cancelled = await captureBusToAdapterEffect("cancel-active-relay", () =>
         relay.cancel(),
@@ -831,13 +868,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         return Result.ok(undefined);
       }
 
-      if (activeRelays.has(requestId)) {
+      const outputStartFound = await findRunOutputStart(requestId, msg.ts);
+      if (outputStartFound.isErr()) return Result.err(outputStartFound.error);
+      const outputStart = outputStartFound.value;
+      if (relayedRunsByRequestId.get(requestId)?.outputStarts.has(outputStart)) {
         logger.debug("relay.event.ignored", {
           requestId,
           sessionId,
           platform,
           requestClient,
-          reason: "already_active",
+          reason: "already_relayed",
           messageType: msg.type,
         });
         return Result.ok(undefined);
@@ -897,25 +937,34 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         );
       }
 
+      const relayInput: RelayInput = {
+        requestId,
+        sessionId,
+        adapter,
+        bus,
+        platform,
+        requestStartedAtMs: msg.ts,
+        routerSessionMode,
+        requestClient,
+        idleTimeoutMs,
+        initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
+        outputStart,
+      };
+      if (activeRelays.has(requestId) || waitingRelays.has(requestId)) {
+        startRelayAfterCurrent(relayInput);
+        rememberRelayedRun(requestId, outputStart);
+        return Result.ok(undefined);
+      }
+
       const relayStarted = await startRelayWhenConnected(
-        {
-          adapter,
-          bus,
-          platform,
-          requestId,
-          sessionId,
-          requestStartedAtMs: msg.ts,
-          routerSessionMode,
-          requestClient,
-          idleTimeoutMs,
-          initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
-        },
+        relayInput,
         ctx.mode === "tail" ? undefined : ctx.signal,
       );
       if (relayStarted.isErr()) return Result.err(relayStarted.error);
 
       const relay = relayStarted.value;
-      activeRelays.set(requestId, relay);
+      registerRelay(relay);
+      rememberRelayedRun(requestId, outputStart);
 
       if (terminalLifecycleByRequestId.has(requestId)) {
         const stoppedTyping = await captureBusToAdapterEffect("stop-typing", () =>
@@ -975,23 +1024,97 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     typing?: TypingIndicatorSubscription;
   };
 
+  type RelayInput = {
+    adapter: SurfaceAdapter;
+    bus: LilacBus;
+    platform: P;
+    requestId: string;
+    sessionId: string;
+    requestStartedAtMs?: number;
+    routerSessionMode?: "mention" | "active";
+    requestClient?: string;
+    idleTimeoutMs: number;
+    initialReplyTo?: MsgRef;
+    /** The final answer of the run before this one. Absent for the first run of a request. */
+    outputStart?: Cursor;
+  };
+
+  /** Finds the last final answer that was published before the run's reply event. */
+  async function findRunOutputStart(
+    requestId: string,
+    replyTs: number,
+  ): Promise<ResultType<Cursor | undefined, EvtRequestRelayStartFailed>> {
+    let outputStart: Cursor | undefined;
+    let cursor: Cursor | undefined;
+    while (true) {
+      const fetched = await bus.fetchTopic(outReqTopic(requestId), {
+        offset: cursor ? { type: "cursor", cursor } : { type: "begin" },
+        limit: OUTPUT_SCAN_BATCH,
+      });
+      if (fetched.isErr()) {
+        // The relay's own subscription skips an invalid entry, so it must not hold the answer back.
+        if (EventFetchContractInvalid.is(fetched.error)) return Result.ok(outputStart);
+        return Result.err(
+          new EvtRequestRelayStartFailed({
+            cause: fetched.error,
+            message: "The reply relay could not read its output",
+          }),
+        );
+      }
+      const { messages, next } = fetched.value;
+      const finals = messages.filter(
+        ({ msg }) => msg.type === lilacEventTypes.EvtAgentOutputResponseText && msg.ts < replyTs,
+      );
+      outputStart = finals.at(-1)?.cursor ?? outputStart;
+      if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
+        return Result.ok(outputStart);
+      }
+      cursor = next;
+    }
+  }
+
+  function startRelayAfterCurrent(input: RelayInput): void {
+    const waiting = waitingRelays.get(input.requestId);
+    if (waiting) {
+      waiting.inputs.push(input);
+      return;
+    }
+    const inputs = [input];
+    waitingRelays.set(input.requestId, { inputs, done: runWaitingRelays(input.requestId, inputs) });
+  }
+
+  async function runWaitingRelays(requestId: string, inputs: RelayInput[]): Promise<void> {
+    await activeRelays.get(requestId)?.ended;
+    while (!stopping.signal.aborted) {
+      const next = inputs.shift();
+      if (!next) break;
+      const started = await Result.tryPromise({
+        try: () => startRelayWhenConnected(next, stopping.signal),
+        catch: captureError,
+      });
+      if (started.isErr()) {
+        params.reportFatalError(started.error.cause);
+        break;
+      }
+      const relay = started.value.match<ActiveRelay | null>({
+        ok: (value) => value,
+        err: () => null,
+      });
+      if (!relay) break;
+      registerRelay(relay);
+      if (stopping.signal.aborted) await relay.stop();
+      await relay.ended;
+    }
+    waitingRelays.delete(requestId);
+  }
+
   async function startRelayUnchecked(
-    input: {
-      adapter: SurfaceAdapter;
-      bus: LilacBus;
-      platform: P;
-      requestId: string;
-      sessionId: string;
-      requestStartedAtMs?: number;
-      routerSessionMode?: "mention" | "active";
-      requestClient?: string;
-      idleTimeoutMs: number;
-      initialReplyTo?: MsgRef;
-    },
+    input: RelayInput,
     startupResources: RelayStartupResources,
   ): Promise<ActiveRelay> {
     const { requestId, sessionId, idleTimeoutMs } = input;
     let stopped = false;
+    const ended = Promise.withResolvers<void>();
 
     const relayStartedAt = Date.now();
     const requestStartedAtMs = Math.max(0, input.requestStartedAtMs ?? relayStartedAt);
@@ -1036,7 +1159,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
       return refs;
     };
-    let recoveredOutputRefs = resolveRecoveredOutputRefs();
+    // The links do not tell which run posted a message, and a later run must not edit an earlier answer.
+    let recoveredOutputRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
 
     let relayStream = createRelayStreamState();
@@ -1050,7 +1174,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let activeOutputRefKeys = new Set(
       activeOutputRefs.map((ref) => `${ref.platform}:${ref.channelId}:${ref.messageId}`),
     );
-    let lastOutCursor: string | undefined;
+    let lastOutCursor = input.outputStart;
 
     const recordCreatedOutputRef = (msgRef: MsgRef) => {
       const key = `${msgRef.platform}:${msgRef.channelId}:${msgRef.messageId}`;
@@ -1494,6 +1618,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       stopped = true;
       activeRelays.delete(requestId);
       terminalLifecycleByRequestId.delete(requestId);
+      ended.resolve();
 
       cancelTimeout?.();
       cancelTimeout = null;
@@ -2028,6 +2153,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       platform: input.platform,
       stopTyping,
       stop: relayStop,
+      hasEnded: () => stopped,
+      ended: ended.promise,
       cancel: async () => {
         cancelled = true;
         const abortOutput = () =>
@@ -2052,6 +2179,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       firstOutLogged,
       reanchor: async (reanchorInput) => {
         await enqueue(async () => {
+          if (stopped) return;
           const nextReplyTo = reanchorInput.inheritReplyTo ? currentReplyTo : reanchorInput.replyTo;
           const reanchorAbortReason =
             reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor";
@@ -2149,15 +2277,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const deadlineMs = Math.max(1, opts?.deadlineMs ?? 3_000);
       const startedAt = Date.now();
 
-      while (activeRelays.size > 0 && Date.now() - startedAt < deadlineMs) {
+      const isRelaying = () => activeRelays.size > 0 || waitingRelays.size > 0;
+      while (isRelaying() && Date.now() - startedAt < deadlineMs) {
         await new Promise((r) => setTimeout(r, 50));
       }
     },
     stop: async () => {
       await stopIngress();
+      stopping.abort();
       await superviseBusToAdapterCleanup(
         [...activeRelays.values()].map((relay) => () => relay.stop()),
       );
+      await Promise.all([...waitingRelays.values()].map((waiting) => waiting.done));
     },
   };
   return handle;

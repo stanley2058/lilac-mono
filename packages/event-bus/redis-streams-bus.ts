@@ -1126,6 +1126,7 @@ export class RedisStreamsBus implements RawBus {
   >();
   private acknowledgedTrimPanic: Panic | null = null;
   private closing = false;
+  private lastPublishedTs = 0;
 
   constructor(options: RedisStreamsBusOptions) {
     this.redis = options.redis;
@@ -1319,8 +1320,15 @@ export class RedisStreamsBus implements RawBus {
     opts: PublishOptions,
   ): Promise<import("./types").PublishReceipt> {
     const streamKey = this.streamKey(opts.topic);
-    const ts = Date.now();
     const startedAt = Date.now();
+    // The relay takes a final answer as an earlier run's only if it is older than the reply event.
+    const ts = Math.max(
+      startedAt,
+      opts.type === lilacEventTypes.EvtRequestReply
+        ? this.lastPublishedTs + 1
+        : this.lastPublishedTs,
+    );
+    this.lastPublishedTs = ts;
 
     const fields: string[] = [
       "type",

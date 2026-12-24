@@ -1079,11 +1079,11 @@ describe("session queue admission", () => {
     }
   });
 
-  async function startFinalizingRun() {
+  async function startFinalizingRun(firstCallSucceeds: boolean) {
     const cleanupReached = deferred<void>();
     const releaseCleanup = deferred<void>();
     const harness = await startUnconsumedControlRunner({
-      firstCallSucceeds: true,
+      firstCallSucceeds,
       beforeQuestionCancel: async () => {
         cleanupReached.resolve(undefined);
         await releaseCleanup.promise;
@@ -1096,49 +1096,54 @@ describe("session queue admission", () => {
     return { harness, first, releaseCleanup };
   }
 
-  it("ends a steer that needs its run once the run is finalizing, without a model call", async () => {
-    const { harness, first, releaseCleanup } = await startFinalizingRun();
-    try {
-      // Native steers require their run, so one that misses it ends instead of starting a run.
-      const steer = await harness.publish({
-        queue: "steer",
-        text: "late steer",
-        raw: { requiresActive: true },
-      });
-      await harness.handled(steer);
-      releaseCleanup.resolve(undefined);
+  describe.each([
+    { ending: "completed", firstCallSucceeds: true },
+    { ending: "failed", firstCallSucceeds: false },
+  ])("while a $ending run finalizes", ({ ending, firstCallSucceeds }) => {
+    it("ends a steer that needs its run, without a model call", async () => {
+      const { harness, first, releaseCleanup } = await startFinalizingRun(firstCallSucceeds);
+      try {
+        // Native steers require their run, so one that misses it ends instead of starting a run.
+        const steer = await harness.publish({
+          queue: "steer",
+          text: "late steer",
+          raw: { requiresActive: true },
+        });
+        await harness.handled(steer);
+        releaseCleanup.resolve(undefined);
 
-      await harness.runner.waitForIdle();
+        await harness.runner.waitForIdle();
 
-      expect(harness.modelCalls()).toBe(1);
-      expect(harness.terminalized).toEqual([
-        { requestDeliveryId: steer, kind: "abandoned", code: "active-request-mismatch" },
-        { requestDeliveryId: first, kind: "completed", code: undefined },
-      ]);
-    } finally {
-      releaseCleanup.resolve(undefined);
-      await harness.close();
-    }
-  });
+        expect(harness.modelCalls()).toBe(1);
+        expect(harness.terminalized).toEqual([
+          { requestDeliveryId: steer, kind: "abandoned", code: "active-request-mismatch" },
+          { requestDeliveryId: first, kind: ending, code: undefined },
+        ]);
+      } finally {
+        releaseCleanup.resolve(undefined);
+        await harness.close();
+      }
+    });
 
-  it("runs a steer that reaches a finalizing run as the next prompt", async () => {
-    const { harness, first, releaseCleanup } = await startFinalizingRun();
-    try {
-      const steer = await harness.publish({ queue: "steer", text: "late steer" });
-      await harness.handled(steer);
-      releaseCleanup.resolve(undefined);
+    it("runs a steer as the next prompt", async () => {
+      const { harness, first, releaseCleanup } = await startFinalizingRun(firstCallSucceeds);
+      try {
+        const steer = await harness.publish({ queue: "steer", text: "late steer" });
+        await harness.handled(steer);
+        releaseCleanup.resolve(undefined);
 
-      await harness.runner.waitForIdle();
+        await harness.runner.waitForIdle();
 
-      expect(harness.prompts).toEqual([["late steer"]]);
-      expect(harness.terminalized).toEqual([
-        { requestDeliveryId: first, kind: "completed", code: undefined },
-        { requestDeliveryId: steer, kind: "completed", code: undefined },
-      ]);
-    } finally {
-      releaseCleanup.resolve(undefined);
-      await harness.close();
-    }
+        expect(harness.prompts).toEqual([["late steer"]]);
+        expect(harness.terminalized).toEqual([
+          { requestDeliveryId: first, kind: ending, code: undefined },
+          { requestDeliveryId: steer, kind: "completed", code: undefined },
+        ]);
+      } finally {
+        releaseCleanup.resolve(undefined);
+        await harness.close();
+      }
+    });
   });
 
   it("cancels transferred controls when a cancel lands during run finalization", async () => {

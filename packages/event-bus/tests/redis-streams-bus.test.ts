@@ -1707,6 +1707,44 @@ describe("RedisStreamsBus", () => {
     }
   });
 
+  it("times a reply after the final answer that came before it in the same millisecond", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("event-times")}`;
+    const bus = createLilacBus(createRedisStreamsBus({ redis, keyPrefix }));
+    const headers = { request_id: randomId("req") };
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+
+    try {
+      requireOk(
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputResponseText,
+          { finalText: "hello" },
+          { headers },
+        ),
+      );
+      requireOk(await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers }));
+      requireOk(
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputResponseText,
+          { finalText: "hello again" },
+          { headers },
+        ),
+      );
+      const output = requireOk(
+        await bus.fetchTopic(outReqTopic(headers.request_id), { offset: { type: "begin" } }),
+      );
+      const events = requireOk(await bus.fetchTopic("evt.request", { offset: { type: "begin" } }));
+      expect(output.messages.map(({ msg }) => msg.ts)).toEqual([now, now + 1]);
+      expect(events.messages.map(({ msg }) => msg.ts)).toEqual([now + 1]);
+    } finally {
+      clock.mockRestore();
+      await bus.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
   it("omits successful publish logs for agent output deltas", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("quiet-output-deltas")}`;
