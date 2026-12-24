@@ -540,16 +540,19 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         return nativeFailure("sqlite", "Unable to link native output to its transcript");
       });
       const present = new Set(link.messageIds);
-      for (const ref of refs) {
-        if (ref.platform !== "native" || ref.channelId !== link.threadId) continue;
-        if (present.has(ref.messageId)) continue;
-        const thread = yield* store.getThreadRecord(ref.channelId);
-        const message = yield* surface.readMessage(thread.starterId, ref.channelId, ref.messageId);
-        if (message) continue;
+      const unknown = new Map(
+        refs
+          .filter((ref) => ref.platform === "native" && ref.channelId === link.threadId)
+          .filter((ref) => !present.has(ref.messageId))
+          .map((ref) => [ref.messageId, link.requestId]),
+      );
+      if (!unknown.size) return Result.ok(undefined);
+      const thread = yield* store.getThreadRecord(link.threadId);
+      const missing = yield* surface.missingMessageIds(thread.starterId, link.threadId, unknown);
+      for (const messageId of missing)
         yield* options.transcript
-          .unlinkSurfaceMessage(ref)
+          .unlinkSurfaceMessage({ platform: "native", channelId: link.threadId, messageId })
           .mapError((error) => nativeFailure("sqlite", error.message));
-      }
       return Result.ok(undefined);
     });
   }

@@ -374,6 +374,48 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("startup keeps the links of a reply and of other sends, and removes the link of a deleted send", async () => {
+    const fixture = await createNativeIntegrationFixture({ realBus: true });
+    const { runtime, store, transcript } = fixture;
+    try {
+      const thread = store.createThread("owner", { commandId: "mixed" }).unwrap();
+      const receipt = store.acceptInput("owner", nativePrompt(thread.id, "Question")).unwrap();
+      const { requestId } = store.getInput(receipt.inputId).unwrap();
+      store.settleInput(receipt.inputId, "admitted").unwrap();
+      store.markInputCompleted(receipt.inputId).unwrap();
+      const message = (id: string) => ({
+        id,
+        role: "assistant" as const,
+        parts: [{ type: "text" as const, text: id }],
+      });
+      store.appendMessage(thread.id, 0, receipt.turnId!, message("reply")).unwrap();
+      const reply = { platform: "native", channelId: thread.id, messageId: "reply" } as const;
+      transcript.linkSurfaceMessagesToRequest({ requestId, created: [reply], last: reply });
+      for (const id of ["first", "deleted", "last"]) {
+        store
+          .queueSurfaceSend("owner", thread.id, id, message(id), true, {
+            transcriptRequestId: requestId,
+          })
+          .unwrap();
+        store.settleSurfaceSends(id).unwrap();
+      }
+      runtime.flushSurfaceSends().unwrap();
+      const linked = () =>
+        transcript
+          .listSurfaceMessagesForRequest({ requestId })
+          .map(({ messageId }) => messageId)
+          .sort();
+      expect(linked()).toEqual(["deleted", "first", "last", "reply"]);
+
+      store.updateSurfaceMessage("owner", thread.id, "deleted", null).unwrap();
+      await runtime.stopOutput();
+      (await runtime.startOutput()).unwrap();
+      expect(linked()).toEqual(["first", "last", "reply"]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("an event delivered again after a stop links the messages it had projected", async () => {
     const fixture = await createNativeIntegrationFixture();
     const linking = spyOn(fixture.transcript, "linkSurfaceMessagesToRequest");
