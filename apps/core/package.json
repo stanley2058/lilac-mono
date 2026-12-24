@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.83",
-    "@ff-labs/fff-node": "^0.9.4",
     "@stanley2058/lilac-agent": "workspace:*",
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-claude-code-bridge": "workspace:*",
