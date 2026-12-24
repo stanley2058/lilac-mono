@@ -9,7 +9,7 @@ import { HISTORY, growth } from "./harness/ladder";
 import { payload, verify } from "./harness/payload";
 import { Template } from "./harness/seed";
 import { agentRuns } from "./harness/tools";
-import { ended, readRun, startRuns } from "./harness/workflow";
+import { ended, readRun, startRuns, type Run } from "./harness/workflow";
 
 const KIB = 1024;
 const FULL = process.env.LILAC_STRESS_TIER === "full";
@@ -260,12 +260,16 @@ test.concurrent("mentions while agents hold every connection", async () => {
         const runs = await startRuns(own, agents("wide", 64), wideRuns);
         await poll(() => asked.size === wideRuns * 64, 240_000);
         const single = await startRuns(own, agents("single", 1), singleRuns);
-        const isRefused = () => single.some((run) => readRun(own, run).state === "failed");
+        const lacksConnection = ({ id: run, state, detail }: Run) =>
+          single.includes(run) &&
+          state === "failed" &&
+          Boolean(detail?.includes("acquire a Redis delivery"));
+        const isRefused = () => single.some((run) => lacksConnection(readRun(own, run)));
         const hasNoneLeft = async () => {
           const clients = String(await own.core.redis.client("LIST"));
-          // A connection in use starts to read again every second.
-          const reading = clients.match(/ idle=[01] .* cmd=xread(?:group)? /gu) ?? [];
-          return reading.length >= SUBSCRIBER_POOL_CAP;
+          // Core never frees a connection that reads for a group. Any other one is free once it stops waiting.
+          const used = clients.match(/ cmd=xreadgroup | flags=\w*b\w* .* cmd=xread /gu) ?? [];
+          return used.length >= SUBSCRIBER_POOL_CAP;
         };
         if (!(await poll(isRefused, 30_000)) || !(await poll(hasNoneLeft, 10_000)))
           throw new Error("The agents left connections free");
@@ -276,18 +280,21 @@ test.concurrent("mentions while agents hold every connection", async () => {
             mentionBot: true,
             content: `${mention} Hello`,
           });
-        const taken = () =>
+        const accepted = () =>
           own.core.read("request-delivery.db", (db) =>
             Number(
               db
                 .query<{ count: number }, []>(
-                  "SELECT count(*) AS count FROM request_delivery_records WHERE request_id LIKE 'discord:%'",
+                  `SELECT count(DISTINCT request_id) AS count FROM request_delivery_records
+                    WHERE request_id LIKE 'discord:%' AND accepted_at IS NOT NULL`,
                 )
                 .get()?.count,
             ),
           );
-        if (!(await poll(() => taken() === channels.length, 10_000)))
-          throw new Error("Core did not take the mentions");
+        if (!(await poll(() => accepted() === channels.length, 10_000)))
+          throw new Error("Core did not accept the mentions");
+        if (!(await poll(hasNoneLeft, 10_000)))
+          throw new Error("Connections became free before Core accepted the mentions");
         // The bus gives up on a delivery after about 15 s of retries.
         await poll(() => own.core.exitCode !== null, 20_000);
         release.resolve();
@@ -300,11 +307,9 @@ test.concurrent("mentions while agents hold every connection", async () => {
           30_000,
         );
         const results = await ended(own, [...runs, ...single], 240_000);
-        for (const { id: run, state, detail } of results) {
-          const lacksConnection =
-            single.includes(run) && detail?.includes("acquire a Redis delivery");
-          if (state !== "succeeded" && !(state === "failed" && lacksConnection))
-            report("FAILED", `a run is ${state}: ${detail}`);
+        for (const run of results) {
+          if (run.state !== "succeeded" && !lacksConnection(run))
+            report("FAILED", `a run is ${run.state}: ${run.detail}`);
         }
         const missing = channels.filter((name) => answers(name) === 0);
         if (missing.length) report("LOSS", `no answer in ${missing.join(", ")}`);
