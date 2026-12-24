@@ -2,6 +2,7 @@ import { projectAssistantTextHistory } from "../bridge/request-composition/norma
 import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
+import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
 import { selectNativeRunMessages } from "./turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "../bridge/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";
@@ -252,54 +253,219 @@ describe("native turn transcripts", () => {
     }
   });
 
-  test.each<Mode>(["turn", "full", "mixed"])(
-    "warns when a lost transcript inside the history empties it, with %s rows",
+  const mockMissingTranscripts = (f: ReturnType<typeof fixture>, requestIds: readonly string[]) => {
+    const read = f.transcripts.getRequestTranscript.bind(f.transcripts);
+    spyOn(f.transcripts, "getRequestTranscript").mockImplementation((input) =>
+      requestIds.includes(input.requestId) ? Result.ok(null) : read(input),
+    );
+  };
+  const show = (
+    f: ReturnType<typeof fixture>,
+    turnId: string | undefined,
+    text: string,
+    phase: "commentary" | "final" = "final",
+  ) =>
+    value(
+      f.store.appendMessage(f.thread.id, 0, turnId!, {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        metadata: { phase },
+        parts: [
+          { type: "text", text: text.slice(0, 1) },
+          { type: "text", text: text.slice(1) },
+        ],
+      }),
+    );
+
+  test("keeps the turns inside the cutoff when the row before them is missing", async () => {
+    const { f, finish, send } = harness("turn");
+    try {
+      const { input } = await send(1_000);
+      await finish();
+      await send(2_000);
+      await finish("checkpoint");
+      await send(3_000);
+      await finish();
+      mockMissingTranscripts(f, [input.requestId]);
+      f.setMaxAge(2_500);
+      expect((await send(4_000)).history).toEqual(["m2", "a2", "m3", "a3", "m4"]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("an expired compact command keeps its shown text without the run instruction", async () => {
+    const { f, send } = harness("turn");
+    try {
+      const receipt = value(
+        f.store.acceptInput("owner", {
+          threadId: f.thread.id,
+          commandId: "compact",
+          historyGeneration: 0,
+          text: "/compact",
+          mode: "prompt",
+          attachmentIds: [],
+          skillIds: [],
+          command: { id: "compact", arguments: "" },
+        }),
+      );
+      value(await f.execution.kick(f.thread.id));
+      expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("Briefly acknowledge");
+      value(await f.execution.runnerLifecycle.settled(f.request(), "completed"));
+
+      expect(value(f.store.getInput(receipt.inputId)).completedAt).toBeDefined();
+      expect((await send(2_000)).history).toEqual(["/compact", "m1"]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("an expired turn omits text that the thread does not show", async () => {
+    const { f, send } = harness("turn");
+    try {
+      const deliver = async (commandId: string, text: string) => {
+        const receipt = value(
+          f.store.acceptSurfaceInput(
+            "owner",
+            {
+              threadId: f.thread.id,
+              commandId,
+              historyGeneration: 0,
+              text,
+              mode: "prompt",
+              attachmentIds: [],
+              skillIds: [],
+            },
+            "lilac",
+          ),
+        );
+        value(await f.execution.kick(f.thread.id));
+        const request = f.request();
+        const input = value(f.store.getInput(receipt.inputId));
+        show(f, input.turnId, `reply to ${commandId}`);
+        value(
+          f.transcripts.saveRequestTranscript({
+            ...request,
+            requestClient: "native",
+            messages: [{ role: "user", content: "expired" }],
+          }),
+        );
+        value(await f.execution.runnerLifecycle.settled(request, "completed"));
+        return input;
+      };
+      const wake = await deliver(`${NATIVE_JOB_WAKE_COMMAND_PREFIX}1`, "internal wake text");
+      const deleted = await deliver("deleted", "deleted text");
+      const edited = await deliver("edited", "original text");
+      value(f.store.updateSurfaceMessage("owner", f.thread.id, deleted.messageId, null));
+      value(
+        f.store.updateSurfaceMessage("owner", f.thread.id, edited.messageId, {
+          id: edited.messageId,
+          role: "assistant",
+          metadata: { inputId: edited.id },
+          parts: [{ type: "text", text: "edited text" }],
+        }),
+      );
+      mockMissingTranscripts(f, [wake.requestId, deleted.requestId, edited.requestId]);
+
+      const hidden = "(This message is not shown in the conversation.)";
+      expect((await send(2_000)).history).toEqual([
+        hidden,
+        "reply to job-wake:1",
+        hidden,
+        "reply to deleted",
+        "edited text",
+        "reply to edited",
+        "m1",
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test.each<Mode>(["full", "turn", "mixed"])(
+    "continues an idle thread from its visible messages once %s rows expired",
     async (mode) => {
       const { f, finish, send } = harness(mode);
       try {
-        const inputs = [];
-        for (const at of [1_000, 2_000, 3_000]) {
-          inputs.push((await send(at)).input);
-          await finish();
+        const expired: string[] = [];
+        for (const [at, compaction] of [
+          [1_000, undefined],
+          [2_000, "checkpoint"],
+          [3_000, undefined],
+        ] as const) {
+          const { input } = await send(at);
+          show(f, input.turnId, `visible ${at}`);
+          await finish(compaction);
+          expired.push(input.requestId);
         }
-        // Full rows need an earlier turn only when the selection starts after it.
-        if (mode === "full") f.setMaxAge(2_500);
-        const lost = inputs[mode === "mixed" ? 1 : 0]!;
-        const read = f.transcripts.getRequestTranscript.bind(f.transcripts);
-        const transcripts = spyOn(f.transcripts, "getRequestTranscript").mockImplementation(
-          (input) => (input.requestId === lost.requestId ? Result.ok(null) : read(input)),
-        );
-        value(f.execution.context("owner", f.thread.id));
-        expect(f.warnings).toEqual([]);
-        expect((await send(4_000)).history).toEqual(["m4"]);
-        transcripts.mockRestore();
-        expect(f.warnings.map(({ message }) => message)).toEqual([
-          "Native prompt has no earlier history",
+        mockMissingTranscripts(f, expired);
+        const visible = ["m1", "visible 1000", "m2", "visible 2000", "m3", "visible 3000"];
+
+        expect(value(f.execution.context("owner", f.thread.id))).toMatchObject({
+          firstTurnPosition: 0,
+          hasSummary: false,
+        });
+        expect((await send(4_000)).history).toEqual([...visible, "m4"]);
+        await finish();
+        expect((await send(5_000)).history).toEqual([...visible, "m4", "a4", "m5"]);
+        await finish("checkpoint");
+        expect((await send(6_000)).history).toEqual([
+          "<context-compaction>summary</context-compaction>",
+          "m5",
+          "a5",
+          "m6",
         ]);
-        expect(f.warnings[0]?.error.message).toContain(lost.requestId);
+        expect(f.warnings).toEqual([]);
       } finally {
         f.close();
       }
     },
   );
 
-  test("a lost transcript of the latest turn fails the next message", async () => {
-    const { f, finish, send } = harness("turn");
+  test("an expired turn keeps its attachments, steering, and shown text in order", async () => {
+    const { f, send } = harness("turn");
     try {
-      const { input } = await send(1_000);
-      await finish();
-      const transcripts = spyOn(f.transcripts, "getRequestTranscript").mockReturnValue(
-        Result.ok(null),
+      const upload = value(
+        f.store.reserveUpload("owner", {
+          threadId: f.thread.id,
+          filename: "reference.png",
+          mediaType: "image/png",
+          size: 10,
+        }),
       );
-      const published = f.published.length;
-      const next = await send(2_000);
-      transcripts.mockRestore();
-      expect(input.state).toBe("admitted");
-      expect(next.input.state).toBe("failed");
-      expect(f.published).toHaveLength(published);
-      expect(f.warnings.map(({ error }) => error.message)).toEqual([
-        "The retained canonical transcript is unavailable",
-      ]);
+      const claimed = value(f.store.claimUpload("owner", upload.id));
+      value(
+        f.store.settleUpload(upload.id, {
+          attempt: claimed.attempt,
+          historyGeneration: 0,
+          state: "ready",
+          resourceUri: "resource://r1_00000000000000000000000000000001",
+        }),
+      );
+      const receipt = f.submit("look", "prompt", [upload.id]);
+      value(await f.execution.kick(f.thread.id));
+      const request = f.request();
+      const original = f.published.at(-1)!.data.messages;
+      const input = value(f.store.getInput(receipt.inputId));
+      show(f, input.turnId, "Checking.", "commentary");
+      f.submit("steered", "steer");
+      value(await f.execution.kick(f.thread.id));
+      show(f, input.turnId, "Done.");
+      value(
+        f.transcripts.saveRequestTranscript({
+          ...request,
+          requestClient: "native",
+          messages: [{ role: "user", content: "expired" }],
+        }),
+      );
+      value(await f.execution.runnerLifecycle.settled(request, "completed"));
+      mockMissingTranscripts(f, [request.requestId]);
+
+      expect((await send(2_000)).history).toEqual(["look", "Checking.", "steered", "Done.", "m1"]);
+      expect(f.published.at(-1)!.data.messages[0]).toEqual(original[0]!);
+      expect(JSON.stringify(original[0])).toContain(
+        "resource://r1_00000000000000000000000000000001",
+      );
     } finally {
       f.close();
     }

@@ -556,7 +556,7 @@ const transcriptRetentionSchema = z
     maxAge: retentionDurationSchema
       .default(DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS)
       .describe(
-        "Maximum age of completed request transcripts. Default: 180d. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+        "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
       ),
     maxRequests: retentionCountSchema
       .default(DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS)

@@ -50,6 +50,20 @@ output.
 
 ## Changes
 
+### Shorter transcript retention
+
+`agent.transcriptRetention.maxAge` now defaults to `30d` instead of `180d`, and it also applies to native
+threads. Core deletes the transcripts of a native thread when its newest one reaches that age. The thread keeps
+its messages, and a later run sees them without the earlier tool calls. Core deletes the old transcripts at its
+first start, and this cannot be undone. To keep transcripts longer, set `maxAge` before the upgrade. A version 1
+configuration has no such setting, so convert it to version 2 or 3 first. After a rollback, an older Core refuses
+the next message in a native thread whose transcripts are deleted.
+
+At its first start, Core also rewrites `agent-transcripts.db` once with `VACUUM`, so that it can return free
+space to the disk in small steps. This needs free disk space of up to twice the size of the file. If it fails,
+Core logs a warning, continues, and tries again at the next start. The schema version does not change, so older
+builds with the same version can open the file.
+
 ### SQLite write-ahead log
 
 At its first start, Core switches the native, transcript, workflow, Discord, conversation, and discovery

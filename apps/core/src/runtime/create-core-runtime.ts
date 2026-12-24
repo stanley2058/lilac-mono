@@ -1341,6 +1341,7 @@ export async function createCoreRuntime(
           logger.warn("Native surface maintenance deferred", { error: error.message }),
       });
       await maintainMcpFiles();
+      transcriptStore?.applyRetention();
       const [
         maintained,
         maintainedBlobs,
@@ -1419,6 +1420,11 @@ export async function createCoreRuntime(
             inspected: summary.inspected,
           });
         },
+      });
+      transcriptStore?.reclaimFreePages().match({
+        ok: () => undefined,
+        err: (error) =>
+          logger.warn("Core transcript space was not reclaimed", formatTaggedErrorForLog(error)),
       });
     });
     const supervision = Promise.allSettled([cycle]).then(([settled]) => {
@@ -1826,6 +1832,8 @@ export async function createCoreRuntime(
               ),
             };
           }
+          // Expires idle threads before a new message can make them active again.
+          activeTranscriptStore.applyRetention();
           const initialTranscriptBlobMaintenance =
             await activeTranscriptStore.maintainCoreOwnedBlobs({
               blobStore: activeBlobStore,

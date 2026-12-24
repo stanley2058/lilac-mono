@@ -23,7 +23,7 @@ export type RetentionLimit =
   | { readonly kind: "bounded"; readonly value: number }
   | { readonly kind: "unlimited" };
 
-export const DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+export const DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS = 10_000;
 export const DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 

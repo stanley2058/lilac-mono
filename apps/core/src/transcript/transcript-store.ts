@@ -1,7 +1,11 @@
 import { CoreClaudeAttemptLifecycle } from "./claude-attempt-lifecycle";
 import { migrateTranscriptSchema } from "./transcript-migrations";
 import { captureError } from "../shared/error-capture.js";
-import { configureSqliteConnection } from "../shared/sqlite";
+import {
+  configureSqliteConnection,
+  enableIncrementalVacuum,
+  reclaimFreePages,
+} from "../shared/sqlite";
 import { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import JSON from "superjson";
@@ -1329,6 +1333,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     };
     this.getRetention = options.getRetention ?? (() => retention);
     this.migrate();
+    this.enableIncrementalVacuum();
     if (options.deferStartupRecovery !== true) this.initializeStartupRecovery();
   }
 
@@ -1341,6 +1346,23 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** The store works without it, so a failure such as a full disk only leaves the file large. */
+  private enableIncrementalVacuum(): void {
+    this.readFromSqlite("enable-incremental-vacuum", () => enableIncrementalVacuum(this.db)).match({
+      ok: () => undefined,
+      err: (error) =>
+        this.emitLifecycleDiagnostic("warn", "transcript incremental vacuum unavailable", {
+          operation: error.operation,
+          code: error.code,
+        }),
+    });
+  }
+
+  /** Returns a bounded part of the space that deleted transcripts left in the file. */
+  reclaimFreePages(): ResultType<void, TranscriptStoreSqliteDriverFailure> {
+    return this.readFromSqlite("reclaim-free-pages", () => reclaimFreePages(this.db));
   }
 
   private reportPersistenceError(error: PersistedDataError): void {
@@ -1668,12 +1690,13 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (finalized.isErr()) return Result.err(finalized.error);
     const events = finalized.value;
     this.emitDeferredTranscriptEvents(events);
-    this.pruneAfterSave(now);
+    this.applyRetention(now);
     return Result.ok(undefined);
   }
 
-  private pruneAfterSave(now: number): void {
-    this.pruneRetentionAfterSave(now).match({
+  /** Runs after each save, and in Core maintenance so that rows also expire while nothing is saved. */
+  applyRetention(now = Date.now()): void {
+    this.pruneRetentionInTransaction(now).match({
       ok: (pruned) => this.emitDeferredTranscriptEvents(pruned),
       err: (error) =>
         this.emitLifecycleDiagnostic("warn", "transcript retention prune failed", {
@@ -1684,7 +1707,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   /** Prunes in its own transaction so retention work never holds or fails a transcript save. */
-  private pruneRetentionAfterSave(
+  private pruneRetentionInTransaction(
     now: number,
   ): ResultType<readonly DeferredTranscriptEvent[], TranscriptStoreSqliteDriverFailure> {
     return runBunSqliteTransaction<
@@ -3882,7 +3905,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         [channelId, messageId, decision.requestId, decision.toolCallId, decision.reason, now],
       );
     });
-    return saved.map(() => this.pruneAfterSave(now));
+    return saved.map(() => this.applyRetention(now));
   }
 
   getDiscordSkippedReply(channelId: string, messageId: string) {
@@ -5878,18 +5901,25 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
            )`,
         [cutoff],
       );
-      this.db.run(
+      // A native thread keeps all of its rows until its newest one is too old. A run that starts just
+      // before that loses nothing it needs, since a missing row is rebuilt from the visible messages.
+      const deleteExpired = this.db.query<unknown, [number, number]>(
         `DELETE FROM request_transcripts
          WHERE updated_ts < ?
            AND NOT EXISTS (
              SELECT 1 FROM core_lineage_request_refs lineage_ref
              WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
-           ) AND NOT EXISTS (
-             SELECT 1 FROM core_native_transcript_refs native_ref
-             WHERE native_ref.request_id = request_transcripts.request_id
+           ) AND request_id NOT IN (
+             SELECT native_ref.request_id FROM core_native_transcript_refs native_ref
+             WHERE native_ref.session_id IN (
+               SELECT active_ref.session_id FROM core_native_transcript_refs active_ref
+               JOIN request_transcripts active ON active.request_id = active_ref.request_id
+               WHERE active.updated_ts >= ?
+             )
            )`,
-        [cutoff],
       );
+      // Deleting a request releases the requests it used, which can be expired too.
+      while (deleteExpired.run(cutoff, cutoff).changes > 0);
     }
 
     if (retention.maxRequests.kind !== "bounded") return events;

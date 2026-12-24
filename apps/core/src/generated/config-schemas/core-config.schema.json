@@ -2872,7 +2872,7 @@
               "type": "object",
               "properties": {
                 "maxAge": {
-                  "description": "Maximum age of completed request transcripts. Default: 180d. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                  "description": "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
                   "anyOf": [
                     { "type": "string", "const": "unlimited" },
                     {
@@ -2886,7 +2886,7 @@
                       "x-lilac": { "kind": "duration" }
                     }
                   ],
-                  "markdownDescription": "Maximum age of completed request transcripts. Default: 180d. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                  "markdownDescription": "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
                 },
                 "maxRequests": {
                   "default": 10000,
@@ -5550,7 +5550,7 @@
               "type": "object",
               "properties": {
                 "maxAge": {
-                  "description": "Maximum age of completed request transcripts. Default: 180d. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                  "description": "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
                   "anyOf": [
                     { "type": "string", "const": "unlimited" },
                     {
@@ -5564,7 +5564,7 @@
                       "x-lilac": { "kind": "duration" }
                     }
                   ],
-                  "markdownDescription": "Maximum age of completed request transcripts. Default: 180d. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                  "markdownDescription": "Maximum age of completed request transcripts. Default: 30d. A native thread keeps all of its transcripts until its newest one reaches this age. A continued conversation then has only the messages it shows, without tool calls. Set `unlimited` to disable the age limit independently of maxRequests. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
                 },
                 "maxRequests": {
                   "default": 10000,

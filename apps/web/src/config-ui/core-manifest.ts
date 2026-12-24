@@ -886,7 +886,7 @@ export const coreManifest: Manifest<P> = {
             {
               path: "agent.transcriptRetention.maxAge",
               label: "Keep for",
-              help: "Deletes completed request transcripts older than this duration. Applies independently of Keep at most; `mo` equals 30 days, and no limit turns off age pruning.",
+              help: "Deletes completed request transcripts older than this duration. A web thread keeps all of its transcripts until its last run is this old. Its messages stay, but a later run no longer sees the earlier tool calls. Applies independently of Keep at most; `mo` equals 30 days, and no limit turns off age pruning.",
             },
             {
               path: "agent.transcriptRetention.maxRequests",

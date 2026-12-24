@@ -3,13 +3,13 @@ import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV1ToUniversal, parseCoreConfigV2ToUniversal } from "../core-config";
 
 describe("core config retention", () => {
-  it("uses the raised retention defaults for v1 and v2 universal config", () => {
+  it("uses the retention defaults for v1 and v2 universal config", () => {
     for (const parsed of [
       parseCoreConfigV1ToUniversal({ configVersion: 1 }),
       parseCoreConfigV2ToUniversal({ configVersion: 2 }),
     ]) {
       expect(parsed.agent.transcriptRetention).toEqual({
-        maxAgeMs: { kind: "bounded", value: 180 * 24 * 60 * 60 * 1000 },
+        maxAgeMs: { kind: "bounded", value: 30 * 24 * 60 * 60 * 1000 },
         maxRequests: { kind: "bounded", value: 10_000 },
       });
       expect(parsed.surface.discord.attachmentCache).toEqual({
@@ -78,7 +78,7 @@ describe("core config retention", () => {
     ]);
     expect(parsed.agent.transcriptRetention.maxAgeMs).toEqual({
       kind: "bounded",
-      value: 180 * 24 * 60 * 60 * 1000,
+      value: 30 * 24 * 60 * 60 * 1000,
     });
     expect(parsed.surface.discord.attachmentCache.ttlMs).toEqual({
       kind: "bounded",

@@ -3167,7 +3167,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     exportName: "SqliteTranscriptStore.saveRequestTranscript",
   },
   ...[
-    "SqliteTranscriptStore.pruneRetentionAfterSave",
+    "SqliteTranscriptStore.pruneRetentionInTransaction",
     "SqliteTranscriptStore.admitCoreSurfaceProjection",
     "SqliteTranscriptStore.saveCorePrimaryLineageManifest",
     "SqliteTranscriptStore.unlinkSurfaceMessage",
@@ -4751,6 +4751,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               "NativeStore.prepareInput",
               "NativeStore.settleInput",
               "NativeStore.markInputCompleted",
+              "NativeStore.getTurnMessages",
               "NativeStore.getLatestCanonicalRequestId",
               "NativeStore.setActiveRun",
               "NativeStore.cancelRun",

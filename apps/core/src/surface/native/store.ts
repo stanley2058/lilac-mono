@@ -170,7 +170,7 @@ function isPersistedDataError(error: Error): error is PersistedDataError {
   );
 }
 
-function nullableAuthority<T>(result: NativeStoreResult<T>): NativeStoreResult<T | null> {
+export function nullableAuthority<T>(result: NativeStoreResult<T>): NativeStoreResult<T | null> {
   return result.tryRecover((error) => {
     if (
       error._tag === "NativeStoreFailure" &&
@@ -2850,6 +2850,16 @@ export class NativeStore {
           ? Result.ok(record.value.position)
           : Result.err(nativeFailure("not-found", "Turn is unavailable"));
       }),
+    );
+  }
+
+  getTurnMessages(turnId: string): NativeStoreResult<readonly DisplayMessage[]> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readRecord("turn", turnId).andThen((record) =>
+        record?.kind === "turn"
+          ? Result.ok(record.value.messages)
+          : Result.err(nativeFailure("not-found", "Turn is unavailable")),
+      ),
     );
   }
 

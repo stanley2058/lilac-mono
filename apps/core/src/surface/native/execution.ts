@@ -7,6 +7,8 @@ import {
   collectCitations,
   CITATION_INPUT_LIMIT,
   DEFAULT_DM_CONTEXT_GAP_MS,
+  type DisplayMessage,
+  type NativeQuestion,
 } from "@stanley2058/lilac-client-protocol";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
@@ -28,12 +30,14 @@ import {
   parseSurfaceMetadataLine,
 } from "../bridge/surface-metadata";
 import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../bridge/bus-agent-runner";
-import type { NativeInputRecord, NativeThreadRecord } from "./codec";
+import type { NativeInputRecord, NativeThreadRecord, NativeUploadRecord } from "./codec";
 import { nativeFailure, NativeStoreFailure } from "./errors";
 import { nativeSessionId } from "./native-protocol";
-import type { NativeStore } from "./store";
+import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";
 import { opensNativeTurn } from "./turn-transcript";
+
+type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;
 
 export type NativeRunnerControl = {
   cancelNativeSession(sessionId: string): Promise<ResultType<void, Error>>;
@@ -176,11 +180,14 @@ export function createNativeExecution(options: {
     return store.selectCanonicalInput(thread.id, { since: cutoff });
   }
 
+  type TurnTranscript = {
+    readonly messages: readonly StoredMessageV1[];
+    readonly contextMeta?: TranscriptSnapshot["contextMeta"];
+  };
+
   type SelectedHistory = {
     messages: readonly StoredMessageV1[];
     firstRequestId?: string;
-    /** The turn whose lost transcript made the history empty. */
-    missingRequestId?: string;
   };
 
   function canonicalSource(threadId: string, turn: NativeInputRecord) {
@@ -189,29 +196,137 @@ export function createNativeExecution(options: {
       : store.selectCanonicalInput(threadId);
   }
 
+  /**
+   * Transcript retention deletes the rows of an idle thread. The thread itself still holds what
+   * people wrote and what the agent answered, so a missing row is rebuilt from that.
+   */
+  function turnTranscript(turn: NativeInputRecord): ResultType<TurnTranscript, Error> {
+    return Result.gen(function* () {
+      const snapshot = yield* (
+        options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
+        Result.ok(null)
+      );
+      if (snapshot) return Result.ok(snapshot);
+      return visibleTurnMessages(turn).map((messages) => ({ messages }));
+    });
+  }
+
+  function visibleTurnMessages(
+    turn: NativeInputRecord,
+  ): ResultType<readonly StoredMessageV1[], Error> {
+    return Result.gen(function* () {
+      const shown = turn.turnId ? yield* store.getTurnMessages(turn.turnId) : [];
+      const opening = shown.find((message) => message.id === turn.messageId);
+      const messages: StoredMessageV1[] = [yield* visibleInputMessage(turn, opening)];
+      for (const message of shown) {
+        if (message === opening) continue;
+        if (message.metadata?.inputId) {
+          const steer = yield* store.getInput(message.metadata.inputId);
+          messages.push(yield* visibleInputMessage(steer, message));
+          continue;
+        }
+        const text = displayedText(message);
+        if (message.role === "assistant" && text)
+          messages.push({ role: "assistant", content: text });
+      }
+      return Result.ok(messages);
+    });
+  }
+
+  function displayedText(message: DisplayMessage): string {
+    return message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+  }
+
+  /** A turn is found by the header of its opening input, so an input that is not shown keeps that. */
+  function visibleInputMessage(
+    input: NativeInputRecord,
+    shown: DisplayMessage | undefined,
+  ): ResultType<StoredMessageV1, Error> {
+    return Result.gen(function* () {
+      const thread = yield* store.getThreadRecord(input.threadId);
+      const question = input.questionReply
+        ? yield* nullableAuthority(
+            store.readQuestion(
+              input.initiatingUserId,
+              input.threadId,
+              input.questionReply.messageId,
+            ),
+          )
+        : null;
+      const typed = shown
+        ? expandAssistantCitations(displayedText(shown))
+        : "(This message is not shown in the conversation.)";
+      const content: UserContent = [yield* inputText(thread, input, question, typed)];
+      for (const part of shown?.parts ?? []) {
+        if (part.type !== "data-resource") continue;
+        const attachment = yield* nullableAuthority(store.getUpload(part.data.resourceId));
+        if (attachment?.state !== "ready" || !attachment.resourceUri) continue;
+        const readable = yield* nullableAuthority(
+          store.authorizeThread(thread.starterId, attachment.threadId),
+        );
+        if (readable) content.push(attachmentPart(attachment, attachment.resourceUri));
+      }
+      return Result.ok({ role: "user" as const, content });
+    });
+  }
+
+  function attachmentPart(attachment: NativeUploadRecord, uri: string): UserContent[number] {
+    return {
+      type: "resource",
+      uri,
+      filename: attachment.filename,
+      mediaType: attachment.mediaType,
+      size: attachment.size,
+    };
+  }
+
+  function inputText(
+    thread: NativeThreadRecord,
+    input: NativeInputRecord,
+    question: NativeQuestion | null,
+    typed: string,
+  ): ResultType<UserContent[number], Error> {
+    return store.getUser(input.authorId).map((author) => {
+      const header = formatSurfaceMetadataLine({
+        platform: "native",
+        thread_id: input.threadId,
+        user_id: author.id,
+        user_name: author.displayName || `user_${author.id}`,
+        message_id: input.messageId,
+        message_time: new Date(input.createdAt).toISOString(),
+      });
+      const skillText = input.skillIds.map((skillId) => `Use the skill $${skillId}.`).join("\n");
+      const dmInstruction =
+        thread.kind === "dm"
+          ? "This is an ongoing personal conversation that may span unrelated topics. Follow the latest message, use earlier messages when relevant, and treat completed requests as history. Ask briefly when a reference is ambiguous. Older conversation can be searched.\n\n"
+          : "";
+      const questionContext = question
+        ? `Reply to question ${question.questionCallId}:\n${JSON.stringify((question.prompts ?? []).map((prompt) => ({ header: prompt.header, question: prompt.question, options: prompt.options.map(({ index, label, description }) => ({ index, label, description })) })))}\n\n`
+        : "";
+      const body =
+        dmInstruction + questionContext + (skillText ? `${skillText}\n\n${typed}` : typed);
+      return { type: "text", text: `${header}\n${escapeSurfaceMetadataTags(body)}` };
+    });
+  }
+
   function canonicalTurnMessages(
     threadId: string,
     source: NativeInputRecord,
     latest: NativeInputRecord,
     messages: readonly StoredMessageV1[],
-  ): ResultType<{ messages?: readonly StoredMessageV1[]; missingRequestId?: string }, Error> {
+  ): ResultType<readonly StoredMessageV1[] | null, Error> {
     return Result.gen(function* () {
       const rows: (readonly StoredMessageV1[])[] = [messages];
       let turn = latest;
       let row = messages;
       while (turn.position > source.position && opensNativeTurn(row[0], turn.requestId)) {
         const previous = yield* store.selectCanonicalInput(threadId, { before: turn.position });
-        if (!previous || previous.position < source.position) return Result.ok({});
-        const snapshot = yield* (
-          options.transcriptStore.getRequestTranscript?.({ requestId: previous.requestId }) ??
-          Result.ok(null)
-        );
-        if (!snapshot) return Result.ok({ missingRequestId: previous.requestId });
+        if (!previous || previous.position < source.position) return Result.ok(null);
         turn = previous;
-        row = snapshot.messages;
+        row = (yield* turnTranscript(previous)).messages;
         rows.push(row);
       }
-      return Result.ok({ messages: rows.toReversed().flatMap((row) => [...row]) });
+      return Result.ok(rows.toReversed().flatMap((row) => [...row]));
     });
   }
 
@@ -241,19 +356,15 @@ export function createNativeExecution(options: {
             options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
             Result.ok(null)
           );
-          if (!snapshot) return Result.ok({ ...empty, missingRequestId: turn.requestId });
+          // An expired row cannot show where the cutoff falls, but the retained row holds the rest.
+          if (!snapshot) return directHistorySuffix(thread.id, first.position, canonical);
           messages = snapshot.messages;
           snapshots.set(turn.requestId, messages);
         }
         const source = yield* canonicalSource(thread.id, turn);
         if (!source || source.position > turn.position) return Result.ok(empty);
-        const { messages: reconstructed, missingRequestId } = yield* canonicalTurnMessages(
-          thread.id,
-          source,
-          turn,
-          messages,
-        );
-        if (!reconstructed) return Result.ok({ ...empty, missingRequestId });
+        const reconstructed = yield* canonicalTurnMessages(thread.id, source, turn, messages);
+        if (!reconstructed) return Result.ok(empty);
         if (selectedTurn.position <= source.position) {
           selected = { messages: reconstructed, firstRequestId: source.requestId };
           break;
@@ -291,24 +402,18 @@ export function createNativeExecution(options: {
 
   /**
    * Each native transcript row holds one turn, so the context is the turns from the selected start
-   * through the latest one. A full-history row ends the walk. Returns null when the latest turn's
-   * transcript is gone.
+   * through the latest one. A full-history row ends the walk.
    */
   function selectedHistory(
     input: NativeInputRecord,
     latestRequestId: string,
     sessionAt: number,
-  ): ResultType<SelectedHistory | null, Error> {
+  ): ResultType<SelectedHistory, Error> {
     return Result.gen(function* () {
       const empty = { messages: [] as readonly StoredMessageV1[] };
       const latest = yield* store.getInputByRequestId(latestRequestId);
       if (!latest)
         return Result.err(nativeFailure("invalid", "Canonical history has no retained turn"));
-      const latestSnapshot = yield* (
-        options.transcriptStore.getRequestTranscript?.({ requestId: latestRequestId }) ??
-        Result.ok(null)
-      );
-      if (!latestSnapshot) return Result.ok(null);
       if (input.canonicalHistoryStartRequestId === input.requestId) return Result.ok(empty);
       const thread = yield* store.getThreadRecord(input.threadId);
       const first = input.canonicalHistoryStartRequestId
@@ -321,23 +426,16 @@ export function createNativeExecution(options: {
       const start = first.position > source.position ? first : source;
       const turns: { requestId: string; messages: readonly StoredMessageV1[] }[] = [];
       let turn: NativeInputRecord | null = latest;
-      let snapshot: TranscriptSnapshot | null = latestSnapshot;
       while (turn && turn.position >= start.position) {
-        snapshot ??= yield* (
-          options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
-          Result.ok(null)
-        );
-        if (!snapshot) return Result.ok({ ...empty, missingRequestId: turn.requestId });
+        const snapshot: TurnTranscript = yield* turnTranscript(turn);
         if (snapshot.contextMeta || !opensNativeTurn(snapshot.messages[0], turn.requestId)) {
           const full = yield* fullRowHistory(thread, start, turn, snapshot.messages);
           // A full row that cannot reach `start` leaves no valid prefix for the later turns.
-          if (full.messages.length === 0)
-            return Result.ok({ ...empty, missingRequestId: full.missingRequestId });
+          if (full.messages.length === 0) return Result.ok(empty);
           turns.push({ requestId: full.firstRequestId ?? turn.requestId, ...full });
           break;
         }
         turns.push({ requestId: turn.requestId, messages: snapshot.messages });
-        snapshot = null;
         turn =
           turn.position === start.position
             ? null
@@ -490,16 +588,6 @@ export function createNativeExecution(options: {
         if (!options.validateSkill?.(skillId, thread.starterId))
           return Result.err(nativeFailure("invalid", `Skill '${skillId}' is unavailable`));
       }
-      const skillText = input.skillIds.map((skillId) => `Use the skill $${skillId}.`).join("\n");
-      const author = yield* store.getUser(input.authorId);
-      const header = formatSurfaceMetadataLine({
-        platform: "native",
-        thread_id: input.threadId,
-        user_id: author.id,
-        user_name: author.displayName || `user_${author.id}`,
-        message_id: input.messageId,
-        message_time: new Date(input.createdAt).toISOString(),
-      });
       const expanded = options.expandReferences
         ? yield* Result.await(
             Promise.resolve(options.expandReferences(thread.starterId, input.text)),
@@ -510,42 +598,24 @@ export function createNativeExecution(options: {
         return Result.err(
           nativeFailure("invalid", "Quoted input is too long. Shorten the quote or comment."),
         );
-      const commandText =
-        input.command?.id === "compact"
-          ? "The user requested context compaction. Briefly acknowledge completion; do not resume earlier tasks."
-          : cited;
-      const dmInstruction =
-        thread.kind === "dm"
-          ? "This is an ongoing personal conversation that may span unrelated topics. Follow the latest message, use earlier messages when relevant, and treat completed requests as history. Ask briefly when a reference is ambiguous. Older conversation can be searched.\n\n"
-          : "";
       const question = input.questionReply
         ? yield* store.readQuestion(
             input.initiatingUserId,
             input.threadId,
             input.questionReply.messageId,
           )
-        : undefined;
-      const questionContext = question
-        ? `Reply to question ${question.questionCallId}:\n${JSON.stringify((question.prompts ?? []).map((prompt) => ({ header: prompt.header, question: prompt.question, options: prompt.options.map(({ index, label, description }) => ({ index, label, description })) })))}\n\n`
-        : "";
-      const body =
-        dmInstruction +
-        questionContext +
-        (skillText ? `${skillText}\n\n${commandText}` : commandText);
-      const text = `${header}\n${escapeSurfaceMetadataTags(body)}`;
-      const parts: Extract<StoredMessageV1, { role: "user" }>["content"] = [{ type: "text", text }];
+        : null;
+      const commandText =
+        input.command?.id === "compact"
+          ? "The user requested context compaction. Briefly acknowledge completion; do not resume earlier tasks."
+          : cited;
+      const parts: UserContent = [yield* inputText(thread, input, question, commandText)];
       for (const attachmentId of input.attachmentIds) {
         const attachment = yield* store.getUpload(attachmentId);
         if (attachment.state !== "ready" || !attachment.resourceUri)
           return Result.err(nativeFailure("conflict", "Attachment is not ready for model input"));
         yield* store.authorizeThread(thread.starterId, attachment.threadId);
-        parts.push({
-          type: "resource",
-          uri: attachment.resourceUri,
-          filename: attachment.filename,
-          mediaType: attachment.mediaType,
-          size: attachment.size,
-        });
+        parts.push(attachmentPart(attachment, attachment.resourceUri));
       }
       const message: StoredMessageV1 = { role: "user", content: parts };
       if (input.mode === "steer") return Result.ok([message]);
@@ -556,15 +626,6 @@ export function createNativeExecution(options: {
         return Result.ok([...posts, message]);
       }
       const history = yield* selectedHistory(input, previousRequestId, input.createdAt);
-      if (!history)
-        return Result.err(
-          nativeFailure("invalid", "The retained canonical transcript is unavailable"),
-        );
-      if (history.missingRequestId)
-        options.warn?.(
-          "Native prompt has no earlier history",
-          nativeFailure("not-found", `Transcript of ${history.missingRequestId} is unavailable`),
-        );
       yield* store.setInputCanonicalHistoryStart(
         input.id,
         history.messages.length > 0 ? (history.firstRequestId ?? input.requestId) : input.requestId,
@@ -793,7 +854,8 @@ export function createNativeExecution(options: {
       const transcript = requestId
         ? yield* options.transcriptStore.getRequestTranscript?.({ requestId }) ?? Result.ok(null)
         : null;
-      if (transcript) yield* store.markInputCompleted(input.id);
+      // A short retention age can delete the transcript before its run settles.
+      if (transcript || outcome === "completed") yield* store.markInputCompleted(input.id);
       if (!transcript && outcome === "failed") yield* store.settleInput(input.id, "failed");
       if (input.mode !== "steer" && thread.activeRunId === input.requestId)
         yield* store.setActiveRun(input.threadId, input.historyGeneration, undefined);
@@ -985,7 +1047,6 @@ export function createNativeExecution(options: {
         canonicalHistoryStartRequestId: undefined,
       };
       const history = yield* selectedHistory(selector, latestId, active?.createdAt ?? evaluatedAt);
-      if (!history) return Result.ok(empty);
       if (active?.turnId && active.canonicalHistoryStartRequestId === active.requestId)
         return Result.ok({
           ...empty,
