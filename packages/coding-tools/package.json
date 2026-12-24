@@ -34,7 +34,8 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "test:isolated": "bun test --parallel=2"
   },
   "dependencies": {
     "@stanley2058/lilac-agent": "workspace:*",

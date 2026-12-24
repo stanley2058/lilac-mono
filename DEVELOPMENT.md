@@ -195,9 +195,9 @@ normal workspace test scripts and CI.
 Each request producer needs coverage that invokes the real producer and observes its event through
 the production bus. A successful `publish` stub does not establish contract compatibility. Stub
 external GitHub, Discord, and model calls at their boundaries. Use
-`packages/request-delivery/tests/helpers/real-core-bus.ts` for isolated Core bus tests, await observable delivery or
-commit with a deadline, and close the fixture in cleanup. Restart tests retain and reopen their
-SQLite store. Tests must not synchronize with fixed sleeps.
+`packages/request-delivery/tests/helpers/real-core-bus.ts` for isolated Core bus tests, await
+observable delivery or commit with a deadline, and close the fixture in cleanup. Restart tests retain
+and reopen their SQLite store. Tests must not synchronize with fixed sleeps.
 
 Coverage lives with the subsystem:
 

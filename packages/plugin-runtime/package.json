@@ -12,7 +12,8 @@
     "./types": "./types.ts"
   },
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "test:isolated": "bun test --parallel=2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"
