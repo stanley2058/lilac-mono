@@ -2033,6 +2033,8 @@ export class WorkflowEngine {
     let usage: WorkflowUsage | null = null;
     let detail: string | null = null;
     let settled = false;
+    // A child counts as idle only once it has started. Until then it may wait for its session.
+    let started = input.operation.state === "running";
     let idleTimedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let idleCancellationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2180,27 +2182,55 @@ export class WorkflowEngine {
     const idleCancellationDefect = idleCancellationStart.promise
       .then(() => publishIdleCancellation())
       .then(() => new Promise<AgentRequestResult>(() => {}));
+    const isQueuedInSession = (): boolean =>
+      !started && this.input.store.isWorkflowRequestQueuedInSession(input.requestId);
+    const expireIdleCancellation = (): void => {
+      const neverStarted =
+        !started &&
+        this.input.store.revokeIdleWorkflowRequest({
+          requestId: input.requestId,
+          dispatchEpoch: input.dispatchEpoch,
+          now: this.now(),
+          staleOwnerBefore: this.now() - WORKFLOW_REQUEST_LEASE_STALE_MS,
+        });
+      if (neverStarted) {
+        return finishResult({
+          state: "timed_out",
+          output: "",
+          detail: "Agent operation did not start within the idle timeout",
+          usage,
+        });
+      }
+      finishResult({
+        state: "timed_out",
+        output: "",
+        detail:
+          "Agent operation idle cancellation did not reach an exact terminal receipt after process-tree quiescence wait",
+        usage,
+        source: "terminal_without_receipt",
+      });
+    };
+    const expireIdle = (queuedWhenArmed: boolean): void => {
+      if (settled || idleTimedOut) return;
+      // The earlier child may have ended a moment ago, so this one still gets a full period.
+      if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
+      idleTimedOut = true;
+      idleCancellationTimer = setTimeout(expireIdleCancellation, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
+      idleCancellationTimer.unref?.();
+      idleCancellationStart.resolve();
+    };
     const armIdle = (): void => {
       if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        if (settled || idleTimedOut) return;
-        idleTimedOut = true;
-        idleCancellationTimer = setTimeout(() => {
-          finishResult({
-            state: "timed_out",
-            output: "",
-            detail:
-              "Agent operation idle cancellation did not reach an exact terminal receipt after process-tree quiescence wait",
-            usage,
-            source: "terminal_without_receipt",
-          });
-        }, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
-        idleCancellationTimer.unref?.();
-        idleCancellationStart.resolve();
-      }, input.revision.resources.operationIdleTimeoutMs);
+      if (settled || input.signal.aborted) return;
+      const queuedWhenArmed = isQueuedInSession();
+      idleTimer = setTimeout(
+        () => expireIdle(queuedWhenArmed),
+        input.revision.resources.operationIdleTimeoutMs,
+      );
       idleTimer.unref?.();
     };
-    const resetIdle = (): void => {
+    const recordActivity = (): void => {
+      started = true;
       if (!idleTimedOut) armIdle();
     };
     const handleOutputMessage = async (
@@ -2212,7 +2242,7 @@ export class WorkflowEngine {
       ) {
         return;
       }
-      resetIdle();
+      recordActivity();
       if (message.type === lilacEventTypes.EvtAgentOutputDeltaText) output += message.data.delta;
       if (message.type === lilacEventTypes.EvtAgentOutputTextReset) output = message.data.text;
       if (message.type === lilacEventTypes.EvtAgentOutputResponseText) {
@@ -2242,7 +2272,7 @@ export class WorkflowEngine {
       ) {
         return Result.ok(undefined);
       }
-      resetIdle();
+      recordActivity();
       detail = message.data.detail ?? null;
       const currentResult = this.input.store.getOperation(
         input.run.runId,
@@ -2399,7 +2429,13 @@ export class WorkflowEngine {
           armIdle();
           await pollReceipt();
           // A live owner can have published its start before the engine listened for it.
-          if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
+          if (
+            !settled &&
+            !input.publishRequest &&
+            input.operation.state === "dispatched" &&
+            !isQueuedInSession()
+          ) {
+            started = true;
             await startOperation();
           }
           const receiptPollingDefect = pollReceipts();
@@ -2551,6 +2587,8 @@ export class WorkflowEngine {
           }
           cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
           await lifecycleHandled;
+          if (idleTimer) clearTimeout(idleTimer);
+          if (idleCancellationTimer) clearTimeout(idleCancellationTimer);
         },
         catch: captureError,
       });

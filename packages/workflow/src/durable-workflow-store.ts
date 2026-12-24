@@ -2745,6 +2745,51 @@ export class DurableWorkflowStore {
     return row?.present === 1;
   }
 
+  /**
+   * Whether an earlier child of the same session has yet to end. Children that did not start wait only for
+   * those dispatched before them, so two of them never wait for each other.
+   */
+  isWorkflowRequestQueuedInSession(requestId: string): boolean {
+    const row = this.db
+      .query<{ present: number }, [string]>(
+        `SELECT 1 AS present FROM workflow_request_dispatches own
+         JOIN workflow_request_dispatches other
+           ON other.session_id = own.session_id AND other.platform = own.platform
+             AND other.request_id <> own.request_id AND other.active = 1
+         JOIN workflow_runs run ON run.run_id = other.run_id AND run.state = 'running'
+         JOIN workflow_operations operation
+           ON operation.run_id = other.run_id AND operation.operation_id = other.operation_id
+         WHERE own.request_id = ? AND (
+           operation.state = 'running' OR (
+             operation.state = 'dispatched'
+             AND (other.created_at, other.rowid) < (own.created_at, own.rowid)
+           )
+         ) LIMIT 1`,
+      )
+      .get(requestId);
+    return row?.present === 1;
+  }
+
+  /**
+   * After this, no runner can start the request. Fails when a runner works on it: the claim of a run is
+   * refreshed, and the claim of a request that recovery queued again is not.
+   */
+  revokeIdleWorkflowRequest(input: {
+    requestId: string;
+    dispatchEpoch: string;
+    now: number;
+    staleOwnerBefore: number;
+  }): boolean {
+    return (
+      this.db.run(
+        `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
+         WHERE request_id = ? AND dispatch_epoch = ? AND active = 1
+           AND (owner_id IS NULL OR owner_heartbeat_at <= ?)`,
+        [input.now, input.requestId, input.dispatchEpoch, input.staleOwnerBefore],
+      ).changes === 1
+    );
+  }
+
   getActiveWorkflowRequestDispatchEpoch(requestId: string): string | null {
     const row = this.db
       .query<{ dispatch_epoch: string }, [string]>(

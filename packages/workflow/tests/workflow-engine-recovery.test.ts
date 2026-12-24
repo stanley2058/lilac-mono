@@ -1528,6 +1528,117 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("fails queued children one after another when no runner starts them, without manual reconciliation", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-unstarted-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new LiveCapturingRawBus();
+    const bus = createLilacBus(raw);
+    const idleTimeoutMs = 7654;
+    const schedule = globalThis.setTimeout;
+    const idleTimers: Array<() => void> = [];
+    const quiescenceTimers: Array<() => void> = [];
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign((callback: () => void, delay?: number) => {
+        if (delay === idleTimeoutMs) idleTimers.push(callback);
+        if (delay === 10_000) quiescenceTimers.push(callback);
+        return schedule(callback, delay);
+      }, schedule),
+    );
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "unstarted-children",
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+    });
+    const requests = (queue: "prompt" | "interrupt") =>
+      raw.messages
+        .filter(
+          (message) =>
+            message.type === lilacEventTypes.CmdRequestMessage &&
+            (message.data as { queue: string }).queue === queue,
+        )
+        .map((message) => message.headers?.request_id);
+    const dispatchChild = async (runId: string): Promise<string> => {
+      createApprovedRun(
+        store,
+        runId,
+        {},
+        { operation: 10000, result: 10000 },
+        {
+          kind: "live_parent",
+          parentRequestId: "parent",
+          parentSessionId: "channel-1",
+          parentRequestClient: "discord",
+          parentToolCallId: `tool-${runId}`,
+          childRequestId: `child-${runId}`,
+          childSessionId: "sub:channel-1:named:audit",
+          profile: "explore",
+          sessionName: "audit",
+          depth: 1,
+          reasoning: null,
+          fallbackToSurface: false,
+          fallbackProgressTarget: null,
+          deferredDelivery: true,
+        },
+        false,
+        process.cwd(),
+        false,
+        idleTimeoutMs,
+      );
+      const before = requests("prompt").length;
+      await waitFor(() => requests("prompt").length > before);
+      return requests("prompt").at(-1)!;
+    };
+    const claim = (requestId: string, now = Date.now()) =>
+      store.claimWorkflowRequest({
+        requestId,
+        dispatchEpoch: raw.messages.findLast(
+          (message) => message.headers?.request_id === requestId,
+        )!.headers!.workflow_dispatch_epoch!,
+        ownerId: "runner",
+        now,
+      });
+    const expectUnstartedTimeout = async (runId: string, requestId: string) => {
+      await waitFor(() => requests("interrupt").includes(requestId));
+      quiescenceTimers.at(-1)!();
+      await waitFor(() => workflowStoreValue(store.getRun(runId))?.state === "failed");
+      expect(workflowStoreValue(store.listOperations(runId))[0]).toMatchObject({
+        state: "timed_out",
+        error: "Agent operation did not start within the idle timeout",
+      });
+      expect(claim(requestId)).toBe(false);
+    };
+    try {
+      await engine.start();
+      const first = await dispatchChild("run-first");
+      const expireFirst = idleTimers.at(-1)!;
+      const second = await dispatchChild("run-second");
+      // Recovery claims a queued request once and does not refresh the claim.
+      expect(claim(second, Date.now() - 60_000)).toBe(true);
+
+      idleTimers.at(-1)!();
+      expect(requests("interrupt")).toEqual([]);
+
+      expireFirst();
+      await expectUnstartedTimeout("run-first", first);
+
+      idleTimers.at(-1)!();
+      expect(requests("interrupt")).toEqual([first]);
+      idleTimers.at(-1)!();
+      await expectUnstartedTimeout("run-second", second);
+      expect(store.countActiveRuns()).toBe(0);
+    } finally {
+      timers.mockRestore();
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("resolves sleep and reply-timeout host operations through the durable wait journal", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-waits-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
