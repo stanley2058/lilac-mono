@@ -39,8 +39,8 @@ import {
   clearGithubUserTokenSecret,
   writeGithubUserTokenSecret,
 } from "../../src/github/github-user-token";
-import { JobService } from "../../src/jobs/job-service";
-import { SqliteJobStore } from "../../src/jobs/job-store";
+import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 function createCoreToolPluginManager(

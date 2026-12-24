@@ -36,14 +36,14 @@ import { Result } from "better-result";
 import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
 import { applyHunks, applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
-import { bashInputSchema } from "../../src/tools/bash";
+import { bashInputSchema } from "@stanley2058/lilac-execution/bash";
 import {
   editFileInputZod,
   fuzzySearchInputZod,
   globInputZod,
   grepInputZod,
   readFileInputZod,
-} from "../../src/tools/fs/fs";
+} from "@stanley2058/lilac-execution/fs/fs";
 
 describe("Core coding-tools parity", () => {
   it("keeps the complete built-in Level-1 registry aligned", () => {

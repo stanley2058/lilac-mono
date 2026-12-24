@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
 import type { Tool } from "ai";
 
-import { invalidateRemoteRunner } from "../../src/ssh/remote-runner-deploy";
-import { readStreamTextCapped, sshExecBash } from "../../src/ssh/ssh-exec";
-import { remoteReadTextFile } from "../../src/tools/fs/remote-fs";
+import { invalidateRemoteRunner } from "../../../../packages/execution/src/ssh/remote-runner-deploy";
+import { readStreamTextCapped, sshExecBash } from "@stanley2058/lilac-execution/ssh/ssh-exec";
+import { remoteReadTextFile } from "@stanley2058/lilac-execution/fs/remote-fs";
 import { SSH } from "../../src/tool-server/tools/ssh";
-import { fsTool } from "../../src/tools/fs/fs";
-import { remoteApplyPatch } from "../../src/tools/apply-patch/remote-apply-patch";
+import { fsTool } from "@stanley2058/lilac-execution/fs/fs";
+import { remoteApplyPatch } from "../../../../packages/execution/src/apply-patch/remote-apply-patch";
 
 const PROBE_HOST_COMMANDS =
   "base64 bash cat chmod curl git gzip jq kill make mkdir mktemp mv rg rm sh sleep tar timeout uname whoami".split(

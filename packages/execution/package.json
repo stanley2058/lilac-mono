@@ -1,0 +1,55 @@
+{
+  "name": "@stanley2058/lilac-execution",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./apply-patch": "./src/apply-patch/index.ts",
+    "./bash": "./src/bash.ts",
+    "./bash-background": "./src/bash-background.ts",
+    "./bash-output-sanitizer": "./src/bash-output-sanitizer.ts",
+    "./fs/fs": "./src/fs/fs.ts",
+    "./fs/read-video": "./src/fs/read-video.ts",
+    "./fs/remote-fs": "./src/fs/remote-fs.ts",
+    "./fs/remote-media-download": "./src/fs/remote-media-download.ts",
+    "./job": "./src/job.ts",
+    "./jobs/job-domain": "./src/jobs/job-domain.ts",
+    "./jobs/job-events": "./src/jobs/job-events.ts",
+    "./jobs/job-service": "./src/jobs/job-service.ts",
+    "./jobs/job-store": "./src/jobs/job-store.ts",
+    "./native-activity-result": "./src/native-activity-result.ts",
+    "./ssh/ssh-config": "./src/ssh/ssh-config.ts",
+    "./ssh/ssh-cwd": "./src/ssh/ssh-cwd.ts",
+    "./ssh/ssh-exec": "./src/ssh/ssh-exec.ts",
+    "./tool-args-display": "./src/tool-args-display.ts",
+    "./tool-failure-logging": "./src/tool-failure-logging.ts"
+  },
+  "scripts": {
+    "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
+    "test": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=4 --no-isolate",
+    "test:isolated": "bun run build:remote-runner && bun test --parallel=4"
+  },
+  "devDependencies": {
+    "@stanley2058/simple-module-logger": "^0.0.4",
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
+    "@stanley2058/lilac-bash-safety": "workspace:*",
+    "@stanley2058/lilac-coding-tools": "workspace:*",
+    "@stanley2058/lilac-fs": "workspace:*",
+    "@stanley2058/lilac-plugin-runtime": "workspace:*",
+    "@stanley2058/lilac-remote-runner": "workspace:*",
+    "@stanley2058/lilac-tool-results": "workspace:*",
+    "@stanley2058/lilac-transcript": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "ai": "^7.0.130",
+    "better-result": "catalog:",
+    "file-type": "^22.0.0",
+    "just-bash": "^3.0.1",
+    "zod": "^4.3.6"
+  }
+}

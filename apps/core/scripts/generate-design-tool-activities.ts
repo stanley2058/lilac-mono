@@ -12,15 +12,15 @@ import {
   nativeToolActivityDetail,
   nativeToolActivityLabel,
   nativeToolActivityResult,
-} from "../src/surface/bridge/bus-agent-runner/native-activity-result";
-import { summarizeToolFailure } from "../src/surface/bridge/bus-agent-runner/tool-failure-logging";
+} from "@stanley2058/lilac-execution/native-activity-result";
+import { summarizeToolFailure } from "@stanley2058/lilac-execution/tool-failure-logging";
 import { activityPartData } from "../src/surface/native/output-projection";
 import { subagentMessages } from "../src/surface/native/subagents";
 import {
   renderSubagentDisplay,
   type ChildToolState,
 } from "@stanley2058/lilac-workflow/subagent-display";
-import { formatToolArgsForDisplayWithSpecs } from "../src/tools/tool-args-display";
+import { formatToolArgsForDisplayWithSpecs } from "@stanley2058/lilac-execution/tool-args-display";
 import { designWorkflowProgress } from "./design-workflow-progress";
 
 const ROOT_DIR = path.resolve(import.meta.dir, "../../..");

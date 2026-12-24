@@ -403,6 +403,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/workflow", "@stanley2058/lilac-workflow"],
   ["packages/transcript", "@stanley2058/lilac-transcript"],
   ["packages/request-delivery", "@stanley2058/lilac-request-delivery"],
+  ["packages/execution", "@stanley2058/lilac-execution"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -617,7 +618,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "remoteFuzzySearch",
         "remoteEditFile",
       ].map((exportName) => ({
-        module: "apps/core/src/tools/fs/remote-fs.ts",
+        module: "packages/execution/src/fs/remote-fs.ts",
         exportName,
       })),
       ...[
@@ -673,7 +674,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "readBodyTextCapped",
         "readStreamTextCapped",
         "waitForSshExit",
-      ].map((exportName) => ({ module: "apps/core/src/ssh/ssh-exec.ts", exportName })),
+      ].map((exportName) => ({ module: "packages/execution/src/ssh/ssh-exec.ts", exportName })),
     ],
   ],
   [
@@ -983,8 +984,11 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     category: "projection" as const,
   })),
   ...[
-    ["apps/core/src/tools/restricted-bash.ts", "fetchNestedToolCallResponse"],
-    ["apps/core/src/tools/restricted-bash.ts", "createToolsCommand.defineCommand.<callback@2>.err"],
+    ["packages/execution/src/restricted-bash.ts", "fetchNestedToolCallResponse"],
+    [
+      "packages/execution/src/restricted-bash.ts",
+      "createToolsCommand.defineCommand.<callback@2>.err",
+    ],
     ["apps/core/src/tool-server/create-tool-server.ts", "createToolServer.post.<callback@2>@2"],
     ["apps/core/src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
     ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
@@ -1452,16 +1456,19 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         category: "request" as const,
       })),
       {
-        identity: { module: "apps/core/src/jobs/job-store.ts", exportName: "decodeJobRow" },
+        identity: {
+          module: "packages/execution/src/jobs/job-store.ts",
+          exportName: "decodeJobRow",
+        },
         category: "persistence",
       },
       ...["formatJobToolArgs", "createJobTool.execute"].map((exportName) => ({
-        identity: { module: "apps/core/src/tools/job.ts", exportName },
+        identity: { module: "packages/execution/src/job.ts", exportName },
         category: "request" as const,
       })),
       {
         identity: {
-          module: "apps/core/src/tools/bash-background.ts",
+          module: "packages/execution/src/bash-background.ts",
           exportName: "startBackgroundBash",
         },
         category: "request",
@@ -3306,7 +3313,7 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteJobStore.finish",
     "SqliteJobStore.claimWake",
   ].map((exportName) => ({
-    module: "apps/core/src/jobs/job-store.ts",
+    module: "packages/execution/src/jobs/job-store.ts",
     exportName,
   })),
 ].map((identity): SqliteTransactionConsumerRegistration => ({
@@ -4266,7 +4273,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/ssh/remote-filesystem-host.ts",
+            module: "packages/execution/src/ssh/remote-filesystem-host.ts",
             exportName: "decodeRemoteRunnerEnvelope",
           },
           category: "wire",
@@ -4954,7 +4961,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName,
         })),
         ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map((exportName) => ({
-          module: "apps/core/src/ssh/ssh-config.ts",
+          module: "packages/execution/src/ssh/ssh-config.ts",
           exportName,
         })),
         {
@@ -5397,7 +5404,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "6adac0e8d74499b53232d628b9e14e53dea63b0d0a0b59138746b554a49faea6";
+  "ae8973c5c092dad77af94d51949db708936f7391b1e237b87209350143b5b38c";
 
 export const architectureManifest = {
   version: 1,

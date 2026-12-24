@@ -247,7 +247,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/ssh/ssh-config.ts",
+      module: "packages/execution/src/ssh/ssh-config.ts",
       exportName: "requireConfiguredSshHost.err.<callback>",
     },
     category: "result-to-framework",

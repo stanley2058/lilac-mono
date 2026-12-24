@@ -4,7 +4,7 @@ import type { Level1ToolSpec } from "@stanley2058/lilac-plugin-runtime";
 import {
   formatToolLogPreview,
   summarizeToolFailure,
-} from "../../../src/surface/bridge/bus-agent-runner/tool-failure-logging";
+} from "@stanley2058/lilac-execution/tool-failure-logging";
 import { createLocalToolSpecs } from "../../../src/plugins/builtin/local-tools";
 
 const BUILTIN_TOOL_SPECS = new Map(createLocalToolSpecs().map((spec) => [spec.name, spec]));

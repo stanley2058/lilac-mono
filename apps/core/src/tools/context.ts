@@ -66,7 +66,10 @@ import {
   type NativeReader,
   type ThreadRow,
 } from "./context-directory";
-import { truncateDisplayPath, truncateDisplayText } from "./tool-args-display";
+import {
+  truncateDisplayPath,
+  truncateDisplayText,
+} from "@stanley2058/lilac-execution/tool-args-display";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const DEFAULT_LIMIT = 20;

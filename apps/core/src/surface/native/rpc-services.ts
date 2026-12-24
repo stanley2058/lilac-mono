@@ -1,5 +1,5 @@
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import type { JobService } from "../../jobs/job-service";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { NativeQuestions } from "./questions";
 import type { NativePush } from "./push";
 import type { NativeComputer } from "./computer";

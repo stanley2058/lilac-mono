@@ -1,7 +1,7 @@
 import { isGeneratedMessage } from "@stanley2058/lilac-agent";
 import { type ModelMessage, type ToolContent } from "ai";
 import { boundToolResultMediaForModelView } from "@stanley2058/lilac-tool-results/tool-result-media";
-import { videoPageSchema } from "../../../tools/fs/read-video";
+import { videoPageSchema } from "@stanley2058/lilac-execution/fs/read-video";
 import { settleSyncResult } from "@stanley2058/lilac-utils/runtime-utils";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { safeStringify } from "./formatting";

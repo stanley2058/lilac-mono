@@ -4,7 +4,7 @@ import {
   skipReplyKey,
   discordSkippedReply,
 } from "./skip-reply";
-import type { JobWakeDelivery } from "../../jobs/job-service";
+import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";

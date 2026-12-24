@@ -22,7 +22,7 @@ import {
   nativeToolActivityLabel,
   nativeToolActivityDetail,
   nativeToolActivityResult,
-} from "../bridge/bus-agent-runner/native-activity-result";
+} from "@stanley2058/lilac-execution/native-activity-result";
 import { nativeFailure } from "./errors";
 
 export type SubagentSnapshot = {

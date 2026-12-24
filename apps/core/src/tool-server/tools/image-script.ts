@@ -4,7 +4,7 @@ import { Panic, Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 import { fileURLToPath } from "node:url";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { readSanitizedStreamTextCappedResult } from "../../tools/bash-output-sanitizer";
+import { readSanitizedStreamTextCappedResult } from "@stanley2058/lilac-execution/bash-output-sanitizer";
 import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { ServerToolCallOptions } from "@stanley2058/lilac-surface-contracts/server-tool";

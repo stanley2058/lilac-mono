@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { nativeToolOnlyWaits } from "./native-activity-result";
+import { nativeToolOnlyWaits } from "@stanley2058/lilac-execution/native-activity-result";
 import { createRunWaitTracker } from "./run-wait";
 
 function fixture() {

@@ -25,12 +25,15 @@ import path from "node:path";
 import { z } from "zod";
 
 import { getGithubEnvForBash } from "../../github/github-auth";
-import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
-import { applyPatchTool } from "../../tools/apply-patch";
+import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
+import { applyPatchTool } from "@stanley2058/lilac-execution/apply-patch";
 import { parsePatchResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
-import { bashToolWithCwd } from "../../tools/bash";
-import { fsTool, type ReadRemoteMedia } from "../../tools/fs/fs";
-import { readPublicRemoteMedia, readRemoteMedia } from "../../tools/fs/remote-media-download";
+import { bashToolWithCwd } from "@stanley2058/lilac-execution/bash";
+import { fsTool, type ReadRemoteMedia } from "@stanley2058/lilac-execution/fs/fs";
+import {
+  readPublicRemoteMedia,
+  readRemoteMedia,
+} from "@stanley2058/lilac-execution/fs/remote-media-download";
 import { subagentTools } from "../../tools/subagent";
 import type {
   SubagentDelegationHandle,
@@ -42,7 +45,7 @@ import {
   summarizeReadOrEditFailure,
   summarizeSearchFailure,
   summarizeSubagentFailure,
-} from "../../surface/bridge/bus-agent-runner/tool-failure-logging";
+} from "@stanley2058/lilac-execution/tool-failure-logging";
 import {
   formatApplyPatchToolArgs,
   formatBashToolArgs,
@@ -52,7 +55,7 @@ import {
   formatGrepToolArgs,
   formatReadFileToolArgs,
   formatSubagentDelegateToolArgs,
-} from "../../tools/tool-args-display";
+} from "@stanley2058/lilac-execution/tool-args-display";
 import { defineLevel1Tool } from "./define-level1-tool";
 import { resolveBackgroundJobModes } from "./job";
 import { LOCAL_TOOLS_PLUGIN_ID } from "./plugin-ids";

@@ -31,7 +31,7 @@ import type { McpOAuthCallbackControl } from "@stanley2058/lilac-mcp/oauth-callb
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { AttachmentOutputLifecycle } from "../tools/attachment-output-lifecycle";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
-import type { JobService } from "../jobs/job-service";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 
 export type CoreToolPluginRuntime = {

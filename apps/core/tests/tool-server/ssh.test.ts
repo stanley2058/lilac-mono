@@ -3,8 +3,8 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { invalidateRemoteRunner } from "../../src/ssh/remote-runner-deploy";
-import { parseSshHostsFromConfigText } from "../../src/ssh/ssh-config";
+import { invalidateRemoteRunner } from "../../../../packages/execution/src/ssh/remote-runner-deploy";
+import { parseSshHostsFromConfigText } from "@stanley2058/lilac-execution/ssh/ssh-config";
 import { SSH } from "../../src/tool-server/tools/ssh";
 
 function textStream(text = ""): ReadableStream<Uint8Array> {

@@ -4,7 +4,7 @@ import type { Level1ToolSpec } from "@stanley2058/lilac-plugin-runtime";
 import {
   formatToolArgsForDisplay,
   formatToolArgsForDisplayWithSpecs,
-} from "../../src/tools/tool-args-display";
+} from "@stanley2058/lilac-execution/tool-args-display";
 import { formatContextToolArgs } from "../../src/tools/context";
 import { createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 

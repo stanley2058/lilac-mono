@@ -1,4 +1,4 @@
-import { sshExecBash } from "../../ssh/ssh-exec";
+import { sshExecBash } from "@stanley2058/lilac-execution/ssh/ssh-exec";
 import { z } from "zod";
 import path from "node:path";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
@@ -13,7 +13,10 @@ import {
   type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
-import { readConfiguredSshHosts, requireConfiguredSshHostResult } from "../../ssh/ssh-config";
+import {
+  readConfiguredSshHosts,
+  requireConfiguredSshHostResult,
+} from "@stanley2058/lilac-execution/ssh/ssh-config";
 
 const DEFAULT_SSH_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 200_000;

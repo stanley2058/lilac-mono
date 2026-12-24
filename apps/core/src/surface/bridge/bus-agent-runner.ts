@@ -2,8 +2,8 @@ import { recoverAnthropicThinking } from "../../agent/anthropic-thinking-recover
 import { createModelMediaFilter } from "../../agent/model-media-filter";
 import { findCatalogModel } from "@stanley2058/lilac-utils";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { planJobEventBoundary } from "../../jobs/job-events";
-import type { JobService } from "../../jobs/job-service";
+import { planJobEventBoundary } from "@stanley2058/lilac-execution/jobs/job-events";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
 import { createRunSpeedTracker } from "./bus-agent-runner/run-speed";
@@ -152,7 +152,7 @@ import {
   type AuthenticatedRequestProjection,
 } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
-import { formatToolArgsForDisplayWithSpecs } from "../../tools/tool-args-display";
+import { formatToolArgsForDisplayWithSpecs } from "@stanley2058/lilac-execution/tool-args-display";
 import {
   isHeartbeatAckText,
   isHeartbeatSessionId,
@@ -217,7 +217,7 @@ import {
 import {
   formatToolLogPreview,
   summarizeToolFailure,
-} from "./bus-agent-runner/tool-failure-logging";
+} from "@stanley2058/lilac-execution/tool-failure-logging";
 import {
   LineageToolAuthority,
   resolveCorePrimaryLoadedCatalogIds,
@@ -229,7 +229,7 @@ import {
   nativeToolActivityLabel,
   nativeToolActivityResult,
   type NativeToolActivityResult,
-} from "./bus-agent-runner/native-activity-result";
+} from "@stanley2058/lilac-execution/native-activity-result";
 import { debugJsonStringify, sanitizeFilenameToken } from "./bus-agent-runner/formatting";
 
 import {

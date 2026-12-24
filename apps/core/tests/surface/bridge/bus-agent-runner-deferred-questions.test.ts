@@ -7,9 +7,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Result } from "better-result";
 import { createCorePrimaryLineageFreshOnlyV2 } from "@stanley2058/lilac-event-bus";
-import { isJobActive, type JobRecord } from "../../../src/jobs/job-domain";
-import { JobService } from "../../../src/jobs/job-service";
-import { SqliteJobStore } from "../../../src/jobs/job-store";
+import { isJobActive, type JobRecord } from "@stanley2058/lilac-execution/jobs/job-domain";
+import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { isJobWakeRequestRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
   fictionalModelConfig,

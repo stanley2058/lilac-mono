@@ -1041,7 +1041,7 @@ describe("production exception syntax", () => {
       await scanFor("lilac/no-exception-flow", code, "apps/example/generated/output.js"),
     ).toEqual([]);
     expect(
-      await scanFor("lilac/no-exception-flow", code, "apps/core/src/ssh/ssh-exec.ts"),
+      await scanFor("lilac/no-exception-flow", code, "packages/execution/src/ssh/ssh-exec.ts"),
     ).toHaveLength(1);
   });
 });

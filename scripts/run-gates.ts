@@ -66,6 +66,7 @@ const TEST_CPUS: Readonly<Record<string, number>> = {
   "apps/web": 2,
   "apps/installer": 2,
   "packages/event-bus": 1,
+  "packages/execution": 4,
   "packages/fs": 2,
   "packages/mcp": 2,
   "packages/request-delivery": 2,

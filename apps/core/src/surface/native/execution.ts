@@ -1,4 +1,4 @@
-import type { JobService } from "../../jobs/job-service";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { ModelMessage } from "ai";
 import { isDeepStrictEqual } from "node:util";
 import {

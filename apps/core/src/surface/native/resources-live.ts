@@ -14,8 +14,8 @@ import {
   resolveRestrictedSessionTmpDir,
   resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
-import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
-import { remoteReadFileBytes } from "../../tools/fs/remote-fs";
+import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
+import { remoteReadFileBytes } from "@stanley2058/lilac-execution/fs/remote-fs";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeThreadRecord, NativeUser } from "./codec";
 import { NATIVE_TEXT_PREVIEW_BYTES, textPreview } from "./resource-preview";

@@ -1,5 +1,5 @@
 import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
-import type { JobService, JobWakeDelivery } from "../../jobs/job-service";
+import type { JobService, JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import { NativeQuestions } from "./questions";
 import { listThemes } from "./themes";

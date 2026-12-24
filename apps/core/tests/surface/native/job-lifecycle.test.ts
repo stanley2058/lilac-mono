@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { MockLanguageModelV4 } from "ai/test";
 
-import type { JobOwner, JobRecord } from "../../../src/jobs/job-domain";
-import { JobService } from "../../../src/jobs/job-service";
-import { SqliteJobStore } from "../../../src/jobs/job-store";
+import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-domain";
+import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeStore } from "../../../src/surface/native/store";
 import {

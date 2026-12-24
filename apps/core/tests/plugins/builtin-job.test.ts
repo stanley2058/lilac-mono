@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 
-import { JobService } from "../../src/jobs/job-service";
+import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { resolveBackgroundJobModes } from "../../src/plugins/builtin/job";
 
 const jobs = Object.create(JobService.prototype) as JobService;

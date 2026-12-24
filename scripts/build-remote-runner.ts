@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -125,8 +132,11 @@ function build(target: Target) {
   const outputDir = path.join(DIST_DIR, target);
   mkdirSync(outputDir, { recursive: true });
   const output = path.join(outputDir, BINARY_NAME);
-  copyFileSync(path.join(RUNNER_DIR, "target", target, "release", BINARY_NAME), output);
-  chmodSync(output, 0o755);
+  // A test suite in another package can be running the binary, so replace the file.
+  const incoming = `${output}.${process.pid}`;
+  copyFileSync(path.join(RUNNER_DIR, "target", target, "release", BINARY_NAME), incoming);
+  chmodSync(incoming, 0o755);
+  renameSync(incoming, output);
   console.log(`built ${path.relative(process.cwd(), output)}`);
 }
 

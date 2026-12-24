@@ -1,6 +1,6 @@
-import { formatJobWakeText } from "../jobs/job-events";
-import { JobService } from "../jobs/job-service";
-import { SqliteJobStore } from "../jobs/job-store";
+import { formatJobWakeText } from "@stanley2058/lilac-execution/jobs/job-events";
+import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ConversationThreadSearchPool } from "../conversation/thread-search-pool";
 import { nativeFailure } from "../surface/native/errors";

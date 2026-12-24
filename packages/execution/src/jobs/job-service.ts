@@ -1,0 +1,979 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { open, rm, type FileHandle } from "node:fs/promises";
+import path from "node:path";
+
+import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import { Result, TaggedError, type Panic, type Result as ResultType } from "better-result";
+
+import {
+  captureRuntimeError,
+  projectCapturedRuntimeError,
+} from "@stanley2058/lilac-utils/runtime-error-format";
+import { createBashOutputSanitizer } from "../bash-output-sanitizer";
+import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  JOB_LIMITS,
+  canWakeJobPlatform,
+  isJobActive,
+  jobPlatformSchema,
+  jobLogFileName,
+  type JobEvent,
+  type JobMode,
+  type JobOwner,
+  type JobPlatform,
+  type JobRecord,
+  type JobStatus,
+  type JobStopReason,
+} from "./job-domain";
+import { JobOutputLog, MAX_CHARACTER_REST_BYTES, decodeOutputPage } from "./job-output-log";
+import type { JobStoreError, SqliteJobStore } from "./job-store";
+
+const logger = createLogger({ module: "background-jobs" });
+
+export class JobCapacityExceeded extends TaggedError("JobCapacityExceeded")<{
+  readonly scope: "session" | "global";
+  readonly limit: number;
+  readonly message: string;
+}> {}
+
+export class JobSpawnFailed extends TaggedError("JobSpawnFailed")<{
+  readonly message: string;
+}> {}
+
+export class JobNotFound extends TaggedError("JobNotFound")<{
+  readonly message: string;
+}> {}
+
+export class JobOutputReadFailed extends TaggedError("JobOutputReadFailed")<{
+  readonly message: string;
+}> {}
+
+export type JobServiceError =
+  | JobStoreError
+  | JobCapacityExceeded
+  | JobSpawnFailed
+  | JobNotFound
+  | JobOutputReadFailed;
+
+/** Runs in its own process group with native Bash's environment. */
+export type JobProcessLaunch = {
+  readonly kind: "process";
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly literalSecrets: readonly string[];
+  readonly redactedCommand: string;
+};
+
+export type JobInProcessOutput = {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+};
+
+/** A command Core runs itself, such as restricted Bash. It ends when `signal` aborts. */
+export type JobInProcessLaunch = {
+  readonly kind: "in-process";
+  readonly cwd: string;
+  readonly redactedCommand: string;
+  readonly run: (signal: AbortSignal) => Promise<JobInProcessOutput>;
+};
+
+export type JobLaunch = JobProcessLaunch | JobInProcessLaunch;
+
+export type StartJobInput = {
+  readonly owner: JobOwner;
+  readonly toolCallId: string;
+  readonly mode: JobMode;
+  readonly label: string;
+  readonly timeoutMs?: number;
+  readonly launch: JobLaunch;
+};
+
+export type JobOutputRead = {
+  readonly output: string;
+  readonly totalBytes: number;
+  readonly returnedFromByte: number;
+  readonly captureTruncated: boolean;
+};
+
+export type JobWakeDelivery = "accepted" | "unavailable" | "abandon";
+
+/** Job events reach the model from the job store. */
+export type JobWakePort = {
+  readonly deliver: (input: {
+    readonly wakeId: string;
+    readonly sessionId: string;
+    readonly jobs: readonly JobRecord[];
+  }) => Promise<ResultType<JobWakeDelivery, Error>>;
+};
+
+type RequestedStop = {
+  readonly status: Extract<JobStatus, "stopped" | "timed_out">;
+  readonly stopReason: JobStopReason;
+  readonly delivery: "pending" | "suppressed";
+};
+
+type RunningJob = {
+  readonly jobId: string;
+  /** A process gets SIGTERM, and an in-process command is aborted. */
+  readonly terminate: () => void;
+  /** In-process commands have nothing more to force. */
+  readonly kill: () => void;
+  readonly done: Promise<void>;
+  requestedStop: RequestedStop | null;
+  deadlineTimer: ReturnType<typeof setTimeout> | null;
+  hardKillTimer: ReturnType<typeof setTimeout> | null;
+};
+
+export function resolveJobTimeoutMs(mode: JobMode, requested: number | undefined): number {
+  if (requested === undefined) {
+    return mode === "await" ? JOB_LIMITS.awaitDefaultTimeoutMs : JOB_LIMITS.serviceDefaultTimeoutMs;
+  }
+  return Math.min(Math.max(requested, 1), JOB_LIMITS.maxTimeoutMs);
+}
+
+function readProcessStartTicks(pid: number): string | null {
+  // Field 22 of /proc/<pid>/stat. The command field can contain spaces, so count from its end.
+  return Result.try({
+    try: () => {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return fields[19] ?? null;
+    },
+    catch: () => null,
+  }).match({ ok: (value) => value, err: () => null });
+}
+
+function signalProcessGroup(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
+  // A process that already exited makes this fail, and that is the wanted end state.
+  Result.try({ try: () => process.kill(-pid, signal), catch: () => null });
+}
+
+function jobLogFields(job: JobRecord) {
+  return {
+    jobId: job.jobId,
+    mode: job.mode,
+    requestId: job.requestId,
+    sessionId: job.sessionId,
+    toolCallId: job.toolCallId,
+  };
+}
+
+function logStoreFailure(operation: string, error: JobStoreError): void {
+  logger.error("job store operation failed", {
+    operation,
+    ...formatTaggedErrorForLog(error),
+  });
+}
+
+export class JobService {
+  readonly #store: SqliteJobStore;
+  readonly #logDir: string;
+  readonly #now: () => number;
+  readonly #running = new Map<string, RunningJob>();
+  readonly #listeners = new Set<() => void>();
+  readonly #wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #wakeRetries = new Map<string, number>();
+  readonly #wakeRetryDelaysMs: readonly number[];
+  readonly #maxOutputBytes: number;
+  readonly #reportPanic: (panic: Panic) => void;
+  #wakePort: JobWakePort | null = null;
+  #isSessionBusy: (sessionId: string) => boolean = () => false;
+  #closing = false;
+  #retentionTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(input: {
+    readonly store: SqliteJobStore;
+    readonly logDir: string;
+    readonly now?: () => number;
+    readonly wakeRetryDelaysMs?: readonly number[];
+    readonly maxOutputBytes?: number;
+    readonly reportPanic?: (panic: Panic) => void;
+  }) {
+    this.#reportPanic =
+      input.reportPanic ?? ((panic) => logger.error("job defect", formatTaggedErrorForLog(panic)));
+    this.#wakeRetryDelaysMs = input.wakeRetryDelaysMs ?? JOB_LIMITS.wakeRetryDelaysMs;
+    this.#maxOutputBytes = input.maxOutputBytes ?? JOB_LIMITS.maxOutputBytes;
+    this.#store = input.store;
+    this.#logDir = input.logDir;
+    this.#now = input.now ?? Date.now;
+    mkdirSync(this.#logDir, { recursive: true, mode: 0o700 });
+  }
+
+  supports(platform: string): platform is JobPlatform {
+    return (jobPlatformSchema.options as readonly string[]).includes(platform);
+  }
+
+  /**
+   * Runs before the agent runner resumes recovered work. Every job the previous process owned is
+   * gone from this process's control, so it is killed when still identifiable and reported lost.
+   * A launch that crashed before recording its PID cannot be identified and may leave an orphan.
+   */
+  reconcileAfterRestart(): void {
+    const active = this.#store
+      .listActive()
+      .match({ ok: (jobs) => jobs, err: (error) => (logStoreFailure("reconcile", error), []) });
+    for (const job of active) {
+      const identified =
+        job.pid !== null &&
+        job.processStartTicks !== null &&
+        readProcessStartTicks(job.pid) === job.processStartTicks;
+      if (identified && job.pid !== null) signalProcessGroup(job.pid, "SIGKILL");
+      logger.warn("job lost after restart", { ...jobLogFields(job), killed: identified });
+      this.#store
+        .finish(job.jobId, {
+          status: "lost",
+          exitCode: null,
+          stopReason: "core_restart",
+          delivery: "pending",
+          outputBytes: job.outputBytes,
+          outputTruncated: job.outputTruncated,
+        })
+        .match({
+          ok: () => undefined,
+          err: (error) => logStoreFailure("reconcile-finish", error),
+        });
+    }
+    this.#deleteExpired();
+  }
+
+  /** Runs once the runner and surfaces can accept a wake. */
+  startWakes(input: {
+    readonly port: JobWakePort;
+    readonly isSessionBusy: (sessionId: string) => boolean;
+  }): void {
+    this.#retentionTimer ??= setInterval(() => this.#deleteExpired(), 60 * 60 * 1_000);
+    this.#retentionTimer.unref?.();
+    this.#wakePort = input.port;
+    this.#isSessionBusy = input.isSessionBusy;
+    const sessions = this.#store.listSessionsWithPending().match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure("wake-recovery", error), []),
+    });
+    for (const sessionId of sessions) this.#scheduleWake(sessionId);
+  }
+
+  async start(input: StartJobInput): Promise<ResultType<JobRecord, JobServiceError>> {
+    const jobId = `job_${crypto.randomUUID().replaceAll("-", "")}`;
+    const timeoutMs = resolveJobTimeoutMs(input.mode, input.timeoutMs);
+    const reservation = this.#store.reserve({
+      jobId,
+      // A replayed tool call after recovery returns its job instead of starting a second process.
+      launchKey: `${input.owner.requestId}:${input.toolCallId}`,
+      owner: input.owner,
+      toolCallId: input.toolCallId,
+      mode: input.mode,
+      label: input.label,
+      command: input.launch.redactedCommand,
+      cwd: input.launch.cwd,
+      deadlineAt: this.#now() + timeoutMs,
+    });
+    return Result.gen(
+      async function* (this: JobService) {
+        const reserved = yield* reservation;
+        switch (reserved.kind) {
+          case "existing":
+            return Result.ok(reserved.job);
+          case "session-capacity":
+          case "global-capacity": {
+            const scope = reserved.kind === "session-capacity" ? "session" : "global";
+            return Result.err(
+              new JobCapacityExceeded({
+                scope,
+                limit: reserved.limit,
+                message: `The ${scope} limit of ${reserved.limit} running jobs is reached. Stop a job or wait for one to finish.`,
+              }),
+            );
+          }
+          case "created":
+            break;
+          default: {
+            const exhaustive: never = reserved;
+            return exhaustive;
+          }
+        }
+        return Result.ok(yield* await this.#spawn(reserved.job, input, timeoutMs));
+      }.bind(this),
+    );
+  }
+
+  list(sessionId: string): ResultType<JobRecord[], JobServiceError> {
+    return this.#store.listForSession(sessionId, 50);
+  }
+
+  async read(
+    sessionId: string,
+    jobId: string,
+    options: { readonly tailBytes?: number; readonly fromByte?: number },
+  ): Promise<ResultType<{ job: JobRecord; output: JobOutputRead }, JobServiceError>> {
+    return Result.gen(
+      async function* (this: JobService) {
+        const job = yield* this.#ownedJob(sessionId, jobId);
+        const output = yield* Result.await(this.#readOutput(job, options));
+        return Result.ok({ job, output });
+      }.bind(this),
+    );
+  }
+
+  async stop(sessionId: string, jobId: string): Promise<ResultType<JobRecord, JobServiceError>> {
+    return Result.gen(
+      async function* (this: JobService) {
+        const job = yield* this.#ownedJob(sessionId, jobId);
+        if (!isJobActive(job.status)) return Result.ok(job);
+        await this.#stopRunning(job.jobId, {
+          status: "stopped",
+          stopReason: "job_stop",
+          delivery: "suppressed",
+        });
+        return this.#ownedJob(sessionId, jobId);
+      }.bind(this),
+    );
+  }
+
+  /** The request cannot finish while this holds, so the runner parks it. */
+  hasActiveAwait(requestId: string): boolean {
+    return this.#store.hasActiveAwait(requestId).match({
+      ok: (value) => value,
+      err: (error) => (logStoreFailure("has-active-await", error), false),
+    });
+  }
+
+  hasPendingEvents(sessionId: string): boolean {
+    return this.#store.hasPending(sessionId).match({
+      ok: (value) => value,
+      err: (error) => (logStoreFailure("has-pending", error), false),
+    });
+  }
+
+  async pendingEvents(sessionId: string): Promise<JobEvent[]> {
+    const pending = this.#listPending(sessionId, "list-pending");
+    const events: JobEvent[] = [];
+    for (const job of pending) {
+      const output = (
+        await this.#readOutput(job, { tailBytes: JOB_LIMITS.eventTailBytes })
+      ).match<JobOutputRead | null>({ ok: (value) => value, err: () => null });
+      events.push({
+        job,
+        outputTail: output?.output ?? "",
+        outputTailTruncated: output
+          ? output.returnedFromByte > 0 || output.captureTruncated
+          : false,
+      });
+    }
+    return events;
+  }
+
+  acknowledgeEvents(jobIds: readonly string[]): void {
+    if (jobIds.length === 0) return;
+    this.#store.acknowledge(jobIds).match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("acknowledge", error),
+    });
+  }
+
+  /** Only input that a person wrote ends a run of wakes. */
+  noteUserInput(sessionId: string): void {
+    this.#store.resetWakeBudget(sessionId).match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("reset-wake-budget", error),
+    });
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async stopAwaitJobs(requestId: string, stopReason: JobStopReason): Promise<void> {
+    const jobs = this.#store.listActiveForRequest(requestId).match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure("list-request", error), []),
+    });
+    await Promise.all(
+      jobs
+        .filter((job) => job.mode === "await")
+        .map((job) =>
+          this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+        ),
+    );
+  }
+
+  /** A run's jobs that must not outlive it stop here, and any remaining events may need a wake. */
+  async onRunSettled(input: {
+    readonly requestId: string;
+    readonly sessionId: string;
+    readonly isPrimary: boolean;
+  }): Promise<void> {
+    const jobs = this.#store.listActiveForRequest(input.requestId).match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure("list-request", error), []),
+    });
+    await Promise.all(
+      jobs
+        .filter((job) => !input.isPrimary || job.mode === "await")
+        .map((job) =>
+          this.#stopRunning(job.jobId, {
+            status: "stopped",
+            stopReason: input.isPrimary ? "request_ended" : "subagent_ended",
+            delivery: "suppressed",
+          }),
+        ),
+    );
+    if (!input.isPrimary) {
+      this.#store.suppressPendingForSession(input.sessionId).match({
+        ok: () => undefined,
+        err: (error) => logStoreFailure("suppress-subagent", error),
+      });
+      return;
+    }
+    this.#scheduleWake(input.sessionId);
+  }
+
+  /** Discards undelivered events without telling the agent. */
+  async stopSession(sessionId: string, stopReason: JobStopReason): Promise<void> {
+    await this.#stopSessionJobs(sessionId, stopReason, () => true);
+    this.#store.suppressPendingForSession(sessionId).match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("suppress-session", error),
+    });
+  }
+
+  async stopSessionJobsSince(
+    sessionId: string,
+    createdAtOrAfter: number,
+    stopReason: JobStopReason,
+  ): Promise<void> {
+    await this.#stopSessionJobs(sessionId, stopReason, (job) => job.createdAt >= createdAtOrAfter);
+    const pending = this.#listPending(sessionId, "list-pending");
+    this.#store
+      .suppress(pending.filter((job) => job.createdAt >= createdAtOrAfter).map((job) => job.jobId))
+      .match({
+        ok: () => undefined,
+        err: (error) => logStoreFailure("suppress-rewind", error),
+      });
+  }
+
+  /**
+   * Leaves stored jobs active so the next start reports them lost. Their processes end here, so a
+   * clean restart and a crash give the agent the same event.
+   */
+  async close(): Promise<void> {
+    this.#closing = true;
+    if (this.#retentionTimer) clearInterval(this.#retentionTimer);
+    this.#retentionTimer = null;
+    for (const timer of this.#wakeTimers.values()) clearTimeout(timer);
+    this.#wakeTimers.clear();
+    const running = [...this.#running.values()];
+    for (const job of running) {
+      job.terminate();
+      this.#scheduleHardKill(job);
+    }
+    await Promise.all(running.map((job) => job.done));
+  }
+
+  #listPending(sessionId: string, operation: string): JobRecord[] {
+    return this.#store.listPending(sessionId).match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure(operation, error), []),
+    });
+  }
+
+  #ownedJob(sessionId: string, jobId: string): ResultType<JobRecord, JobServiceError> {
+    return this.#store.get(jobId).andThen((job) => {
+      if (job && job.sessionId === sessionId) return Result.ok(job);
+      return Result.err(new JobNotFound({ message: `No job ${jobId} in this session` }));
+    });
+  }
+
+  async #stopSessionJobs(
+    sessionId: string,
+    stopReason: JobStopReason,
+    selected: (job: JobRecord) => boolean,
+  ): Promise<void> {
+    const jobs = this.#store.listActiveForSession(sessionId).match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure("list-session", error), []),
+    });
+    await Promise.all(
+      jobs
+        .filter(selected)
+        .map((job) =>
+          this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+        ),
+    );
+  }
+
+  async #stopRunning(jobId: string, stop: RequestedStop): Promise<void> {
+    const running = this.#running.get(jobId);
+    if (!running) return;
+    running.requestedStop ??= stop;
+    running.terminate();
+    this.#scheduleHardKill(running);
+    await running.done;
+  }
+
+  #scheduleHardKill(job: RunningJob): void {
+    if (job.hardKillTimer) return;
+    job.hardKillTimer = setTimeout(job.kill, JOB_LIMITS.hardKillDelayMs);
+    job.hardKillTimer.unref?.();
+  }
+
+  #track(input: {
+    readonly job: JobRecord;
+    readonly timeoutMs: number;
+    readonly terminate: () => void;
+    readonly kill: () => void;
+    readonly supervise: (running: RunningJob) => Promise<void>;
+  }): void {
+    let resolveDone: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const running: RunningJob = {
+      jobId: input.job.jobId,
+      terminate: input.terminate,
+      kill: input.kill,
+      done,
+      requestedStop: null,
+      deadlineTimer: null,
+      hardKillTimer: null,
+    };
+    this.#running.set(input.job.jobId, running);
+    running.deadlineTimer = setTimeout(() => {
+      running.requestedStop ??= {
+        status: "timed_out",
+        stopReason: "time_limit",
+        delivery: "pending",
+      };
+      running.terminate();
+      this.#scheduleHardKill(running);
+    }, input.timeoutMs);
+    running.deadlineTimer.unref?.();
+    void input.supervise(running).finally(resolveDone);
+  }
+
+  #currentJob(jobId: string): ResultType<JobRecord, JobServiceError> {
+    return this.#store
+      .get(jobId)
+      .andThen((current) =>
+        current
+          ? Result.ok(current)
+          : Result.err(new JobNotFound({ message: `Job ${jobId} is missing after launch` })),
+      );
+  }
+
+  async #spawn(
+    job: JobRecord,
+    input: StartJobInput,
+    timeoutMs: number,
+  ): Promise<ResultType<JobRecord, JobServiceError>> {
+    const logPath = path.join(this.#logDir, jobLogFileName(job.jobId));
+    const opened = await Result.tryPromise({
+      try: () => open(logPath, "a", 0o600),
+      catch: captureRuntimeError,
+    });
+    if (opened.isErr()) return this.#failSpawn(job, "Could not create the job output file");
+    const logHandle = opened.value;
+    const { launch } = input;
+    switch (launch.kind) {
+      case "process":
+        return this.#spawnProcess({ job, launch, logHandle, timeoutMs });
+      case "in-process":
+        return this.#startInProcess({ job, launch, logHandle, timeoutMs });
+      default: {
+        const exhaustive: never = launch;
+        return exhaustive;
+      }
+    }
+  }
+
+  async #spawnProcess(input: {
+    readonly job: JobRecord;
+    readonly launch: JobProcessLaunch;
+    readonly logHandle: FileHandle;
+    readonly timeoutMs: number;
+  }): Promise<ResultType<JobRecord, JobServiceError>> {
+    const { job, launch, logHandle, timeoutMs } = input;
+    const spawned = Result.try({
+      try: () =>
+        Bun.spawn([...launch.args], {
+          cwd: launch.cwd,
+          stdout: "pipe",
+          stderr: "pipe",
+          stdin: "ignore",
+          detached: true,
+          env: launch.env,
+        }),
+      catch: captureRuntimeError,
+    });
+    if (spawned.isErr()) {
+      const message = preserveToolPanic(
+        projectCapturedRuntimeError(spawned.error, "Background command could not start"),
+      ).message;
+      await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
+      return this.#failSpawn(job, message);
+    }
+    const child = spawned.value;
+
+    const startTicks = readProcessStartTicks(child.pid);
+    const marked = this.#store.markRunning(job.jobId, {
+      pid: child.pid,
+      processStartTicks: startTicks,
+    });
+    const markedError = marked.match({ ok: () => null, err: (error) => error });
+    if (markedError) {
+      signalProcessGroup(child.pid, "SIGKILL");
+      await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
+      return Result.err(markedError);
+    }
+
+    this.#track({
+      job,
+      timeoutMs,
+      terminate: () => signalProcessGroup(child.pid, "SIGTERM"),
+      kill: () => signalProcessGroup(child.pid, "SIGKILL"),
+      supervise: (running) =>
+        this.#superviseProcess({
+          job,
+          running,
+          child,
+          logHandle,
+          literalSecrets: launch.literalSecrets,
+        }),
+    });
+    logger.info("job spawned", { ...jobLogFields(job), pid: child.pid, timeoutMs });
+    return this.#currentJob(job.jobId);
+  }
+
+  async #startInProcess(input: {
+    readonly job: JobRecord;
+    readonly launch: JobInProcessLaunch;
+    readonly logHandle: FileHandle;
+    readonly timeoutMs: number;
+  }): Promise<ResultType<JobRecord, JobServiceError>> {
+    const { job, launch, logHandle, timeoutMs } = input;
+    const marked = this.#store.markRunning(job.jobId, { pid: null, processStartTicks: null });
+    const markedError = marked.match({ ok: () => null, err: (error) => error });
+    if (markedError) {
+      await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
+      return Result.err(markedError);
+    }
+
+    const controller = new AbortController();
+    this.#track({
+      job,
+      timeoutMs,
+      terminate: () => controller.abort(),
+      kill: () => undefined,
+      supervise: (running) =>
+        this.#superviseInProcess({ job, running, logHandle, launch, signal: controller.signal }),
+    });
+    logger.info("job started in process", { ...jobLogFields(job), timeoutMs });
+    return this.#currentJob(job.jobId);
+  }
+
+  #failSpawn(job: JobRecord, message: string): ResultType<JobRecord, JobServiceError> {
+    logger.error("job spawn failed", { ...jobLogFields(job), errorMessage: message });
+    return this.#store
+      .finish(job.jobId, {
+        status: "failed",
+        exitCode: null,
+        stopReason: "spawn_failed",
+        delivery: "suppressed",
+        outputBytes: 0,
+        outputTruncated: false,
+      })
+      .andThen(() => Result.err(new JobSpawnFailed({ message })));
+  }
+
+  async #superviseProcess(input: {
+    readonly job: JobRecord;
+    readonly running: RunningJob;
+    readonly child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+    readonly logHandle: FileHandle;
+    readonly literalSecrets: readonly string[];
+  }): Promise<void> {
+    const { job, running, child, logHandle, literalSecrets } = input;
+    const log = this.#openLog(logHandle);
+    const streams = Promise.all(
+      (["stdout", "stderr"] as const).map((source) =>
+        this.#captureStream({ source, stream: child[source], literalSecrets, log }),
+      ),
+    );
+    const exitCode = await child.exited;
+    if (running.deadlineTimer) clearTimeout(running.deadlineTimer);
+
+    // Children left behind by the command hold its pipes open and would keep running unowned.
+    signalProcessGroup(child.pid, "SIGTERM");
+    this.#scheduleHardKill(running);
+    await Promise.race([streams, Bun.sleep(JOB_LIMITS.streamDrainMs)]);
+    if (running.hardKillTimer) clearTimeout(running.hardKillTimer);
+    signalProcessGroup(child.pid, "SIGKILL");
+    await log.close();
+    this.#recordEnd({ job, running, exitCode, log });
+  }
+
+  /** Restricted Bash cannot stream, so its output reaches the log when the command ends. */
+  async #superviseInProcess(input: {
+    readonly job: JobRecord;
+    readonly running: RunningJob;
+    readonly logHandle: FileHandle;
+    readonly launch: JobInProcessLaunch;
+    readonly signal: AbortSignal;
+  }): Promise<void> {
+    const { job, running, logHandle, launch, signal } = input;
+    const ran = await Result.tryPromise({
+      try: () => launch.run(signal),
+      catch: captureRuntimeError,
+    });
+    if (running.deadlineTimer) clearTimeout(running.deadlineTimer);
+    const settled = ran.match<
+      | { readonly kind: "output"; readonly output: JobInProcessOutput }
+      | { readonly kind: "panic"; readonly panic: Panic }
+    >({
+      ok: (output) => ({ kind: "output", output }),
+      err: (captured) =>
+        captured.kind === "panic"
+          ? { kind: "panic", panic: captured.panic }
+          : {
+              kind: "output",
+              output: {
+                stdout: "",
+                stderr: redactSecrets(
+                  projectCapturedRuntimeError(captured, "Background command failed").message,
+                ),
+                exitCode: -1,
+              },
+            },
+    });
+    if (settled.kind === "panic") {
+      return this.#abandonOnPanic({ job, logHandle, panic: settled.panic });
+    }
+    const { output } = settled;
+    const log = this.#openLog(logHandle);
+    const separator = output.stdout && output.stderr ? "\n" : "";
+    await log.append("stdout", output.stdout + separator);
+    await log.append("stderr", output.stderr);
+    await log.close();
+    this.#recordEnd({ job, running, exitCode: output.exitCode, log });
+  }
+
+  /**
+   * A defect is not a command failure. The job stays active in the store, so the next start reports
+   * it lost.
+   */
+  async #abandonOnPanic(input: {
+    readonly job: JobRecord;
+    readonly logHandle: FileHandle;
+    readonly panic: Panic;
+  }): Promise<void> {
+    await Result.tryPromise({ try: () => input.logHandle.close(), catch: captureRuntimeError });
+    this.#running.delete(input.job.jobId);
+    this.#reportPanic(input.panic);
+  }
+
+  #recordEnd(input: {
+    readonly job: JobRecord;
+    readonly running: RunningJob;
+    readonly exitCode: number;
+    readonly log: JobOutputLog;
+  }): void {
+    const { job, running, exitCode, log } = input;
+    this.#running.delete(job.jobId);
+    if (this.#closing) return;
+
+    const stop = running.requestedStop;
+    const ending = {
+      status: stop?.status ?? "exited",
+      exitCode: stop ? null : exitCode,
+      stopReason: stop?.stopReason ?? null,
+      delivery: stop?.delivery ?? "pending",
+      outputBytes: log.bytes,
+      outputTruncated: log.omittedBytes > 0,
+    } as const;
+    const finished = this.#store.finish(job.jobId, ending);
+    finished.match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("finish", error),
+    });
+    const endFields = {
+      ...jobLogFields(job),
+      ...ending,
+      durationMs: this.#now() - job.createdAt,
+    };
+    if (ending.status === "timed_out" || (ending.status === "exited" && exitCode !== 0)) {
+      logger.warn("job ended", endFields);
+    } else {
+      logger.info("job ended", endFields);
+    }
+    this.#notify();
+    if (ending.delivery === "pending") this.#scheduleWake(job.sessionId);
+  }
+
+  #openLog(handle: FileHandle): JobOutputLog {
+    return new JobOutputLog({
+      handle,
+      maxBytes: this.#maxOutputBytes,
+      maxEndBytes: JOB_LIMITS.outputEndBytes,
+    });
+  }
+
+  async #captureStream(input: {
+    readonly source: "stdout" | "stderr";
+    readonly stream: ReadableStream<Uint8Array>;
+    readonly literalSecrets: readonly string[];
+    readonly log: JobOutputLog;
+  }): Promise<void> {
+    const { source, stream, literalSecrets, log } = input;
+    const sanitizer = createBashOutputSanitizer(literalSecrets);
+    const copied = await Result.tryPromise({
+      try: async () => {
+        const reader = stream.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await log.append(source, sanitizer.write(value));
+        }
+        await log.append(source, sanitizer.end());
+      },
+      catch: captureRuntimeError,
+    });
+    if (copied.isErr()) logger.warn("job output capture ended early");
+  }
+
+  async #readOutput(
+    job: JobRecord,
+    options: { readonly tailBytes?: number; readonly fromByte?: number },
+  ): Promise<ResultType<JobOutputRead, JobOutputReadFailed>> {
+    const logPath = path.join(this.#logDir, jobLogFileName(job.jobId));
+    const read = await Result.tryPromise({
+      try: async () => {
+        if (!existsSync(logPath)) return { output: "", totalBytes: 0, returnedFromByte: 0 };
+        await using handle = await open(logPath, "r");
+        const { size } = await handle.stat();
+        const limit = Math.min(
+          options.tailBytes ?? JOB_LIMITS.defaultReadBytes,
+          JOB_LIMITS.maxReadBytes,
+        );
+        const start =
+          options.fromByte === undefined
+            ? Math.max(0, size - limit)
+            : Math.min(options.fromByte, size);
+        const end = Math.min(start + limit, size);
+        const buffer = Buffer.alloc(Math.min(end + MAX_CHARACTER_REST_BYTES, size) - start);
+        await handle.read(buffer, 0, buffer.byteLength, start);
+        return {
+          output: decodeOutputPage(buffer, end - start),
+          totalBytes: size,
+          returnedFromByte: start,
+        };
+      },
+      catch: captureRuntimeError,
+    });
+    return read
+      .map((value) => ({ ...value, captureTruncated: job.outputTruncated }))
+      .mapError(() => new JobOutputReadFailed({ message: "Job output could not be read" }));
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  #scheduleWake(sessionId: string, delayMs: number = JOB_LIMITS.wakeDebounceMs): void {
+    if (this.#closing || !this.#wakePort || this.#wakeTimers.has(sessionId)) return;
+    // Jobs that finish together share one wake.
+    const timer = setTimeout(() => {
+      this.#wakeTimers.delete(sessionId);
+      void this.#flushWake(sessionId);
+    }, delayMs);
+    timer.unref?.();
+    this.#wakeTimers.set(sessionId, timer);
+  }
+
+  async #flushWake(sessionId: string): Promise<void> {
+    const port = this.#wakePort;
+    // A busy session drains events at its next turn boundary. Its settlement reschedules this.
+    if (!port || this.#closing || this.#isSessionBusy(sessionId)) return;
+    const pending = this.#listPending(sessionId, "wake-list");
+    // Only service jobs report after their request. An await job's event, including one lost in a
+    // restart, waits for its recovered request or the session's next run, as do events on platforms
+    // that cannot start a turn.
+    const wakeable = pending.filter(
+      (job) =>
+        job.runProfile === "primary" && job.mode === "service" && canWakeJobPlatform(job.platform),
+    );
+    if (wakeable.length === 0) return;
+
+    const unclaimed = wakeable.filter((job) => job.wakeId === null);
+    const previousWakeId = wakeable.find((job) => job.wakeId !== null)?.wakeId ?? null;
+    // After a restart an already claimed wake is retried under its own ID, which spends no budget.
+    const wakeId = unclaimed.length === 0 && previousWakeId ? previousWakeId : crypto.randomUUID();
+    if (unclaimed.length > 0) {
+      const claimed = this.#store
+        .claimWake({ sessionId, jobIds: unclaimed.map((job) => job.jobId), wakeId })
+        .match({
+          ok: (value) => value,
+          err: (error) => (logStoreFailure("claim-wake", error), false),
+        });
+      // A spent budget leaves the events pending for the next message a person sends.
+      if (!claimed) {
+        logger.info("job wake held back by the consecutive wake limit", { sessionId });
+        return;
+      }
+    }
+
+    const delivered = await port.deliver({ wakeId, sessionId, jobs: wakeable });
+    const outcome = delivered.match<JobWakeDelivery>({
+      ok: (value) => value,
+      err: (error) => {
+        logger.warn("job wake delivery failed", { sessionId, error: error.message });
+        return "unavailable";
+      },
+    });
+    const jobIds = wakeable.map((job) => job.jobId).join(",");
+    if (outcome === "unavailable") {
+      logger.info("job wake unavailable", { sessionId, wakeId, jobIds });
+      this.#scheduleWakeRetry(sessionId);
+      return;
+    }
+    if (outcome === "accepted") logger.info("job wake delivered", { sessionId, wakeId, jobIds });
+    else logger.info("job wake abandoned", { sessionId, wakeId, jobIds });
+    this.#wakeRetries.delete(sessionId);
+    if (outcome !== "abandon") return;
+    this.#store.suppress(wakeable.map((job) => job.jobId)).match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("wake-abandon", error),
+    });
+  }
+
+  /**
+   * A retry finds its jobs already claimed, so it reuses the wake ID and spends no budget. Once the
+   * delays run out, the event waits for the session's next run or the next restart.
+   */
+  #scheduleWakeRetry(sessionId: string): void {
+    const attempt = this.#wakeRetries.get(sessionId) ?? 0;
+    const delayMs = this.#wakeRetryDelaysMs[attempt];
+    if (delayMs === undefined) {
+      this.#wakeRetries.delete(sessionId);
+      logger.warn("job wake retries exhausted", { sessionId });
+      return;
+    }
+    this.#wakeRetries.set(sessionId, attempt + 1);
+    this.#scheduleWake(sessionId, delayMs);
+  }
+
+  #deleteExpired(): void {
+    const deleted = this.#store.deleteEndedBefore(this.#now() - JOB_LIMITS.retentionMs).match({
+      ok: (values) => values,
+      err: (error) => (logStoreFailure("delete-expired", error), []),
+    });
+    for (const jobId of deleted) {
+      void Result.tryPromise({
+        try: () => rm(path.join(this.#logDir, jobLogFileName(jobId)), { force: true }),
+        catch: captureRuntimeError,
+      });
+    }
+  }
+}
