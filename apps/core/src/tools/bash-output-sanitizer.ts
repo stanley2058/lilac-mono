@@ -466,6 +466,7 @@ class StreamingPatternRedactor {
 
   private dropUntil(end: RegExp): void {
     this.droppedUntil = end;
+    this.headerRedactor.noteDroppedText();
     this.held = this.dropLongValue(this.held);
   }
 

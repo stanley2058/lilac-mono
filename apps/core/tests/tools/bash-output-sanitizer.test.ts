@@ -265,6 +265,27 @@ describe("bash output sanitizer stream", () => {
       "66090: nonce=hidden",
       "<redacted>",
     ],
+    [
+      "a character at the end of the kept start",
+      `0:curl ${"a".repeat(1016)}\u{1f600}`,
+      ` -H "Authorization: Digest a=b,\\`,
+      `67058- nonce=hidden"`,
+      `<redacted>"`,
+    ],
+    [
+      "a masked secret at the end of the kept start",
+      `0:curl ${"a".repeat(1008)} pass=example`,
+      ` -H "Authorization: Digest a=b,\\`,
+      `67059- nonce=hidden"`,
+      `<redacted>"`,
+    ],
+    [
+      "a tab from `cat -A` before a `grep -b` offset",
+      `  0:curl ${"a".repeat(1100)}^I`,
+      ` -H "Authorization: Digest a=b,\\$`,
+      `  67139- nonce=hidden"$`,
+      `  <redacted>"$`,
+    ],
   ])("knows %s in a long line", async (_name, start, end, next, shown) => {
     const text = `${start}${" word".repeat(13_200)}${end}\n${next}\nend`;
     for (const chunks of [[text], chunksOf(text, 4 * 1024)]) {
@@ -285,6 +306,10 @@ describe("bash output sanitizer stream", () => {
       [
         `Authorization: Digest a=b,\n  hidden ${long}\nvisible`,
         "Authorization: <redacted>\n  <redacted>\nvisible",
+      ],
+      [
+        `0:?code=${long}" -H "Authorization: Digest a=b,\\\n1120040- nonce=hidden"`,
+        `0:?code=<redacted>" -H "Authorization: <redacted>\n<redacted>"`,
       ],
     ] as const) {
       expect(await sanitizeChunks(chunksOf(text, 64 * 1024), [])).toBe(shown);
