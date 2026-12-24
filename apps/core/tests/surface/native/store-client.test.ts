@@ -104,7 +104,8 @@ test("steering and removed queued inputs do not create gaps in deferred turn cov
   const prepared = store.prepareInput(first.inputId).unwrap()!;
   store.settleInput(first.inputId, "admitted").unwrap();
   store.setActiveRun(thread.id, 0, prepared.requestId).unwrap();
-  store.acceptInput("owner", { ...base, commandId: "steer", mode: "steer" }).unwrap();
+  const steer = store.acceptInput("owner", { ...base, commandId: "steer", mode: "steer" }).unwrap();
+  store.settleInput(steer.inputId, "admitted").unwrap();
   const queued = store
     .acceptInput("owner", { ...base, commandId: "queued", mode: "followup" })
     .unwrap();

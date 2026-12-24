@@ -290,6 +290,27 @@ describe("native store replay durability", () => {
     expect(store.prepareInput(accept(create("third"), "free")).unwrap()).not.toBeNull();
     expect(store.deliverSurfaceSends().unwrap().requestIds).toEqual(["delivered"]);
   });
+  test("a prompt sent right after a run ends waits behind the steer that run never got", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const first = store.acceptInput("alice", prompt(thread.id, "first")).unwrap();
+    const { requestId } = store.prepareInput(first.inputId).unwrap()!;
+    store.settleInput(first.inputId, "admitted").unwrap();
+    store.setActiveRun(thread.id, 0, requestId).unwrap();
+    const steer = store
+      .acceptInput("alice", { ...prompt(thread.id, "steer"), mode: "steer" })
+      .unwrap();
+    store.markInputCompleted(first.inputId).unwrap();
+    store.setActiveRun(thread.id, 0, undefined).unwrap();
+
+    const later = store.acceptInput("alice", prompt(thread.id, "later")).unwrap();
+    expect(later.turnId).toBeUndefined();
+    expect(store.prepareInput(later.inputId).unwrap()).toBeNull();
+    expect(store.prepareInput(steer.inputId).unwrap()).toMatchObject({
+      mode: "followup",
+      state: "queued",
+    });
+  });
   test("an admitted input that fails releases its run in the same step", () => {
     const { store } = fixture();
     const thread = store.createThread("alice", { commandId: "new" }).unwrap();

@@ -2128,11 +2128,14 @@ export class NativeStore {
     );
   }
 
-  /** Reads no record, so that an input that does not decode still holds its place. */
-  private pendingInputOrder(threadId: string): { position: number; mode: string | null }[] {
+  /**
+   * Reads no record, so that an input that does not decode still holds its place. A steer that was
+   * never admitted opens its own turn once its run has ended, before the inputs that came after it.
+   */
+  private pendingInputOrder(threadId: string): { position: number; opensTurn: number }[] {
     return this.db
-      .query<{ position: number; mode: string | null }, [string]>(
-        "SELECT position,json_extract(data_json,'$.value.mode') AS mode FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL",
+      .query<{ position: number; opensTurn: number }, [string]>(
+        "SELECT position,(json_extract(data_json,'$.value.mode') IS NOT 'steer' OR json_extract(data_json,'$.value.state')!='admitted') AS opensTurn FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL",
       )
       .all(threadId);
   }
@@ -2298,11 +2301,7 @@ export class NativeStore {
         });
         thread = yield* this.getThreadRecord(thread.id);
       }
-      const earlierFull = this.db
-        .query(
-          "SELECT 1 FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.mode')!='steer' AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL LIMIT 1",
-        )
-        .get(thread.id);
+      const earlierFull = this.pendingInputOrder(thread.id).some((item) => item.opensTurn);
       if (effectiveMode === "prompt" && !earlierFull)
         accepted = this.createInputTurn(thread, accepted, uploads);
       if (effectiveMode === "steer") {
@@ -2417,8 +2416,8 @@ export class NativeStore {
           return Result.ok(null);
         if (input.mode === "steer" && input.runId !== thread.activeRunId) {
           // A converted follow-up is admitted from fresh input and thread records.
-          // Whether the runner read a person's steer is unknown here, so only automatic steers move.
-          if (yield* this.requeueMissedSteer(input.id, "automatic"))
+          // The runner may have read an admitted steer from a person, so that one does not move.
+          if (yield* this.requeueMissedSteer(input.id, "unread"))
             return this.prepareInput(input.id);
           yield* this.settleInput(input.id, "target-ended");
           return Result.ok(null);
@@ -2430,7 +2429,7 @@ export class NativeStore {
         const pending = this.pendingInputOrder(thread.id);
         if (
           input.mode !== "steer" &&
-          pending.some((item) => item.mode !== "steer" && item.position < input.position)
+          pending.some((item) => item.opensTurn && item.position < input.position)
         )
           return Result.ok(null);
         if (input.mode !== "steer" && thread.activeRunId) return Result.ok(null);
@@ -2466,12 +2465,12 @@ export class NativeStore {
    * Turns a steer whose run ended before reading it into a queued follow-up, so the input is
    * answered instead of dropped. The steer's message leaves the ended turn; the follow-up gets its
    * own turn when it is admitted. Callers pass `"any"` only when the runner certainly never read
-   * the steer; otherwise only the agent's automatic steers move, as a consumed person's steer must
-   * not run twice.
+   * the steer. With `"unread"`, a steer that was already admitted moves only when an agent sent it
+   * automatically, as a consumed person's steer must not run twice.
    */
   requeueMissedSteer(
     inputId: string,
-    scope: "any" | "automatic",
+    scope: "any" | "unread",
   ): NativeStoreResult<NativeInputRecord | null> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -2479,9 +2478,10 @@ export class NativeStore {
         const thread = yield* this.getThreadRecord(input.threadId);
         if (
           input.mode !== "steer" ||
-          (scope === "automatic" &&
+          (scope === "unread" &&
+            input.state === "admitted" &&
             !input.commandId.startsWith(NATIVE_AUTO_STEER_COMMAND_PREFIX)) ||
-          (input.state !== "queued" && input.state !== "admitted") ||
+          (input.state !== "uploading" && input.state !== "queued" && input.state !== "admitted") ||
           input.completedAt !== undefined ||
           input.historyGeneration !== thread.historyGeneration ||
           thread.deleted ||
@@ -2503,7 +2503,7 @@ export class NativeStore {
           mode: "followup",
           runId: undefined,
           turnId: undefined,
-          state: "queued",
+          state: input.state === "uploading" ? "uploading" : "queued",
           // The steer's delivery already ended, so the follow-up needs its own.
           deliveryId: randomUUID(),
         };

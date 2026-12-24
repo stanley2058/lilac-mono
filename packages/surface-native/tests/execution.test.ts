@@ -680,7 +680,7 @@ describe("native execution admission", () => {
     }
   });
 
-  test("an uploading followup does not block steering, and ended steering is explicit", async () => {
+  test("an uploading followup does not block steering, and an uploading steer outlives its run", async () => {
     const f = fixture();
     try {
       f.submit("first");
@@ -720,7 +720,10 @@ describe("native execution admission", () => {
         }),
       );
       value(await f.execution.runnerLifecycle.settled(firstRequest, "completed"));
-      expect(value(f.store.getInput(delayed.inputId)).state).toBe("target-ended");
+      expect(value(f.store.getInput(delayed.inputId))).toMatchObject({
+        mode: "followup",
+        state: "uploading",
+      });
     } finally {
       f.close();
     }
@@ -825,13 +828,131 @@ describe("native execution admission", () => {
     }
   });
 
-  test("a thread read shows a steer that missed its run as target-ended", async () => {
+  function reserveFile(f: ReturnType<typeof fixture>) {
+    return value(
+      f.store.reserveUpload("owner", {
+        threadId: f.thread.id,
+        filename: "notes.txt",
+        mediaType: "text/plain",
+        size: 1,
+      }),
+    ).id;
+  }
+
+  function settleFile(f: ReturnType<typeof fixture>, id: string, state: "ready" | "failed") {
+    const { attempt, historyGeneration } = value(f.store.claimUpload("owner", id));
+    return f.store.settleUpload(id, {
+      attempt,
+      historyGeneration,
+      state,
+      ...(state === "ready" ? { resourceUri: "resource://notes" } : {}),
+    });
+  }
+
+  const publishedInputs = (f: ReturnType<typeof fixture>) =>
+    f.published.map((item) => parseNativeRequestMetadata(item.data.raw)?.inputId);
+
+  test("steers that never left the store run after their run, in order and with their files", async () => {
+    const f = fixture();
+    try {
+      const first = f.submit("first");
+      value(await f.execution.kick(f.thread.id));
+      const file = reserveFile(f);
+      const before = f.submit("before", "followup");
+      const uploading = f.submit("use this file", "steer", [file]);
+      const queued = f.submit("and this", "steer");
+      const after = f.submit("after", "followup");
+
+      value(await finishFirstRun(f, f.request()));
+      expect(publishedInputs(f)).toEqual([first.inputId, before.inputId]);
+      value(await finishFirstRun(f, f.request()));
+      expect(publishedInputs(f)).toEqual([first.inputId, before.inputId]);
+
+      value(settleFile(f, file, "ready"));
+      value(await f.execution.kick(f.thread.id));
+      const published = f.published.at(-1)!;
+      expect(published.data.queue).toBe("prompt");
+      expect(published.data.messages.at(-1)?.content).toEqual([
+        { type: "text", text: expect.stringContaining("use this file") },
+        expect.objectContaining({ uri: "resource://notes" }),
+      ]);
+      value(await finishFirstRun(f, f.request()));
+      value(await finishFirstRun(f, f.request()));
+      const order = [first, before, uploading, queued, after].map((input) => input.inputId);
+      expect(publishedInputs(f)).toEqual(order);
+      const shown = value(f.surface.listMessages("owner", f.thread.id, { limit: 50 }));
+      expect(shown.map((row) => row.message.metadata?.inputId)).toEqual(order);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("a missed steer whose file fails to upload waits like a follow-up until it is removed", async () => {
+    const f = fixture();
+    try {
+      f.submit("first");
+      value(await f.execution.kick(f.thread.id));
+      const file = reserveFile(f);
+      const steer = f.submit("use this file", "steer", [file]);
+      const next = f.submit("next", "followup");
+      value(settleFile(f, file, "failed"));
+      value(await finishFirstRun(f, f.request()));
+      expect(value(f.store.listQueuedInputs("owner", f.thread.id))).toMatchObject([
+        { inputId: steer.inputId, mode: "followup", state: "uploading" },
+        { inputId: next.inputId, mode: "followup", state: "queued" },
+      ]);
+      expect(publishedInputs(f)).not.toContain(next.inputId);
+
+      value(f.store.removeInput("owner", steer.inputId));
+      value(await f.execution.kick(f.thread.id));
+      expect(publishedInputs(f).at(-1)).toBe(next.inputId);
+      expect(publishedInputs(f)).not.toContain(steer.inputId);
+    } finally {
+      f.close();
+    }
+  });
+
+  for (const action of ["cancel", "rewind", "delete"] as const)
+    test(`${action} discards the steers that never left the store`, async () => {
+      const f = fixture();
+      try {
+        const first = f.submit("first");
+        value(await f.execution.kick(f.thread.id));
+        const request = f.request();
+        const file = reserveFile(f);
+        const steers = [f.submit("use this file", "steer", [file]), f.submit("now", "steer")];
+        const { historyGeneration, revision } = value(f.store.getThreadRecord(f.thread.id));
+        const target = { threadId: f.thread.id, commandId: action, historyGeneration };
+        // The runner reports its canceled run before the cancellation returns.
+        f.waitForCancellation(async () => {
+          await f.execution.runnerLifecycle.settled(request, "cancelled");
+        });
+        const actions = {
+          cancel: () => f.execution.cancel("owner", f.thread.id),
+          rewind: () => f.execution.rewind("owner", { ...target, turnId: first.turnId!, revision }),
+          delete: () => f.execution.deleteThread("owner", target),
+        };
+        expect((await actions[action]()).isOk()).toBe(true);
+        value(await f.execution.kick(f.thread.id));
+        expect(publishedInputs(f)).toEqual([first.inputId]);
+        for (const { inputId } of steers)
+          expect(value(f.store.getInput(inputId))).toMatchObject({
+            mode: "steer",
+            state: "canceled",
+          });
+      } finally {
+        f.close();
+      }
+    });
+
+  test("a thread read shows a delivered steer that missed its run as target-ended", async () => {
     const f = fixture();
     try {
       f.submit("first");
       value(await f.execution.kick(f.thread.id));
       const first = f.request();
       const steer = f.submit("now", "steer");
+      value(await f.execution.kick(f.thread.id));
       value(await finishFirstRun(f, first));
       expect(value(f.store.getInput(steer.inputId)).state).toBe("target-ended");
       const source = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
