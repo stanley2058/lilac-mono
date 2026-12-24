@@ -9,7 +9,7 @@ workflow database could not recover.
 BlobStore stages bytes with their final immutable content identity. Staged objects remain unavailable
 to ordinary reads until adoption. Workflow uploads have a ten-minute staging deadline, set by
 `WORKFLOW_ARTIFACT_STAGING_MS` in
-[`workflow-artifact-store.ts`](../apps/core/src/workflow/workflow-artifact-store.ts).
+[`workflow-artifact-store.ts`](../packages/workflow/src/workflow-artifact-store.ts).
 Adoption atomically makes the exact completed object readable and durable. It cannot recreate a deleted
 object or overwrite a terminal expiry decision.
 
@@ -74,14 +74,14 @@ stopped.
 
 ## Implementation and tests
 
-- [`workflow-artifact-store.ts`](../apps/core/src/workflow/workflow-artifact-store.ts) owns publication,
+- [`workflow-artifact-store.ts`](../packages/workflow/src/workflow-artifact-store.ts) owns publication,
   verification, duplicate cleanup, and reconciliation.
-- [`durable-workflow-store.ts`](../apps/core/src/workflow/durable-workflow-store.ts) owns exact publication
+- [`durable-workflow-store.ts`](../packages/workflow/src/durable-workflow-store.ts) owns exact publication
   identity checks and atomic canonical registration. Schema 27 is defined in
-  [`workflow-migrations.ts`](../apps/core/src/workflow/workflow-migrations.ts).
-- [`workflow-artifact-publication.test.ts`](../apps/core/tests/workflow/workflow-artifact-publication.test.ts)
+  [`workflow-migrations.ts`](../packages/workflow/src/workflow-migrations.ts).
+- [`workflow-artifact-publication.test.ts`](../packages/workflow/tests/workflow-artifact-publication.test.ts)
   covers restart recovery, expiry, concurrent adoption and publication, and failed duplicate cleanup.
-- [`durable-workflow-store.test.ts`](../apps/core/tests/workflow/durable-workflow-store.test.ts) covers
+- [`durable-workflow-store.test.ts`](../packages/workflow/tests/durable-workflow-store.test.ts) covers
   schema-26 data preservation, identity conflicts, and transaction rollback.
 - [`staged-backend.test.ts`](../packages/blob-storage/tests/staged-backend.test.ts) and
   [`staged-settlement.test.ts`](../packages/blob-storage/tests/staged-settlement.test.ts) cover backend

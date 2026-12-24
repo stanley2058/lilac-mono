@@ -195,7 +195,7 @@ normal workspace test scripts and CI.
 Each request producer needs coverage that invokes the real producer and observes its event through
 the production bus. A successful `publish` stub does not establish contract compatibility. Stub
 external GitHub, Discord, and model calls at their boundaries. Use
-`apps/core/tests/helpers/real-core-bus.ts` for isolated Core bus tests, await observable delivery or
+`packages/request-delivery/tests/helpers/real-core-bus.ts` for isolated Core bus tests, await observable delivery or
 commit with a deadline, and close the fixture in cleanup. Restart tests retain and reopen their
 SQLite store. Tests must not synchronize with fixed sleeps.
 
@@ -205,12 +205,12 @@ Coverage lives with the subsystem:
 | --- | --- |
 | Every catalog event: publish, consume, fetch, reject invalid payloads, quarantine malformed entries | `packages/event-bus/tests/event-contract-redis.test.ts` |
 | Redis delivery leases, retries, acknowledgements, recovery, stream retention | `packages/event-bus/tests/redis-streams-bus.test.ts`, `event-delivery.test.ts` |
-| Durable request publication, ambiguous outcomes, restart, acceptance and commit races | `apps/core/tests/surface/bridge/request-delivery-real-bus.test.ts` |
-| GitHub webhook ingress, review replacement, duplicate delivery and failed publication retries | `apps/core/tests/github/github-webhook-real-bus.test.ts` |
+| Durable request publication, ambiguous outcomes, restart, acceptance and commit races | `packages/request-delivery/tests/request-delivery-real-bus.test.ts` |
+| GitHub webhook ingress, review replacement, duplicate delivery and failed publication retries | `packages/surface-github/tests/github-webhook-real-bus.test.ts` |
 | Adapter events, Discord routing, control requests and output relay | `apps/core/tests/surface/bridge/surface-real-bus.test.ts` |
 | Agent prompt queues, steering, follow-up, cancellation, output and failure lifecycle | `apps/core/tests/surface/bridge/bus-agent-runner-redis.test.ts` |
 | Native RPC requests, controls, attachment admission, output and reconnect | `apps/core/tests/surface/native/integration.test.ts`, `output-failure.test.ts` |
-| Workflow dispatch, restart, cancellation, waits, actions, scheduling and parent/child convergence | `apps/core/tests/workflow/` |
+| Workflow dispatch, restart, cancellation, waits, actions, scheduling and parent/child convergence | `packages/workflow/tests/`, `apps/core/tests/workflow/` |
 | Heartbeat lifecycle, orchestration controls and attachment output | `apps/core/tests/heartbeat/heartbeat-real-bus.test.ts`, `apps/core/tests/tools/` |
 
 The catalog test checks fixture completeness against the production event catalog. Add a fixture when
@@ -360,7 +360,7 @@ does not link.
 - `bun --cwd=apps/remote-runner run test` runs `cargo fmt --check` and the crate's tests.
 
 The runner protocol is private to one Core build and the binaries built with it, so it needs no
-version bump or compatibility window. `apps/core/tests/ssh/remote-filesystem-parity.test.ts` runs
+version bump or compatibility window. `packages/execution/tests/ssh/remote-filesystem-parity.test.ts` runs
 every file operation locally and through the runner on the same fixtures and expects identical
 results. It catches behavior changes in the cases it covers; `plan/remote-runner.md` lists known
 differences outside them.

@@ -19,14 +19,14 @@ dotted path from the owner below and trace its consumer.
 | --- | --- | --- |
 | `configVersion` | Parser and version-owned defaults | `packages/utils/core-config.ts`, then `core-config/v1.ts`, `v2.ts`, or `v3.ts` |
 | `blobStorage` | Backend for Core-managed opaque bytes | `apps/core/src/runtime/create-core-runtime.ts`, `packages/blob-storage` |
-| `tools` | Tool providers, behavior, media, and result budgets | `apps/core/src/plugins`, `apps/core/src/tool-server`, `packages/coding-tools`, `packages/tool-results` |
+| `tools` | Tool providers, behavior, media, and result budgets | `apps/core/src/plugins`, `apps/core/src/tool-server`, `packages/execution`, `packages/web-tools`, `packages/coding-tools`, `packages/tool-results` |
 | `plugins` | Disabled contributions and plugin-owned opaque config | `apps/core/src/plugins/manager.ts`, `packages/plugin-runtime` |
-| `conversation` | Thread summaries, embeddings, and request-time thread injection | `apps/core/src/conversation` |
-| `workflows` | Workflow admission policy | `apps/core/src/workflow`, `apps/core/src/plugins/builtin/server-tools.ts` |
-| `surface` | Routing, Discord behavior, and heartbeat | `apps/core/src/surface`, `apps/core/src/heartbeat` |
+| `conversation` | Thread summaries, embeddings, and request-time thread injection | `packages/conversation-memory` |
+| `workflows` | Workflow admission policy | `packages/workflow`, `apps/core/src/plugins/builtin/server-tools.ts` |
+| `surface` | Routing, Discord behavior, and heartbeat | `packages/surface-discord`, `packages/surface-contracts`, `apps/core/src/heartbeat` |
 | `agent` | Run display, retention, retry, idle, and subagent policy | `apps/core/src/surface/bridge/bus-agent-runner.ts`, `packages/agent` |
 | `models` | Aliases, slots, catalog visibility, option rules, fallbacks, capabilities, and named OpenAI-compatible servers | `packages/utils/model-slot.ts`, `packages/utils/model-catalog.ts`, `packages/utils/model-rules.ts`, `packages/utils/model-capability.ts`, `packages/utils/model-provider.ts` |
-| `entity` | Discord user and session aliases | `apps/core/src/entity`, `apps/core/src/surface/discord` |
+| `entity` | Discord user and session aliases | `packages/discord-store/src/entity-mapper.ts`, `packages/surface-discord` |
 | `basePrompt` | Base model instructions selected with the model plan | `packages/utils/model-slot.ts`, the Core agent runner |
 
 ## Settings that live elsewhere

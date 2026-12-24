@@ -59,6 +59,8 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
   and answer from this repository's code. A question concerns the coding tool running you (Codex, Claude
   Code, T3 Code) only when the user names that tool.
 - Read `PROJECT.md` for terms, architecture, code locations, and subsystem owners.
+- Core accepts a module only if it composes at least two packages or owns process lifetime. A helper goes to
+  the lowest package that uses it. If no package fits, the change must say why.
 - Read `scripts/architecture/README.md` before you change a trust boundary, persistence code, exception
   code, or architecture registration.
 - Read `MIGRATIONS.md` before you change versioned configuration or a stored data contract.

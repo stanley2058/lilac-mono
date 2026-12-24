@@ -20,32 +20,32 @@ Use this map to find Lilac's own files and state under `DATA_DIR`. In the stock 
 | `workspace/` | Default project root for workspace work, with its own `AGENTS.md` | `apps/core/src/runtime/create-core-runtime.ts` |
 | `skills/<name>/SKILL.md` | Operator-installed skills | `packages/utils/skills.ts` |
 | `cmds/` | Custom commands | `packages/utils/custom-commands.ts` |
-| `workflows/` | Personal workflow definitions; project workflows live in `<project>/.lilac/workflows/` | `apps/core/src/workflow/workflow-definition-store.ts` |
+| `workflows/` | Personal workflow definitions; project workflows live in `<project>/.lilac/workflows/` | `packages/workflow/src/workflow-definition-store.ts` |
 | `plugins/` | External plugins | `packages/plugin-runtime/discovery.ts` |
-| `themes/<id>/` | Web color themes and styles; see [themes.md](themes.md) | `apps/core/src/surface/native/themes.ts` |
+| `themes/<id>/` | Web color themes and styles; see [themes.md](themes.md) | `packages/surface-native/src/themes.ts` |
 
 ## Configuration
 
 | Path | Contents | Owner |
 | --- | --- | --- |
 | `core-config.yaml` | Core configuration; see [core-config.md](core-config.md) | `packages/utils/core-config.ts` |
-| `mcp-config.yaml` | Configured MCP servers; load the `mcp-management` skill before changing it | `apps/core/src/mcp` |
+| `mcp-config.yaml` | Configured MCP servers; load the `mcp-management` skill before changing it | `packages/mcp` |
 | `.schemas/` | Generated editor schemas for both config files | `apps/core/src/runtime/config-schemas.ts` |
-| `secret/` | Tool environment, OAuth tokens, and provider credentials. Do not read or print it. | `apps/core/src/tools/tool-env.ts`, `apps/core/src/mcp/credential-file.ts` |
+| `secret/` | Tool environment, OAuth tokens, and provider credentials. Do not read or print it. | `packages/execution/src/tool-env.ts`, `packages/mcp/src/credential-file.ts` |
 
 ## Runtime state
 
 | Path | Contents | Owner |
 | --- | --- | --- |
-| `data.sqlite3` | Durable workflows, runs, journals, and triggers; `SQLITE_URL` can move it | `packages/utils/env.ts`, `apps/core/src/workflow/durable-workflow-store.ts` |
+| `data.sqlite3` | Durable workflows, runs, journals, and triggers; `SQLITE_URL` can move it | `packages/utils/env.ts`, `packages/workflow/src/durable-workflow-store.ts` |
 | `request-delivery.db` | Accepted prompts, controls, and delivery receipts | `apps/core/src/runtime/create-core-runtime.ts` |
 | `agent-transcripts.db` | Agent run transcripts | `packages/utils/core-config.ts` |
-| `native-surface.db` | Native web threads, messages, and settings | `apps/core/src/surface/native` |
+| `native-surface.db` | Native web threads, messages, and settings | `packages/native-store` |
 | `discord-surface.db` | Discord surface state; `surface.discord.dbPath` can move it | `packages/utils/core-config.ts` |
 | `discord-search.db`, `discovery.db` | Search and discovery indexes | `packages/utils/core-config.ts` |
 | `blobs/` | Core-managed bytes for the local blob store; `blobStorage` can move it | `apps/core/src/runtime/create-core-blob-store.ts` |
 | `tool-results/` | Overflow artifacts from large tool results | `apps/core/src/runtime/create-core-runtime.ts` |
-| `.cache/` | Rebuildable caches such as the `fff` file index | `apps/core/src/tools/fs/fs.ts` |
+| `.cache/` | Rebuildable caches such as the `fff` file index | `packages/execution/src/fs/fs.ts` |
 
 Inspect databases read-only. Open one only when the request puts its contents in scope, and prefer
 existing Level 2 callables or the `tools` CLI when they answer the question.

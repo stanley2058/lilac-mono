@@ -4,13 +4,13 @@
 
 These tests have failed inside `bun run check` with no related change, then passed alone and on the next run:
 
-| Test file in `apps/core/tests/` | Symptom |
+| Test file | Symptom |
 | --- | --- |
-| `tool-server-create-tool-server.test.ts` | Health returns 503, or `live` or `ready` is false. Liveness reads the memory of the test process |
-| `jobs/job-service.test.ts` | A killed child is still alive |
-| `ssh/remote-runner-shell-fallback.test.ts` | A killed child is still alive |
-| `surface/bridge/bus-agent-runner-deferred-questions.test.ts`, "stops await jobs when an interrupt cancels the run" | `stopReason` is null |
-| `surface/native/integration-history.test.ts`, "permanent DM compacts through the real runner" | No complete compaction part |
+| `apps/core/tests/tool-server-create-tool-server.test.ts` | Health returns 503, or `live` or `ready` is false. Liveness reads the memory of the test process |
+| `packages/execution/tests/jobs/job-service.test.ts` | A killed child is still alive |
+| `packages/execution/tests/ssh/remote-runner-shell-fallback.test.ts` | A killed child is still alive |
+| `apps/core/tests/surface/bridge/bus-agent-runner-deferred-questions.test.ts`, "stops await jobs when an interrupt cancels the run" | `stopReason` is null |
+| `apps/core/tests/surface/native/integration-history.test.ts`, "permanent DM compacts through the real runner" | No complete compaction part |
 
 If only these fail, run the file alone. If it passes, run `bun run check` again; the check must pass before a commit.
 If it fails again, compare with the base commit before you call it a flake.

@@ -63,10 +63,10 @@ catalog metadata, then update the digest and focused tests.
 ### Path-routed registrations
 
 A registration of code that started in Core names its module from the repository root, such as
-`packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations below its
-root and removes the prefix. To move a file, replace its path in the registrations, and add a new workspace to
-`ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also changes the
-catalog digest. The other registrations name modules relative to their workspace.
+`packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
+below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
+workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also
+changes the catalog digest. The other registrations name modules relative to their workspace.
 
 References inside a registration follow the file they name:
 

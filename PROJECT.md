@@ -35,7 +35,7 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
 ### Applications
 
 - `apps/computer-use-gateway`: optional authenticated MCP desktop gateway, Docker lifecycle, and session/port SQLite bookkeeping.
-- `apps/core`: Core composition, surfaces, routing, tool adapters/server, workflows, recovery, and Core-owned persistence. `native/workflow-parser` is the Rust library that parses workflow scripts.
+- `apps/core`: Core composition and process lifetime: the runtime root, the bus agent runner and relays, plugin exposure, the Level 2 tool server, and heartbeat. It composes the packages below.
 - `apps/installer`: standalone setup CLI, provider and Discord onboarding, configuration updates, and published-image Compose deployment. See `docs/installation.md` for installation and release operations.
 - `apps/remote-runner`: the Rust `lilac-remote` binary Core uploads to SSH hosts, and the TypeScript module that locates its built targets.
 - `apps/tui`: OpenTUI/Solid container-local operator console with temporary conversations and plaintext presentation. It reuses `packages/client`; Core owns execution and server history.
@@ -55,19 +55,32 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
 - `packages/client`: framework-independent native socket, replay, receipt and cache coordination.
 - `packages/coding-tools`: shared coding-tool schemas and implementations, patch/edit behavior, instruction discovery, and tool guardrails.
 - `packages/computer-use-runner`: pinned CUA desktop image, Chromium seccomp profile, persistent Python runtime, and runner checks.
+- `packages/conversation-memory`: indexing, summaries, embeddings, search, automatic recall, and discovery over Discord and native conversations, with their SQLite workers.
+- `packages/discord-store`: Discord message cache, search store, and relay records, with the text, embed, and attachment projections that read them.
 - `packages/event-bus`: event catalog, codecs, typed bus, delivery policy, dead letters, and Redis Streams transport.
+- `packages/execution`: Core's Bash, file, patch, and background-job tools, and SSH execution through the remote runner.
 - `packages/fs`: filesystem operations, search backends, edit/hashline primitives, and the `FileSystemHost` interface with its local implementation.
+- `packages/mcp`: MCP configuration, credentials, OAuth, the client registry, and result validation.
+- `packages/native-store`: native SQLite state, its codecs, access rules, search, and upload staging.
 - `packages/plugin-runtime`: generic Level 1/Level 2 plugin capability contracts, discovery, loading, lifecycle, and reload management.
+- `packages/request-delivery`: durable request admission, the agent-run WAL, image checkpoints, and questions.
+- `packages/surface-contracts`: surface refs, protocols, adapter and runtime-descriptor contracts, request IDs, and the question domain. Every surface depends on it.
+- `packages/surface-discord`: Discord gateway, router, request composition, thread control, and rendering.
+- `packages/surface-github`: GitHub authentication, webhook server, adapter, and output.
+- `packages/surface-native`: native runtime, gateway, auth, RPC, output projection, resources, and built-in web themes in `builtin-themes`.
 - `packages/tool-results`: bounded model-view output, media projection, and encrypted transient artifact storage.
+- `packages/transcript`: agent transcripts, continuation bindings, and Core resources in `src/resource`.
 - `packages/utils`: shared Core configuration, environment, model/provider resolution, prompt workspace, skills parsing/discovery, OAuth helpers, logging, and common utilities.
+- `packages/web-tools`: web search providers, page acquisition, and page parsing.
+- `packages/workflow`: workflow definitions, engine, store, waits, triggers, and progress. `native/workflow-parser` is the Rust library that parses workflow scripts.
 
 ## Core Surfaces
 
 Three concepts must remain distinct:
 
 - The event bus `AdapterPlatform` is a compatibility wire enum and includes values that Core does not implement.
-- `BUILTIN_SURFACE_PROTOCOLS` in `apps/core/src/surface/builtin-surface-protocols.ts` is the exhaustive static catalog for the closed `SessionRef`/`MsgRef` platforms, currently Discord, GitHub and native. It owns protocol-specific ref construction, request-ID interpretation, and tool target projection. Catalog membership does not enable a surface or grant trust.
-- `SurfaceRuntimeRegistry` in `apps/core/src/surface/runtime-descriptor.ts` contains the executable descriptors installed in one Core process. A descriptor explicitly contributes an adapter and optional adapter ingress, request ingress, relay, workflow-progress, question, thread-control, and health ports. Resolution is exact; it is not inferred from the wire enum or static catalog.
+- `BUILTIN_SURFACE_PROTOCOLS` in `packages/surface-contracts/src/builtin-surface-protocols.ts` is the exhaustive static catalog for the closed `SessionRef`/`MsgRef` platforms, currently Discord, GitHub and native. It owns protocol-specific ref construction, request-ID interpretation, and tool target projection. Catalog membership does not enable a surface or grant trust.
+- `SurfaceRuntimeRegistry` in `packages/surface-contracts/src/runtime-descriptor.ts` contains the executable descriptors installed in one Core process. A descriptor explicitly contributes an adapter and optional adapter ingress, request ingress, relay, workflow-progress, question, thread-control, and health ports. Resolution is exact; it is not inferred from the wire enum or static catalog.
 
 The registry binds one produced-ref-guarded adapter facade and passes that facade to descriptor ports. Caller refs and adapter-produced refs are checked before shared publication, persistence, or workflow progress. Workflow progress additionally gates exact target, binding, and ref correlation and persists permanent-versus-retryable operation policy. The registry is internal composition, not a dynamic surface plugin API.
 
@@ -75,11 +88,11 @@ Trust starts at authenticated Discord or native ingress, or at verified GitHub w
 
 - **Discord** owns gateway ingress, allowlists, the mention/active router, the local message cache and search, and rendering. `discord-allowlist.ts` holds the allowlist rule: a channel is allowed by its own id, its server, or, for a thread, its parent channel. Conversation-memory search repeats that rule in SQL, so change both.
 - **GitHub** owns webhook verification, trigger parsing, API authentication, acknowledgements, pagination, and rendering.
-- **Conversation memory** (`apps/core/src/conversation`) owns indexing, summaries, embeddings, search, and automatic recall for Discord and native. Agent memory reads cover all retained native threads and allowlisted Discord threads; native UI permissions do not restrict them. Partial Discord history reads never imply that omitted messages were deleted.
+- **Conversation memory** (`packages/conversation-memory`) owns indexing, summaries, embeddings, search, and automatic recall for Discord and native. Agent memory reads cover all retained native threads and allowlisted Discord threads; native UI permissions do not restrict them. Partial Discord history reads never imply that omitted messages were deleted.
 
 ### Native surface
 
-`apps/core/src/surface/native` runs inside Core. `store.ts` owns native SQLite state, `execution.ts` bridges accepted input to request delivery, and `runtime.ts` composes auth, resources, search, output projection, and the HTTP/WebSocket gateway. Web and TUI share `packages/client`. See `docs/native-surface.md` for behavior and settings.
+`packages/surface-native` runs inside Core. `packages/native-store` owns native SQLite state, `execution.ts` bridges accepted input to request delivery, and `runtime.ts` composes auth, resources, search, output projection, and the HTTP/WebSocket gateway. Web and TUI share `packages/client`. See `docs/native-surface.md` for behavior and settings.
 
 Invariants:
 
@@ -112,22 +125,22 @@ Every handler returns `Result<void, TaggedError>` and supplies an explicit deliv
 - Native output uses an `ordered` subscription because its projection appends. Groups whose entries are independent do not, so one entry cannot hold up the rest.
 - Durable consumers need a stable `subscriptionId`. A new group starts at the current stream end; `startFrom: "beginning"` applies only when the group is first created.
 - Publication takes a finite Redis fencing claim before its final durable-state reread, so an expired or superseded producer cannot append a request.
-- `requestDeliveryId` is a UUID admission identity, separate from the free-form `request_id`. `shared/request-delivery-id.ts` derives stable UUIDs from producer identities, such as the GitHub delivery header plus the operation name.
+- `requestDeliveryId` is a UUID admission identity, separate from the free-form `request_id`. `packages/event-bus/request-delivery-id.ts` derives stable UUIDs from producer identities, such as the GitHub delivery header plus the operation name.
 - Workflow cancellation keeps its original outbox key for ownership and deletion and converts it to a UUID only at publication. A failed publication keeps the intent.
 
 ## Tools, Plugins, And Skills
 
 ### Level 1: Agent-Local Tools
 
-Level 1 tools are model-callable AI SDK tools assembled for each run. `packages/coding-tools`, `packages/fs`, `packages/bash-safety`, and `packages/tool-results` own portable behavior. Core-specific adapters live in `apps/core/src/tools`. `apps/core/src/plugins/builtin` declares exposure, and `apps/core/src/plugins/manager.ts` applies model, profile, safety, and request context.
+Level 1 tools are model-callable AI SDK tools assembled for each run. `packages/coding-tools`, `packages/fs`, `packages/bash-safety`, and `packages/tool-results` own portable behavior. Core's Bash, file, and job tools live in `packages/execution`, and its context, subagent, and orchestration tools in `apps/core/src/tools`. `apps/core/src/plugins/builtin` declares exposure, and `apps/core/src/plugins/manager.ts` applies model, profile, safety, and request context.
 
 Native Bash runs with the Core service user's authority. Static Bash checks, denied paths, redaction, `network`, and `workspaceWrites` are guardrails, not security boundaries. Use restricted execution or OS isolation when same-user files, secrets, or network access must be unavailable.
 
-Tools aimed at an SSH host run through `apps/remote-runner`. Core uploads the matching binary by content hash and starts it once per call (`src/ssh/remote-runner-deploy.ts`). Stdin stays open for the call; closing it makes the runner kill the command's process group. File tools run the same `FileSystem` code as local calls, with I/O through `src/ssh/remote-filesystem-host.ts`. Hosts without a bundled target get a shell fallback for commands and no file tools.
+Tools aimed at an SSH host run through `apps/remote-runner`. Core uploads the matching binary by content hash and starts it once per call (`packages/execution/src/ssh/remote-runner-deploy.ts`). Stdin stays open for the call; closing it makes the runner kill the command's process group. File tools run the same `FileSystem` code as local calls, with I/O through `packages/execution/src/ssh/remote-filesystem-host.ts`. Hosts without a bundled target get a shell fallback for commands and no file tools.
 
 ### Background jobs
 
-`apps/core/src/jobs` runs Bash commands that outlive a tool call. `bash` starts them through `background`, and `job` lists, reads, and stops them. A profile that allows `bash` gets both.
+`packages/execution/src/jobs` runs Bash commands that outlive a tool call. `bash` starts them through `background`, and `job` lists, reads, and stops them. A profile that allows `bash` gets both.
 
 - `await` jobs keep their request open. `service` jobs let it finish and can wake an idle session, so only native and Discord requests get them. GitHub, heartbeat, and restricted runs get `await` only.
 - `background-jobs.db` keys jobs by request and tool call, so a replayed launch returns the existing job. It never stores tokens or environment.
@@ -137,7 +150,7 @@ Tools aimed at an SSH host run through `apps/remote-runner`. Core uploads the ma
 
 ### Context and orchestration
 
-`context` finds and reads conversations, subagents, and workflow runs and changes nothing. `orchestrate` sends to, interrupts, and creates them. `apps/core/src/tools/agent-targets.ts` holds their shared identity and authorization checks, and `apps/core/src/surface/thread-ref.ts` parses the refs that both use: `native:<threadId>`, `discord:<channelId>[:<messageId>]`, and `wfrun:…`, each with an optional `#<item id>`.
+`context` finds and reads conversations, subagents, and workflow runs and changes nothing. `orchestrate` sends to, interrupts, and creates them. `apps/core/src/tools/agent-targets.ts` holds their shared identity and authorization checks, and `packages/surface-contracts/src/thread-ref.ts` parses the refs that both use: `native:<threadId>`, `discord:<channelId>[:<messageId>]`, and `wfrun:…`, each with an optional `#<item id>`.
 
 Read authority:
 
@@ -170,7 +183,7 @@ Level 2 is the Elysia service in `apps/core/src/tool-server`, called through the
 - `generate.image` executes caller-written JavaScript with Core's environment. It is trusted native execution and is unavailable to restricted sessions.
 - Core owns MCP clients process-wide. MCP tools join a run only through the plugin manager and profile policy.
 
-Ingress resources use opaque `resource://r1_…` URIs, resolved by `apps/core/src/resource`. Transient tool results use `resource://t1_…`, owned by `packages/tool-results`, and create no retained rows or transcript references. `resource.materialize` writes into the invoking CLI's cwd without overwriting files; restricted requests write only under their private `/tmp` mapping.
+Ingress resources use opaque `resource://r1_…` URIs, resolved by `packages/transcript/src/resource`. Transient tool results use `resource://t1_…`, owned by `packages/tool-results`, and create no retained rows or transcript references. `resource.materialize` writes into the invoking CLI's cwd without overwriting files; restricted requests write only under their private `/tmp` mapping.
 
 ### Level 3: Skills
 
@@ -178,7 +191,7 @@ Skills are `SKILL.md` bundles loaded on demand. Discovery does not execute scrip
 
 ## Workflows
 
-One workflow runtime, `lilac-workflow-js-v4`, lives under `apps/core/src/workflow`.
+One workflow runtime, `lilac-workflow-js-v4`, lives in `packages/workflow`.
 
 - Definitions are JavaScript files in `<project>/.lilac/workflows` or `${DATA_DIR}/workflows`. The request capability's authorized cwd selects the project; a later `cd` does not change it.
 - A run is pinned to immutable source, input schema, resource policy, project, and runtime identity. Triggers pin that revision and later fire without another human review.
@@ -265,25 +278,25 @@ The idle-only heartbeat runs the editable workflow in `prompts/HEARTBEAT.md` and
 
 - Event names, payloads, routing, keys, or codecs: `packages/event-bus/lilac-spec.ts` and compatibility fixtures; delivery behavior belongs in `event-delivery.ts`, `lilac-bus.ts`, and the transport.
 - Core process composition or lifecycle: `apps/core/src/runtime/create-core-runtime.ts`, `compose-builtin-surface-runtimes.ts`, and `surface-runtime-lifecycle.ts`.
-- Surface ref semantics versus executable participation: `apps/core/src/surface/builtin-surface-protocols.ts`, protocol modules, `runtime-descriptor.ts`, and the platform's runtime descriptor.
-- Discord request admission and queue selection: `apps/core/src/surface/discord/discord-request-router.ts`.
+- Surface ref semantics versus executable participation: `packages/surface-contracts/src/builtin-surface-protocols.ts`, protocol modules, `runtime-descriptor.ts`, and the platform's runtime descriptor.
+- Discord request admission and queue selection: `packages/surface-discord/src/discord-request-router.ts`.
 - Core resource URI, origin, cache, classification, access, and materialization behavior:
-  `apps/core/src/resource`; Discord origin refresh belongs in
-  `apps/core/src/surface/discord/discord-resource-origin.ts`.
+  `packages/transcript/src/resource`; Discord origin refresh belongs in
+  `packages/surface-discord/src/discord-resource-origin.ts`.
 - Shared run/input/history policy: `packages/agent/agent-executor.ts`; provider execution:
   `packages/agent/adapters` and `packages/claude-code-bridge/claude-code-agent-adapter.ts`; Core adapter
   composition: `apps/core/src/agent`. Core bus/session policy stays in
   `apps/core/src/surface/bridge/bus-agent-runner.ts`.
-- Portable coding tools: `packages/coding-tools`, `packages/fs`, `packages/bash-safety`, and `packages/tool-results`. Core host adapters belong in `apps/core/src/tools`.
-- Core Level 1 or Level 2 exposure: `apps/core/src/plugins/builtin`, `apps/core/src/plugins/manager.ts`, and the implementation under `apps/core/src/tools` or `apps/core/src/tool-server/tools`.
+- Portable coding tools: `packages/coding-tools`, `packages/fs`, `packages/bash-safety`, and `packages/tool-results`. Core host adapters belong in `packages/execution`.
+- Core Level 1 or Level 2 exposure: `apps/core/src/plugins/builtin`, `apps/core/src/plugins/manager.ts`, and the implementation in `packages/execution`, `packages/web-tools`, `apps/core/src/tools`, or `apps/core/src/tool-server/tools`.
 - Plugin contract, loading, or lifecycle: `packages/plugin-runtime` and `PLUGIN_AUTHORING.md`.
 - Core HTTP tool serving, request capability, or health: `apps/core/src/tool-server/create-tool-server.ts`, `request-control-authority.ts`, and `health-state.ts`.
 - Skills parsing and Core discovery: `packages/utils/skills.ts`; authoring guidance: `docs/skill-authoring.md`.
-- Workflow definition, runtime, persistence, scheduling, waits, or progress: the corresponding owner in `apps/core/src/workflow`; Level 2 adaptation is `apps/core/src/tool-server/tools/programmatic-workflow.ts`.
+- Workflow definition, runtime, persistence, scheduling, waits, or progress: the corresponding owner in `packages/workflow`; Level 2 adaptation is `apps/core/src/tool-server/tools/programmatic-workflow.ts`.
 - Core config/model/provider/prompt behavior: `packages/utils`; config version changes also require
   `docs/core-config-migrations.md`.
 - Reading, validating, patching, and writing `DATA_DIR/{core,mcp}-config.yaml` for native settings
   and the `config.*` callables: `apps/core/src/runtime/config-files.ts`.
 - Core managed opaque bytes, adapter behavior, handle/reference codecs, integrity, or expiry:
-  `packages/blob-storage`; domain retention and ownership stay with the consuming Core module.
+  `packages/blob-storage`; domain retention and ownership stay with the consuming package.
 - Architecture boundary registration or a new workspace: `scripts/architecture/manifest.ts` and its focused tests; read `scripts/architecture/README.md` first.
