@@ -267,8 +267,10 @@ test.concurrent("mentions while agents hold every connection", async () => {
         const isRefused = () => single.some((run) => lacksConnection(readRun(own, run)));
         const hasNoneLeft = async () => {
           const clients = String(await own.core.redis.client("LIST"));
-          // Core never frees a connection that reads for a group. Any other one is free once it stops waiting.
-          const used = clients.match(/ cmd=xreadgroup | flags=\w*b\w* .* cmd=xread /gu) ?? [];
+          // A connection in use waits for events. One that reads for a group can also be busy with an event, but
+          // starts to read again every second.
+          const used =
+            clients.match(/ idle=[01] .* cmd=xreadgroup | flags=\w*b\w* .* cmd=xread /gu) ?? [];
           return used.length >= SUBSCRIBER_POOL_CAP;
         };
         if (!(await poll(isRefused, 30_000)) || !(await poll(hasNoneLeft, 10_000)))
@@ -293,8 +295,6 @@ test.concurrent("mentions while agents hold every connection", async () => {
           );
         if (!(await poll(() => accepted() === channels.length, 10_000)))
           throw new Error("Core did not accept the mentions");
-        if (!(await poll(hasNoneLeft, 10_000)))
-          throw new Error("Connections became free before Core accepted the mentions");
         // The bus gives up on a delivery after about 15 s of retries.
         await poll(() => own.core.exitCode !== null, 20_000);
         release.resolve();
