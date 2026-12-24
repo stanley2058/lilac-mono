@@ -12,6 +12,7 @@ import {
   GuildPremiumTier,
   type Message,
   type MessageCreateOptions,
+  MessageFlags,
   SnowflakeUtil,
 } from "discord.js";
 
@@ -21,6 +22,7 @@ import {
   formatWorkingStatus,
   redactErrorTextForLog,
 } from "@stanley2058/lilac-utils";
+import type { DiscordOutputPreviewDelayMs } from "@stanley2058/lilac-utils/core-config/types";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type {
@@ -53,6 +55,7 @@ import {
   isSubagentToolDisplay,
   mergeSubagentToolStatus,
 } from "@stanley2058/lilac-surface-contracts/subagent-tool-status";
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import type { MarkdownTableRenderOptions } from "./markdown-table-renderer";
 import {
   RetryBudget,
@@ -206,6 +209,10 @@ function finalDiscordMessageResult(
 }
 
 type DiscordNonceOptions = { readonly nonce: string; readonly enforceNonce: true };
+type DiscordCreateOptions = DiscordNonceOptions & Pick<MessageCreateOptions, "flags">;
+
+/** The relay handles nothing else for the request while an ended lane posts its text. */
+const UNSEEN_TEXT_RETRY_LIMIT_MS = 10_000;
 
 function newDiscordNonce(): string {
   return SnowflakeUtil.generate().toString();
@@ -752,6 +759,21 @@ function adaptDiscordOutputResultToHost<T, E>(result: ResultType<T, E>): T {
   })();
 }
 
+function scheduleUnrefTimeout(callback: () => void, delayMs: number): () => void {
+  const timeout = setTimeout(callback, delayMs);
+  timeout.unref();
+  return () => clearTimeout(timeout);
+}
+
+/** The time of the message that asked for the output, so that time in the queue counts too. */
+function requestMessageSentAtMs(requestId: string | undefined): number | null {
+  const parsed = requestId ? parseRequestId(requestId) : null;
+  // A job wake names the message that started the job, which can be hours old.
+  if (parsed?.kind !== "discord_message" || parsed.wakeId) return null;
+  if (!/^\d+$/u.test(parsed.messageId)) return null;
+  return SnowflakeUtil.timestampFrom(parsed.messageId);
+}
+
 export class DiscordOutputStream implements SurfaceOutputStream {
   private readonly created: MsgRef[] = [];
   private readonly transientPreviewRefs: MsgRef[] = [];
@@ -783,13 +805,19 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   private cancelCustomId: string | null = null;
 
+  private starting: Promise<void> | null = null;
   private running: Promise<void> | null = null;
+  private readonly previewClockStartMs: number;
+  private hasCommentary = false;
+  private previewTimer: { readonly dueAtMs: number; cancel(): void } | null = null;
+  private timedPreview: Promise<void> = Promise.resolve();
   private embedPusher: EmbedPusher | null = null;
   private displayFailed = false;
   // Only an answer waits for Discord. A cancel, a tool call, or a notice gets one attempt.
   private finalRetries = RetryBudget.none();
   private finishing: Promise<SurfaceOperationResult<SurfaceOutputResult>> | null = null;
   private previewNonce: string | null = null;
+  private isSilentReply = false;
   private finalTextSegments: readonly string[] | null = null;
   private renderedTextCacheInput: string | null = null;
   private renderedTextCachePhase: DiscordMarkdownMathRenderPhase | null = null;
@@ -808,15 +836,22 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       outputMode: DiscordOutputMode;
       outputPreviewModeFinalStyle?: DiscordPreviewFinalOutputStyle;
       outputPreviewModeFinalText?: DiscordPreviewFinalText;
+      /** A run that ends sooner posts only its final reply. Without it, the preview shows at once. */
+      outputPreviewDelayMs?: DiscordOutputPreviewDelayMs;
       outputNotification?: boolean;
       reasoningDisplayMode: "none" | "simple" | "detailed";
       workingIndicators: readonly string[];
       retryClock?: RetryClock;
+      scheduleTimeout?: (callback: () => void, delayMs: number) => () => void;
     },
   ) {
     const startTs = this.deps.opts?.requestStartedAtMs;
     this.requestStartedAtMs =
       typeof startTs === "number" && Number.isFinite(startTs) ? Math.max(0, startTs) : Date.now();
+    this.previewClockStartMs = Math.min(
+      this.requestStartedAtMs,
+      requestMessageSentAtMs(this.deps.opts?.requestId) ?? this.requestStartedAtMs,
+    );
 
     const normalizedIndicators = this.deps.workingIndicators
       .map((word) => word.trim())
@@ -859,6 +894,49 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.deps.outputPreviewModeFinalStyle === "plain" &&
       this.deps.outputPreviewModeFinalText === "flat"
     );
+  }
+
+  private previewDueAtMs(): number {
+    // A recovered preview is already in the channel, so nothing is gained by waiting.
+    const delay = this.deps.outputPreviewDelayMs;
+    if (!delay || !this.isPreviewMode() || this.deps.opts?.resumeAt) return 0;
+    return (
+      this.previewClockStartMs +
+      (this.hasCommentary ? delay.withCommentary : delay.withoutCommentary)
+    );
+  }
+
+  /** False once a preview may be in the channel, even if Discord's answer to its creation was lost. */
+  private isPreviewWithheld(): boolean {
+    return (
+      this.isPreviewMode() &&
+      !this.deps.opts?.resumeAt &&
+      this.running === null &&
+      this.previewNonce === null
+    );
+  }
+
+  private async showProgress(): Promise<void> {
+    const dueAtMs = this.previewDueAtMs();
+    const waitMs = dueAtMs - Date.now();
+    if (this.running || waitMs <= 0) {
+      await this.displayBestEffort(() => this.startOnce());
+      return;
+    }
+    if (this.previewTimer?.dueAtMs === dueAtMs) return;
+    this.previewTimer?.cancel();
+    const schedule = this.deps.scheduleTimeout ?? scheduleUnrefTimeout;
+    const cancel = schedule(() => {
+      this.timedPreview = this.displayBestEffort(() => this.startOnce());
+      // A defect is reported by the finish or abort that awaits this promise.
+      void Promise.allSettled([this.timedPreview]);
+    }, waitMs);
+    this.previewTimer = { dueAtMs, cancel };
+  }
+
+  private async stopPreviewTimer(): Promise<void> {
+    this.previewTimer?.cancel();
+    await this.timedPreview;
   }
 
   private trackTransientPreviewRef(ref: MsgRef): void {
@@ -1106,10 +1184,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** Discord returns the first message for a repeated nonce, so a retry cannot leave a second one. */
   private async createPreviewMessage(
-    create: (once: DiscordNonceOptions) => Promise<Message>,
+    create: (once: DiscordCreateOptions) => Promise<Message>,
   ): Promise<Message> {
     this.previewNonce ??= newDiscordNonce();
-    const message = await create({ nonce: this.previewNonce, enforceNonce: true });
+    const message = await create({
+      nonce: this.previewNonce,
+      enforceNonce: true,
+      ...(this.isPreviewMode() ? { flags: MessageFlags.SuppressNotifications } : {}),
+    });
     this.previewNonce = null;
     return message;
   }
@@ -1125,9 +1207,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** Discord returns the first message for a repeated nonce, so a retry cannot post a part twice. */
   private async createFinalMessage(
-    create: (once: DiscordNonceOptions) => Promise<Message>,
+    create: (once: DiscordCreateOptions) => Promise<Message>,
   ): Promise<Message> {
-    const once: DiscordNonceOptions = { nonce: newDiscordNonce(), enforceNonce: true };
+    const once: DiscordCreateOptions = {
+      nonce: newDiscordNonce(),
+      enforceNonce: true,
+      ...(this.isSilentReply ? { flags: MessageFlags.SuppressNotifications } : {}),
+    };
     return await this.retryFinal(() => create(once));
   }
 
@@ -1136,6 +1222,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       fetchTextChannelResult(this.deps.client, channelId),
     );
     return adaptDiscordOutputResultToHost(fetched);
+  }
+
+  /** The preview timer and a push can ask at the same time, and must share one first message. */
+  private startOnce(): Promise<void> {
+    this.starting ??= this.ensureStarted().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
   }
 
   private async ensureStarted(): Promise<void> {
@@ -1367,7 +1461,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       part.type !== "attachment.add" &&
       !(part.type === "reasoning.status" && this.deps.reasoningDisplayMode === "none")
     ) {
-      await this.displayBestEffort(() => this.ensureStarted());
+      await this.showProgress();
     }
     return disposition;
   }
@@ -1377,6 +1471,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       case "text.delta":
         this.finalTextSegments = null;
         this.textAcc += part.delta;
+        if (part.phase === "commentary" && part.delta.trim()) this.hasCommentary = true;
         if (!this.usesFlatPreviewFinalText() || part.phase !== "final_answer") {
           this.previewTextAcc += part.delta;
         }
@@ -1866,8 +1961,21 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     };
   }
 
+  private async postPreviewModeReply(): Promise<{ created: MsgRef[]; lastMsg: Message }> {
+    return this.deps.outputPreviewModeFinalStyle === "plain"
+      ? await this.postFinalReplyPlain()
+      : await this.postFinalReplyEmbeds();
+  }
+
+  /** The next lane leaves this text out and nobody saw it, so it is posted whole. */
+  private async postUnseenText(): Promise<void> {
+    this.isSilentReply = true;
+    this.finalRetries = new RetryBudget(this.deps.retryClock, UNSEEN_TEXT_RETRY_LIMIT_MS);
+    await this.completeFinalReply(await this.postPreviewModeReply());
+  }
+
   private async showFinalText(): Promise<void> {
-    await this.ensureStarted();
+    await this.startOnce();
     this.done.resolve();
     await this.running;
   }
@@ -1876,9 +1984,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.finalRetries = new RetryBudget(this.deps.retryClock);
 
     const previewStartedAt = performance.now();
-    if (this.isPreviewMode()) await this.displayBestEffort(() => this.showFinalText());
+    await this.stopPreviewTimer();
+    if (this.isPreviewMode() && !this.isPreviewWithheld())
+      await this.displayBestEffort(() => this.showFinalText());
     if (!this.isPreviewMode()) {
-      await this.retryFinal(() => this.ensureStarted());
+      await this.retryFinal(() => this.startOnce());
       await this.showFinalText();
     }
     if (this.deps.markdownTableRender?.style === "image") {
@@ -1891,11 +2001,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (this.isPreviewMode()) {
       // The preview stays until the final reply lands, so a failed reply never leaves the
       // channel without any visible output.
-      const [finalReplySettled] = await Promise.allSettled([
-        this.deps.outputPreviewModeFinalStyle === "plain"
-          ? this.postFinalReplyPlain()
-          : this.postFinalReplyEmbeds(),
-      ]);
+      const [finalReplySettled] = await Promise.allSettled([this.postPreviewModeReply()]);
       if (finalReplySettled.status === "rejected") {
         if (finalReplySettled.reason instanceof Error) throw finalReplySettled.reason;
         throw new DiscordOutputInvariantViolation({
@@ -1942,6 +2048,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return await captureDiscordOutputOperation("abort-output", () => this.abortOutput(_reason));
   }
 
+  /** An answer that failed to post must not appear after all, so only its cancel shows. */
+  private setUnseenCancelText(): void {
+    const unseenText = this.finishing ? "" : this.textAcc.trimEnd();
+    this.textAcc = unseenText ? `${unseenText}\n\nCancelled.` : "Cancelled.";
+    this.previewTextAcc = this.textAcc;
+  }
+
   private async abortOutput(_reason?: string): Promise<void> {
     const reason = _reason;
     const isReanchor = reason === "reanchor" || reason === "reanchor_interrupt";
@@ -1949,13 +2062,24 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const isCancel = reason === "cancel";
     const reanchorPlaceholder = isInterruptReanchor ? "*Interrupted...*" : "*Steering...*";
 
+    await this.stopPreviewTimer();
+    const isWithheld = this.isPreviewWithheld();
+    const isUnseenCancel = isCancel && isWithheld;
+
+    if (isReanchor && isWithheld && this.textAcc.trim().length > 0) {
+      await this.displayBestEffort(() => this.postUnseenText());
+      return;
+    }
+    if (isReanchor && isWithheld && this.pendingAttachments.length === 0) return;
+
+    if (isUnseenCancel) this.setUnseenCancelText();
     if (isCancel && this.textAcc.trim().length === 0) {
       this.textAcc = "Cancelled.";
     }
 
-    if (isCancel && this.pendingAttachments.length > 0 && !this.firstMsg) {
-      // Ensure we have a message anchor so buffered attachments can be finalized on cancel.
-      await this.displayBestEffort(() => this.ensureStarted());
+    if (isCancel && (this.pendingAttachments.length > 0 || isUnseenCancel) && !this.firstMsg) {
+      // Ensure there is a message that shows the cancel and anchors buffered attachments.
+      await this.displayBestEffort(() => this.startOnce());
     }
 
     if (isReanchor) {
@@ -1967,7 +2091,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       }
 
       // Ensure the placeholder message exists so we can "freeze" it.
-      await this.displayBestEffort(() => this.ensureStarted());
+      await this.displayBestEffort(() => this.startOnce());
     }
 
     this.done.resolve();

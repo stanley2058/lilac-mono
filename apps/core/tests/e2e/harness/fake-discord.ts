@@ -61,7 +61,8 @@ export type DiscordCall = {
 
 type Socket = ServerWebSocket<{ id: number }>;
 
-const snowflake = () => SnowflakeUtil.generate().toString();
+const snowflake = (ageMs = 0) =>
+  SnowflakeUtil.generate({ timestamp: Date.now() - ageMs }).toString();
 
 function user(id: string, username: string, bot = false): APIUser {
   return {
@@ -245,6 +246,8 @@ export class FakeDiscord {
     mentionBot?: boolean;
     replyTo?: string;
     files?: { name: string; url: string; size: number }[];
+    /** Backdates the message id, from which Core measures how long the user has waited. */
+    ageMs?: number;
   }): APIMessage {
     const channelId = input.channelId;
     const referenced = input.replyTo ? this.messages.get(input.replyTo) : undefined;
@@ -258,6 +261,7 @@ export class FakeDiscord {
       author: this.human,
       content,
       mentions,
+      ageMs: input.ageMs,
       ...(referenced
         ? {
             message_reference: {
@@ -463,8 +467,9 @@ export class FakeDiscord {
     referenced_message?: APIMessage | null;
     type?: MessageType;
     flags?: number;
+    ageMs?: number;
   }): APIMessage {
-    const id = snowflake();
+    const id = snowflake(input.ageMs);
     const message: APIMessage = {
       id,
       channel_id: input.channelId,

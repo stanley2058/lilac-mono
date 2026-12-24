@@ -1043,6 +1043,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let streamShouldFinish = false;
     const createdOutputRefs: MsgRef[] = [];
     const createdOutputRefKeys = new Set<string>();
+    // Messages that an earlier lane posted while it ended. They are linked just before the next
+    // message, because a recovered relay turns the last linked message into its preview.
+    let endedLaneOutputRefs: MsgRef[] = [];
     let activeOutputRefs: MsgRef[] = recoveredOutputRef ? [recoveredOutputRef] : [];
     let activeOutputRefKeys = new Set(
       activeOutputRefs.map((ref) => `${ref.platform}:${ref.channelId}:${ref.messageId}`),
@@ -1100,18 +1103,22 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       // Prevents a reanchor from temporarily treating "frozen" follow-up messages (e.g. attachment
       // flushes) as the active streaming target.
-      if (token !== streamToken) return;
+      if (token !== streamToken) {
+        endedLaneOutputRefs.push(msgRef);
+        return;
+      }
       const transcriptStore = params.transcriptStore;
       if (transcriptStore) {
         const linked = Result.try({
           try: () =>
             transcriptStore.linkSurfaceMessagesToRequest({
               requestId,
-              created: [msgRef],
+              created: [...endedLaneOutputRefs, msgRef],
               last: msgRef,
             }),
           catch: captureError,
         });
+        endedLaneOutputRefs = [];
         const linkError = linked.match({ ok: () => null, err: (error) => error.cause });
         if (linkError) {
           rethrowBusToAdapterPanic(linkError);
@@ -1418,6 +1425,21 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             }),
         ),
       );
+    };
+
+    const linkOutputRefs = async (created: readonly MsgRef[], last = created.at(-1)) => {
+      const { transcriptStore } = params;
+      if (!transcriptStore || !last) return;
+      await runBusToAdapterBestEffort({
+        operation: "link-transcript",
+        effect: async () => {
+          transcriptStore.linkSurfaceMessagesToRequest({ requestId, created, last });
+        },
+        logger,
+        logLevel: "error",
+        logMessage: "failed to link transcript to surface messages",
+        context: { requestId, sessionId },
+      });
     };
 
     const clearIngressAcknowledgement = async () => {
@@ -1778,7 +1800,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                           adaptSurfaceOperationToRelay("abort-output", await out.abort("skip"));
                         },
                       }),
-                    () => cleanupSkippedOutput(createdOutputRefs),
+                    () => cleanupSkippedOutput(activeOutputRefs),
+                    () => linkOutputRefs(endedLaneOutputRefs),
                     deleteUnlinkedCheckpointCandidate,
                     relayStop,
                     clearIngressAcknowledgement,
@@ -1877,28 +1900,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 }
                 const res = selectResultValue(finished);
 
-                const transcriptStore = params.transcriptStore;
                 await superviseBusToAdapterCleanup([
                   () => unlinkDiscardedFinishedOutputRefs(res),
-                  ...(transcriptStore
-                    ? [
-                        () =>
-                          runBusToAdapterBestEffort({
-                            operation: "link-transcript",
-                            effect: async () => {
-                              transcriptStore.linkSurfaceMessagesToRequest({
-                                requestId,
-                                created: res.created,
-                                last: res.last,
-                              });
-                            },
-                            logger,
-                            logLevel: "error",
-                            logMessage: "failed to link transcript to surface messages",
-                            context: { requestId, sessionId },
-                          }),
-                      ]
-                    : []),
+                  () => linkOutputRefs(res.created, res.last),
                   relayStop,
                   clearIngressAcknowledgement,
                 ]);

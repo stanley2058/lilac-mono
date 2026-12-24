@@ -2570,10 +2570,10 @@
                 },
                 "outputMode": {
                   "default": "preview",
-                  "description": "`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `\"preview\"`.",
+                  "description": "`inline` streams into the final reply embed. `preview` streams longer runs into a temporary silent preview, posts the full final reply, then deletes the preview. `outputPreviewDelay` sets when the preview appears.\n\nDefault: `\"preview\"`.",
                   "type": "string",
                   "enum": ["inline", "preview"],
-                  "markdownDescription": "`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `\"preview\"`."
+                  "markdownDescription": "`inline` streams into the final reply embed. `preview` streams longer runs into a temporary silent preview, posts the full final reply, then deletes the preview. `outputPreviewDelay` sets when the preview appears.\n\nDefault: `\"preview\"`."
                 },
                 "outputPreviewModeFinalStyle": {
                   "default": "plain",
@@ -2588,6 +2588,20 @@
                   "type": "string",
                   "enum": ["flat", "reply-chain"],
                   "markdownDescription": "Grouping for preview/plain final output. `flat` replies with the first answer chunk and sends later chunks directly. `reply-chain` reposts commentary and final answer as a reply chain. Defaults to flat."
+                },
+                "outputPreviewDelay": {
+                  "default": [60, 90],
+                  "description": "Seconds after the request before preview mode shows its preview. A run that ends sooner posts only the final reply. Use `[withCommentary, withoutCommentary]` to show runs with commentary earlier; the first number must not be larger than the second. Use one number for all runs, or `0` to show the preview at once.\n\nDefault: `[60, 90]`.",
+                  "anyOf": [
+                    { "type": "number", "minimum": 0, "maximum": 86400 },
+                    {
+                      "type": "array",
+                      "items": { "type": "number", "minimum": 0, "maximum": 86400 },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  ],
+                  "markdownDescription": "Seconds after the request before preview mode shows its preview. A run that ends sooner posts only the final reply. Use `[withCommentary, withoutCommentary]` to show runs with commentary earlier; the first number must not be larger than the second. Use one number for all runs, or `0` to show the preview at once.\n\nDefault: `[60, 90]`."
                 },
                 "outputNotification": {
                   "default": true,
@@ -5248,10 +5262,10 @@
                 },
                 "outputMode": {
                   "default": "preview",
-                  "description": "`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `\"preview\"`.",
+                  "description": "`inline` streams into the final reply embed. `preview` streams longer runs into a temporary silent preview, posts the full final reply, then deletes the preview. `outputPreviewDelay` sets when the preview appears.\n\nDefault: `\"preview\"`.",
                   "type": "string",
                   "enum": ["inline", "preview"],
-                  "markdownDescription": "`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `\"preview\"`."
+                  "markdownDescription": "`inline` streams into the final reply embed. `preview` streams longer runs into a temporary silent preview, posts the full final reply, then deletes the preview. `outputPreviewDelay` sets when the preview appears.\n\nDefault: `\"preview\"`."
                 },
                 "outputPreviewModeFinalStyle": {
                   "default": "plain",
@@ -5266,6 +5280,20 @@
                   "type": "string",
                   "enum": ["flat", "reply-chain"],
                   "markdownDescription": "Grouping for preview/plain final output. `flat` replies with the first answer chunk and sends later chunks directly. `reply-chain` reposts commentary and final answer as a reply chain. Defaults to flat."
+                },
+                "outputPreviewDelay": {
+                  "default": [60, 90],
+                  "description": "Seconds after the request before preview mode shows its preview. A run that ends sooner posts only the final reply. Use `[withCommentary, withoutCommentary]` to show runs with commentary earlier; the first number must not be larger than the second. Use one number for all runs, or `0` to show the preview at once.\n\nDefault: `[60, 90]`.",
+                  "anyOf": [
+                    { "type": "number", "minimum": 0, "maximum": 86400 },
+                    {
+                      "type": "array",
+                      "items": { "type": "number", "minimum": 0, "maximum": 86400 },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  ],
+                  "markdownDescription": "Seconds after the request before preview mode shows its preview. A run that ends sooner posts only the final reply. Use `[withCommentary, withoutCommentary]` to show runs with commentary earlier; the first number must not be larger than the second. Use one number for all runs, or `0` to show the preview at once.\n\nDefault: `[60, 90]`."
                 },
                 "outputNotification": {
                   "default": true,

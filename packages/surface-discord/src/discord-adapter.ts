@@ -1452,6 +1452,7 @@ export class DiscordAdapter
         outputMode: cfg.surface.discord.outputMode ?? "inline",
         outputPreviewModeFinalStyle: cfg.surface.discord.outputPreviewModeFinalStyle ?? "embed",
         outputPreviewModeFinalText: cfg.surface.discord.outputPreviewModeFinalText ?? "reply-chain",
+        outputPreviewDelayMs: cfg.surface.discord.outputPreviewDelayMs,
         outputNotification: resolveOutputNotificationEnabled({
           configured: cfg.surface.discord.outputNotification,
           silent: opts?.silent,

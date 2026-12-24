@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, open } from "node:fs/promises";
 import path from "node:path";
-import type { APIMessage } from "discord.js";
+import { MessageFlags, type APIMessage } from "discord.js";
 import { DISCORD_LIMITS, DISCORD_TOKEN, FakeDiscord } from "./harness/fake-discord";
 import { startE2E, type E2E } from "./harness";
 
@@ -53,6 +53,9 @@ async function barrier() {
 
 /** Preview mode freezes a superseded preview with this text when a steer re-anchors the reply. */
 const FROZEN_PREVIEW = "*Steering...*";
+
+/** Core shows a preview at once for a message that has waited this long. */
+const PREVIEW_DUE_MS = 120_000;
 
 const isLivePreview = (message: APIMessage) =>
   message.embeds.length > 0 && message.embeds[0]?.description !== FROZEN_PREVIEW;
@@ -112,6 +115,10 @@ test("a mention in an allowed channel runs a tool and replies to the trigger onc
   const final = await settledReply(channelId, reply);
 
   expect(final.map((message) => message.content)).toEqual([reply]);
+  // A short run posts its reply and no preview.
+  expect(
+    discord.callsTo("POST", new RegExp(`^/channels/${channelId}/messages$`, "u")),
+  ).toHaveLength(1);
   const posts = postsContaining(channelId, reply);
   expect(posts.map((call) => [call.path, replyTarget(call.body)])).toEqual([
     [`/channels/${channelId}/messages`, trigger.id],
@@ -199,6 +206,7 @@ test("deleting the streaming preview mid-run moves output to a fresh message", a
     channelId,
     content: `${tag} Run the long task.`,
     mentionBot: true,
+    ageMs: PREVIEW_DUE_MS,
   });
   const preview = await previewShowing(channelId, "read line");
   discord.deleteMessage(preview.id);
@@ -217,7 +225,10 @@ test("deleting the streaming preview mid-run moves output to a fresh message", a
   const previews = discord
     .callsTo("POST", new RegExp(`^/channels/${channelId}/messages$`, "u"))
     .filter((call) => (call.body as { embeds?: unknown[] }).embeds?.length);
-  expect(previews).toHaveLength(2);
+  expect(previews.map((call) => (call.body as { flags?: number }).flags)).toEqual([
+    MessageFlags.SuppressNotifications,
+    MessageFlags.SuppressNotifications,
+  ]);
 }, 60_000);
 
 test("deleting the trigger mid-run still posts the final answer", async () => {
@@ -231,6 +242,7 @@ test("deleting the trigger mid-run still posts the final answer", async () => {
     channelId,
     content: `${tag} Run the long task.`,
     mentionBot: true,
+    ageMs: PREVIEW_DUE_MS,
   });
   await previewShowing(channelId, "read line");
   discord.deleteMessage(trigger.id);
@@ -292,7 +304,12 @@ test("a mention reply to the running output steers the run with the user's autho
       return { toolCalls: [{ name: "bash", args: { command: toolGate.command } }] };
     return { text: "Unsteered reply." };
   });
-  discord.userMessage({ channelId, content: `${tag} Run the long task.`, mentionBot: true });
+  discord.userMessage({
+    channelId,
+    content: `${tag} Run the long task.`,
+    mentionBot: true,
+    ageMs: PREVIEW_DUE_MS,
+  });
   const preview = await previewShowing(channelId, "read line");
   const steer = discord.userMessage({
     channelId,
@@ -347,6 +364,7 @@ test("a plain reply to the running output is answered as a follow-up after the r
     channelId,
     content: `${tag} Run the long task.`,
     mentionBot: true,
+    ageMs: PREVIEW_DUE_MS,
   });
   const preview = await previewShowing(channelId, "read line");
   const followUp = discord.userMessage({

@@ -21,7 +21,7 @@ import {
   webFetchModeSchema,
 } from "./v1";
 import { collectUnknownConfigKeyPaths } from "./unknown-keys";
-import { defaultNativeSurfaceConfig } from "./types";
+import { defaultNativeSurfaceConfig, discordOutputPreviewDelayMs } from "./types";
 import { configUi } from "./ui-meta";
 
 import type {
@@ -35,6 +35,7 @@ import type {
 } from "./types";
 import {
   DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
+  DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
   type RetentionLimit,
@@ -541,6 +542,17 @@ const retentionDurationSchema = z.union([z.literal("unlimited"), positiveDuratio
 
 const retentionCountSchema = z.union([z.number().int().positive(), z.literal("unlimited")]);
 
+// Timers overflow after 24 days, and a day already hides the preview of every run.
+const discordOutputPreviewDelaySecondsSchema = z.number().nonnegative().max(86_400);
+const discordOutputPreviewDelaySchema = z.union([
+  discordOutputPreviewDelaySecondsSchema,
+  z
+    .tuple([discordOutputPreviewDelaySecondsSchema, discordOutputPreviewDelaySecondsSchema])
+    .refine(([withCommentary, withoutCommentary]) => withCommentary <= withoutCommentary, {
+      message: "the delay with commentary must not exceed the delay without it",
+    }),
+]);
+
 const discordAttachmentCacheSchema = z
   .object({
     ttl: retentionDurationSchema
@@ -620,7 +632,7 @@ const discordSurfaceSchema = z
       .enum(["inline", "preview"])
       .default("preview")
       .describe(
-        '`inline` streams into the final reply embed. `preview` streams into a temporary preview, posts the full final reply, then deletes the preview.\n\nDefault: `"preview"`.',
+        '`inline` streams into the final reply embed. `preview` streams longer runs into a temporary silent preview, posts the full final reply, then deletes the preview. `outputPreviewDelay` sets when the preview appears.\n\nDefault: `"preview"`.',
       ),
     outputPreviewModeFinalStyle: z
       .enum(["embed", "plain"])
@@ -633,6 +645,11 @@ const discordSurfaceSchema = z
       .default("flat")
       .describe(
         "Grouping for preview/plain final output. `flat` replies with the first answer chunk and sends later chunks directly. `reply-chain` reposts commentary and final answer as a reply chain. Defaults to flat.",
+      ),
+    outputPreviewDelay: discordOutputPreviewDelaySchema
+      .default(DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS)
+      .describe(
+        "Seconds after the request before preview mode shows its preview. A run that ends sooner posts only the final reply. Use `[withCommentary, withoutCommentary]` to show runs with commentary earlier; the first number must not be larger than the second. Use one number for all runs, or `0` to show the preview at once.\n\nDefault: `[60, 90]`.",
       ),
     outputNotification: z
       .boolean()
@@ -665,6 +682,7 @@ const discordSurfaceSchema = z
     outputMode: "preview",
     outputPreviewModeFinalStyle: "plain",
     outputPreviewModeFinalText: "flat",
+    outputPreviewDelay: DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
     outputNotification: true,
     attachmentCache: { ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS },
     markdownTableRender: {
@@ -1756,6 +1774,7 @@ export const coreConfigInputSchemaV2 = z.object({
         outputMode: "preview",
         outputPreviewModeFinalStyle: "plain",
         outputPreviewModeFinalText: "flat",
+        outputPreviewDelay: DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
         outputNotification: true,
         attachmentCache: { ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS },
         markdownTableRender: {
@@ -1853,7 +1872,7 @@ export function coreConfigV2ShapeToUniversal<
   const { inspect: _removedInspect, ...tools } = isolated.tools;
   const { artifactTtl, ...output } = tools.output;
   const { firecrawl, ...web } = isolated.tools.web;
-  const { attachmentCache, ...discord } = isolated.surface.discord;
+  const { attachmentCache, outputPreviewDelay, ...discord } = isolated.surface.discord;
   const { transcriptRetention, ...agent } = isolated.agent;
 
   const retentionLimit = (value: number | "unlimited"): RetentionLimit =>
@@ -1887,6 +1906,7 @@ export function coreConfigV2ShapeToUniversal<
         attachmentCache: {
           ttlMs: retentionLimit(attachmentCache.ttl),
         },
+        outputPreviewDelayMs: discordOutputPreviewDelayMs(outputPreviewDelay),
       },
     },
     agent: {

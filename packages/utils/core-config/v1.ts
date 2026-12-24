@@ -16,7 +16,9 @@ import type {
 } from "./types";
 import {
   defaultNativeSurfaceConfig,
+  discordOutputPreviewDelayMs,
   DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
+  DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
 } from "./types";
@@ -1203,6 +1205,9 @@ function coreConfigV1ToUniversal(
         },
         outputPreviewModeFinalStyle: previewFinalOutputStyle,
         outputPreviewModeFinalText: "reply-chain",
+        outputPreviewDelayMs: discordOutputPreviewDelayMs(
+          DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
+        ),
         markdownTableRender: experimental.markdownTableRender,
         markdownMathRender: {
           enabled: false,

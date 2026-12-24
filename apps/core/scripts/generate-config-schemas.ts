@@ -69,6 +69,16 @@ function applyPreprocessorSchema(
   }
 }
 
+/** The settings form reads one item schema per list, not one per position. */
+function applyUniformTupleSchema(
+  def: z.core.$ZodTupleDef,
+  jsonSchema: z.core.JSONSchema.BaseSchema,
+): void {
+  const items = toEditorSchema(def.items[0]!);
+  delete items.$schema;
+  Object.assign(jsonSchema, { items, minItems: def.items.length, maxItems: def.items.length });
+}
+
 function toEditorSchema(schema: z.core.$ZodType): z.core.JSONSchema.JSONSchema {
   return z.toJSONSchema(schema, {
     target: "draft-7",
@@ -81,6 +91,9 @@ function toEditorSchema(schema: z.core.$ZodType): z.core.JSONSchema.JSONSchema {
       if (def.type === "pipe" && def.in._zod.def.type === "transform") {
         applyPreprocessorSchema(def, jsonSchema);
         return;
+      }
+      if (def.type === "tuple" && new Set(def.items).size === 1) {
+        applyUniformTupleSchema(def, jsonSchema);
       }
       if (def.type === "object" && !def.catchall) jsonSchema.additionalProperties = false;
       // An omitted version dispatches to V1 at runtime.

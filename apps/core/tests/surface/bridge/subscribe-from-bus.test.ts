@@ -1402,6 +1402,32 @@ describe("bridgeBusToAdapter", () => {
     await bridge.stop();
   });
 
+  it.each([
+    ["no new content", "a", ["unseen"]],
+    ["new content", "ab", ["unseen", "m_out_2", "m_out"]],
+  ])(
+    "keeps and links what a lane posted while it ended, after %s",
+    async (_name, finalText, linkedIds) => {
+      const { linked, transcriptStore } = recordingTranscriptStore();
+      const { adapter, bridge, publishReply, publishReanchor, publishDelta, publishFinal } =
+        await startRelay("discord:chan:msg_reanchor_posts", { transcriptStore });
+      await publishReply();
+      const unseen: MsgRef = { platform: "discord", channelId: "chan", messageId: "unseen" };
+      adapter.streams[0]!.onAbort = () => adapter.starts[0]?.opts?.onMessageCreated?.(unseen);
+      await publishDelta("a");
+      linked.length = 0;
+
+      await publishReanchor();
+      expect(linked).toEqual([]);
+      await publishFinal(finalText);
+
+      expect(adapter.deletedMsgs).toEqual([]);
+      expect(linked.map((ref) => ref.messageId)).toEqual(linkedIds);
+
+      await bridge.stop();
+    },
+  );
+
   it("cancels an active relay on cmd.request cancel and clears typing", async () => {
     const requestId = "discord:chan:msg_cancel";
 

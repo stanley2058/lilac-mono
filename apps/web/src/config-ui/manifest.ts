@@ -14,6 +14,8 @@ export type WidgetOverride =
   /** Picks a union member by its constant field and resets the other members' fields. */
   | "discriminator"
   | "stats"
+  /** One number, or a pair of numbers with and without commentary. */
+  | "previewDelay"
   | "mcpAuth";
 
 /** Widgets that edit every field below their own path. */

@@ -124,3 +124,31 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
     });
   });
 });
+
+describe("surface.discord.outputPreviewDelay", () => {
+  const delayMs = (outputPreviewDelay?: unknown) =>
+    parseCoreConfigV2ToUniversal({
+      configVersion: 2,
+      surface: { discord: outputPreviewDelay === undefined ? {} : { outputPreviewDelay } },
+    }).surface.discord.outputPreviewDelayMs;
+
+  it("defaults to 60 seconds with commentary and 90 without", () => {
+    const expected = { withCommentary: 60_000, withoutCommentary: 90_000 };
+    expect(delayMs()).toEqual(expected);
+    expect(parseCoreConfigV2ToUniversal({ configVersion: 2 }).surface.discord).toMatchObject({
+      outputPreviewDelayMs: expected,
+    });
+  });
+
+  it.each([
+    [0, 0, 0],
+    [45, 45_000, 45_000],
+    [[10, 20.5], 10_000, 20_500],
+  ])("accepts %p", (input, withCommentary, withoutCommentary) => {
+    expect(delayMs(input)).toEqual({ withCommentary, withoutCommentary });
+  });
+
+  it.each([[-1], ["60"], [[60]], [[60, 90, 120]], [[90, 60]], [86_401]])("rejects %p", (input) => {
+    expect(() => delayMs(input)).toThrow();
+  });
+});

@@ -128,6 +128,7 @@ export const CORE_CONFIG_FIELD_PATTERNS = [
   "surface.discord.outputMode",
   "surface.discord.outputPreviewModeFinalStyle",
   "surface.discord.outputPreviewModeFinalText",
+  "surface.discord.outputPreviewDelay",
   "surface.discord.outputNotification",
   "surface.discord.attachmentCache",
   "surface.discord.attachmentCache.ttl",

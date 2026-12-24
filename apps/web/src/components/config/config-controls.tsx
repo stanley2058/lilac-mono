@@ -29,7 +29,13 @@ import {
 } from "../ui/dropdown-menu";
 import { IconButton } from "../ui";
 import type { FieldEntry } from "../../config-ui/manifest";
-import { choiceKey, fieldInfo, formatConfigValue } from "../../config-ui/field-model";
+import {
+  choiceKey,
+  fieldInfo,
+  formatConfigValue,
+  previewDelayPair,
+  type FieldInfo,
+} from "../../config-ui/field-model";
 import { configSchema } from "../../config-ui/schemas";
 import { useConfigDrafts, useConfigValue } from "../../config-ui/draft-store";
 import { useConfigScope, useInheritedValue, type ConfigField } from "./use-config-field";
@@ -225,6 +231,15 @@ function NumberAddon({ field, onError }: { field: ConfigField; onError: (m?: str
   return null;
 }
 
+function numberProblem(info: FieldInfo, text: string): string | undefined {
+  const number = Number(text);
+  if (!Number.isFinite(number)) return "Enter a number";
+  if (info.integer && !Number.isInteger(number)) return "Enter a whole number";
+  if (info.min !== undefined && number < info.min) return `Use ${info.min} or more`;
+  if (info.max !== undefined && number > info.max) return `Use ${info.max} or less`;
+  return undefined;
+}
+
 export function NumberControl(props: ControlProps) {
   const { field, entry } = props;
   const { info } = field;
@@ -239,14 +254,7 @@ export function NumberControl(props: ControlProps) {
       placeholder={unlimited ? "No limit" : placeholderFor(field, entry)}
       value={shown}
       disabled={field.disabled}
-      validate={(text) => {
-        const number = Number(text);
-        if (!Number.isFinite(number)) return "Enter a number";
-        if (info.integer && !Number.isInteger(number)) return "Enter a whole number";
-        if (info.min !== undefined && number < info.min) return `Use ${info.min} or more`;
-        if (info.max !== undefined && number > info.max) return `Use ${info.max} or less`;
-        return undefined;
-      }}
+      validate={(text) => numberProblem(info, text)}
       addon={<NumberAddon field={field} onError={props.onError} />}
       onCommit={(text) => report(props, field.commit(text === "" ? undefined : Number(text)))}
     />
@@ -784,6 +792,52 @@ export function StatsControl(props: ControlProps) {
         <SelectItem value="verbose">Verbose</SelectItem>
       </SelectContent>
     </Select>
+  );
+}
+
+export function PreviewDelayControl(props: ControlProps) {
+  const { field } = props;
+  const [withCommentary, withoutCommentary] = previewDelayPair(field.value);
+  const [defaultWith, defaultWithout] = previewDelayPair(field.defaultValue);
+  // Runs with commentary never wait longer, so the delay that was not edited follows.
+  function commitWith(next: number | undefined) {
+    const first = next ?? defaultWith ?? 0;
+    commit(first, Math.max(first, withoutCommentary ?? defaultWithout ?? 0));
+  }
+  function commitWithout(next: number | undefined) {
+    const second = next ?? defaultWithout ?? 0;
+    commit(Math.min(second, withCommentary ?? defaultWith ?? 0), second);
+  }
+  function commit(first: number, second: number) {
+    report(props, field.commit(first === second ? first : [first, second]));
+  }
+  const input = (
+    id: string | undefined,
+    lead: string,
+    value: number | undefined,
+    fallback: number | undefined,
+    onCommit: (value: number | undefined) => void,
+  ) => (
+    <CommitInput
+      id={id}
+      label={`${props.label}, ${lead.toLowerCase()}`}
+      className="w-52"
+      inputClassName="text-right tabular-nums"
+      inputMode="decimal"
+      lead={lead}
+      placeholder={fallback === undefined ? undefined : String(fallback)}
+      value={value === undefined ? "" : String(value)}
+      disabled={field.disabled}
+      validate={(text) => numberProblem(field.info, text)}
+      addon={<InputGroupAddon>s</InputGroupAddon>}
+      onCommit={(text) => onCommit(text === "" ? undefined : Number(text))}
+    />
+  );
+  return (
+    <div className="flex flex-wrap gap-2">
+      {input(props.id, "With commentary", withCommentary, defaultWith, commitWith)}
+      {input(undefined, "Other runs", withoutCommentary, defaultWithout, commitWithout)}
+    </div>
   );
 }
 

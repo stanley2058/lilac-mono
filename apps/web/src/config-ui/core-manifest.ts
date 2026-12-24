@@ -344,8 +344,15 @@ export const coreManifest: Manifest<P> = {
             {
               path: "surface.discord.outputMode",
               label: "Streaming",
-              help: "Controls how replies stream to Discord. Inline updates the final embed in place; Preview streams in a temporary message, posts the final reply, then deletes the preview.",
+              help: "Controls how replies stream to Discord. Inline updates the final embed in place; Preview streams longer runs in a temporary silent message, posts the final reply, then deletes the preview.",
               options: { '"inline"': "Inline", '"preview"': "Preview" },
+            },
+            {
+              path: "surface.discord.outputPreviewDelay",
+              label: "Preview delay",
+              help: "Seconds after your message before the preview appears. Runs that finish sooner post only the final reply, so you get one notification.\n\nRuns with commentary can show their preview earlier. Use `0` to show it at once.",
+              widget: "previewDelay",
+              visibleWhen: IS_PREVIEW,
             },
             {
               path: "surface.discord.outputPreviewModeFinalStyle",

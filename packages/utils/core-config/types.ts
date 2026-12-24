@@ -194,6 +194,25 @@ export type VoiceConfig = {
   };
 };
 
+/** How old a run must be before its Discord preview is shown. */
+export type DiscordOutputPreviewDelayMs = {
+  readonly withCommentary: number;
+  readonly withoutCommentary: number;
+};
+
+export const DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS: [number, number] = [60, 90];
+
+export function discordOutputPreviewDelayMs(
+  delaySeconds: number | readonly [number, number],
+): DiscordOutputPreviewDelayMs {
+  const [withCommentary, withoutCommentary] =
+    typeof delaySeconds === "number" ? [delaySeconds, delaySeconds] : delaySeconds;
+  return {
+    withCommentary: withCommentary * 1_000,
+    withoutCommentary: withoutCommentary * 1_000,
+  };
+}
+
 export type UniversalCoreConfig = {
   configVersion: CoreConfigVersion;
 
@@ -326,6 +345,7 @@ export type UniversalCoreConfig = {
       outputMode: "inline" | "preview";
       outputPreviewModeFinalStyle: "embed" | "plain";
       outputPreviewModeFinalText: "flat" | "reply-chain";
+      outputPreviewDelayMs: DiscordOutputPreviewDelayMs;
       outputNotification?: boolean;
       workingIndicators: string[];
       attachmentCache: {

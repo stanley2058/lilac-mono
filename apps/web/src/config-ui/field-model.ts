@@ -152,6 +152,19 @@ export function formatConfigValue(value: ConfigValue | undefined): string {
   return `${Object.keys(value).length} settings`;
 }
 
+/** One number applies to runs with and without commentary. */
+export function previewDelayPair(
+  value: ConfigValue | undefined,
+): readonly [number | undefined, number | undefined] {
+  if (typeof value === "number") return [value, value];
+  if (!isConfigArray(value)) return [undefined, undefined];
+  const [first, second] = value;
+  return [
+    typeof first === "number" ? first : undefined,
+    typeof second === "number" ? second : undefined,
+  ];
+}
+
 export function choiceKey(value: ConfigValue): string {
   return JSON.stringify(value);
 }

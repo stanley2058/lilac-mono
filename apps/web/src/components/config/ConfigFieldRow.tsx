@@ -22,6 +22,7 @@ import {
   McpAuthControl,
   MultilineControl,
   NumberControl,
+  PreviewDelayControl,
   StatsControl,
   SwitchControl,
   TextControl,
@@ -54,6 +55,7 @@ const OVERRIDES: Record<WidgetOverride, Control> = {
   map: { component: MapControl, wide: true },
   discriminator: { component: DiscriminatorControl, wide: false },
   stats: { component: StatsControl, wide: false },
+  previewDelay: { component: PreviewDelayControl, wide: true },
   mcpAuth: { component: McpAuthControl, wide: false },
 };
 
