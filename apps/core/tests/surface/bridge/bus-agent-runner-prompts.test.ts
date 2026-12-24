@@ -14,7 +14,7 @@ import {
   buildSurfaceMetadataOverlay,
   resolveSessionAdditionalPrompts,
 } from "../../../src/surface/bridge/bus-agent-runner";
-import { formatSurfaceMetadataLine } from "../../../src/surface/bridge/surface-metadata";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
 useTestBlobStore();

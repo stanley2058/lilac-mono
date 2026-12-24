@@ -2,7 +2,7 @@ import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
 import type { TranscriptSnapshot } from "../../../transcript/transcript-store";
 import { discordRelayMetadata, type DiscordRelayRaw } from "../discord-relay";
-import { formatSurfaceMetadataLine } from "../../bridge/surface-metadata";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { normalizeAssistantContextText } from "../../../transcript/assistant-text-history";
 
 export function normalizeText(text: string, _ctx: {}): string {

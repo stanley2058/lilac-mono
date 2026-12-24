@@ -7,7 +7,7 @@ import {
   buildWorkflowProgressViewResult,
 } from "../../workflow/workflow-progress-view";
 import { nativeFailure } from "./errors";
-import { nativeThreadId } from "./native-protocol";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeStore } from "./store";
 import type { NativeSurfaceStore } from "./store-surface";
 

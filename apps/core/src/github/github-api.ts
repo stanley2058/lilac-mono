@@ -21,7 +21,7 @@ import {
   getGithubAppAuthOrNull,
   type GithubAuthFailed,
 } from "./github-auth";
-import { githubWebBaseUrl } from "./github-ids";
+import { githubWebBaseUrl } from "@stanley2058/lilac-surface-contracts/github/github-ids";
 import { readGithubUserTokenSecretResult } from "./github-user-token";
 
 type GithubApiCtx = {

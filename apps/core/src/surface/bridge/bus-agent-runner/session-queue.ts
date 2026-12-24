@@ -19,7 +19,7 @@ import {
 import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type { WorkflowLiveParentBridge } from "../../../workflow/workflow-live-parent-bridge";
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
-import { isHeartbeatSessionId } from "../../../heartbeat/common";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { type StoredMessageIdentityProjectionV1 } from "../../../transcript/stored-message-materialization";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 import {
@@ -34,8 +34,11 @@ import {
   type AgentRunProfile,
   type AgentRunnerRaw,
 } from "./raw";
-import { type SessionSafetyMode } from "../../session-policy";
-import type { AuthenticatedSurfaceOrigin, MsgRef } from "../../types";
+import { type SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
+import type {
+  AuthenticatedSurfaceOrigin,
+  MsgRef,
+} from "@stanley2058/lilac-surface-contracts/types";
 import type { NativeOutputPublisher, NativeOutputPublication } from "../../native/output";
 import { degradeCorePrimaryLineageForMutation } from "./lineage";
 

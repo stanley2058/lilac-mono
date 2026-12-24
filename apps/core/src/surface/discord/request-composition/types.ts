@@ -2,7 +2,7 @@ import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { BusMessageV2, CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
 import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
-import type { MsgRef, SurfaceMessage } from "../../types";
+import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import type { DiscordAttachmentCacheAccess, DiscordAttachmentMeta } from "../discord-attachment";
 import type { DiscordMessageCacheAccess } from "../../store/discord-search-store";
 import type { DiscordRelayRaw } from "../discord-relay";

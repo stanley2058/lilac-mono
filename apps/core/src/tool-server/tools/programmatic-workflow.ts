@@ -11,7 +11,7 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "../types";
+import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
@@ -42,7 +42,7 @@ import {
   type WorkflowRun,
   type WorkflowTrigger,
 } from "../../workflow/workflow-domain";
-import type { RequestContext, ServerTool } from "../types";
+import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import type { WorkflowProgressCardService } from "../../workflow/workflow-progress-projector";
 import { zodObjectToCliLines } from "./zod-cli";
 import {
@@ -50,8 +50,8 @@ import {
   type WorkflowArtifactReadError,
 } from "../../workflow/workflow-artifact-store";
 import { redactWorkflowValue } from "../../workflow/workflow-progress-view";
-import { getBuiltinSurfaceProtocol } from "../../surface/builtin-surface-protocols";
-import type { RegisteredSurfacePlatform } from "../../surface/types";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 
 function workflowFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({

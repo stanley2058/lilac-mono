@@ -44,7 +44,7 @@ import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-r
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
 import type { ResourceAccess } from "../../../src/resource/service";
-import type { MsgRef } from "../../../src/surface/types";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import {
   type ModelScript,
   startScriptedRunner,

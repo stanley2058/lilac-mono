@@ -9,7 +9,7 @@ import {
 } from "@stanley2058/lilac-blob-storage";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAttachment } from "../types";
+import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 
 export const SURFACE_OUTPUT_BLOB_RESOLVE_TIMEOUT_MS = 60_000;
 

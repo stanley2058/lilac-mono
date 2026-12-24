@@ -1,4 +1,4 @@
-import type { SurfaceAdapter } from "../surface/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   RegisteredSurfacePlatform,
   RegisteredSurfaceWorkflowProgressRegistration,
@@ -6,8 +6,8 @@ import type {
   SurfaceRelayHandle,
   SurfaceRequestIngressHandle,
   SurfaceRuntimeRegistry,
-} from "../surface/runtime-descriptor";
-import { requireDescriptorPlatform } from "../surface/produced-ref-guard";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { requireDescriptorPlatform } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 
 type AgentDrain = {
   beginDrain(options: { readonly deadlineMs: number }): Promise<void>;

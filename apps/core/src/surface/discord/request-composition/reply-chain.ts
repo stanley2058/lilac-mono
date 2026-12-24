@@ -1,8 +1,11 @@
 import { Result, type Result as ResultType } from "better-result";
 
-import type { MsgRef, SurfaceMessage } from "../../types";
+import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
-import type { SurfaceAdapter, SurfaceOperationResult } from "../../adapter";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationResult,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { projectDiscordMessage } from "../discord-message-projection";
 export { getForwardSnapshotTextFromRaw } from "../discord-message-projection";
 

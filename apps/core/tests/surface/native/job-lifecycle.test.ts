@@ -7,7 +7,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import type { JobOwner, JobRecord } from "../../../src/jobs/job-domain";
 import { JobService } from "../../../src/jobs/job-service";
 import { SqliteJobStore } from "../../../src/jobs/job-store";
-import { nativeSessionId } from "../../../src/surface/native/native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeStore } from "../../../src/surface/native/store";
 import {
   createNativeIntegrationFixture,

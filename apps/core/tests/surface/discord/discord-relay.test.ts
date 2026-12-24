@@ -5,7 +5,7 @@ import {
   formatDiscordRelayText,
   relayJoinsActiveRequest,
 } from "../../../src/surface/discord/discord-relay";
-import { parseDiscordMessageTarget } from "../../../src/surface/discord/discord-tool-targets";
+import { parseDiscordMessageTarget } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 
 describe("Discord relay admission", () => {
   const active = new Set(["out-1", "out-2"]);

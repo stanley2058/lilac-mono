@@ -16,8 +16,11 @@ import {
   buildHeartbeatSessionOverlay,
   buildOrdinaryHeartbeatOverlay,
   isHeartbeatSessionId,
-} from "../../../heartbeat/common";
-import { messagesContainSurfaceMetadata, type SurfaceMetadataMessage } from "../surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/heartbeat-session";
+import {
+  messagesContainSurfaceMetadata,
+  type SurfaceMetadataMessage,
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { AgentRunProfile } from "./raw";
 
 const DEFAULT_PROMPT_USER_ALIAS_LIMIT = 25;

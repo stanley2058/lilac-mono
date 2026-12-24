@@ -30,7 +30,7 @@ import type {
   SurfaceOutputResult,
   SurfaceOutputStream,
   SurfaceToolStatusUpdate,
-} from "../../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceMessageNotFound,
   SurfacePlatformMismatch,
@@ -41,15 +41,18 @@ import {
   type SurfaceOperation,
   type SurfaceOperationError,
   type SurfaceOperationResult,
-} from "../../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   DiscordSessionRef,
   MsgRef,
   SessionRef,
   SurfaceAttachment,
-} from "../../types";
-import { isSubagentToolDisplay, mergeSubagentToolStatus } from "../../subagent-tool-status";
+} from "@stanley2058/lilac-surface-contracts/types";
+import {
+  isSubagentToolDisplay,
+  mergeSubagentToolStatus,
+} from "@stanley2058/lilac-surface-contracts/subagent-tool-status";
 import type { MarkdownTableRenderOptions } from "./markdown-table-renderer";
 import {
   RetryBudget,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { isHeartbeatAckText } from "../../src/heartbeat/common";
+import { isHeartbeatAckText } from "../src/heartbeat-session";
 
 describe("isHeartbeatAckText", () => {
   it.each([

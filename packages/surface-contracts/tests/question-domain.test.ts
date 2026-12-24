@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { questionInputSchema } from "../../src/question/question-domain";
+import { questionInputSchema } from "../src/question-domain";
 
 describe("question input", () => {
   it("requires stable unique question and option IDs", () => {

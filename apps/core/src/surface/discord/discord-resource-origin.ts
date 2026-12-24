@@ -7,8 +7,11 @@ import {
 } from "../../resource/contracts";
 import { ResourceOriginUnavailable } from "../../resource/errors";
 import type { ResolvedResourceOrigin, ResourceOriginAdapter } from "../../resource/origin";
-import type { SurfaceAdapter, SurfaceOperationError } from "../adapter";
-import type { SurfaceMessage } from "../types";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationError,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import { selectVisibleDiscordAttachments, type DiscordAttachmentMeta } from "./discord-attachment";
 import { normalizeDiscordRaw } from "./discord-raw-normalizer";
 

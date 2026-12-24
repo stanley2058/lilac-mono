@@ -69,7 +69,7 @@ import {
   appendDiscordAttachmentsToUserContent,
   createDiscordAttachmentState,
 } from "../surface/discord/discord-attachment-content";
-import { isDiscordChannelAllowed } from "../surface/discord/discord-allowlist";
+import { isDiscordChannelAllowed } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import { isSqliteBusyError } from "@stanley2058/lilac-utils/sqlite";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { stripLeadingContinueDirective } from "../surface/discord/discord-request-router/directives";

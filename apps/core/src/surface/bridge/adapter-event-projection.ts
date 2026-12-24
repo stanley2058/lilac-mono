@@ -7,8 +7,12 @@ import type {
 } from "@stanley2058/lilac-event-bus";
 import { Panic } from "better-result";
 
-import type { AdapterEvent } from "../events";
-import type { MsgRef, SessionRef, SurfacePlatform } from "../types";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import type {
+  MsgRef,
+  SessionRef,
+  SurfacePlatform,
+} from "@stanley2058/lilac-surface-contracts/types";
 
 type AdapterMessageCreatedEvent = Extract<AdapterEvent, { type: "adapter.message.created" }>;
 type AdapterMessageUpdatedEvent = Extract<AdapterEvent, { type: "adapter.message.updated" }>;

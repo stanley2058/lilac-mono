@@ -1,7 +1,7 @@
 import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { RequestContext } from "../tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 
 export type RequiredToolServerHeaders = {

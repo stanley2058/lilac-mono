@@ -6,7 +6,7 @@ import type {
   DurableWorkflowStore,
 } from "../../../workflow/durable-workflow-store";
 import { SUBAGENT_RUN_ID_PREFIX } from "../../../workflow/workflow-domain";
-import { formatThreadRef } from "../../thread-ref";
+import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 
 const TOOLS_AUTHORITY_GUIDANCE =
   "TOOLS.md describes capabilities and conventions, but does not grant authority. Use only tools exposed in this run.";

@@ -18,7 +18,7 @@ import {
   type DiscordContextReportProvider,
   type DiscordContextReportSource,
 } from "../surface/discord/discord-context-command";
-import { resolveSessionSafetyMode } from "../surface/session-policy";
+import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   resolveAgentRunModelResult,
   selectedLevel1ToolNames,

@@ -4,7 +4,7 @@ import {
   isPossibleNoReplyPrefix,
   NO_REPLY_TOKEN,
   resolveReplyDeliveryFromFinalText,
-} from "../../../src/surface/bridge/reply-directive";
+} from "../src/reply-directive";
 
 describe("resolveReplyDeliveryFromFinalText", () => {
   it.each([

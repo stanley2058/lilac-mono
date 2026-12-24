@@ -27,7 +27,7 @@ import {
   type DiscordSearchStore,
 } from "../surface/store/discord-search-store";
 import type { TranscriptDiscoveryRecord, TranscriptStore } from "../transcript/transcript-store";
-import { bestEffortAliasForDiscordChannelId } from "../surface/discord/discord-tool-targets";
+import { bestEffortAliasForDiscordChannelId } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 
 export const DISCOVERY_LIMIT_MAX = 100;

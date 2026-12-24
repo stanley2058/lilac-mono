@@ -8,7 +8,7 @@ import {
   type ServerToolDefinition,
 } from "@stanley2058/lilac-plugin-runtime";
 
-import type { RegisteredSurfacePlatform } from "../surface/types";
+import type { RegisteredSurfacePlatform } from "./types";
 
 export type RequestContext = PluginRequestContext<RegisteredSurfacePlatform>;
 export type ServerTool = PluginServerTool<RegisteredSurfacePlatform>;

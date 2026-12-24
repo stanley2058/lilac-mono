@@ -4,7 +4,7 @@ import {
   type ServerToolResult,
   type ServerToolFailure,
 } from "@stanley2058/lilac-plugin-runtime";
-import type { RequestContext } from "../types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import type { NativeSearchService } from "../../surface/native/search";
 import type { NativeStoreError, NativeStoreResult } from "../../surface/native/store";
 

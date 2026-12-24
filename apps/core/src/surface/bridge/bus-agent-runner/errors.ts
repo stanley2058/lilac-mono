@@ -13,7 +13,7 @@ import {
   type RequestIdentitySourceMissing,
   type RequestMessageCacheAdmissionError,
 } from "../../../tool-server/request-message-cache";
-import { AuthenticatedRequestProjectionInvalid } from "../../authenticated-request";
+import { AuthenticatedRequestProjectionInvalid } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { formatUnknownErrorForDisplay } from "./error-display";
 
 export function rethrowBusAgentRunnerPanic(

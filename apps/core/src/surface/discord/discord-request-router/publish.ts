@@ -11,8 +11,8 @@ import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAdapter } from "../../adapter";
-import type { MsgRef, SurfaceMessage } from "../../types";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import type { TranscriptStore } from "../../../transcript/transcript-store";
 import type { ResourceRegistry } from "../../../resource";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";

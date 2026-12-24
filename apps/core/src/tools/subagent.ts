@@ -29,7 +29,7 @@ import {
   captureRuntimeError,
   projectCapturedRuntimeError,
 } from "@stanley2058/lilac-utils/runtime-error-format";
-import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import {
   buildSubagentDelegationRegistration,
   type SubagentDelegationHandle,

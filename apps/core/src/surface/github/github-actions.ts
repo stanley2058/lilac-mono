@@ -1,4 +1,4 @@
-import type { SurfaceAction } from "../types";
+import type { SurfaceAction } from "@stanley2058/lilac-surface-contracts/types";
 
 const ACTION_REPLY_PATTERN = /^lilac-workflow-action ([1-9][0-9]*) ([A-Za-z0-9_-]{16,200})$/u;
 

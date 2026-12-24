@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
-import type { LimitOpts, SessionRef, SurfaceMessage } from "../../../src/surface/types";
+import type {
+  LimitOpts,
+  SessionRef,
+  SurfaceMessage,
+} from "@stanley2058/lilac-surface-contracts/types";
 import {
   DISCORD_SEARCH_NEW_MESSAGE_HEAL_LIMIT,
   DiscordSearchService,

@@ -6,7 +6,7 @@ import {
   SurfaceUnavailable,
   type SurfaceOutputPart,
   type SurfaceOutputPartDisposition,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { isMarkedGithubAgentComment } from "../../../src/github/github-comment-marker";
 import { GithubOutputStream } from "../../../src/surface/github/output/github-output-stream";
 import { instantClock } from "../../../../../packages/utils/tests/instant-clock";

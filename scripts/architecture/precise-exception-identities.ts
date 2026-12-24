@@ -5,7 +5,7 @@ export type PreciseExceptionIdentity = readonly [
 ];
 
 export const CORE_REVIEWED_PANIC_IDENTITIES = [
-  ["apps/core/src/surface/adapter.ts", "preserveSurfacePanic"],
+  ["packages/surface-contracts/src/adapter.ts", "preserveSurfacePanic"],
   ["packages/mcp/src/modern-result-validation.ts", "preserveTransportPanic"],
 ] as const;
 
@@ -38,7 +38,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/github/github-auth.ts", "getGithubViewerLoginOrThrow.err.<callback>", "signal"],
   ["apps/core/src/github/github-auth.ts", "getPreferredGithubAuthOrThrow.err.<callback>", "signal"],
   ["apps/core/src/github/github-auth.ts", "getPreferredGithubAuthOrThrow.ok.<callback>", "signal"],
-  ["apps/core/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
+  ["packages/surface-contracts/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
   ["apps/core/src/github/github-user-token.ts", "captureGithubUserTokenFs", "signal"],
   [
     "apps/core/src/github/github-user-token.ts",

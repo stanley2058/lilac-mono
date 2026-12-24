@@ -1,8 +1,11 @@
 import type { Result } from "better-result";
 import type { ServerToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { ResourceAccess } from "../../resource";
-import type { RequestContext } from "../../tool-server/types";
-import type { SurfaceAdapter, SurfaceOperationResult } from "../adapter";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationResult,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 
 export type NativeAttachmentOutput = (
   context: RequestContext,

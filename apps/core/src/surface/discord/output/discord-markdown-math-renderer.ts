@@ -5,7 +5,7 @@ import { gfm } from "micromark-extension-gfm";
 import type { Nodes, Root } from "mdast";
 
 import { renderLatex } from "../../../vendor/opentui-math/render";
-import { settleSurfaceFallback } from "../../adapter";
+import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
 
 export type DiscordMarkdownMathFallbackMode = "source" | "passthrough";
 export type DiscordMarkdownMathRenderPhase = "streaming" | "terminal";

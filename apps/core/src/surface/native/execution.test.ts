@@ -17,11 +17,11 @@ import {
 import { selectNativeRunMessages } from "./turn-transcript";
 import { NATIVE_AUTO_STEER_COMMAND_PREFIX } from "./store";
 import { createNativeThreadControl } from "./thread-control";
-import { parseNativeRequestMetadata } from "../authenticated-request";
+import { parseNativeRequestMetadata } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import {
   parseSurfaceMetadataLine,
   stripLeadingSurfaceMetadataLine,
-} from "../bridge/surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";
 
 describe("native execution admission", () => {

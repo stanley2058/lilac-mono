@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import type { AuthenticatedSurfaceOrigin, SurfacePrincipal } from "../surface/types";
+import type {
+  AuthenticatedSurfaceOrigin,
+  SurfacePrincipal,
+} from "@stanley2058/lilac-surface-contracts/types";
 
 type SafetyMode = "trusted" | "restricted";
 

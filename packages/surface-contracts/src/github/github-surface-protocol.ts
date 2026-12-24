@@ -1,7 +1,7 @@
 import type { SurfaceMsgRef } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 
-import { parseGithubRequestId } from "../../github/github-ids";
+import { parseGithubRequestId } from "./github-ids";
 import type {
   AuthenticatedRequestProjectionFor,
   AuthenticatedRequestProjectionInvalid,

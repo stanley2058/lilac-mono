@@ -4,8 +4,8 @@ import { Result } from "better-result";
 
 import type { ThreadMaterializer } from "../../conversation/thread-materializer";
 import { classifyConversationThreadMessageUpdate } from "../../conversation/thread-store";
-import type { SurfaceAdapterEventSource } from "../adapter";
-import type { AdapterEvent } from "../events";
+import type { SurfaceAdapterEventSource } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { DiscordSearchService } from "../store/discord-search-store";
 
 type DiscordSearchIndexerService = Pick<

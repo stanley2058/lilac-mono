@@ -11,9 +11,9 @@ import {
   type DiscordRequestDeliveryPort,
 } from "../../../src/surface/discord/discord-request-router/publish";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
-import type { SurfaceMessage } from "../../../src/surface/types";
-import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
-import { resolveAuthenticatedRequestSafetyMode } from "../../../src/surface/builtin-surface-protocols";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
+import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
 
 describe("Discord prepared request publication", () => {

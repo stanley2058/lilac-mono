@@ -1,7 +1,7 @@
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { ModelMessage } from "ai";
 
-import { stripSurfaceMetadataLines } from "../surface/bridge/surface-metadata";
+import { stripSurfaceMetadataLines } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
 export function withBlankLineBetweenTextParts(params: {
   accumulatedText: string;

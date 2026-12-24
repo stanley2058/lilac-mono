@@ -6,7 +6,11 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+  type ServerToolCallOptions,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
   discoverSkills,

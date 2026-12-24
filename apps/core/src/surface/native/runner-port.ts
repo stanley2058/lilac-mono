@@ -7,7 +7,7 @@ import type {
   ModelReasoningEffort,
   ResolvedModelPlan,
 } from "@stanley2058/lilac-utils";
-import type { SessionSafetyMode } from "../session-policy";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 
 export type NativeRunnerRequest = {
   readonly requestId: string;

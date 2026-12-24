@@ -9,9 +9,9 @@ import {
   latchAuthenticatedRequest,
   projectAuthenticatedRequest,
   type AuthenticatedRequestProjection,
-} from "../surface/authenticated-request";
-import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
-import type { AuthenticatedSurfaceOrigin } from "../surface/types";
+} from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 
 export {
   AuthenticatedRequestProjectionInvalid as RequestMessageCacheProjectionInvalid,

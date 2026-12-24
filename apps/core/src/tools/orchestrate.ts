@@ -12,10 +12,17 @@ import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-ru
 import { Result, type Result as ResultType } from "better-result";
 
 import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
-import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
-import type { ThreadInterruptResult, ThreadSendResult } from "../surface/thread-control";
-import { formatThreadRef, parseThreadRef, type ThreadRef } from "../surface/thread-ref";
-import type { RegisteredSurfacePlatform } from "../surface/types";
+import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type {
+  ThreadInterruptResult,
+  ThreadSendResult,
+} from "@stanley2058/lilac-surface-contracts/thread-control";
+import {
+  formatThreadRef,
+  parseThreadRef,
+  type ThreadRef,
+} from "@stanley2058/lilac-surface-contracts/thread-ref";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { SubagentReader } from "../surface/native/subagents";
 import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import { followUpRunSettings } from "../workflow/subagent-follow-up";
@@ -54,7 +61,7 @@ import {
   subagentModelSelectionIssue,
 } from "./subagent";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { parseDiscordMessageTarget } from "../surface/discord/discord-tool-targets";
+import { parseDiscordMessageTarget } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 
 export const orchestrateActions = ["send", "interrupt", "create"] as const;
 export type OrchestrateAction = (typeof orchestrateActions)[number];

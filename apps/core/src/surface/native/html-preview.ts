@@ -9,7 +9,7 @@ import {
 import { Result, type Result as ResultType } from "better-result";
 import type { Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import type { SessionSafetyMode } from "../session-policy";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import { nativeFailure } from "./errors";
 import { isCostlyMarkdown } from "./markdown-cost";
 import type { NativeLiveFileService } from "./resources-live";

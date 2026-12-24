@@ -13,7 +13,11 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 
-import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+  type ServerToolCallOptions,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
@@ -22,12 +26,12 @@ import {
   type SurfaceAdapter,
   type SurfaceOperationError,
   type SurfaceOperationResult,
-} from "../../surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ResolvedSurfaceAdapter,
   SurfaceAdapterResolver,
-} from "../../surface/runtime-descriptor";
-import { SurfaceToolTargetInvalid } from "../../surface/protocol";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { SurfaceToolTargetInvalid } from "@stanley2058/lilac-surface-contracts/protocol";
 import type {
   MsgRef,
   RegisteredSurfacePlatform,
@@ -36,23 +40,23 @@ import type {
   SurfaceAttachment,
   SurfaceMessage,
   SurfaceReactionSummary,
-} from "../../surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import {
   getBuiltinSurfaceProtocol,
   inferBuiltinSurfaceToolRequestTarget,
-} from "../../surface/builtin-surface-protocols";
-import type { RequestContext } from "../types";
+} from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { discordSkippedReply } from "../../surface/discord/skip-reply";
 import type { RecentAgentWriteSnapshot, TranscriptStore } from "../../transcript/transcript-store";
 import { isHeartbeatSessionId } from "../../transcript/heartbeat-handoff";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
-import type { DiscordChannelScope } from "../../surface/discord/discord-allowlist";
+import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import {
   bestEffortAliasForDiscordChannelId,
   resolveDiscordChannelScope,
   shouldAllowDiscordChannel as checkDiscordChannelAllowed,
-} from "../../surface/discord/discord-tool-targets";
+} from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import {
   formatToolPathForRequestContext,
   inferMimeTypeFromFilename,

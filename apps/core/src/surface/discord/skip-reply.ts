@@ -3,8 +3,8 @@ import { tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { TranscriptStore } from "../../transcript/transcript-store";
-import { parseRequestId } from "../bridge/request-ids";
-import { parseSurfaceMetadataLine } from "../bridge/surface-metadata";
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import { parseSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
 export const SKIP_REPLY_SUCCESS = "Reply skipped.";
 const skipReplyInput = z.strictObject({

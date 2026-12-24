@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigResult } from "@stanley2058/lilac-utils";
 
-import { resolveSessionSafetyMode } from "../../src/surface/session-policy";
+import { resolveSessionSafetyMode } from "../src/session-policy";
 
 describe("session safety mode", () => {
   it("inherits restricted safety mode from parent when child has local prompts", () => {

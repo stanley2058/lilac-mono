@@ -1,5 +1,5 @@
 import { TemporaryTranscriptStore } from "../../helpers/migrated-transcript-db";
-import { parseRequestId } from "../../../src/surface/bridge/request-ids";
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -26,8 +26,8 @@ import {
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
-import { resolveAuthenticatedRequestSafetyMode } from "../../../src/surface/builtin-surface-protocols";
+import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
@@ -58,7 +58,7 @@ import {
   SurfaceRateLimited,
   SurfaceUnavailable,
   type SurfaceOperationResult,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 
 import type {
   ContentOpts,
@@ -68,14 +68,14 @@ import type {
   SessionRef,
   SurfaceMessage,
   SurfaceSelf,
-} from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 
 import {
   CoreOwnedBlobIntegrityError,
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
 import type { ModelMessage } from "ai";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createTestResourceRegistry } from "../../helpers/resource-registry";
 import { instantClock } from "../../../../../packages/utils/tests/instant-clock";
 import { ResourceStoreFailure, type ResourceRegistry } from "../../../src/resource";

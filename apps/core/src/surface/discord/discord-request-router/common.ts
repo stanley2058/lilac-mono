@@ -11,8 +11,11 @@ import {
 import { Result } from "better-result";
 import { z } from "zod";
 
-import type { MsgRefFor } from "../../runtime-descriptor";
-import { formatGenericRequestId, formatQueuedRequestId } from "../../bridge/request-ids";
+import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import {
+  formatGenericRequestId,
+  formatQueuedRequestId,
+} from "@stanley2058/lilac-surface-contracts/request-ids";
 import { sanitizeUserToken, stripLeadingBotMentionPrefix } from "./directives";
 
 export type SessionMode = "mention" | "active";

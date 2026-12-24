@@ -14,7 +14,7 @@ import {
   SurfaceRateLimited,
   SurfaceSessionMismatch,
   SurfaceUnavailable,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   classifyGithubSurfaceError,
   GithubAdapter,

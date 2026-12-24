@@ -1,17 +1,20 @@
-import type { SurfaceQuestionPort } from "../question";
+import type { SurfaceQuestionPort } from "@stanley2058/lilac-surface-contracts/question";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter, SurfaceOperationResult } from "../adapter";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationResult,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   workflowProgressOperationFailure,
   type SurfaceRequestIngress,
   type SurfaceRuntimeDescriptor,
   type SurfaceRuntimeHealthPort,
   type SurfaceWorkflowProgressPort,
-} from "../runtime-descriptor";
-import type { SurfaceThreadControlPort } from "../thread-control";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { NativeSurfaceAdapter } from "./adapter";
-import { nativeSurfaceProtocol } from "./native-protocol";
+import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 
 export type NativeWorkflowAdapterResolver = (
   threadId: string,

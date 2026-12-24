@@ -4,13 +4,13 @@ import type { LilacMessageForTopic } from "@stanley2058/lilac-event-bus";
 import {
   projectAuthenticatedRequest,
   latchAuthenticatedRequest,
-} from "../../../src/surface/authenticated-request";
+} from "../src/authenticated-request";
 import {
   nativeSessionId,
   nativeSurfaceProtocol,
   parseNativeRequestId,
-} from "../../../src/surface/native/native-protocol";
-import { resolveBuiltinSurfaceRequestMessageRef } from "../../../src/surface/builtin-surface-protocols";
+} from "../src/native/native-protocol";
+import { resolveBuiltinSurfaceRequestMessageRef } from "../src/builtin-surface-protocols";
 
 type RequestMessage = Extract<LilacMessageForTopic<"cmd.request">, { type: "cmd.request.message" }>;
 

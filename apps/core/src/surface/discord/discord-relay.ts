@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { SurfaceOperationResult } from "../adapter";
+import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { DbDiscordRelayMessage } from "../store/discord-surface-store";
-import type { ThreadSendResult } from "../thread-control";
-import type { MsgRef } from "../types";
+import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 
 /**
  * A message Lilac posts into a Discord channel for an agent run on another surface. The bot is

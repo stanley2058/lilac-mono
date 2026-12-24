@@ -1,7 +1,7 @@
 import type { SurfaceMsgRef } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
 
-import { parseRequestId } from "../bridge/request-ids";
+import { parseRequestId } from "../request-ids";
 import { discordToolTargetRouting } from "./discord-tool-targets";
 import type { AuthenticatedRequestProjectionFor } from "../authenticated-request";
 import {

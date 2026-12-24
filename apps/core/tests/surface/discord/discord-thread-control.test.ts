@@ -2,17 +2,22 @@ import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter } from "../../../src/surface/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   discordRelayNonce,
   type DiscordRelayPort,
   type DiscordRouterView,
 } from "../../../src/surface/discord/discord-relay";
-import type { ThreadSendResult } from "../../../src/surface/thread-control";
+import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { TranscriptStore } from "../../../src/transcript/transcript-store";
 import { createDiscordThreadControl } from "../../../src/surface/discord/discord-thread-control";
 import { subagentMessages } from "../../../src/surface/native/subagents";
-import type { LimitOpts, MsgRef, SessionRef, SurfaceMessage } from "../../../src/surface/types";
+import type {
+  LimitOpts,
+  MsgRef,
+  SessionRef,
+  SurfaceMessage,
+} from "@stanley2058/lilac-surface-contracts/types";
 
 const CHANNEL_ID = "111111111111111111";
 const OTHER_CHANNEL_ID = "222222222222222222";

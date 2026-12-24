@@ -8,14 +8,14 @@ import type {
 } from "@stanley2058/lilac-coding-tools/schemas";
 import type { JSONObject, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 
-import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
-import type { SurfaceProtocolRouting } from "../surface/protocol";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { SurfaceProtocolRouting } from "@stanley2058/lilac-surface-contracts/protocol";
 import type {
   AuthenticatedSurfaceOrigin,
   AuthenticatedSurfaceOriginFor,
   RegisteredSurfacePlatform,
   SurfacePrincipal,
-} from "../surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 
 export type SubagentRequestContext = {
   requestId: string;

@@ -9,7 +9,7 @@ import {
   SurfaceUnavailable,
   type SurfaceOperation,
   type SurfaceOperationError,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   projectThreadTimeline,
   sliceTimelineItem,
@@ -20,9 +20,9 @@ import {
   type ThreadReadResult,
   type ThreadSendMode,
   type ThreadSendResult,
-} from "../thread-control";
+} from "@stanley2058/lilac-surface-contracts/thread-control";
 import { nativeSurfaceError } from "./adapter";
-import { nativeThreadId } from "./native-protocol";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { nativeFailure, NativeStoreFailure } from "./errors";
 import { withReadableFiles } from "./readable-files";
 import { NATIVE_AUTO_STEER_COMMAND_PREFIX, type NativeStore } from "./store";

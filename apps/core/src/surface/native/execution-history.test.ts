@@ -3,7 +3,7 @@ import { Result } from "better-result";
 import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "./store";
 import { selectNativeRunMessages } from "./turn-transcript";
-import { stripLeadingSurfaceMetadataLine } from "../bridge/surface-metadata";
+import { stripLeadingSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { fixture, value } from "../../../tests/surface/native/execution-fixture";
 import { projectAssistantTextHistory } from "../../transcript/assistant-text-history";
 

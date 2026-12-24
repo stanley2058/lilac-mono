@@ -11,9 +11,9 @@ import {
   type SurfaceQuestionPort,
   type SurfaceQuestionPrompt,
   type SurfaceQuestionSummary,
-} from "../surface/question";
-import type { SurfaceQuestionResolver } from "../surface/runtime-descriptor";
-import type { SurfaceOperationError } from "../surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/question";
+import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceOperationError } from "@stanley2058/lilac-surface-contracts/adapter";
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
   QuestionCancelled,
@@ -29,7 +29,7 @@ import {
   type QuestionPlatform,
   type QuestionRequest,
   type QuestionServiceError,
-} from "./question-domain";
+} from "@stanley2058/lilac-surface-contracts/question-domain";
 import {
   SqliteQuestionStore,
   type InterruptedQuestions,

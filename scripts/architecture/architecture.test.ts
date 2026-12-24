@@ -2445,7 +2445,7 @@ describe.concurrent("permanent architecture governance", () => {
     );
     const required = [
       "apps/core/src/surface/bridge/adapter-event-projection.ts#signalAdapterEventPlatformMismatch:defect-supervisor:better-result#Panic:signal-host",
-      "apps/core/src/surface/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
+      "packages/surface-contracts/src/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
     ];
 
     for (const identity of required) {

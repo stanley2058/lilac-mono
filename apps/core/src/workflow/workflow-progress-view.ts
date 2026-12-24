@@ -1,7 +1,7 @@
 import { MAX_WORKFLOW_RESULT_LENGTH, type WorkflowCard } from "@stanley2058/lilac-client-protocol";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAction, SurfacePlatform } from "../surface/types";
+import type { SurfaceAction, SurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type {
   DurableWorkflowStore,
   WorkflowOperationProgressSummary,

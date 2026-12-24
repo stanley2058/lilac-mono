@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { formatThreadRef, parseThreadRef } from "../../src/surface/thread-ref";
+import { formatThreadRef, parseThreadRef } from "../src/thread-ref";
 
 describe("thread refs", () => {
   it("parses targets and the place a ref names in them", () => {

@@ -1,5 +1,5 @@
 import type { DiscordAdapterHealthSnapshot } from "./discord-adapter";
-import type { SurfaceRuntimeHealthPort } from "../runtime-descriptor";
+import type { SurfaceRuntimeHealthPort } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 const DISCORD_DISCONNECT_GRACE_MS = 60_000;
 const DISCORD_GATEWAY_STALE_MS = 60_000;

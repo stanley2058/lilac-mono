@@ -1,19 +1,19 @@
 import { Result } from "better-result";
 
-import { SurfaceOperationUnsupported } from "../../src/surface/adapter";
+import { SurfaceOperationUnsupported } from "../../src/adapter";
 import type {
   SurfaceMergeBlockPlanOptions,
   SurfaceOperationResult,
   SurfaceReplyChainPlanOptions,
   SurfaceSendPreparationInput,
   TypingIndicatorSubscription,
-} from "../../src/surface/adapter";
+} from "../../src/adapter";
 import type {
   MsgRef,
   SessionRef,
   SurfaceReactionDetail,
   SurfaceSessionParticipantsResult,
-} from "../../src/surface/types";
+} from "../../src/types";
 
 export class SurfaceAdapterTestBase {
   async prepareSendMsg(

@@ -54,8 +54,8 @@ import type {
   ResourceUnretainedFinalization,
 } from "../resource/store";
 import { mergeProjectedSurfaceMessages } from "./surface-projection-messages";
-import type { MsgRef } from "../surface/types";
-import { projectBuiltinSurfaceMessageRef } from "../surface/builtin-surface-protocols";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
+import { projectBuiltinSurfaceMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   decodeCoreLineageManifestRow as decodePersistedCoreLineageManifestRow,

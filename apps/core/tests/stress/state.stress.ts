@@ -1,7 +1,7 @@
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
-import { nativeSessionId } from "../../src/surface/native/native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { previousRelease } from "../e2e/harness/previous-release";
 import { FakeDiscord } from "../e2e/harness/fake-discord";
 import { BOUNDS, Lane, reportTo, withLane, type Finding, type StressCase } from "./harness/audit";

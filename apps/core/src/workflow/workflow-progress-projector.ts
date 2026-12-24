@@ -10,15 +10,15 @@ import {
 import { Result, TaggedError, type Panic, type Result as ResultType } from "better-result";
 import { createLogger, formatTaggedErrorForLog, isPanic } from "@stanley2058/lilac-utils";
 
-import type { MsgRef } from "../surface/types";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type {
   RegisteredSurfacePlatform,
   RegisteredSurfaceWorkflowProgressRegistration,
   WorkflowProgressContent,
   WorkflowProgressOperationFailed,
   WorkflowProgressSendFailure,
-} from "../surface/runtime-descriptor";
-import type { SurfaceRefInvalid } from "../surface/protocol";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceRefInvalid } from "@stanley2058/lilac-surface-contracts/protocol";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowStore,

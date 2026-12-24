@@ -24,7 +24,7 @@ import {
   type ConversationThreadAttachmentHydrator,
   type ConversationThreadRunSummarizationInput,
 } from "./thread-service";
-import type { SurfaceAdapter } from "../surface/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { DiscordAttachmentMeta } from "../surface/discord/discord-attachment";
 import { projectDiscordMessage } from "../surface/discord/discord-message-projection";
 import {

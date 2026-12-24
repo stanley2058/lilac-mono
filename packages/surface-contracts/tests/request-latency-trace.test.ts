@@ -4,7 +4,7 @@ import {
   beginDiscordMessageLatencyTrace,
   finishDiscordMessageLatencyTrace,
   recordRequestLatencyStage,
-} from "../../../src/surface/bridge/request-latency-trace";
+} from "../src/request-latency-trace";
 
 describe("Discord request latency trace", () => {
   it("keeps the first observation when a bus delivery is retried", () => {

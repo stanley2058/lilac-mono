@@ -1,4 +1,4 @@
-import type { SurfaceAdapter } from "../adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceQuestionAnswerHandler,
   SurfaceQuestionAnswerSubscription,
@@ -8,7 +8,7 @@ import type {
   SurfaceQuestionPrompt,
   SurfaceQuestionSummary,
   SurfaceQuestionTerminalState,
-} from "../question";
+} from "@stanley2058/lilac-surface-contracts/question";
 import {
   buildDiscordQuestionCustomActionId,
   buildDiscordQuestionOptionActionId,

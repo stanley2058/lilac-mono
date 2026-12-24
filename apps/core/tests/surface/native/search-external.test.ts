@@ -14,8 +14,8 @@ import type {
   TranscriptSnapshot,
   SqliteTranscriptStore,
 } from "../../../src/transcript/transcript-store";
-import type { SurfaceAdapterResolver } from "../../../src/surface/runtime-descriptor";
-import { formatSurfaceMetadataLine } from "../../../src/surface/bridge/surface-metadata";
+import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
 function snapshot(
   id: string,

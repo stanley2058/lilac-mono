@@ -8,8 +8,8 @@ import {
   toBusEvtAdapterReactionAdded,
   toBusEvtAdapterReactionRemoved,
 } from "../../../src/surface/bridge/adapter-event-projection";
-import type { AdapterEvent } from "../../../src/surface/events";
-import type { MsgRef, SessionRef } from "../../../src/surface/types";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 
 type MessageCreatedEvent = Extract<AdapterEvent, { type: "adapter.message.created" }>;
 type MessageUpdatedEvent = Extract<AdapterEvent, { type: "adapter.message.updated" }>;

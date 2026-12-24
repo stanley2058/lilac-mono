@@ -4,10 +4,13 @@ import {
   type OutReqTopic,
 } from "@stanley2058/lilac-event-bus";
 
-import type { SurfaceOutputPart, SurfaceToolStatusUpdate } from "../adapter";
-import { mergeSubagentToolStatus } from "../subagent-tool-status";
+import type {
+  SurfaceOutputPart,
+  SurfaceToolStatusUpdate,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { mergeSubagentToolStatus } from "@stanley2058/lilac-surface-contracts/subagent-tool-status";
 import { REASONING_DETAIL_MAX_CHARS } from "./bus-agent-runner/output-publisher";
-import { isPossibleNoReplyPrefix } from "./reply-directive";
+import { isPossibleNoReplyPrefix } from "@stanley2058/lilac-surface-contracts/reply-directive";
 
 export type RelayStreamState = {
   readonly totalTextChars: number;

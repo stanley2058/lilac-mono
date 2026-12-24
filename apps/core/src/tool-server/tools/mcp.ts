@@ -5,7 +5,7 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "../types";
+import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
@@ -22,7 +22,7 @@ import {
   type McpReloadOutcome,
   type McpServerStatus,
 } from "@stanley2058/lilac-mcp";
-import type { ServerTool } from "../types";
+import type { ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 const emptyInputSchema = z.strictObject({});
 const serverIdInputSchema = z.strictObject({

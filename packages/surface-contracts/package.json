@@ -1,0 +1,53 @@
+{
+  "name": "@stanley2058/lilac-surface-contracts",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "exports": {
+    "./adapter": "./src/adapter.ts",
+    "./authenticated-request": "./src/authenticated-request.ts",
+    "./bridge-log": "./src/bridge-log.ts",
+    "./builtin-surface-protocols": "./src/builtin-surface-protocols.ts",
+    "./discord/discord-allowlist": "./src/discord/discord-allowlist.ts",
+    "./discord/discord-surface-protocol": "./src/discord/discord-surface-protocol.ts",
+    "./discord/discord-tool-targets": "./src/discord/discord-tool-targets.ts",
+    "./events": "./src/events.ts",
+    "./github/github-ids": "./src/github/github-ids.ts",
+    "./github/github-surface-protocol": "./src/github/github-surface-protocol.ts",
+    "./heartbeat-session": "./src/heartbeat-session.ts",
+    "./native/native-protocol": "./src/native/native-protocol.ts",
+    "./produced-ref-guard": "./src/produced-ref-guard.ts",
+    "./protocol": "./src/protocol.ts",
+    "./question": "./src/question.ts",
+    "./question-domain": "./src/question-domain.ts",
+    "./reply-directive": "./src/reply-directive.ts",
+    "./request-ids": "./src/request-ids.ts",
+    "./request-latency-trace": "./src/request-latency-trace.ts",
+    "./runtime-descriptor": "./src/runtime-descriptor.ts",
+    "./server-tool": "./src/server-tool.ts",
+    "./session-policy": "./src/session-policy.ts",
+    "./subagent-tool-status": "./src/subagent-tool-status.ts",
+    "./surface-metadata": "./src/surface-metadata.ts",
+    "./thread-control": "./src/thread-control.ts",
+    "./thread-ref": "./src/thread-ref.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": {
+    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
+    "@stanley2058/lilac-client-protocol": "workspace:*",
+    "@stanley2058/lilac-event-bus": "workspace:*",
+    "@stanley2058/lilac-plugin-runtime": "workspace:*",
+    "@stanley2058/lilac-utils": "workspace:*",
+    "better-result": "catalog:",
+    "zod": "^4.3.6"
+  }
+}

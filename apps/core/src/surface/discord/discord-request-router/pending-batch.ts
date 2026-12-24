@@ -1,5 +1,5 @@
-import type { MsgRefFor } from "../../runtime-descriptor";
-import type { SurfaceMessage } from "../../types";
+import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
 import type { SessionMode } from "./common";
 import { stripLeadingModelOverrideDirective } from "./common";

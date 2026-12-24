@@ -53,8 +53,8 @@ import {
   coreRequestDeliveryCodecs,
   createCoreRequestDeliveryAdmission,
 } from "../../../src/surface/bridge/request-delivery";
-import type { AuthenticatedSurfaceOrigin } from "../../../src/surface/types";
-import { HEARTBEAT_SESSION_ID } from "../../../src/heartbeat/common";
+import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
+import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import {
   type RunnerParams,

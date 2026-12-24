@@ -30,10 +30,13 @@ import {
   type TranscriptDiscoveryRecord,
   type TranscriptSnapshot,
 } from "../../transcript/transcript-store";
-import { parseRequestId } from "../bridge/request-ids";
-import type { SurfaceAdapterResolver } from "../runtime-descriptor";
-import type { SurfaceSession } from "../types";
-import { parseSurfaceMetadataLine, stripSurfaceMetadataLines } from "../bridge/surface-metadata";
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceSession } from "@stanley2058/lilac-surface-contracts/types";
+import {
+  parseSurfaceMetadataLine,
+  stripSurfaceMetadataLines,
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeUser } from "./codec";
 import { nativeFailure } from "./errors";

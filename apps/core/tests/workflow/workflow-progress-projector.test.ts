@@ -28,18 +28,18 @@ import {
   SurfaceRateLimited,
   SurfaceUnavailable,
   type SurfaceOperationError,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/discord-runtime-descriptor";
-import { discordSurfaceProtocol } from "../../src/surface/discord/discord-surface-protocol";
+import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
 import { createGithubWorkflowProgressPort } from "../../src/surface/github/github-runtime-descriptor";
-import { githubSurfaceProtocol } from "../../src/surface/github/github-surface-protocol";
+import { githubSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/github/github-surface-protocol";
 import type {
   RegisteredSurfacePlatform,
   RegisteredSurfaceWorkflowProgressRegistration,
   SurfaceProtocolResolver,
   SurfaceWorkflowProgressPort,
   WorkflowProgressContent,
-} from "../../src/surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ContentOpts,
   LimitOpts,
@@ -47,8 +47,8 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
-} from "../../src/surface/types";
-import { SurfaceAdapterTestBase } from "../helpers/surface-adapter-test-base";
+} from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   DurableWorkflowSqliteDriverFailure,
   DurableWorkflowStore,

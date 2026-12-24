@@ -23,7 +23,7 @@ import type {
   SurfaceAdapter,
   SurfaceOutputStream,
   SurfaceSendPreparationInput,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
@@ -36,7 +36,7 @@ import { subagentMessages } from "../../src/surface/native/subagents";
 import {
   SurfaceRuntimeRegistry,
   type SurfaceRelayHandle,
-} from "../../src/surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ContentOpts,
   LimitOpts,
@@ -45,7 +45,7 @@ import type {
   SessionRef,
   SurfacePlatform,
   SurfaceSelf,
-} from "../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 
 class TestAdapter implements SurfaceAdapter {
   constructor(

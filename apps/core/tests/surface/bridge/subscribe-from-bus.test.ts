@@ -20,7 +20,7 @@ import {
   SurfaceSessionMismatch,
   SurfaceUnavailable,
   type SurfaceOperationError,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceFinalTextMode,
   SurfaceOperationResult,
@@ -28,7 +28,7 @@ import type {
   SurfaceOutputPartDisposition,
   SurfaceOutputResult,
   StartOutputOpts,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   LimitOpts,
@@ -36,11 +36,11 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../../src/surface/types";
-import type { MsgRef, SessionRef } from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
+import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
 import { createGithubRelayPolicy } from "../../../src/surface/github/github-runtime-descriptor";
-import { SurfaceIngressAcknowledgementCleanupFailed } from "../../../src/surface/runtime-descriptor";
+import { SurfaceIngressAcknowledgementCleanupFailed } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 import {
   createMemoryBlobStore,
@@ -65,7 +65,7 @@ import {
   TranscriptStoreSqliteDriverFailure,
   type TranscriptStore,
 } from "../../../src/transcript/transcript-store";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   createInMemoryDeliveryBus as createInMemoryRawBus,
   type DeliveryObservation,

@@ -10,8 +10,8 @@ import {
   latchAuthenticatedRequest,
   projectAuthenticatedRequest,
   type AuthenticatedRequestProjection,
-} from "../../src/surface/authenticated-request";
-import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
+} from "../src/authenticated-request";
+import { BUILTIN_SURFACE_PROTOCOLS } from "../src/builtin-surface-protocols";
 
 type RequestMessage = Extract<LilacMessageForTopic<"cmd.request">, { type: "cmd.request.message" }>;
 

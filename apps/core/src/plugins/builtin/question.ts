@@ -2,7 +2,7 @@ import type { CoreLevel1ToolSpec, CoreToolPlugin } from "../types";
 import { markBoundedBuiltinOutput } from "../types";
 import { createQuestionTool, formatQuestionToolArgs } from "../../tools/question";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { QuestionUnavailable } from "../../question/question-domain";
+import { QuestionUnavailable } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { Result } from "better-result";
 
 const QUESTION_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({

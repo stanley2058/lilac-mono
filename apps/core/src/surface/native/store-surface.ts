@@ -8,8 +8,12 @@ import {
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { SQL_WHITESPACE } from "@stanley2058/lilac-utils/sqlite";
-import type { LimitOpts, SurfaceReactionDetail, SurfaceSessionParticipantsResult } from "../types";
-import type { ThreadTimelineView } from "../thread-control";
+import type {
+  LimitOpts,
+  SurfaceReactionDetail,
+  SurfaceSessionParticipantsResult,
+} from "@stanley2058/lilac-surface-contracts/types";
+import type { ThreadTimelineView } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { decodeNativeRecord, type NativePersistedRow } from "./codec";
 import { nativeFailure } from "./errors";
 import { NativeStore, nativeStoreTransaction, WINDOW_BYTES, type NativeStoreResult } from "./store";

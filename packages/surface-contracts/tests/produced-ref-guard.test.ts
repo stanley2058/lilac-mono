@@ -10,7 +10,7 @@ import type {
   SurfaceOutputResult,
   SurfaceOutputStream,
   SurfaceRequestReadScopeProvider,
-} from "../../src/surface/adapter";
+} from "../src/adapter";
 import {
   hasCacheBurstProvider,
   hasRequestReadScopeProvider,
@@ -18,19 +18,19 @@ import {
   SurfaceOperationPartiallyCompleted,
   SurfaceRateLimited,
   SurfaceUnavailable,
-} from "../../src/surface/adapter";
-import type { AdapterEvent } from "../../src/surface/events";
+} from "../src/adapter";
+import type { AdapterEvent } from "../src/events";
 import {
   createDescriptorBoundSurfaceAdapter,
   createDescriptorBoundSurfaceEventSource,
   createDescriptorBoundWorkflowProgressPort,
-} from "../../src/surface/produced-ref-guard";
+} from "../src/produced-ref-guard";
 import type {
   RegisteredSurfacePlatform,
   SurfaceWorkflowProgressPort,
   WorkflowProgressOperationFailureFields,
-} from "../../src/surface/runtime-descriptor";
-import { workflowProgressOperationFailure } from "../../src/surface/runtime-descriptor";
+} from "../src/runtime-descriptor";
+import { workflowProgressOperationFailure } from "../src/runtime-descriptor";
 import type {
   ContentOpts,
   LimitOpts,
@@ -38,7 +38,7 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
-} from "../../src/surface/types";
+} from "../src/types";
 
 const DISCORD_SESSION = { platform: "discord" as const, channelId: "channel" };
 const DISCORD_REF = { ...DISCORD_SESSION, messageId: "message" };

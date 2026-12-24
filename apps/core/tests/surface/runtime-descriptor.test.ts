@@ -8,7 +8,7 @@ import type {
   SurfaceOperationResult,
   SurfaceOutputStream,
   SurfaceSendPreparationInput,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
@@ -19,11 +19,11 @@ import {
   SurfaceRateLimited,
   SurfaceSessionMismatch,
   SurfaceUnavailable,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   BUILTIN_SURFACE_PROTOCOLS,
   type BuiltinSurfaceProtocolKeysExactlyEqualRefPlatforms,
-} from "../../src/surface/builtin-surface-protocols";
+} from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
@@ -49,7 +49,7 @@ import {
   SurfaceRuntimeRegistry,
   type WorkflowProgressCheckFailure,
   type WorkflowProgressSendFailure,
-} from "../../src/surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ContentOpts,
   DiscordSessionRef,
@@ -62,7 +62,7 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 
 class TestAdapter implements SurfaceAdapter {
   constructor(

@@ -8,7 +8,7 @@ import {
   formatWorkflowRequestId,
   isDiscordRequestId,
   parseRequestId,
-} from "../../../src/surface/bridge/request-ids";
+} from "../src/request-ids";
 
 describe("request id protocol", () => {
   it("roundtrips generic request ids", () => {

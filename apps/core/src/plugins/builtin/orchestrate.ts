@@ -1,7 +1,7 @@
 import { resolveSubagentPermissionProfile } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { isHeartbeatSessionId } from "../../heartbeat/common";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { TargetUnavailable } from "../../tools/agent-targets";
 import { createOrchestrateTool, formatOrchestrateToolArgs } from "../../tools/orchestrate";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";

@@ -25,7 +25,7 @@ import {
   measureMeaningfulTextUnits,
   shouldRunAutoInjectedThreadSearch,
 } from "../../../src/surface/bridge/bus-agent-runner";
-import { formatSurfaceMetadataLine } from "../../../src/surface/bridge/surface-metadata";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { projectStoredMessagesV1 } from "../../../src/transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
 import {

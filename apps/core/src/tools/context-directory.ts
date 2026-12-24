@@ -3,16 +3,16 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 
 import type { ConversationThreadToolService } from "../conversation/thread-service";
 import type { DiscoveryService } from "../discovery/discovery-service";
-import type { SurfaceAdapter } from "../surface/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   bestEffortAliasForDiscordChannelId,
   resolveDiscordChannelScope,
   shouldAllowDiscordChannel,
-} from "../surface/discord/discord-tool-targets";
-import type { DiscordChannelScope } from "../surface/discord/discord-allowlist";
+} from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
+import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import type { NativeSearchService } from "../surface/native/search";
-import { parseRequestId } from "../surface/bridge/request-ids";
-import { formatThreadRef } from "../surface/thread-ref";
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 /**

@@ -12,19 +12,24 @@ import type {
   StartOutputOpts,
   SurfaceOutputPart,
   SurfaceOutputStream,
-} from "../../../src/surface/adapter";
-import type { AdapterEvent } from "../../../src/surface/events";
-import type { ContentOpts, MsgRef, SessionRef, SurfaceMessage } from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import type {
+  ContentOpts,
+  MsgRef,
+  SessionRef,
+  SurfaceMessage,
+} from "@stanley2058/lilac-surface-contracts/types";
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-bus";
-import { projectAuthenticatedRequest } from "../../../src/surface/authenticated-request";
+import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { createDiscordRelayPolicy } from "../../../src/surface/discord/discord-runtime-descriptor";
 import {
   DiscordRequestDeliveryFailed,
   publishBusRequest,
   type DiscordRequestDeliveryPort,
 } from "../../../src/surface/discord/discord-request-router/publish";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createRealCoreBusFixture, withBusDeadline as deadline } from "../../helpers/real-core-bus";
 
 const cleanups: Array<() => Promise<void>> = [];

@@ -21,7 +21,7 @@ import {
   type AgentRunJournalHandle,
   type FinishedReply,
 } from "../agent-run-journal";
-import { formatBridgeTaggedErrorForLog } from "../bridge-log";
+import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import type { startBusAgentRunner } from "../bus-agent-runner";
 import type { RequestDeliveryTerminalOutcome } from "../request-delivery";
 import { projectBusAgentRunnerError } from "./errors";

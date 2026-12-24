@@ -1,6 +1,9 @@
 import type { NativeAttachmentOutput } from "../surface/native/tool-port";
-import type { SurfaceAdapter, SurfaceOperationResult } from "../surface/adapter";
-import type { RequestContext } from "../tool-server/types";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationResult,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -13,7 +16,7 @@ import type {
 import type {
   SurfaceAdapterResolver,
   SurfaceThreadControlResolver,
-} from "../surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { SubagentReader } from "../surface/native/subagents";
 import type { NativeSearchService } from "../surface/native/search";
 import type { DiscoveryService } from "../discovery/discovery-service";
@@ -25,7 +28,7 @@ import type { WorkflowProgressCardService } from "../workflow/workflow-progress-
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import type { McpOAuthProviderService } from "@stanley2058/lilac-mcp/oauth-provider";
 import type { McpOAuthCallbackControl } from "@stanley2058/lilac-mcp/oauth-callback";
-import type { RegisteredSurfacePlatform } from "../surface/types";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { AttachmentOutputLifecycle } from "../tools/attachment-output-lifecycle";
 import type { ResourceAccess } from "../resource";
 import type { JobService } from "../jobs/job-service";

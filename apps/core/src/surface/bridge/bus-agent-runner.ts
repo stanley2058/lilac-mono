@@ -150,10 +150,13 @@ import {
   isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid,
   projectAuthenticatedRequest,
   type AuthenticatedRequestProjection,
-} from "../authenticated-request";
-import { getBuiltinSurfaceProtocol } from "../builtin-surface-protocols";
+} from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { formatToolArgsForDisplayWithSpecs } from "../../tools/tool-args-display";
-import { isHeartbeatAckText, isHeartbeatSessionId } from "../../heartbeat/common";
+import {
+  isHeartbeatAckText,
+  isHeartbeatSessionId,
+} from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 
 import {
   buildHeartbeatHandoffTranscript,
@@ -193,9 +196,15 @@ import {
   decodeSkipReplyReason,
   discordResponseStart,
 } from "../discord/skip-reply";
-import { isPossibleNoReplyPrefix, resolveReplyDeliveryFromFinalText } from "./reply-directive";
-import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "./bridge-log";
-import { recordRequestLatencyStage } from "./request-latency-trace";
+import {
+  isPossibleNoReplyPrefix,
+  resolveReplyDeliveryFromFinalText,
+} from "@stanley2058/lilac-surface-contracts/reply-directive";
+import {
+  formatBridgeLogContext,
+  formatBridgeTaggedErrorForLog,
+} from "@stanley2058/lilac-surface-contracts/bridge-log";
+import { recordRequestLatencyStage } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 import {
   conversationThreadRef,
   resolveSubagentConversation,
@@ -263,9 +272,16 @@ import {
 } from "./bus-agent-runner/prompt-overlays";
 import { maybeBuildSkillsSectionForPrimary } from "./bus-agent-runner/skills-context";
 import { buildAgentRunSystemPrompt } from "./bus-agent-runner/system-prompt";
-import { resolveSessionSafetyMode, type SessionSafetyMode } from "../session-policy";
-import type { AuthenticatedSurfaceOrigin, MsgRef, SurfacePrincipal } from "../types";
-import type { SurfaceProtocolResolver } from "../runtime-descriptor";
+import {
+  resolveSessionSafetyMode,
+  type SessionSafetyMode,
+} from "@stanley2058/lilac-surface-contracts/session-policy";
+import type {
+  AuthenticatedSurfaceOrigin,
+  MsgRef,
+  SurfacePrincipal,
+} from "@stanley2058/lilac-surface-contracts/types";
+import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { NativeStoreFailure } from "../native/errors";
 import type { NativeOutputPublisher } from "../native/output";
 import type { NativeRunnerLifecycle, NativeRunnerRequest } from "../native/runner-port";

@@ -8,7 +8,7 @@ import {
   type SurfaceCacheBurstProvider,
   type SurfaceAdapter,
   type SurfaceBurstCacheInput,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { projectDiscordMessage } from "../discord/discord-message-projection";
 import {
   hashIndexedDiscordAttachments,
@@ -25,7 +25,7 @@ import type {
   SessionRef,
   SurfaceMessage,
   SurfacePlatform,
-} from "../types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 
 export const DISCORD_SEARCH_NEW_MESSAGE_HEAL_LIMIT = 50;

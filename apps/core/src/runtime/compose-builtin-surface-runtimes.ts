@@ -3,7 +3,10 @@ import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 
 import type { TranscriptStore } from "../transcript/transcript-store";
-import type { SurfaceAdapter, SurfaceAdapterEventSource } from "../surface/adapter";
+import type {
+  SurfaceAdapter,
+  SurfaceAdapterEventSource,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { bridgeAdapterToBus } from "../surface/bridge/publish-to-bus";
 import { bridgeBusToAdapter } from "../surface/bridge/subscribe-from-bus";
 import {
@@ -21,7 +24,7 @@ import {
   SurfaceRuntimeRegistry,
   type SurfaceRuntimeHealthPort,
   type SurfaceRuntimeDescriptor,
-} from "../surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   startGithubWebhookServer,
   type GithubPublishedRequestLookup,

@@ -1,6 +1,6 @@
-export * from "./types";
-export * from "./events";
-export * from "./adapter";
+export * from "@stanley2058/lilac-surface-contracts/types";
+export * from "@stanley2058/lilac-surface-contracts/events";
+export * from "@stanley2058/lilac-surface-contracts/adapter";
 
 export * from "./discord/discord-adapter";
 export * from "./bridge/publish-to-bus";

@@ -1,6 +1,6 @@
 import { Result } from "better-result";
 
-import type { GithubSessionRef, MsgRef } from "../../types";
+import type { GithubSessionRef, MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import {
   SurfaceUnavailable,
   type SurfaceOperationResult,
@@ -8,10 +8,10 @@ import {
   type SurfaceOutputPartDisposition,
   type SurfaceOutputResult,
   type SurfaceOutputStream,
-} from "../../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 
 import { markGithubAgentComment } from "../../../github/github-comment-marker";
-import { githubReplyPrefix } from "../../../github/github-ids";
+import { githubReplyPrefix } from "@stanley2058/lilac-surface-contracts/github/github-ids";
 import {
   RetryBudget,
   retryTemporary,

@@ -6,9 +6,12 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import type { NativeSearchService } from "../surface/native/search";
-import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
-import type { SurfaceThreadControlPort, ThreadControlCaller } from "../surface/thread-control";
-import type { RegisteredSurfacePlatform } from "../surface/types";
+import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type {
+  SurfaceThreadControlPort,
+  ThreadControlCaller,
+} from "@stanley2058/lilac-surface-contracts/thread-control";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import { sha256 } from "../workflow/workflow-definition";
 import type { WorkflowOperation, WorkflowRun } from "../workflow/workflow-domain";

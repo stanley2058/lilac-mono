@@ -11,14 +11,14 @@ import type {
   AdapterSubscription,
   SurfaceOperationResult,
   SurfaceOutputStream,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceOperationUnsupported,
   SurfacePermissionDenied,
   SurfaceRateLimited,
   SurfaceUnavailable,
-} from "../../../src/surface/adapter";
-import { parseSurfaceMetadataLine } from "../../../src/surface/bridge/surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { parseSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type {
   AdmitCoreSurfaceProjection,
   TranscriptSnapshot,
@@ -31,12 +31,12 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import type { RegisterResourceInput, ResourceDescriptor } from "../../../src/resource/contracts";
 import { ResourceStoreFailure } from "../../../src/resource/errors";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 
 async function composeRecentChannelMessages(
   ...args: Parameters<typeof composeRecentChannelMessagesResult>

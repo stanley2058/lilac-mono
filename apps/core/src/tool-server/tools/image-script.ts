@@ -7,7 +7,7 @@ import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { readSanitizedStreamTextCappedResult } from "../../tools/bash-output-sanitizer";
 import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
-import type { ServerToolCallOptions } from "../types";
+import type { ServerToolCallOptions } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 const IMAGE_PROVIDER_DEFAULT_URLS = {
   openai: "https://api.openai.com/v1",

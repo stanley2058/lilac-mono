@@ -20,16 +20,16 @@ import { Result, type Result as ResultType } from "better-result";
 import { CUSTOM_COMMAND_TEXT_PREFIX } from "@stanley2058/lilac-utils/custom-commands";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import type { TranscriptSnapshot, TranscriptStore } from "../../transcript/transcript-store";
-import { parseNativeRequestEnvelope } from "../authenticated-request";
+import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-bus-messages";
 import {
   escapeSurfaceMetadataTags,
   formatSurfaceMetadataLine,
   parseSurfaceMetadataLine,
-} from "../bridge/surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { NativeInputRecord, NativeThreadRecord, NativeUploadRecord } from "./codec";
 import { nativeFailure, NativeStoreFailure } from "./errors";
-import { nativeSessionId } from "./native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeRunnerLifecycle, NativeRunnerRequest } from "./runner-port";
 import { nullableAuthority, type NativeStore } from "./store";
 import type { NativeMetrics } from "./metrics";

@@ -25,25 +25,25 @@ import type {
   SurfaceOperationResult,
   StartOutputOpts,
   TypingIndicatorSubscription,
-} from "../adapter";
-import type { MsgRef, SessionRef } from "../types";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
 import type {
   RegisteredSurfacePlatform,
   SurfaceIngressAcknowledgementCleanupFailed,
   SurfaceRelayPolicy,
   SurfaceReplyTargetInvalid,
   SurfaceRefInvalid,
-} from "../runtime-descriptor";
-import { requireSurfaceRelayPolicyRefs } from "../produced-ref-guard";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { requireSurfaceRelayPolicyRefs } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 
 import { parseRequestControlFromRaw } from "./bus-agent-runner/raw";
-import { resolveReplyDeliveryFromFinalText } from "./reply-directive";
+import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-contracts/reply-directive";
 
 import type { TranscriptStore } from "../../transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { formatBridgeTaggedErrorForLog } from "./bridge-log";
+import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
   createRelayStreamState,
   reduceRelayStreamEvent,
@@ -52,7 +52,7 @@ import {
 import {
   finishDiscordMessageLatencyTrace,
   recordRequestLatencyStage,
-} from "./request-latency-trace";
+} from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 import {
   materializeSurfaceOutputAttachment,
   type SurfaceOutputBlobMaterializationFailed,

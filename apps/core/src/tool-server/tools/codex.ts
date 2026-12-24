@@ -10,7 +10,11 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+  type ServerToolCallOptions,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import { z } from "zod";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";

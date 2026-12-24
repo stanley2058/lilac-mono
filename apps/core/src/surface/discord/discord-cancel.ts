@@ -5,7 +5,7 @@ import {
   formatDiscordMessageRequestId,
   formatDiscordSlashRequestId,
   parseRequestId,
-} from "../bridge/request-ids";
+} from "@stanley2058/lilac-surface-contracts/request-ids";
 
 const PREFIX_V1 = "lilac_cancel:v1:";
 const PREFIX_V2 = "lilac_cancel:v2:";

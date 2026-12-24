@@ -16,7 +16,7 @@ import {
 import {
   isAuthenticatedRequestProjectionSemanticallyValid,
   isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid,
-} from "../../src/surface/authenticated-request";
+} from "@stanley2058/lilac-surface-contracts/authenticated-request";
 
 function requestMessage(input: {
   readonly eventId: string;

@@ -15,10 +15,10 @@ import { resolveOffsetTimeMs } from "../discovery/discovery-service";
 import {
   discordToolTargetRouting,
   parseDiscordMessageTarget,
-} from "../surface/discord/discord-tool-targets";
-import { nativeThreadId } from "../surface/native/native-protocol";
+} from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { subagentMessages, type SubagentReader } from "../surface/native/subagents";
-import type { SurfaceThreadControlResolver } from "../surface/runtime-descriptor";
+import type { SurfaceThreadControlResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   boundTimelineText,
   pageTimeline,
@@ -31,10 +31,14 @@ import {
   type ThreadControlCaller,
   type ThreadReadInput,
   type ThreadTimelineItem,
-} from "../surface/thread-control";
-import { formatThreadRef, parseThreadRef, type ThreadRef } from "../surface/thread-ref";
-import type { SurfaceToolTargetRouting } from "../surface/protocol";
-import type { RegisteredSurfacePlatform } from "../surface/types";
+} from "@stanley2058/lilac-surface-contracts/thread-control";
+import {
+  formatThreadRef,
+  parseThreadRef,
+  type ThreadRef,
+} from "@stanley2058/lilac-surface-contracts/thread-ref";
+import type { SurfaceToolTargetRouting } from "@stanley2058/lilac-surface-contracts/protocol";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import type { TranscriptStore } from "../transcript/transcript-store";
 import type { DurableWorkflowStore } from "../workflow/durable-workflow-store";
 import type { WorkflowOperation, WorkflowRun } from "../workflow/workflow-domain";

@@ -10,7 +10,7 @@ import {
 } from "discord.js";
 import { Panic, Result } from "better-result";
 
-import { settleSurfaceFallback } from "../adapter";
+import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
 
 /** Threads only: a regular channel's `parentId` is its category, which must not grant access. */
 export function threadParentId(channel: Channel | PartialGroupDMChannel | null): string | null {

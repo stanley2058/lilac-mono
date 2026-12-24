@@ -1,6 +1,6 @@
 import { Result } from "better-result";
 
-import { parseGithubRequestId } from "../../github/github-ids";
+import { parseGithubRequestId } from "./github-ids";
 import type { SurfaceToolTargetRouting } from "../protocol";
 
 export const githubToolTargetRouting = {

@@ -2,7 +2,10 @@ import { createLogger } from "@stanley2058/lilac-utils";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 
 import type { TranscriptSnapshot, TranscriptStore } from "../../../transcript/transcript-store";
-import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "../../bridge/bridge-log";
+import {
+  formatBridgeLogContext,
+  formatBridgeTaggedErrorForLog,
+} from "@stanley2058/lilac-surface-contracts/bridge-log";
 
 const logger = createLogger({ module: "request-composition:checkpoint" });
 

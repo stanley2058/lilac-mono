@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import type { QuestionInput } from "../../src/question/question-domain";
+import type { QuestionInput } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { SqliteQuestionStore } from "../../src/question/question-store";
 
 const temporaryDirectories: string[] = [];

@@ -8,9 +8,9 @@ import {
   SurfaceUnavailable,
   type SurfaceAdapter,
   type SurfaceOperationError,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordResourceOriginAdapter } from "../../src/surface/discord/discord-resource-origin";
-import type { SurfaceMessage } from "../../src/surface/types";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
 const RESOURCE_ID = "r1_0123456789abcdef0123456789abcdef" as const;
 

@@ -54,11 +54,14 @@ import {
   type ToolServerHealthSnapshot,
   type ToolServerLagIncident,
 } from "./health-state";
-import type { RequestContext, ServerTool } from "./types";
+import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { bindRequestInvocationCwd } from "./request-invocation-cwd";
-import type { AuthenticatedSurfaceOrigin, SurfacePrincipal } from "../surface/types";
-import { resolveAuthenticatedRequestSafetyMode } from "../surface/builtin-surface-protocols";
-import { resolveSessionSafetyMode } from "../surface/session-policy";
+import type {
+  AuthenticatedSurfaceOrigin,
+  SurfacePrincipal,
+} from "@stanley2058/lilac-surface-contracts/types";
+import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { AuthenticatedRequestOrigin } from "./request-message-cache";
 
 type ToolPluginManagerLike = {

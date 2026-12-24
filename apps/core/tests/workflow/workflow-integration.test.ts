@@ -37,16 +37,16 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
-} from "../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import { createDiscordWorkflowProgressPort } from "../../src/surface/discord/discord-runtime-descriptor";
-import { discordSurfaceProtocol } from "../../src/surface/discord/discord-surface-protocol";
-import type { SurfaceProtocolResolver } from "../../src/surface/runtime-descriptor";
+import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
+import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { startWorkflowActionResolver } from "../../src/workflow/workflow-action-resolver";
 import { WorkflowEngine } from "../../src/workflow/workflow-engine";
 import { WorkflowProgressProjector } from "../../src/workflow/workflow-progress-projector";
-import { SurfaceAdapterTestBase } from "../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createRequestMessageCache } from "../../src/tool-server/request-message-cache";
 import {
   joinAgentRunRecoveryHeads,
@@ -59,7 +59,7 @@ import {
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../../src/plugins";
 import { createToolServer } from "../../src/tool-server/create-tool-server";
 import { RequestControlAuthority } from "../../src/tool-server/request-control-authority";
-import type { RequestContext, ServerTool } from "../../src/tool-server/types";
+import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { SqliteAgentRunJournal } from "../../src/surface/bridge/agent-run-journal";
 import { createCoreRequestDelivery } from "../../src/surface/bridge/request-delivery";
 import { migratedWorkflowDb } from "../helpers/migrated-workflow-db";

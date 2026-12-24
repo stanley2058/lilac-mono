@@ -3,7 +3,7 @@ import type { Browser, Page } from "playwright";
 import { createLogger } from "@stanley2058/lilac-utils";
 
 import type { MarkdownTableData } from "./markdown-table-renderer";
-import { settleSurfaceFallback } from "../../adapter";
+import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
 
 export const DISCORD_TABLE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 

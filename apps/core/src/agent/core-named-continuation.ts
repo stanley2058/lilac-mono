@@ -29,7 +29,7 @@ import {
 import { hashCanonicalStoredMessagesV2 } from "../transcript/transcript-persistence-codec";
 import { projectStoredMessagesV1 } from "../transcript/stored-message-materialization";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { BridgeLogContext } from "../surface/bridge/bridge-log";
+import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 
 const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
 const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;

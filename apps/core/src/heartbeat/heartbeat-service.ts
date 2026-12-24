@@ -25,7 +25,7 @@ import {
   type HeartbeatWakeReason,
   isHeartbeatSessionId,
   resolveHeartbeatModelOverride,
-} from "./common";
+} from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { computeNextCronAtMs } from "../workflow/cron";

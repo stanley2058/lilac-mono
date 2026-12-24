@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import type { Level1ExecutionRequestContext } from "@stanley2058/lilac-plugin-runtime";
 
-import type { RegisteredSurfacePlatform } from "../../src/surface/types";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import {
   canonicalJsonSha256,

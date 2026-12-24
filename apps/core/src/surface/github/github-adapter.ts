@@ -26,7 +26,7 @@ import {
   DEFAULT_GITHUB_WEB_BASE_URL,
   isGithubIssueTriggerId,
   parseGithubSessionId,
-} from "../../github/github-ids";
+} from "@stanley2058/lilac-surface-contracts/github/github-ids";
 import {
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
@@ -45,7 +45,7 @@ import {
   type SurfaceOutputStream,
   type SurfaceSendPreparationInput,
   type TypingIndicatorSubscription,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   GithubMsgRef,
@@ -59,7 +59,7 @@ import type {
   SurfaceSelf,
   SurfaceSession,
   SurfaceSessionParticipantsResult,
-} from "../types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import { renderGithubActionContent } from "./github-actions";
 import { COMMENT_LOOKUP_PAGE_SIZE, GithubOutputStream } from "./output/github-output-stream";
 

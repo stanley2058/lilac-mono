@@ -1,7 +1,7 @@
 import { formatJobWakeText } from "../jobs/job-events";
 import { JobService } from "../jobs/job-service";
 import { SqliteJobStore } from "../jobs/job-store";
-import { nativeThreadId } from "../surface/native/native-protocol";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ConversationThreadSearchPool } from "../conversation/thread-search-pool";
 import { nativeFailure } from "../surface/native/errors";
 import { openNativeInstallation, type NativeInstallation } from "../surface/native/installation";
@@ -46,7 +46,7 @@ import { DiscordAdapter } from "../surface/discord/discord-adapter";
 import { createDiscordResourceOriginAdapter } from "../surface/discord/discord-resource-origin";
 import { GithubAdapter } from "../surface/github/github-adapter";
 import { createDiscordRuntimeHealthPort } from "../surface/discord/discord-runtime-health";
-import { createDescriptorBoundSurfaceEventSource } from "../surface/produced-ref-guard";
+import { createDescriptorBoundSurfaceEventSource } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
   startDiscordRequestRouter,
@@ -139,8 +139,8 @@ import {
 import {
   projectAuthenticatedRequest,
   type AuthenticatedRequestProjection,
-} from "../surface/authenticated-request";
-import type { AuthenticatedSurfaceOrigin } from "../surface/types";
+} from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 import {
   AgentRunJournalMigrationFailure,
   SqliteAgentRunJournal,
@@ -174,10 +174,10 @@ import {
   type SurfaceRequestIngressHandles,
 } from "./surface-runtime-lifecycle";
 
-import type { SurfaceRuntimeRegistry } from "../surface/runtime-descriptor";
-import { resolveAuthenticatedRequestSafetyMode } from "../surface/builtin-surface-protocols";
-import { resolveSessionSafetyMode } from "../surface/session-policy";
-import type { SurfacePrincipal } from "../surface/types";
+import type { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
+import type { SurfacePrincipal } from "@stanley2058/lilac-surface-contracts/types";
 import { composeBuiltinSurfaceRuntimes } from "./compose-builtin-surface-runtimes";
 import { ConfigFiles } from "./config-files";
 import { createCoreBlobStore, type CoreBlobStoreCreateError } from "./create-core-blob-store";

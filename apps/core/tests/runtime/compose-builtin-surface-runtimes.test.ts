@@ -9,13 +9,13 @@ import type {
   AdapterEventHandler,
   SurfaceAdapter,
   SurfaceAdapterEventSource,
-} from "../../src/surface/adapter";
-import { createDescriptorBoundSurfaceEventSource } from "../../src/surface/produced-ref-guard";
-import { nativeSurfaceProtocol } from "../../src/surface/native/native-protocol";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { createDescriptorBoundSurfaceEventSource } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
+import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type {
   SurfaceRuntimeDescriptor,
   SurfaceRuntimeHealthPort,
-} from "../../src/surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 function createComposition(input: {

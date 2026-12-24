@@ -1,4 +1,4 @@
-import type { SurfaceMessage } from "../types";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
 export const DISCORD_SESSION_DIVIDER_MARKER = "[LILAC_SESSION_DIVIDER]";
 

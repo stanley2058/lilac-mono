@@ -24,8 +24,8 @@ import {
   type SurfaceAdapter,
   type SurfaceOperationError,
   type SurfaceOperationResult,
-} from "../adapter";
-import type { MsgRef, SurfaceMessage } from "../types";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import {
   ResourceStoreFailure,
   type ResourceDescriptor,
@@ -72,7 +72,7 @@ import {
   formatDiscordAttributionHeader,
   normalizeText,
 } from "./request-composition/normalization";
-import { escapeSurfaceMetadataTags } from "../bridge/surface-metadata";
+import { escapeSurfaceMetadataTags } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import {
   fetchMentionThreadContext,
   fetchReplyChainFrom,

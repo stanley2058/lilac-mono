@@ -5,7 +5,7 @@ import path from "node:path";
 import { asSchema } from "ai";
 import { Result } from "better-result";
 
-import type { SurfaceThreadControlPort } from "../../src/surface/thread-control";
+import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createContextTool, type ContextToolOptions } from "../../src/tools/context";
 import { workflowStoreValue } from "../workflow/workflow-store-test-helpers";
 import {

@@ -9,7 +9,10 @@ import {
   getGithubWebBaseUrl,
   GithubApiError,
 } from "../../github/github-api";
-import { githubReplyPrefix, parseGithubSessionId } from "../../github/github-ids";
+import {
+  githubReplyPrefix,
+  parseGithubSessionId,
+} from "@stanley2058/lilac-surface-contracts/github/github-ids";
 import { markGithubAgentComment } from "../../github/github-comment-marker";
 import {
   clearGithubAck,
@@ -19,10 +22,13 @@ import {
   getGithubRequestMeta,
   type GithubAckState,
 } from "../../github/github-state";
-import type { SurfaceAdapter, SurfaceOperationError } from "../adapter";
-import type { ContentOpts } from "../types";
-import { resolveBuiltinSurfaceRequestMessageRef } from "../builtin-surface-protocols";
-import { githubSurfaceProtocol } from "./github-surface-protocol";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationError,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
+import { resolveBuiltinSurfaceRequestMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { githubSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/github/github-surface-protocol";
 import type {
   SurfaceRelayDescriptor,
   SurfaceRelayPolicy,
@@ -31,11 +37,11 @@ import type {
   SurfaceWorkflowProgressPort,
   WorkflowProgressOperationFailed,
   WorkflowProgressSendInput,
-} from "../runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   SurfaceIngressAcknowledgementCleanupFailed,
   workflowProgressOperationFailure,
-} from "../runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 type GithubWorkflowProgressOperation = "check-message" | "send" | "edit";
 type GithubCheckMessageResult = Awaited<

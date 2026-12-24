@@ -37,7 +37,10 @@ import {
   type ConfigFiles,
 } from "../../runtime/config-files";
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
-import { defineServerTool, type ServerTool } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 const fileSchema = z
   .enum(["core", "mcp"])

@@ -1,4 +1,4 @@
-import { nativeSessionId } from "./native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { JobService } from "../../jobs/job-service";
 import type { NativeQuestions } from "./questions";
 import type { NativePush } from "./push";

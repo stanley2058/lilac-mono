@@ -10,9 +10,9 @@ import {
   type QuestionHandle,
   type QuestionRequest,
   type QuestionServiceError,
-} from "../../question/question-domain";
+} from "@stanley2058/lilac-surface-contracts/question-domain";
 import { QUESTION_INACTIVITY_TIMEOUT_MS } from "../../question/question-service";
-import type { SurfaceQuestionPort } from "../question";
+import type { SurfaceQuestionPort } from "@stanley2058/lilac-surface-contracts/question";
 import { nativeSurfaceError } from "./adapter";
 import { nativeFailure } from "./errors";
 import type { NativeStore } from "./store";

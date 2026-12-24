@@ -1,8 +1,8 @@
 import { Result, type Result as ResultType } from "better-result";
 
-import type { SurfaceAdapter } from "../adapter";
-import type { SurfaceMessage } from "../types";
-import type { DiscordChannelScope } from "./discord-allowlist";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
+import type { DiscordChannelScope } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import { projectDiscordMessage } from "./discord-message-projection";
 import {
   DISCORD_REFERENCE_TYPE_DEFAULT,

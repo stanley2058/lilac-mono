@@ -34,7 +34,7 @@ import {
   type RequestContext,
   type ServerTool,
   type ServerToolCallOptions,
-} from "../types";
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import { requestInvocationCwd } from "../request-invocation-cwd";
 
 type ResourceMaterializeErrorCode =

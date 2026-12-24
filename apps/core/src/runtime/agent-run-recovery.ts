@@ -11,7 +11,7 @@ import {
   createCoreRequestDelivery,
   type CoreAcceptedRequestWork,
 } from "../surface/bridge/request-delivery";
-import { isHeartbeatSessionId } from "../heartbeat/common";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   type AgentRunJournal,
   type AgentRunJournalSqliteFailure,

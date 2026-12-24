@@ -26,7 +26,7 @@ import {
   type DecisionAutoInjectEvaluator,
   type DecisionAutoInjectUnavailable,
 } from "../../../conversation/thread-auto-inject-decision";
-import { formatThreadRef } from "../../thread-ref";
+import { formatThreadRef } from "@stanley2058/lilac-surface-contracts/thread-ref";
 import { getParticipantUserIdsFromRaw, type AgentRunnerRaw } from "./raw";
 import { latestUserInput, shouldRunAutoInjectedThreadSearch } from "./text-units";
 import { type BusAgentRunnerErrorProjection, projectBusAgentRunnerError } from "./errors";

@@ -4,8 +4,8 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["packages/mcp/src/output-validation.ts", "validateOutput"],
   ["packages/mcp/src/output-validation.ts", "validateOutput.try"],
   ["packages/mcp/src/output-validation.ts", "wrapMcpToolWithOutputValidation.execute"],
-  ["apps/core/src/surface/adapter.ts", "surfaceExternalFallback"],
-  ["apps/core/src/surface/adapter.ts", "surfaceExternalFallback.<callback>"],
+  ["packages/surface-contracts/src/adapter.ts", "surfaceExternalFallback"],
+  ["packages/surface-contracts/src/adapter.ts", "surfaceExternalFallback.<callback>"],
   ["apps/core/src/surface/discord/discord-embed-text.ts", "normalizeDiscordEmbeds"],
   ["apps/core/src/surface/discord/discord-message-meta.ts", "normalizeFlagsNumber"],
   [
@@ -29,7 +29,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["apps/core/src/surface/bridge/adapter-event-projection.ts", "toBusEvtAdapterReactionAdded"],
   ["apps/core/src/surface/bridge/adapter-event-projection.ts", "toBusEvtAdapterReactionRemoved"],
   ["apps/core/src/surface/discord/discord-command-projection.ts", "toBusDiscordCommandInvokedData"],
-  ["apps/core/src/surface/bridge/surface-metadata.ts", "extractLeadingTextContent"],
+  ["packages/surface-contracts/src/surface-metadata.ts", "extractLeadingTextContent"],
   ["apps/core/src/github/github-app.ts", "decodeGithubAppSecret"],
   ["apps/core/src/github/github-user-token.ts", "decodeGithubUserTokenSecret"],
   ["apps/core/src/github/github-auth.ts", "fetchViewerLoginFromGithub"],
@@ -417,7 +417,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "apps/core/src/workflow/durable-workflow-store.ts",
     "DurableWorkflowStore.commitSurfaceBindingWithActionRevocation",
   ],
-  ["apps/core/src/surface/runtime-descriptor.ts", "workflowProgressOperationFailure"],
+  ["packages/surface-contracts/src/runtime-descriptor.ts", "workflowProgressOperationFailure"],
   [
     "apps/core/src/workflow/workflow-progress-projector.ts",
     "WorkflowProgressProjector.writeRetryableFailure",
@@ -563,8 +563,8 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["apps/core/src/workflow/workflow-sandbox.ts", "startWorkflowSandbox.then.<callback@2>"],
 ] as const;
 export const CORE_FINAL_CAPABILITY_IDENTITIES = [
-  ["apps/core/src/surface/adapter.ts", "hasCacheBurstProvider"],
-  ["apps/core/src/surface/adapter.ts", "hasRequestReadScopeProvider"],
+  ["packages/surface-contracts/src/adapter.ts", "hasCacheBurstProvider"],
+  ["packages/surface-contracts/src/adapter.ts", "hasRequestReadScopeProvider"],
   ["apps/core/src/surface/discord/discord-adapter.ts", "classifyDiscordSurfaceNotFound"],
   ["apps/core/src/surface/bridge/bus-agent-runner/raw.ts", "isModelReasoningEffort"],
   ["apps/core/src/surface/bridge/bus-agent-runner/raw.ts", "requestRawReferencesMessage"],
@@ -613,7 +613,7 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
     "apps/core/src/github/github-user-token.ts",
     "clearGithubUserTokenSecret.captureGithubUserTokenFs.<callback@2>",
   ],
-  ["apps/core/src/surface/adapter.ts", "preserveSurfacePanic"],
+  ["packages/surface-contracts/src/adapter.ts", "preserveSurfacePanic"],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "rethrowBusToAdapterPanic"],
   ["apps/core/src/surface/bridge/bus-agent-runner/errors.ts", "rethrowBusAgentRunnerPanic"],
   ["packages/mcp/src/credential-file.ts", "credentialError"],

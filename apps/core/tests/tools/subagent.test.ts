@@ -6,7 +6,7 @@ import {
   parseCoreConfigV3ToUniversal,
 } from "@stanley2058/lilac-utils";
 
-import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
+import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { subagentTools } from "../../src/tools/subagent";
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {

@@ -11,7 +11,10 @@ import {
 } from "../../src/github/github-api";
 import * as githubAuth from "../../src/github/github-auth";
 import { RetryBudget } from "@stanley2058/lilac-utils/retry-temporary";
-import { SurfacePermissionDenied, SurfaceRateLimited } from "../../src/surface/adapter";
+import {
+  SurfacePermissionDenied,
+  SurfaceRateLimited,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { classifyGithubSurfaceError } from "../../src/surface/github/github-adapter";
 import { instantClock } from "../../../../packages/utils/tests/instant-clock";
 

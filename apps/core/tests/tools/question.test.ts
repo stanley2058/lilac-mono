@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import type { QuestionInput } from "../../src/question/question-domain";
+import type { QuestionInput } from "@stanley2058/lilac-surface-contracts/question-domain";
 import type { QuestionService } from "../../src/question/question-service";
 import { createQuestionTool } from "../../src/tools/question";
 

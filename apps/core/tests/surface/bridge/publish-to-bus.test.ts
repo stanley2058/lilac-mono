@@ -17,9 +17,9 @@ import type {
   SurfaceOperationResult,
   SurfaceOutputStream,
   TypingIndicatorSubscription,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
-import type { AdapterEvent } from "../../../src/surface/events";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type {
   ContentOpts,
   LimitOpts,
@@ -29,9 +29,9 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../../src/surface/types";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
-import { formatSurfaceMetadataLine } from "../../../src/surface/bridge/surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { TranscriptStore } from "../../../src/transcript/transcript-store";
 import {
   subscribeForTest,

@@ -1,4 +1,4 @@
-import { nativeSessionId } from "../../../src/surface/native/native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";

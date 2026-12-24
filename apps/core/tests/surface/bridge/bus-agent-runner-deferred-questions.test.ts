@@ -1,6 +1,6 @@
 import { skipReplyTool } from "../../../src/surface/discord/skip-reply";
 import type { QuestionService } from "../../../src/question/question-service";
-import type { QuestionCall } from "../../../src/question/question-domain";
+import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

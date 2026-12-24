@@ -1,9 +1,12 @@
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter, SurfaceOperationError } from "../adapter";
-import { resolveBuiltinSurfaceRequestMessageRef } from "../builtin-surface-protocols";
-import { discordSurfaceProtocol } from "./discord-surface-protocol";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationError,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { resolveBuiltinSurfaceRequestMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { discordSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/discord/discord-surface-protocol";
 import type {
   SurfaceAdapterIngress,
   SurfaceRelayDescriptor,
@@ -12,8 +15,8 @@ import type {
   SurfaceRuntimeDescriptor,
   SurfaceWorkflowProgressPort,
   WorkflowProgressOperationFailed,
-} from "../runtime-descriptor";
-import { workflowProgressOperationFailure } from "../runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { workflowProgressOperationFailure } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   createDiscordQuestionPort,
   type DiscordQuestionAnswerSource,

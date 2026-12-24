@@ -399,6 +399,7 @@ export const ACTIVE_WORKSPACES = [
   ["packages/tool-results", "@stanley2058/lilac-tool-results"],
   ["packages/utils", "@stanley2058/lilac-utils"],
   ["packages/mcp", "@stanley2058/lilac-mcp"],
+  ["packages/surface-contracts", "@stanley2058/lilac-surface-contracts"],
 ] as const;
 
 const registrationRouter = createRegistrationRouter(ACTIVE_WORKSPACES);
@@ -1641,7 +1642,7 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       {
         identity: {
-          module: "apps/core/src/surface/authenticated-request.ts",
+          module: "packages/surface-contracts/src/authenticated-request.ts",
           exportName: "projectAuthenticatedRequest",
         },
         category: "projection",
@@ -3511,7 +3512,7 @@ const TAGGED_ERROR_FORMATTERS: readonly { readonly sink: CompatibilitySink }[] =
   ...["formatBridgeLogContext", "formatBridgeTaggedErrorForLog"].map((exportName) => ({
     sink: {
       kind: "local" as const,
-      module: "apps/core/src/surface/bridge/bridge-log.ts",
+      module: "packages/surface-contracts/src/bridge-log.ts",
       exportName,
     },
   })),
@@ -3975,14 +3976,14 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/surface/authenticated-request.ts",
+            module: "packages/surface-contracts/src/authenticated-request.ts",
             exportName: "parseNativeRequestMetadata",
           },
           category: "request" as const,
         },
         {
           identity: {
-            module: "apps/core/src/surface/authenticated-request.ts",
+            module: "packages/surface-contracts/src/authenticated-request.ts",
             exportName: "parseNativeRequestEnvelope",
           },
           category: "request" as const,
@@ -4198,7 +4199,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "captureConversationThreadSqliteOperation",
           ],
           ["apps/core/src/conversation/thread-service.ts", "parseConversationThreadJson"],
-          ["apps/core/src/surface/bridge/bridge-log.ts", "formatBridgeTaggedErrorForLog"],
+          ["packages/surface-contracts/src/bridge-log.ts", "formatBridgeTaggedErrorForLog"],
           [
             "apps/core/src/surface/bridge/bus-agent-runner.ts",
             "formatBusAgentRunnerDrainFailureForLog",
@@ -4470,7 +4471,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         },
         {
           identity: {
-            module: "apps/core/src/surface/adapter.ts",
+            module: "packages/surface-contracts/src/adapter.ts",
             exportName: "hasSurfaceChannelScopeResolver",
           },
           reason:
@@ -4840,7 +4841,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "requestProjection.projectProtocolMetadata",
           "toolTargets.resolveSession",
         ].map((exportName) => ({
-          module: "apps/core/src/surface/native/native-protocol.ts",
+          module: "packages/surface-contracts/src/native/native-protocol.ts",
           exportName,
         })),
         ...["checkNativeRequestOrigin", "sameNativePrincipal"].map((exportName) => ({
@@ -5401,7 +5402,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "2f0042d30d95f9d1ad61a7fe8da9e5f306f3898e86626219f41a7b46cf9e5432";
+  "954d8811abff68b29af987c01fe2eb2c5f04c8107d0e747689d0b90e621a507b";
 
 export const architectureManifest = {
   version: 1,

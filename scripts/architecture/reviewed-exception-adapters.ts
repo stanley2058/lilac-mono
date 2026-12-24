@@ -260,7 +260,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/adapter.ts",
+      module: "packages/surface-contracts/src/adapter.ts",
       exportName: "preserveSurfacePanic",
     },
     category: "defect-supervisor",
@@ -313,7 +313,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/produced-ref-guard.ts",
+      module: "packages/surface-contracts/src/produced-ref-guard.ts",
       exportName: "signalSurfaceAdapterContractViolation",
     },
     category: "defect-supervisor",

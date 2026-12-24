@@ -28,8 +28,8 @@ import {
   resolveAgentRunModelResult,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import { ConfigFiles } from "../../../src/runtime/config-files";
-import { getBuiltinSurfaceProtocol } from "../../../src/surface/builtin-surface-protocols";
-import type { ResolvedSurfaceProtocol } from "../../../src/surface/runtime-descriptor";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { ResolvedSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,
@@ -63,7 +63,7 @@ import type { CoreToolPluginManager, BuiltLevel1Toolset } from "../../../src/plu
 import { QuestionService } from "../../../src/question/question-service";
 import { SqliteQuestionStore } from "../../../src/question/question-store";
 import type { NativeStore } from "../../../src/surface/native/store";
-import { nativeSurfaceProtocol } from "../../../src/surface/native/native-protocol";
+import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";
 
 export function integrationValue<T, E>(result: ResultType<T, E>): T {

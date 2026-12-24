@@ -1,10 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { TaggedError } from "better-result";
 
-import {
-  formatBridgeLogContext,
-  formatBridgeTaggedErrorForLog,
-} from "../../../src/surface/bridge/bridge-log";
+import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "../src/bridge-log";
 
 class BridgeTestFailure extends TaggedError("BridgeTestFailure")<{
   readonly cause: unknown;

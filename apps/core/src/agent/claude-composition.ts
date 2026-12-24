@@ -25,11 +25,11 @@ import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-pri
 import type { TranscriptStore, TranscriptSnapshot } from "../transcript/transcript-store";
 import type { WorkflowRequestPolicy } from "../workflow/workflow-request-authority";
 import type { AgentRunProfile } from "../surface/bridge/bus-agent-runner/raw";
-import type { SessionSafetyMode } from "../surface/session-policy";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,
-} from "../surface/bridge/bridge-log";
+} from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
   coreProfileExecutionScopeAuthority,
   createCoreNamedClaudeRuntime as createCoreNamedClaudeRuntimeResult,

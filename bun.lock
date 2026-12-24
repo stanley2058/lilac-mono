@@ -46,6 +46,7 @@
         "@stanley2058/lilac-mcp": "workspace:*",
         "@stanley2058/lilac-plugin-runtime": "workspace:*",
         "@stanley2058/lilac-remote-runner": "workspace:*",
+        "@stanley2058/lilac-surface-contracts": "workspace:*",
         "@stanley2058/lilac-tool-results": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
         "@stanley2058/simple-module-logger": "^0.0.4",
@@ -389,6 +390,24 @@
       "dependencies": {
         "@stanley2058/lilac-utils": "workspace:*",
         "ai": "^7.0.130",
+        "better-result": "catalog:",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+      },
+      "peerDependencies": {
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/surface-contracts": {
+      "name": "@stanley2058/lilac-surface-contracts",
+      "dependencies": {
+        "@stanley2058/lilac-agent": "workspace:*",
+        "@stanley2058/lilac-client-protocol": "workspace:*",
+        "@stanley2058/lilac-event-bus": "workspace:*",
+        "@stanley2058/lilac-plugin-runtime": "workspace:*",
+        "@stanley2058/lilac-utils": "workspace:*",
         "better-result": "catalog:",
         "zod": "^4.3.6",
       },
@@ -1143,6 +1162,8 @@
     "@stanley2058/lilac-plugin-runtime": ["@stanley2058/lilac-plugin-runtime@workspace:packages/plugin-runtime"],
 
     "@stanley2058/lilac-remote-runner": ["@stanley2058/lilac-remote-runner@workspace:apps/remote-runner"],
+
+    "@stanley2058/lilac-surface-contracts": ["@stanley2058/lilac-surface-contracts@workspace:packages/surface-contracts"],
 
     "@stanley2058/lilac-tool-bridge": ["@stanley2058/lilac-tool-bridge@workspace:apps/tool-bridge"],
 

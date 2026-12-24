@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter } from "../../src/surface/adapter";
-import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
-import type { SurfaceQuestionPort } from "../../src/surface/question";
-import { SurfaceRuntimeRegistry } from "../../src/surface/runtime-descriptor";
+import type { SurfaceAdapter } from "../src/adapter";
+import { BUILTIN_SURFACE_PROTOCOLS } from "../src/builtin-surface-protocols";
+import type { SurfaceQuestionPort } from "../src/question";
+import { SurfaceRuntimeRegistry } from "../src/runtime-descriptor";
 
 const questionPort: SurfaceQuestionPort<"discord"> = {
   present: async () =>

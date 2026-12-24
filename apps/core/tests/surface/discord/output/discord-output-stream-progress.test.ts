@@ -4,7 +4,7 @@ import {
   DiscordOutputStream,
   buildDiscordProgressLines,
 } from "../../../../src/surface/discord/output/discord-output-stream";
-import type { SurfaceToolStatusUpdate } from "../../../../src/surface/adapter";
+import type { SurfaceToolStatusUpdate } from "@stanley2058/lilac-surface-contracts/adapter";
 import { buildProgressFieldValue } from "../../../../src/surface/discord/output/embed-pusher";
 import {
   resultValue,

@@ -2,7 +2,7 @@ import type { AssistantContent, ModelMessage, ToolContent } from "ai";
 import { Result } from "better-result";
 import { z } from "zod";
 
-export { isHeartbeatSessionId } from "../heartbeat/common";
+export { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 
 export const HEARTBEAT_HANDOFF_SESSION_ID = "__heartbeat__:handoff";
 export const HEARTBEAT_HANDOFF_TOOL_RESULT_PLACEHOLDER = "[Heartbeat handoff tool result omitted]";

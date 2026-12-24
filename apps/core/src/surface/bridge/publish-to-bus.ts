@@ -8,10 +8,10 @@ import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
-import type { SurfaceAdapterEventSource } from "../adapter";
-import type { AdapterEvent } from "../events";
-import { requireDescriptorBoundAdapterEvent } from "../produced-ref-guard";
-import type { RegisteredSurfacePlatform } from "../types";
+import type { SurfaceAdapterEventSource } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import { requireDescriptorBoundAdapterEvent } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import {
   toBusEvtAdapterMessageCreated,
   toBusEvtAdapterMessageDeleted,
@@ -22,7 +22,10 @@ import {
 import { toBusDiscordCommandInvokedData } from "../discord/discord-command-projection";
 import type { TranscriptStore } from "../../transcript/transcript-store";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "./bridge-log";
+import {
+  formatBridgeLogContext,
+  formatBridgeTaggedErrorForLog,
+} from "@stanley2058/lilac-surface-contracts/bridge-log";
 
 export async function bridgeAdapterToBus(params: {
   eventSource: SurfaceAdapterEventSource;

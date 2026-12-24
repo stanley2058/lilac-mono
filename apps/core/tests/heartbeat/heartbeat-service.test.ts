@@ -20,7 +20,7 @@ import {
   HeartbeatLifecycleEventInvalid,
   startHeartbeatServiceResult,
 } from "../../src/heartbeat/heartbeat-service";
-import { getHeartbeatQuietState } from "../../src/heartbeat/common";
+import { getHeartbeatQuietState } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   startResultForTest,
   stopResultForTest,

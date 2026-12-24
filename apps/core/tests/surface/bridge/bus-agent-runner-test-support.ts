@@ -40,18 +40,18 @@ import {
   type CoreAcceptedRequestWork,
 } from "../../../src/surface/bridge/request-delivery";
 import { normalizeDiscordRaw } from "../../../src/surface/discord/discord-raw-normalizer";
-import { getBuiltinSurfaceProtocol } from "../../../src/surface/builtin-surface-protocols";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
   ResolvedSurfaceProtocol,
   SurfaceProtocolResolver,
-} from "../../../src/surface/runtime-descriptor";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   AdapterEventHandler,
   StartOutputOpts,
   SurfaceOperationResult,
   SurfaceOutputPart,
   SurfaceOutputStream,
-} from "../../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   LimitOpts,
@@ -61,9 +61,9 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import { migratedTranscriptDb } from "../../helpers/migrated-transcript-db";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import {
   subscribeForTest,
   type TestRawMessageHandler,

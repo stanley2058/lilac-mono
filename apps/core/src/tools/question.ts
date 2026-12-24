@@ -1,4 +1,4 @@
-import { nativeThreadId } from "../surface/native/native-protocol";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { tool } from "ai";
 import { Result } from "better-result";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import {
   questionAnswersSchema,
   questionToolInputSchema,
   QuestionUnavailable,
-} from "../question/question-domain";
+} from "@stanley2058/lilac-surface-contracts/question-domain";
 import type { QuestionService } from "../question/question-service";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 

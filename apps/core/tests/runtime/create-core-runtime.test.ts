@@ -57,8 +57,8 @@ import {
 import {
   BUILTIN_SURFACE_PROTOCOLS,
   resolveBuiltinSurfaceProtocolSafetyMode,
-} from "../../src/surface/builtin-surface-protocols";
-import type { SurfaceProtocolRouting } from "../../src/surface/protocol";
+} from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import type { SurfaceProtocolRouting } from "@stanley2058/lilac-surface-contracts/protocol";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
 import { applyWorkflowSchemaMigrations } from "../../src/workflow/workflow-migrations";
 

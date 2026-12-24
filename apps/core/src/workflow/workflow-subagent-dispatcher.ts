@@ -10,7 +10,7 @@ import type {
   SubagentDelegationRegistration,
   TrustedSubagentDelegationRegistration,
 } from "./subagent-delegation";
-import { HEARTBEAT_SESSION_ID } from "../heartbeat/common";
+import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import {
   adaptToolResultToHost,

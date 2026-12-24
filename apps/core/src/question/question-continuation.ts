@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import type { QuestionCall } from "./question-domain";
+import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 
 const PREFIX = "<question_result>\n";
 

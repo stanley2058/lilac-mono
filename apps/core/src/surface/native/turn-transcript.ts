@@ -1,5 +1,5 @@
-import { parseSurfaceMetadataLine } from "../bridge/surface-metadata";
-import { parseNativeRequestId } from "./native-protocol";
+import { parseSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
+import { parseNativeRequestId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 
 type TranscriptMessage = {
   readonly role: string;

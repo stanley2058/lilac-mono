@@ -39,9 +39,9 @@ import {
   SurfaceSessionMismatch,
   SurfaceUnavailable,
   SurfaceInvalidInput,
-} from "../../../src/surface/adapter";
-import type { AdapterEvent } from "../../../src/surface/events";
-import type { ContentOpts } from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
 import { toBusDiscordCommandInvokedData } from "../../../src/surface/discord/discord-command-projection";
 import { DiscordSurfaceStore } from "../../../src/surface/store/discord-surface-store";
 import {

@@ -22,7 +22,7 @@ import {
   type QuestionCallState,
   type QuestionInput,
   type QuestionPlatform,
-} from "./question-domain";
+} from "@stanley2058/lilac-surface-contracts/question-domain";
 
 type QuestionCallRow = {
   question_call_id: string;

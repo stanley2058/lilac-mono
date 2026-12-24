@@ -38,9 +38,16 @@ import {
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import type { Logger } from "@stanley2058/simple-module-logger";
-import type { SurfaceAdapter, SurfaceOperationError } from "../adapter";
-import type { MsgRefFor } from "../runtime-descriptor";
-import type { MsgRef, SurfaceMessage, SurfaceSelf } from "../types";
+import type {
+  SurfaceAdapter,
+  SurfaceOperationError,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type {
+  MsgRef,
+  SurfaceMessage,
+  SurfaceSelf,
+} from "@stanley2058/lilac-surface-contracts/types";
 import { normalizeDiscordRaw, type NormalizedDiscordRaw } from "./discord-raw-normalizer";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -59,8 +66,8 @@ import { prepareStoredMessagesForBus } from "../bridge/request-delivery/prepare-
 import {
   formatDiscordJobWakeRequestId,
   formatDiscordMessageRequestId,
-} from "../bridge/request-ids";
-import { recordRequestLatencyStage } from "../bridge/request-latency-trace";
+} from "@stanley2058/lilac-surface-contracts/request-ids";
+import { recordRequestLatencyStage } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 
 import {
   type SessionMode,
@@ -128,7 +135,10 @@ import {
   customCommandInvocationErrorText,
   type CustomCommandManager,
 } from "@stanley2058/lilac-utils/custom-command-manager";
-import { formatBridgeLogContext, formatBridgeTaggedErrorForLog } from "../bridge/bridge-log";
+import {
+  formatBridgeLogContext,
+  formatBridgeTaggedErrorForLog,
+} from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
   relayJoinsActiveRequest,
   type DiscordRelayAdmission,

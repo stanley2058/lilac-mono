@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { SurfaceMessage } from "../types";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import { selectVisibleDiscordAttachments } from "./discord-attachment";
 import { buildDiscordRichTextFromContentAndEmbeds } from "./discord-embed-text";
 import { normalizeDiscordRaw } from "./discord-raw-normalizer";

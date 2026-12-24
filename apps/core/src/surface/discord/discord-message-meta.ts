@@ -9,7 +9,10 @@ import {
 } from "discord.js";
 import { z } from "zod";
 
-import type { SurfaceSessionParticipant, SurfaceSessionParticipantActivity } from "../types";
+import type {
+  SurfaceSessionParticipant,
+  SurfaceSessionParticipantActivity,
+} from "@stanley2058/lilac-surface-contracts/types";
 import type { DiscordAttachmentMeta } from "./discord-attachment";
 import {
   buildDiscordTaggedTextFromContentAndEmbeds,

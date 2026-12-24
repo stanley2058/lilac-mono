@@ -10,12 +10,12 @@ import {
   type ResolvedModelSlot,
 } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
-import type { MsgRef, SurfaceMessage } from "../../types";
-import { formatBridgeTaggedErrorForLog } from "../../bridge/bridge-log";
+import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
+import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
   escapeSurfaceMetadataTags,
   formatSurfaceMetadataLine,
-} from "../../bridge/surface-metadata";
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
 export type RouterGateContextMode = "active-batch" | "direct-reply-mention-disambiguation";
 

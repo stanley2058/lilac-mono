@@ -12,7 +12,7 @@ import {
   type SurfaceReplyChainPlanOptions,
   type SurfaceSendPreparationInput,
   type TypingIndicatorSubscription,
-} from "../../src/surface/adapter";
+} from "../src/adapter";
 import type {
   ContentOpts,
   DiscordMsgRef,
@@ -32,9 +32,9 @@ import type {
   SurfaceSelf,
   SurfaceSession,
   SurfaceSessionParticipantsResult,
-} from "../../src/surface/types";
+} from "../src/types";
 import type { RequestContext as PluginRequestContext } from "@stanley2058/lilac-plugin-runtime";
-import type { RequestContext as CoreRequestContext } from "../../src/tool-server/types";
+import type { RequestContext as CoreRequestContext } from "../src/server-tool";
 
 const SESSION_REF_FIXTURES = {
   discord: { platform: "discord", channelId: "discord-channel" },

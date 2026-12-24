@@ -8,7 +8,7 @@ import { QuestionService } from "../../question/question-service";
 import { SqliteQuestionStore } from "../../question/question-store";
 import { NativeStore } from "./store";
 import { NativeQuestions } from "./questions";
-import { nativeSurfaceProtocol } from "./native-protocol";
+import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

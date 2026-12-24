@@ -16,7 +16,7 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
 } from "../../../packages/event-bus/tests/helpers/result-raw-bus";
-import type { RequestContext } from "../src/tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { Attachment } from "../src/tool-server/tools/attachment";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { Result } from "better-result";

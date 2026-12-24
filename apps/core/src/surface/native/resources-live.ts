@@ -1,5 +1,5 @@
 import { parseReferenceHref } from "@stanley2058/lilac-client-protocol";
-import { nativeSessionId } from "./native-protocol";
+import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent } from "mdast";
 import { realpath } from "node:fs/promises";
@@ -16,7 +16,7 @@ import {
 } from "@stanley2058/lilac-fs/attachment-utils";
 import { parseSshCwdTarget } from "../../ssh/ssh-cwd";
 import { remoteReadFileBytes } from "../../tools/fs/remote-fs";
-import type { SessionSafetyMode } from "../session-policy";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeThreadRecord, NativeUser } from "./codec";
 import { NATIVE_TEXT_PREVIEW_BYTES, textPreview } from "./resource-preview";
 import { nativeFailure, type NativeStoreFailure } from "./errors";

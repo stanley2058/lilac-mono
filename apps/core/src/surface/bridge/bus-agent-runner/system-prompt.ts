@@ -9,8 +9,8 @@ import {
 
 import type { AgentRunProfile } from "./raw";
 import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
-import type { SurfaceMetadataMessage } from "../surface-metadata";
-import type { SessionSafetyMode } from "../../session-policy";
+import type { SurfaceMetadataMessage } from "@stanley2058/lilac-surface-contracts/surface-metadata";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   appendAdditionalSessionMemoBlock,
   appendConfiguredAliasPromptBlock,

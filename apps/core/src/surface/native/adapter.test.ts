@@ -1,4 +1,4 @@
-import type { RequestContext } from "../../tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { HEARTBEAT_LEVEL2_CALLABLES } from "../../tool-server/request-control-authority";
 import { createToolServer } from "../../tool-server/create-tool-server";
 import { SqliteTranscriptStore } from "../../transcript/transcript-store";
@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import { Result } from "better-result";
 import type { WorkflowCard } from "@stanley2058/lilac-client-protocol";
 import { Surface } from "../../tool-server/tools/surface";
-import { SurfaceRuntimeRegistry } from "../runtime-descriptor";
+import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { NativeSurfaceAdapter } from "./adapter";
 import { NativeStore } from "./store";
 import { NativeSurfaceStore, ReactorNameBudget } from "./store-surface";

@@ -1,7 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAction } from "../types";
+import type { SurfaceAction } from "@stanley2058/lilac-surface-contracts/types";
 
 const ACTION_PREFIX = "lilac_action:v1:";
 const CUSTOM_ID_MAX_LENGTH = 100;

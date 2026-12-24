@@ -181,6 +181,7 @@ COPY packages/fs/package.json packages/fs/package.json
 COPY packages/plugin-runtime/package.json packages/plugin-runtime/package.json
 COPY packages/tool-results/package.json packages/tool-results/package.json
 COPY packages/mcp/package.json packages/mcp/package.json
+COPY packages/surface-contracts/package.json packages/surface-contracts/package.json
 COPY packages/utils/package.json packages/utils/package.json
 COPY patches patches
 
@@ -288,6 +289,7 @@ COPY packages/plugin-runtime packages/plugin-runtime
 COPY apps/remote-runner/index.ts apps/remote-runner/package.json apps/remote-runner/
 COPY packages/tool-results packages/tool-results
 COPY packages/mcp packages/mcp
+COPY packages/surface-contracts packages/surface-contracts
 COPY packages/utils packages/utils
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 COPY --from=native-launcher /build/tools /app/apps/tool-bridge/dist/tools

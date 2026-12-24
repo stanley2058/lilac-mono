@@ -15,7 +15,7 @@ import {
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
 
-import type { RequestContext } from "../../src/tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
 import { writeWorkflowValueArtifact } from "../../src/workflow/workflow-artifact-store";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";

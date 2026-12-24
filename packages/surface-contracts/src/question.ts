@@ -7,11 +7,7 @@ import type {
   SessionRefFor,
   SurfacePrincipal,
 } from "./types";
-import type {
-  QuestionRequest,
-  QuestionHandle,
-  QuestionServiceError,
-} from "../question/question-domain";
+import type { QuestionRequest, QuestionHandle, QuestionServiceError } from "./question-domain";
 
 export type SurfaceQuestionOption = {
   readonly index: number;

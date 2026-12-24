@@ -1,8 +1,8 @@
 import { TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import type { SurfaceOperationError } from "../surface/adapter";
-import type { MsgRefFor } from "../surface/types";
+import type { SurfaceOperationError } from "./adapter";
+import type { MsgRefFor } from "./types";
 
 export const questionOptionSchema = z.strictObject({
   id: z.string().min(1).max(80),

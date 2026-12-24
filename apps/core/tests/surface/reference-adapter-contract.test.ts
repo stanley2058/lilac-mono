@@ -9,13 +9,13 @@ import {
   SurfaceSessionMismatch,
   type SurfaceAdapter,
   type SurfaceOperationError,
-} from "../../src/surface/adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   BUILTIN_SURFACE_PROTOCOLS,
   inferBuiltinSurfaceToolRequestTarget,
   projectBuiltinSurfaceMessageRef,
   resolveBuiltinSurfaceRequestMessageRef,
-} from "../../src/surface/builtin-surface-protocols";
+} from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { bridgeBusToAdapter } from "../../src/surface/bridge/subscribe-from-bus";
 import { DiscordAdapter } from "../../src/surface/discord/discord-adapter";
 import {
@@ -34,9 +34,9 @@ import {
   type RegisteredBoundSurfaceRuntimeDescriptor,
   type RegisteredSurfacePlatform,
   type RegisteredSurfaceRuntimeDescriptor,
-} from "../../src/surface/runtime-descriptor";
-import type { MsgRef, SessionRef } from "../../src/surface/types";
-import type { ReplyTargetResolution } from "../../src/surface/protocol";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
+import type { ReplyTargetResolution } from "@stanley2058/lilac-surface-contracts/protocol";
 import { DiscordOutputStream } from "../../src/surface/discord/output/discord-output-stream";
 import { GithubOutputStream } from "../../src/surface/github/output/github-output-stream";
 import { clearGithubAck, getGithubAck, setGithubAck } from "../../src/github/github-state";

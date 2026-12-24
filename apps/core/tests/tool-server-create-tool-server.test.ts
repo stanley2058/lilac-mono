@@ -19,7 +19,11 @@ import {
   type ToolServerOptions,
   type ToolServerHealthSnapshot,
 } from "../src/tool-server/create-tool-server";
-import type { RequestContext, ServerTool, ServerToolListResult } from "../src/tool-server/types";
+import type {
+  RequestContext,
+  ServerTool,
+  ServerToolListResult,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
   HEARTBEAT_LEVEL2_CALLABLES,
   RequestControlAuthority,
@@ -27,7 +31,7 @@ import {
 import { requestInvocationCwd } from "../src/tool-server/request-invocation-cwd";
 import { decodeToolInput } from "@stanley2058/lilac-plugin-runtime";
 import { SSH } from "../src/tool-server/tools/ssh";
-import type { AuthenticatedRequestProjection } from "../src/surface/authenticated-request";
+import type { AuthenticatedRequestProjection } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 
 const originalMemoryUsage = process.memoryUsage;
 const TEST_OPERATOR_TOKEN = "tool-server-test-operator";

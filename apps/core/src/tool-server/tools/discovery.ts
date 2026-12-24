@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { NativeSearchService } from "../../surface/native/search";
 import { nativeSearchToolAsync, isNativeSearchContext } from "./native-search-tools";
 import { serverToolFailure, type ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+  type ServerToolCallOptions,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
   DISCOVERY_LIMIT_MAX,

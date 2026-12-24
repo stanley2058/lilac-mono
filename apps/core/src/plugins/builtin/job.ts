@@ -1,7 +1,7 @@
 import { resolveSubagentPermissionProfile } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { isHeartbeatSessionId } from "../../heartbeat/common";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { canWakeJobPlatform } from "../../jobs/job-domain";
 import type { BackgroundJobModes } from "../../tools/bash-background";
 import { createJobTool, formatJobToolArgs, JobToolUnavailable } from "../../tools/job";

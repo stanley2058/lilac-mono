@@ -9,7 +9,7 @@ import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
 import { nativeStoreTransaction, type NativeMessageLink, type NativeStoreError } from "./store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
-import type { SessionSafetyMode } from "../session-policy";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeOutputPublisher } from "./output";
 import { createNativeTitleGeneration, type NativeTitleGenerator } from "./title-generation";
 import { createNativeVoice } from "./voice";
@@ -45,8 +45,8 @@ import type { ConversationThreadToolService } from "../../conversation/thread-se
 import type { McpRegistryApi } from "@stanley2058/lilac-mcp/registry-types";
 import type { CoreResourceService } from "../../resource";
 import type { SqliteTranscriptStore } from "../../transcript/transcript-store";
-import type { SurfaceAdapterResolver } from "../runtime-descriptor";
-import { parseNativeRequestEnvelope } from "../authenticated-request";
+import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
 import { agentIdentity } from "./identity";
 import { NativeCatalogService } from "./catalogs";
@@ -61,7 +61,10 @@ import { createNativeOperator, NATIVE_OPERATOR_PORT } from "./operator";
 import type { NativeAuthenticator } from "./auth";
 import { createNativeMetrics } from "./metrics";
 import type { NativeInstallation } from "./installation";
-import { nativeSessionId, nativeThreadId } from "./native-protocol";
+import {
+  nativeSessionId,
+  nativeThreadId,
+} from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createNativeOutputPublisher, createNativeBusOutputSink } from "./output";
 import { projectNativeOutput } from "./output-projection";
 import { HtmlPreviewReply, NativeHtmlPreviews } from "./html-preview";

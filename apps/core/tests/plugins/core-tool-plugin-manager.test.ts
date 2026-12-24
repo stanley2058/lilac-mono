@@ -21,9 +21,9 @@ import { selectedLevel1ToolNames } from "../../src/surface/bridge/bus-agent-runn
 import type { ConversationThreadToolService } from "../../src/conversation/thread-service";
 import type { DiscoveryService } from "../../src/discovery/discovery-service";
 import { DurableWorkflowStore } from "../../src/workflow/durable-workflow-store";
-import type { SurfaceAdapter } from "../../src/surface/adapter";
-import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
-import { SurfaceRuntimeRegistry } from "../../src/surface/runtime-descriptor";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
+import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   configSnapshot,
   FakeClientFactory,

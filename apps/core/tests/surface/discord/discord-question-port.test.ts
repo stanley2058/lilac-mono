@@ -1,14 +1,19 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter } from "../../../src/surface/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   createDiscordQuestionPort,
   DISCORD_QUESTION_ACTIVE_COLOR,
   DISCORD_QUESTION_CANCELLED_COLOR,
   DISCORD_QUESTION_INTERRUPTED_COLOR,
 } from "../../../src/surface/discord/discord-question-port";
-import type { ContentOpts, MsgRef, SendOpts, SessionRef } from "../../../src/surface/types";
+import type {
+  ContentOpts,
+  MsgRef,
+  SendOpts,
+  SessionRef,
+} from "@stanley2058/lilac-surface-contracts/types";
 
 describe("Discord question port", () => {
   it("posts an indexed card as a reply to the current turn", async () => {

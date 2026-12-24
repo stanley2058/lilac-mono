@@ -9,14 +9,14 @@ import {
   type QuestionActionToken,
   type QuestionInput,
   QuestionStoreFailed,
-} from "../../src/question/question-domain";
+} from "@stanley2058/lilac-surface-contracts/question-domain";
 import {
   QUESTION_INACTIVITY_TIMEOUT_MS,
   QuestionService,
 } from "../../src/question/question-service";
 import { SqliteQuestionStore } from "../../src/question/question-store";
-import { SurfaceUnavailable } from "../../src/surface/adapter";
-import { BUILTIN_SURFACE_PROTOCOLS } from "../../src/surface/builtin-surface-protocols";
+import { SurfaceUnavailable } from "@stanley2058/lilac-surface-contracts/adapter";
+import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
   SurfaceQuestionAnswerHandler,
   SurfaceQuestionActivityHandler,
@@ -24,9 +24,9 @@ import type {
   SurfaceQuestionInteractionUpdate,
   SurfaceQuestionPort,
   SurfaceQuestionPrompt,
-} from "../../src/surface/question";
-import type { SurfaceQuestionResolver } from "../../src/surface/runtime-descriptor";
-import type { MsgRefFor, SessionRefFor } from "../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/question";
+import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { MsgRefFor, SessionRefFor } from "@stanley2058/lilac-surface-contracts/types";
 
 const temporaryDirectories: string[] = [];
 

@@ -18,7 +18,10 @@ import {
   composeSingleMessageWithLineage as composeSingleMessageWithLineageResult,
 } from "../../../src/surface/discord/request-composition";
 import { validateCorePrimaryLineageAtRunnerIntake } from "../../../src/surface/bridge/bus-agent-runner/lineage";
-import type { SurfaceOperationResult, SurfaceOutputStream } from "../../../src/surface/adapter";
+import type {
+  SurfaceOperationResult,
+  SurfaceOutputStream,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   LimitOpts,
@@ -28,13 +31,13 @@ import type {
   SurfaceMessage,
   SurfaceSelf,
   SurfaceSession,
-} from "../../../src/surface/types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
 } from "../../../src/transcript/transcript-store";
 import { hashCanonicalStoredMessagesV2 } from "../../../src/transcript/transcript-persistence-codec";
-import { SurfaceAdapterTestBase } from "../../helpers/surface-adapter-test-base";
+import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { CoreResourceService, ResourceOriginAdapterRegistry } from "../../../src/resource";
 

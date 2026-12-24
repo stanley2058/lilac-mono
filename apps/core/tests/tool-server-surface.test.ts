@@ -12,20 +12,20 @@ import {
   type SurfaceAdapter,
   type SurfaceChannelScope,
   type SurfaceOperationResult,
-} from "../src/surface/adapter";
-import { BUILTIN_SURFACE_PROTOCOLS } from "../src/surface/builtin-surface-protocols";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import {
   GithubAdapter,
   type GithubAdapterApi as GithubSurfaceApi,
 } from "../src/surface/github/github-adapter";
-import { createDescriptorBoundSurfaceAdapter } from "../src/surface/produced-ref-guard";
-import { SurfaceRuntimeRegistry } from "../src/surface/runtime-descriptor";
+import { createDescriptorBoundSurfaceAdapter } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
+import { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { GITHUB_AGENT_COMMENT_MARKER } from "../src/github/github-comment-marker";
 import {
   DiscordSearchService,
   DiscordSearchStore,
 } from "../src/surface/store/discord-search-store";
-import type { RequestContext } from "../src/tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { SqliteTranscriptStore, type TranscriptStore } from "../src/transcript/transcript-store";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,8 +40,8 @@ import type {
   SurfaceSelf,
   SurfaceSessionParticipantsResult,
   SurfaceSession,
-} from "../src/surface/types";
-import { SurfaceAdapterTestBase } from "./helpers/surface-adapter-test-base";
+} from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterTestBase } from "../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 
 function testConfig(input: unknown): CoreConfig {
   const cfg = parseCoreConfigV1ToUniversal(input);

@@ -6,7 +6,7 @@ import {
   parseSurfaceMetadataLine,
   stripLeadingSurfaceMetadataLine,
   stripSurfaceMetadataLines,
-} from "../../../src/surface/bridge/surface-metadata";
+} from "../src/surface-metadata";
 
 describe("surface metadata protocol", () => {
   it("roundtrips metadata lines", () => {

@@ -8,7 +8,7 @@ import {
   type DiscoverySearchInput,
   type DiscoverySearchResult,
 } from "../../discovery/discovery-service";
-import type { RequestContext } from "../../tool-server/types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import { NativeStore, type NativeStoreResult, type NativeStoreError } from "./store";
 import {
@@ -16,7 +16,7 @@ import {
   type NativeSearchInput,
   type NativeSearchMessage,
 } from "./store-search";
-import { nativeThreadId } from "./native-protocol";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { nativeFailure } from "./errors";
 
 type SearchHit = {

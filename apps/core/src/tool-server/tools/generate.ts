@@ -5,7 +5,7 @@ import {
   type RequestContext,
   type ServerTool,
   type ServerToolCallOptions,
-} from "../types";
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
   serverToolFailure,
   type ServerToolFailure,

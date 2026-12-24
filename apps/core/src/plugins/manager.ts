@@ -59,7 +59,7 @@ import {
   type CoreLevel1ToolSpec,
   type CoreToolPluginRuntime,
 } from "./types";
-import type { RegisteredSurfacePlatform } from "../surface/types";
+import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 
 function isStructurallyAllowed(
   specName: string,

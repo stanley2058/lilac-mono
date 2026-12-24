@@ -1,7 +1,7 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { expect, test } from "bun:test";
 
-import type { SurfaceThreadControlPort } from "../../../src/surface/thread-control";
+import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
 
 type Fixture = Awaited<ReturnType<typeof createNativeIntegrationFixture>>;

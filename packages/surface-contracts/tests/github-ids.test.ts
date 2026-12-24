@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { githubMessageUrl, githubReplyPrefix, githubWebBaseUrl } from "../../src/github/github-ids";
+import { githubMessageUrl, githubReplyPrefix, githubWebBaseUrl } from "../src/github/github-ids";
 
 describe("githubWebBaseUrl", () => {
   it("defaults to github.com", () => {

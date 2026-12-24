@@ -1,6 +1,6 @@
 import type { Client } from "discord.js";
 import { type Result as ResultType } from "better-result";
-import type { SurfaceAttachment } from "../../../../src/surface/types";
+import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 
 export function resultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;

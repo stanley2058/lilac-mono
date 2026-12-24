@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 
-import type { AdapterEventHandler } from "../../../src/surface/adapter";
-import type { AdapterEvent } from "../../../src/surface/events";
+import type { AdapterEventHandler } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import { startDiscordSearchIndexer } from "../../../src/surface/discord/discord-search-indexer";
 import type {
   DiscordSearchIndexedMessage,
   DiscordSearchMessageMutation,
 } from "../../../src/surface/store/discord-search-store";
-import type { SurfaceMessage } from "../../../src/surface/types";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
 class FakeAdapter {
   handler: AdapterEventHandler | null = null;

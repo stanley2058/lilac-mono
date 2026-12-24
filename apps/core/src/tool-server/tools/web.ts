@@ -15,7 +15,11 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 
-import { defineServerTool, type RequestContext, type ServerTool } from "../types";
+import {
+  defineServerTool,
+  type RequestContext,
+  type ServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
   createDefaultWebSearchProviders,
   resolveWebSearchProvider,

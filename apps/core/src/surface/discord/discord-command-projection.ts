@@ -1,7 +1,10 @@
 import type { CmdRequestMessageData } from "@stanley2058/lilac-event-bus";
 
-import type { AdapterEvent } from "../events";
-import { escapeSurfaceMetadataTags, formatSurfaceMetadataLine } from "../bridge/surface-metadata";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
+import {
+  escapeSurfaceMetadataTags,
+  formatSurfaceMetadataLine,
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
 type DiscordCommandInvokedEvent = Extract<AdapterEvent, { type: "adapter.command.invoked" }>;
 

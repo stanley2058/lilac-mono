@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { SurfaceAttachment } from "../../../../src/surface/types";
+import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import { DiscordOutputStream } from "../../../../src/surface/discord/output/discord-output-stream";
 import {
   resultValue,

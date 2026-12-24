@@ -4,7 +4,7 @@ import {
 } from "../../src/surface/bridge/agent-run-journal";
 import { describe, expect, test } from "bun:test";
 import { QuestionContinuation } from "../../src/question/question-continuation";
-import type { QuestionCall } from "../../src/question/question-domain";
+import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 
 const call: QuestionCall = {
   questionCallId: "q1",

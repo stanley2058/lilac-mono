@@ -59,8 +59,8 @@ import type {
   SurfaceReactionDetail,
   SurfaceSelf,
   SurfaceSession,
-} from "../types";
-import type { AdapterEvent } from "../events";
+} from "@stanley2058/lilac-surface-contracts/types";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import {
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
@@ -80,12 +80,12 @@ import {
   type StartOutputOpts,
   type StartTypingOpts,
   type SurfaceAdapter,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   settleSurfaceFallback,
   type SurfaceChannelScope,
   type SurfaceFallbackCapture,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordEntityMapper, type EntityMapper } from "../../entity/entity-mapper";
 import { DiscordSurfaceStore, type DbDiscordMessageRelation } from "../store/discord-surface-store";
 import { splitByDiscordWindowOldestToNewest } from "./merge-window";
@@ -107,7 +107,7 @@ import type {
   SurfaceQuestionActivity,
   SurfaceQuestionActivityHandler,
   SurfaceQuestionInteractionUpdate,
-} from "../question";
+} from "@stanley2058/lilac-surface-contracts/question";
 
 const discordNotFoundErrorSchema = z
   .object({ code: z.union([z.literal(10_003), z.literal(10_008)]) })
@@ -248,10 +248,13 @@ export function classifyDiscordSurfaceNotFound(
   const classified = classifyDiscordSurfaceError("read-message", error, message);
   return classified instanceof SurfaceMessageNotFound ? classified : null;
 }
-import { isDiscordChannelAllowed } from "./discord-allowlist";
+import { isDiscordChannelAllowed } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import { buildDiscordSessionDividerText } from "./discord-session-divider";
-import { formatDiscordMessageRequestId, formatDiscordSlashRequestId } from "../bridge/request-ids";
-import { beginDiscordMessageLatencyTrace } from "../bridge/request-latency-trace";
+import {
+  formatDiscordMessageRequestId,
+  formatDiscordSlashRequestId,
+} from "@stanley2058/lilac-surface-contracts/request-ids";
+import { beginDiscordMessageLatencyTrace } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 import {
   hasExplicitDiscordUserMentionInContent,
   isExplicitDiscordUserMention,
@@ -292,7 +295,10 @@ import {
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
-import { THREAD_SEND_DISPOSITIONS, type ThreadSendResult } from "../thread-control";
+import {
+  THREAD_SEND_DISPOSITIONS,
+  type ThreadSendResult,
+} from "@stanley2058/lilac-surface-contracts/thread-control";
 import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayBody,
@@ -1369,7 +1375,11 @@ export class DiscordAdapter
   async startOutput(
     sessionRef: SessionRef,
     opts?: StartOutputOpts,
-  ): Promise<SurfaceOperationResult<import("../adapter").SurfaceOutputStream>> {
+  ): Promise<
+    SurfaceOperationResult<
+      import("@stanley2058/lilac-surface-contracts/adapter").SurfaceOutputStream
+    >
+  > {
     const refResult = discordSessionRefResult("start-output", sessionRef);
     const refError = refResult.match({ ok: () => null, err: (error) => error });
     if (refError) return Result.err(refError);
@@ -1448,7 +1458,11 @@ export class DiscordAdapter
   async startTyping(
     sessionRef: SessionRef,
     opts?: StartTypingOpts,
-  ): Promise<SurfaceOperationResult<import("../adapter").TypingIndicatorSubscription>> {
+  ): Promise<
+    SurfaceOperationResult<
+      import("@stanley2058/lilac-surface-contracts/adapter").TypingIndicatorSubscription
+    >
+  > {
     const refResult = discordSessionRefResult("start-typing", sessionRef);
     const refError = refResult.match({ ok: () => null, err: (error) => error });
     if (refError) return Result.err(refError);

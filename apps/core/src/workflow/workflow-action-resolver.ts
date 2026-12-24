@@ -16,12 +16,12 @@ import { DurableWorkflowStore, type WorkflowActionOutboxEntry } from "./durable-
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { sha256 } from "./workflow-definition";
 import { findWorkflowProgressPort } from "./workflow-progress-projector";
-import type { MsgRef } from "../surface/types";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type {
   ResolvedSurfaceProtocol,
   SurfaceProtocolResolver,
-} from "../surface/runtime-descriptor";
-import type { SurfaceRefInvalid } from "../surface/protocol";
+} from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
+import type { SurfaceRefInvalid } from "@stanley2058/lilac-surface-contracts/protocol";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const ACTION_FAILED_TEXT = "Your choice could not be stored. Please choose again.";

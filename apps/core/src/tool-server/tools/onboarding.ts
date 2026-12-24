@@ -57,7 +57,11 @@ import {
   resolvePromptDir,
   seedCoreConfig,
 } from "@stanley2058/lilac-utils";
-import { defineServerTool, type ServerTool, type ServerToolCallOptions } from "../types";
+import {
+  defineServerTool,
+  type ServerTool,
+  type ServerToolCallOptions,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
   clearGithubAppSecret,

@@ -11,9 +11,9 @@ import {
   SurfaceUnavailable,
   type SurfaceAdapter,
   type SurfaceOperation,
-} from "../adapter";
-import { formatDiscordMessageRequestId } from "../bridge/request-ids";
-import { nativeThreadId } from "../native/native-protocol";
+} from "@stanley2058/lilac-surface-contracts/adapter";
+import { formatDiscordMessageRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import {
   boundTimelineText,
   pageTimeline,
@@ -25,14 +25,14 @@ import {
   type ThreadReadResult,
   type ThreadSendResult,
   type ThreadTimelineItem,
-} from "../thread-control";
-import type { SurfaceToolTargetRouting } from "../protocol";
-import type { SessionRef, SurfaceMessage } from "../types";
+} from "@stanley2058/lilac-surface-contracts/thread-control";
+import type { SurfaceToolTargetRouting } from "@stanley2058/lilac-surface-contracts/protocol";
+import type { SessionRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import {
   bestEffortAliasForDiscordChannelId,
   discordToolTargetRouting,
   parseDiscordMessageTarget,
-} from "./discord-tool-targets";
+} from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import {
   discordRelayNonce,
   formatDiscordRelayText,

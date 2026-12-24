@@ -41,7 +41,7 @@ import {
 } from "../../src/surface/store/discord-search-store";
 import { migratedSearchDb } from "../helpers/migrated-search-db";
 import { DiscordSurfaceStore } from "../../src/surface/store/discord-surface-store";
-import type { SurfaceMessage } from "../../src/surface/types";
+import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import {
   ConversationThread,
   resolveConversationThreadSummarizationToolOperation,

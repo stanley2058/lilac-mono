@@ -7,7 +7,7 @@ import {
   type ModelReasoningEffort,
 } from "@stanley2058/lilac-utils";
 
-import { getBuiltinSurfaceProtocol } from "../surface/builtin-surface-protocols";
+import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import {
   buildSubagentDelegationRegistration,
   type TrustedSubagentDelegationRegistration,

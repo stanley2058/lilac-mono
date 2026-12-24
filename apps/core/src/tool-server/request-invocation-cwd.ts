@@ -1,4 +1,4 @@
-import type { RequestContext } from "./types";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 const invocationCwdByContext = new WeakMap<RequestContext, string>();
 

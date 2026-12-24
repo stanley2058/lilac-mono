@@ -32,7 +32,7 @@ import {
   projectStoredMessagesV1,
   type StoredMessageProjectionError,
 } from "../transcript/stored-message-materialization";
-import type { BridgeLogContext } from "../surface/bridge/bridge-log";
+import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 
 const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
 const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;

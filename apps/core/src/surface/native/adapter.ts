@@ -7,8 +7,8 @@ import {
   type WorkflowCard,
 } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import type { RequestContext } from "../../tool-server/types";
-import { nativeThreadId } from "./native-protocol";
+import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
+import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { DurableResolvedModelRequest } from "@stanley2058/lilac-utils";
 import {
   SurfaceInvalidInput,
@@ -32,7 +32,7 @@ import {
   type SurfaceReplyChainPlanOptions,
   type SurfaceSendPreparationInput,
   type TypingIndicatorSubscription,
-} from "../adapter";
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
   LimitOpts,
@@ -46,7 +46,7 @@ import type {
   SurfaceSelf,
   SurfaceSession,
   SurfaceSessionParticipantsResult,
-} from "../types";
+} from "@stanley2058/lilac-surface-contracts/types";
 import type { NativeResourceService, NativeResourceError } from "./resources";
 import type { NativeStore, NativeStoreError } from "./store";
 import type { NativeSurfaceStore, NativeSurfaceMessage } from "./store-surface";
@@ -1020,7 +1020,7 @@ class NativeOutputStream implements SurfaceOutputStream {
       parts: DisplayMessage["parts"],
     ) => SurfaceOperationResult<MsgRef>,
     private readonly attach: (
-      attachment: import("../types").SurfaceAttachment,
+      attachment: import("@stanley2058/lilac-surface-contracts/types").SurfaceAttachment,
     ) => Promise<SurfaceOperationResult<DisplayMessage["parts"][number]>>,
     private readonly options: StartOutputOpts | undefined,
     private readonly mode: "paragraph" | "complete",
