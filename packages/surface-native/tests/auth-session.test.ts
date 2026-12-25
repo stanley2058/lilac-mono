@@ -12,7 +12,7 @@ import { createNativeSessionAuthenticator } from "../src/auth-session";
 import { createNativeGateway } from "../src/gateway";
 import { NativePush } from "../src/push";
 import type { NativeRpcServices } from "../src/rpc";
-import { nativeViewer } from "../src/rpc-services";
+import { nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const origin = "http://localhost";
@@ -577,7 +577,7 @@ test("the gateway sets the cookie, opens sockets with it, and closes them all on
     webSessions: auth,
     publicAuth: { provider: "clerk" },
     services: {} as NativeRpcServices,
-    getViewer: (id) => store.getUser(id).map(nativeViewer),
+    getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
     reportFatalError: (error) => {
       throw error;
     },

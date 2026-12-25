@@ -48,7 +48,7 @@ import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transc
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
-import { agentIdentity } from "@stanley2058/lilac-native-store/identity";
+import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
@@ -70,7 +70,7 @@ import { projectNativeOutput } from "./output-projection";
 import { HtmlPreviewReply, NativeHtmlPreviews } from "./html-preview";
 import { NativeResourceService } from "./resources";
 import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "./resources-live";
-import { createNativeRpcServices, nativeViewer } from "./rpc-services";
+import { createNativeRpcServices } from "./rpc-services";
 import { createNativeSurfaceRuntimeDescriptor } from "./runtime-descriptor";
 import { createNativeThreadControl } from "./thread-control";
 import type { NativeRunnerRequest, ResolveNativeRunModel } from "./runner-port";
@@ -421,7 +421,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     ...(webSessions ? { webSessions } : {}),
     ...(options.mcpOAuthCallback ? { mcpOAuthCallback: options.mcpOAuthCallback } : {}),
     services,
-    getViewer: (id) => store.getUser(id).map(nativeViewer),
+    getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
     resources: {
       async handle(request, actorId) {
         return (
@@ -444,7 +444,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         publicAuth: { provider: "local" },
         operatorSession: operator.handle,
         services,
-        getViewer: (id) => store.getUser(id).map(nativeViewer),
+        getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
         resources: { handle: (request, actorId) => resources.handle(request, actorId) },
       })
     : undefined;
@@ -575,7 +575,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         if (!failure) continue;
         if (failure._tag === "NativeStoreFailure" && failure.code === "sqlite")
           return Result.err(failure);
-        options.warn?.(
+        options.warn(
           "Native deferred send was not linked to its request",
           nativeFailure("invalid", `Deferred send ${id}: ${failure.message}`),
         );

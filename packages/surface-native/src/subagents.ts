@@ -510,8 +510,7 @@ export class NativeSubagents {
         runId: run.runId,
         requestId: input.requestId,
         messages: [...history, ...prompt],
-        taskTitle:
-          run.completionTarget.kind === "live_parent" ? run.completionTarget.title : undefined,
+        taskTitle: run.completionTarget.title,
         titlePrompt: input.prompt,
         state: "running",
         startedAt: run.startedAt ?? run.createdAt,

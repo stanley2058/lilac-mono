@@ -944,7 +944,6 @@ export class NativeResourceService {
     const result = await this.openHttpResource(actorId, resourceId, request.signal);
     if (result.isErr()) return resourceFailureResponse(result.error);
     const read = result.value;
-    if (!read) return new Response(null, { status: 404 });
     if (resourceMatch?.[2] === "/preview") {
       const preview = await readPreviewPrefix(read.stream);
       return preview
