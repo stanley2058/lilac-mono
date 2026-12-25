@@ -36,7 +36,7 @@ export const DEFAULT_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 // Map prevents Object.prototype lookups (e.g. "constructor", "toString").
-const BUILTIN_TOOL_ARG_KEYS = new Map<string, ReadonlySet<string>>([
+export const BUILTIN_TOOL_ARG_KEYS = new Map<string, ReadonlySet<string>>([
   [
     "bash",
     new Set([
