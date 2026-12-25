@@ -96,15 +96,16 @@ async function runRequest(request: ThreadMaterializerWorkerRequest): Promise<voi
     );
   }
   const failure = new ThreadMaterializerWorkerRequestFailed({
-    message: "Conversation thread materializer worker request failed",
+    message: `Conversation thread materializer worker request failed: ${settled.reason.message}`,
   });
+  const logged = formatTaggedErrorForLog(failure);
   logger.error("conversation thread channel materialization worker request failed", {
     requestId: request.id,
     requestType: request.type,
     durationMs: Date.now() - startedAt,
-    ...formatTaggedErrorForLog(failure),
+    ...logged,
   });
-  respond({ id: request.id, ok: false, error: failure.message });
+  respond({ id: request.id, ok: false, error: logged.errorMessage });
 }
 
 startWorkerMemoryWatchdog({
