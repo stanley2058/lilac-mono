@@ -773,344 +773,246 @@ const WAVE_2_RESULT_DECODERS = new Map<string, readonly ResultDecoderRegistratio
   ],
 ]);
 
-const UTILS_CODEX_TOKENS_PERSISTED_CODEC = {
-  identity: { module: "codex-oauth.ts", exportName: "decodeCodexTokens" },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "tests/helpers/codex-oauth-cases.ts",
-    exportName: "codexTokensCodecCases",
+/** The fixture catalog of each codec, and the provenances it returns besides `current`. */
+type PersistedCodecs = Readonly<
+  Record<string, readonly [cases: string, ...(readonly ("migrated" | "missing-defaulted")[])]>
+>;
+
+const PERSISTED_CODEC_MODULES: readonly {
+  readonly module: string;
+  readonly fixtureModule: string;
+  readonly codecs: PersistedCodecs;
+}[] = [
+  {
+    module: "packages/utils/codex-oauth.ts",
+    fixtureModule: "packages/utils/tests/helpers/codex-oauth-cases.ts",
+    codecs: { decodeCodexTokens: ["codexTokensCodecCases", "migrated", "missing-defaulted"] },
   },
-  provenance: ["current", "migrated", "missing-defaulted"],
-} as const satisfies PersistedCodecRegistration;
-
-const UTILS_CODEX_TOKENS_PERSISTED_CONSUMER = {
-  identity: { module: "codex-oauth.ts", exportName: "readCodexTokensResult" },
-  codecs: [UTILS_CODEX_TOKENS_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER = {
-  identity: { module: "src/providers.ts", exportName: "readExistingCodexLogin" },
-  codecs: [{ package: "@stanley2058/lilac-utils", ...UTILS_CODEX_TOKENS_PERSISTED_CODEC.identity }],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_NATIVE_RECORD_PERSISTED_CODEC = {
-  identity: {
+  {
     module: "packages/native-store/src/codec.ts",
-    exportName: "decodeNativeRecord",
+    fixtureModule: "packages/native-store/tests/helpers/codec-cases.ts",
+    codecs: { decodeNativeRecord: ["nativeRecordCodecCases"] },
   },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/native-store/tests/helpers/codec-cases.ts",
-    exportName: "nativeRecordCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_NATIVE_RECORD_PERSISTED_CONSUMERS = [
-  ...[
-    "NativeStore.readRecord",
-    "NativeStore.readRows",
-    "NativeStore.readableRows",
-    "NativeStore.replay",
-    "NativeStore.displayStatus",
-  ].map((exportName) => ({
-    module: "packages/native-store/src/store.ts",
-    exportName,
-  })),
-  { module: "packages/native-store/src/store-surface.ts", exportName: "decodeMessageRow" },
-  ...[
-    "readNativeConversationThreads",
-    "readNativeConversationMessages",
-    "readNativeDmContextGapMs",
-  ].map((exportName) => ({
-    module: "packages/native-store/src/conversation-source.ts",
-    exportName,
-  })),
-].map((identity): PersistedStoreConsumerRegistration => ({
-  identity,
-  codecs: [CORE_NATIVE_RECORD_PERSISTED_CODEC.identity],
-}));
-
-const CORE_THREAD_PERSISTED_CODECS = [
   {
-    identity: {
-      module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
-      exportName: "decodeConversationThreadSummaryRow",
+    module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
+    fixtureModule:
+      "packages/conversation-memory/tests/helpers/thread-summary-persistence-codec-cases.ts",
+    codecs: {
+      decodeConversationThreadSummaryRow: [
+        "conversationThreadSummaryRowCodecCases",
+        "missing-defaulted",
+      ],
     },
-    inputParameter: 0,
-    fixtureCatalog: {
-      module:
-        "packages/conversation-memory/tests/helpers/thread-summary-persistence-codec-cases.ts",
-      exportName: "conversationThreadSummaryRowCodecCases",
-    },
-    provenance: ["current", "missing-defaulted"],
-    legacyOutcome: "rejected",
   },
-] as const satisfies readonly PersistedCodecRegistration[];
-
-const CORE_THREAD_PERSISTED_CONSUMERS = [
-  "ConversationThreadStore.getSummary",
-  "ConversationThreadStore.listSummaryEntries",
-  "ConversationThreadStore.search",
-  "ConversationThreadStore.searchSemantic",
-].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "packages/conversation-memory/src/thread-store.ts", exportName },
-  codecs: [CORE_THREAD_PERSISTED_CODECS[0].identity],
-}));
-
-const CORE_TRANSCRIPT_PERSISTED_CODECS = [
-  ["decodeTranscriptCompactionContext", "transcriptCompactionContextCodecCases"],
-  ["decodeTranscriptProviderState", "transcriptProviderStateCodecCases"],
-  ["decodeTranscriptRow", "transcriptRowCodecCases"],
-  ["decodeCoreSurfaceProjectionRow", "coreSurfaceProjectionRowCodecCases"],
-  ["decodeCoreLineageManifestRow", "coreLineageManifestRowCodecCases"],
-  ["decodeRecentAgentWriteRow", "recentAgentWriteRowCodecCases"],
-  ["decodeDiscoveryRecordRow", "discoveryRecordRowCodecCases"],
-  ["decodeSurfaceMessageLinkRow", "surfaceMessageLinkRowCodecCases"],
-].map(([exportName, fixtureExportName]): PersistedCodecRegistration => ({
-  identity: {
+  {
     module: "packages/transcript/src/transcript-persistence-codec.ts",
-    exportName,
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/transcript/tests/helpers/transcript-persistence-codec-cases.ts",
-    exportName: fixtureExportName,
-  },
-  provenance:
-    exportName === "decodeRecentAgentWriteRow" ||
-    exportName === "decodeDiscoveryRecordRow" ||
-    exportName === "decodeSurfaceMessageLinkRow"
-      ? ["current", "migrated"]
-      : ["current", "migrated", "missing-defaulted"],
-}));
-
-const CORE_RESOURCE_PERSISTED_CODEC = {
-  identity: {
-    module: "packages/transcript/src/transcript-persistence-codec.ts",
-    exportName: "decodeResourceRecordRow",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/transcript/tests/helpers/transcript-persistence-codec-cases.ts",
-    exportName: "resourceRecordRowCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_RESOURCE_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/transcript/src/transcript-store.ts",
-    exportName: "decodeResourceRecordRow",
-  },
-  codecs: [CORE_RESOURCE_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_TRANSCRIPT_PERSISTED_CONSUMERS = [
-  ["decodeTranscriptCompactionContext", [0]],
-  ["decodeTranscriptRow", [2]],
-  ["decodeCoreSurfaceProjectionRow", [3]],
-  ["decodeCoreLineageManifestRow", [4]],
-  ["decodeRecentAgentWriteRow", [5]],
-  ["decodeDiscoveryRecordRow", [6]],
-  ["decodeSurfaceMessageLinkRow", [7]],
-].map(([exportName, codecIndexes]): PersistedStoreConsumerRegistration => ({
-  identity: {
-    module: "packages/transcript/src/transcript-store.ts",
-    exportName: String(exportName),
-  },
-  codecs: (codecIndexes as number[]).map(
-    (index) => CORE_TRANSCRIPT_PERSISTED_CODECS[index]!.identity,
-  ),
-}));
-
-const CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/transcript/src/claude-attempt-lifecycle.ts",
-    exportName: "CoreClaudeAttemptLifecycle.reserve",
-  },
-  codecs: [
-    {
-      module: "packages/transcript/src/transcript-persistence-codec.ts",
-      exportName: "decodeTranscriptRow",
+    fixtureModule: "packages/transcript/tests/helpers/transcript-persistence-codec-cases.ts",
+    codecs: {
+      decodeTranscriptCompactionContext: [
+        "transcriptCompactionContextCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+      decodeTranscriptProviderState: [
+        "transcriptProviderStateCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+      decodeTranscriptRow: ["transcriptRowCodecCases", "migrated", "missing-defaulted"],
+      decodeCoreSurfaceProjectionRow: [
+        "coreSurfaceProjectionRowCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+      decodeCoreLineageManifestRow: [
+        "coreLineageManifestRowCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+      decodeRecentAgentWriteRow: ["recentAgentWriteRowCodecCases", "migrated"],
+      decodeDiscoveryRecordRow: ["discoveryRecordRowCodecCases", "migrated"],
+      decodeSurfaceMessageLinkRow: ["surfaceMessageLinkRowCodecCases", "migrated"],
+      decodeResourceRecordRow: ["resourceRecordRowCodecCases"],
     },
-  ],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC = {
-  identity: {
+  },
+  {
+    module: "packages/request-delivery/src/agent-run-journal/index.ts",
+    fixtureModule: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
+    codecs: {
+      decodeAgentRunOpenedPayload: ["agentRunOpenedPayloadCodecCases"],
+      decodeAgentRunCheckpointPayload: ["agentRunCheckpointPayloadCodecCases"],
+      decodeAgentRunCheckpointDelta: ["agentRunCheckpointDeltaPayloadCodecCases"],
+      decodeAgentRunTerminalPayload: ["agentRunTerminalPayloadCodecCases"],
+    },
+  },
+  {
     module: "packages/workflow/src/workflow-artifact-persistence-codec.ts",
-    exportName: "decodeWorkflowValueArtifact",
+    fixtureModule: "packages/workflow/tests/helpers/workflow-artifact-persistence-codec-cases.ts",
+    codecs: {
+      decodeWorkflowValueArtifact: [
+        "workflowValueArtifactCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+    },
   },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/workflow/tests/helpers/workflow-artifact-persistence-codec-cases.ts",
-    exportName: "workflowValueArtifactCodecCases",
-  },
-  provenance: ["current", "migrated", "missing-defaulted"],
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC = {
-  identity: {
-    module: "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
-    exportName: "decodeAnthropicFallbackCacheRecord",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "apps/core/tests/helpers/anthropic-fallback-cache-codec-cases.ts",
-    exportName: "anthropicFallbackCacheCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER = {
-  identity: {
-    module: "apps/core/src/agent/anthropic-fallback-media.ts",
-    exportName: "readAnthropicFallbackCacheIndex",
-  },
-  codecs: [CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
-  identity: {
+  {
     module: "packages/workflow/src/workflow-persistence-codec.ts",
-    exportName: "decodeWorkflowPersistenceRow",
+    fixtureModule: "packages/workflow/tests/helpers/workflow-persistence-codec-cases.ts",
+    codecs: {
+      decodeWorkflowPersistenceRow: [
+        "workflowPersistenceRowCodecCases",
+        "migrated",
+        "missing-defaulted",
+      ],
+    },
   },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/workflow/tests/helpers/workflow-persistence-codec-cases.ts",
-    exportName: "workflowPersistenceRowCodecCases",
+  {
+    module: "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
+    fixtureModule: "apps/core/tests/helpers/anthropic-fallback-cache-codec-cases.ts",
+    codecs: { decodeAnthropicFallbackCacheRecord: ["anthropicFallbackCacheCodecCases"] },
   },
-  provenance: ["current", "migrated", "missing-defaulted"],
-} as const satisfies PersistedCodecRegistration;
+];
 
-const CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS = [
-  "decodeWorkflowRevisionRow",
-  "decodeWorkflowRunRow",
-  "decodeWorkflowOperationRow",
-  "decodeWorkflowWaitRow",
-  "decodeWorkflowTriggerRow",
-  "decodeWorkflowSurfaceBindingRow",
-  "decodeWorkflowSurfaceActionRow",
-  "decodeWorkflowRequestDispatchRow",
-  "decodeWorkflowRequestTerminalReceiptRow",
-  "decodeWorkflowActionOutboxRow",
-  "decodeWorkflowArtifactRow",
-].map((exportName): PersistedStoreConsumerRegistration => ({
-  identity: { module: "packages/workflow/src/workflow-store-rows.ts", exportName },
-  codecs: [CORE_WORKFLOW_ROW_PERSISTED_CODEC.identity],
-}));
+/** A codec that never returns `migrated` rejects its legacy fixture. */
+const PERSISTED_CODECS = PERSISTED_CODEC_MODULES.flatMap(({ module, fixtureModule, codecs }) =>
+  Object.entries(codecs).map(
+    ([exportName, [cases, ...provenance]]): PersistedCodecRegistration => ({
+      identity: { module, exportName },
+      inputParameter: 0,
+      fixtureCatalog: { module: fixtureModule, exportName: cases },
+      provenance: ["current", ...provenance],
+      ...(provenance.includes("migrated") ? {} : { legacyOutcome: "rejected" }),
+    }),
+  ),
+);
 
-const CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/workflow/src/workflow-artifact-store.ts",
-    exportName: "readWorkflowValueArtifact",
-  },
-  codecs: [CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "decodeAgentRunOpenedPayload",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
-    exportName: "agentRunOpenedPayloadCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "decodeAgentRunCheckpointPayload",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
-    exportName: "agentRunCheckpointPayloadCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "decodeAgentRunCheckpointDelta",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
-    exportName: "agentRunCheckpointDeltaPayloadCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "decodeAgentRunTerminalPayload",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
-    exportName: "agentRunTerminalPayloadCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "SqliteAgentRunJournal.#decodeHead",
-  },
-  codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "SqliteAgentRunJournal.#validateHeadEvents",
-  },
-  codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
-const CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER = {
-  identity: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "SqliteAgentRunJournal.#decodeCheckpointChain",
-  },
-  codecs: [
-    CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC.identity,
-    CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC.identity,
+/** The consumers that call exactly these codecs, by module. */
+const PERSISTED_STORE_CONSUMERS = [
+  [
+    ["decodeCodexTokens"],
+    {
+      "packages/utils/codex-oauth.ts": ["readCodexTokensResult"],
+      "apps/installer/src/providers.ts": ["readExistingCodexLogin"],
+    },
   ],
-} as const satisfies PersistedStoreConsumerRegistration;
+  [
+    ["decodeNativeRecord"],
+    {
+      "packages/native-store/src/store.ts": [
+        "NativeStore.readRecord",
+        "NativeStore.readRows",
+        "NativeStore.readableRows",
+        "NativeStore.replay",
+        "NativeStore.displayStatus",
+      ],
+      "packages/native-store/src/store-surface.ts": ["decodeMessageRow"],
+      "packages/native-store/src/conversation-source.ts": [
+        "readNativeConversationThreads",
+        "readNativeConversationMessages",
+        "readNativeDmContextGapMs",
+      ],
+    },
+  ],
+  [
+    ["decodeConversationThreadSummaryRow"],
+    {
+      "packages/conversation-memory/src/thread-store.ts": [
+        "ConversationThreadStore.getSummary",
+        "ConversationThreadStore.listSummaryEntries",
+        "ConversationThreadStore.search",
+        "ConversationThreadStore.searchSemantic",
+      ],
+    },
+  ],
+  ...[
+    "decodeTranscriptCompactionContext",
+    "decodeCoreSurfaceProjectionRow",
+    "decodeCoreLineageManifestRow",
+    "decodeRecentAgentWriteRow",
+    "decodeDiscoveryRecordRow",
+    "decodeSurfaceMessageLinkRow",
+    "decodeResourceRecordRow",
+  ].map((name) => [[name], { "packages/transcript/src/transcript-store.ts": [name] }] as const),
+  [
+    ["decodeTranscriptRow"],
+    {
+      "packages/transcript/src/transcript-store.ts": ["decodeTranscriptRow"],
+      "packages/transcript/src/claude-attempt-lifecycle.ts": ["CoreClaudeAttemptLifecycle.reserve"],
+    },
+  ],
+  [
+    ["decodeAgentRunTerminalPayload"],
+    {
+      "packages/request-delivery/src/agent-run-journal/index.ts": [
+        "SqliteAgentRunJournal.#decodeHead",
+        "terminalPayload",
+      ],
+    },
+  ],
+  [
+    ["decodeAgentRunOpenedPayload"],
+    {
+      "packages/request-delivery/src/agent-run-journal/index.ts": [
+        "SqliteAgentRunJournal.#validateHeadEvents",
+        "openedPayload",
+      ],
+    },
+  ],
+  [
+    ["decodeAgentRunCheckpointPayload", "decodeAgentRunCheckpointDelta"],
+    {
+      "packages/request-delivery/src/agent-run-journal/index.ts": [
+        "SqliteAgentRunJournal.#decodeCheckpointChain",
+      ],
+    },
+  ],
+  [
+    ["decodeWorkflowValueArtifact"],
+    { "packages/workflow/src/workflow-artifact-store.ts": ["readWorkflowValueArtifact"] },
+  ],
+  [
+    ["decodeAnthropicFallbackCacheRecord"],
+    { "apps/core/src/agent/anthropic-fallback-media.ts": ["readAnthropicFallbackCacheIndex"] },
+  ],
+  [
+    ["decodeWorkflowPersistenceRow"],
+    {
+      "packages/workflow/src/workflow-store-rows.ts": [
+        "decodeWorkflowRevisionRow",
+        "decodeWorkflowRunRow",
+        "decodeWorkflowOperationRow",
+        "decodeWorkflowWaitRow",
+        "decodeWorkflowTriggerRow",
+        "decodeWorkflowSurfaceBindingRow",
+        "decodeWorkflowSurfaceActionRow",
+        "decodeWorkflowRequestDispatchRow",
+        "decodeWorkflowRequestTerminalReceiptRow",
+        "decodeWorkflowActionOutboxRow",
+        "decodeWorkflowArtifactRow",
+      ],
+    },
+  ],
+] as const satisfies readonly (readonly [
+  readonly string[],
+  Readonly<Record<string, readonly string[]>>,
+])[];
 
-const CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS = [
-  {
-    identity: {
-      module: "packages/request-delivery/src/agent-run-journal/index.ts",
-      exportName: "openedPayload",
-    },
-    codecs: [CORE_AGENT_RUN_OPENED_PERSISTED_CODEC.identity],
-  },
-  {
-    identity: {
-      module: "packages/request-delivery/src/agent-run-journal/index.ts",
-      exportName: "terminalPayload",
-    },
-    codecs: [CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC.identity],
-  },
-] as const satisfies readonly PersistedStoreConsumerRegistration[];
+function persistedCodecIdentity(exportName: string): SymbolIdentity {
+  const [codec, ...others] = PERSISTED_CODECS.filter(
+    ({ identity }) => identity.exportName === exportName,
+  );
+  if (!codec || others.length > 0) throw new Error(`Name one persisted codec: ${exportName}`);
+  return codec.identity;
+}
+
+const PERSISTED_STORE_CONSUMER_REGISTRATIONS = PERSISTED_STORE_CONSUMERS.flatMap(
+  ([codecs, consumers]) =>
+    symbolsByModule(consumers).map((identity): PersistedStoreConsumerRegistration => ({
+      identity,
+      codecs: codecs.map(persistedCodecIdentity),
+    })),
+);
 
 const UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY = {
   package: "@stanley2058/lilac-utils",
@@ -1118,28 +1020,19 @@ const UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY = {
   exportName: "runBunSqliteTransaction",
 } as const satisfies PackageSymbolIdentity;
 
-const CORE_SQLITE_TRANSACTION_CONSUMERS = [
-  {
-    module: "packages/native-store/src/store.ts",
-    exportName: "nativeStoreTransaction",
-  },
-  {
-    module: "packages/conversation-memory/src/thread-store.ts",
-    exportName: "ConversationThreadStore.upsertSummary",
-  },
-  {
-    module: "packages/request-delivery/src/sqlite-store.ts",
-    exportName: "transaction",
-  },
-  {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
-    exportName: "transaction",
-  },
-  {
-    module: "packages/transcript/src/transcript-store.ts",
-    exportName: "SqliteTranscriptStore.saveRequestTranscript",
-  },
-  ...[
+const CORE_SQLITE_TRANSACTION_CONSUMERS = symbolsByModule({
+  "packages/native-store/src/store.ts": ["nativeStoreTransaction"],
+  "packages/conversation-memory/src/thread-store.ts": ["ConversationThreadStore.upsertSummary"],
+  "packages/request-delivery/src/sqlite-store.ts": ["transaction"],
+  "packages/request-delivery/src/agent-run-journal/index.ts": ["transaction"],
+  "packages/request-delivery/src/question-store.ts": [
+    "SqliteQuestionStore.create",
+    "SqliteQuestionStore.replaceTokens",
+    "SqliteQuestionStore.applyAnswer",
+    "SqliteQuestionStore.interruptPending",
+  ],
+  "packages/transcript/src/transcript-store.ts": [
+    "SqliteTranscriptStore.saveRequestTranscript",
     "SqliteTranscriptStore.pruneRetentionInTransaction",
     "SqliteTranscriptStore.admitCoreSurfaceProjection",
     "SqliteTranscriptStore.unlinkSurfaceMessage",
@@ -1159,176 +1052,78 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     "SqliteTranscriptStore.replaceAgentRunCheckpointBlobs",
     "SqliteTranscriptStore.reconcileAgentRunCheckpointBlobs",
     "SqliteTranscriptStore.reconcileNativeTranscriptReferences",
-  ].map((exportName) => ({
-    module: "packages/transcript/src/transcript-store.ts",
-    exportName,
-  })),
-  {
-    module: "packages/workflow/src/durable-workflow-store.ts",
-    exportName: "DurableWorkflowStore.createInvocation",
-  },
-  {
-    module: "packages/workflow/src/durable-workflow-store.ts",
-    exportName: "DurableWorkflowStore.applySurfaceAction",
-  },
-  {
-    module: "packages/workflow/src/durable-workflow-store.ts",
-    exportName: "runWorkflowTransaction",
-  },
-  {
-    module: "packages/workflow/src/workflow-migrations.ts",
-    exportName: "applyWorkflowSchemaMigrations",
-  },
-  ...[
-    "SqliteQuestionStore.create",
-    "SqliteQuestionStore.replaceTokens",
-    "SqliteQuestionStore.applyAnswer",
-    "SqliteQuestionStore.interruptPending",
-  ].map((exportName) => ({
-    module: "packages/request-delivery/src/question-store.ts",
-    exportName,
-  })),
-  ...["SqliteJobStore.reserve", "SqliteJobStore.finish", "SqliteJobStore.claimWake"].map(
-    (exportName) => ({
-      module: "packages/execution/src/jobs/job-store.ts",
-      exportName,
-    }),
-  ),
-].map((identity): SqliteTransactionConsumerRegistration => ({
+  ],
+  "packages/workflow/src/durable-workflow-store.ts": [
+    "DurableWorkflowStore.createInvocation",
+    "DurableWorkflowStore.applySurfaceAction",
+    "runWorkflowTransaction",
+  ],
+  "packages/workflow/src/workflow-migrations.ts": ["applyWorkflowSchemaMigrations"],
+  "packages/execution/src/jobs/job-store.ts": [
+    "SqliteJobStore.reserve",
+    "SqliteJobStore.finish",
+    "SqliteJobStore.claimWake",
+  ],
+}).map((identity): SqliteTransactionConsumerRegistration => ({
   identity,
   adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,
 }));
 
-const CORE_EVENT_DELIVERY_CONSUMERS = [
-  {
-    identity: {
-      module: "packages/surface-native/src/deferred-sends.ts",
-      exportName: "subscribeNativeDeferredSends",
-    },
+const CORE_EVENT_DELIVERY_CONSUMERS = (
+  [
+    [
+      ["subscribeTopic"],
+      {
+        "packages/surface-native/src/deferred-sends.ts": ["subscribeNativeDeferredSends"],
+        "packages/surface-native/src/runtime.ts": ["createNativeRuntime.startOutput"],
+        "apps/core/src/heartbeat/heartbeat-service.ts": [
+          "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
+        ],
+        "apps/core/src/surface/bridge/bus-agent-runner.ts": ["startBusAgentRunner"],
+        "packages/surface-discord/src/discord-request-router.ts": ["startDiscordRequestRouter"],
+        "apps/core/src/surface/bridge/subscribe-from-bus.ts": ["bridgeBusToAdapter"],
+        "packages/workflow/src/workflow-action-resolver.ts": [
+          "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
+        ],
+        "packages/workflow/src/workflow-engine.ts": [
+          "WorkflowEngine.subscribeLifecycle",
+          "WorkflowEngine.startWakeSubscription",
+        ],
+        "packages/workflow/src/workflow-live-parent-bridge.ts": [
+          "WorkflowLiveParentBridge.start",
+          "WorkflowLiveParentBridge.ensureChildOutputSubscription",
+        ],
+        "packages/workflow/src/workflow-progress-projector.ts": [
+          "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
+        ],
+        "packages/workflow/src/workflow-wait-resolver.ts": [
+          "WorkflowWaitResolver.startWorkflowWaitSubscriptionResult",
+        ],
+      },
+    ],
+    [
+      ["subscribeTopic", "fetchTopic"],
+      {
+        "packages/request-delivery/src/durable-request-bus.ts": ["createDurableCoreRequestBus"],
+        "packages/workflow/src/workflow-engine.ts": ["WorkflowEngine.waitForAgentRequest"],
+      },
+    ],
+    [
+      ["fetchTopic"],
+      {
+        "packages/workflow/src/workflow-live-parent-bridge.ts": [
+          "WorkflowLiveParentBridge.replayChildToolCalls",
+        ],
+      },
+    ],
+  ] as const
+).flatMap(([operations, consumers]) =>
+  symbolsByModule(consumers).map((identity): EventDeliveryConsumerRegistration => ({
+    identity,
     apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/surface-native/src/runtime.ts",
-      exportName: "createNativeRuntime.startOutput",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/request-delivery/src/durable-request-bus.ts",
-      exportName: "createDurableCoreRequestBus",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic", "fetchTopic"],
-  },
-  {
-    identity: {
-      module: "apps/core/src/heartbeat/heartbeat-service.ts",
-      exportName: "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
-      exportName: "startBusAgentRunner",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/surface-discord/src/discord-request-router.ts",
-      exportName: "startDiscordRequestRouter",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-      exportName: "bridgeBusToAdapter",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-action-resolver.ts",
-      exportName: "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-engine.ts",
-      exportName: "WorkflowEngine.subscribeLifecycle",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-engine.ts",
-      exportName: "WorkflowEngine.startWakeSubscription",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-engine.ts",
-      exportName: "WorkflowEngine.waitForAgentRequest",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic", "fetchTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
-      exportName: "WorkflowLiveParentBridge.start",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
-      exportName: "WorkflowLiveParentBridge.ensureChildOutputSubscription",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-live-parent-bridge.ts",
-      exportName: "WorkflowLiveParentBridge.replayChildToolCalls",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["fetchTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-progress-projector.ts",
-      exportName: "WorkflowProgressProjector.startWorkflowProgressSubscriptionResult",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-  {
-    identity: {
-      module: "packages/workflow/src/workflow-wait-resolver.ts",
-      exportName: "WorkflowWaitResolver.startWorkflowWaitSubscriptionResult",
-    },
-    apiPackage: "@stanley2058/lilac-event-bus",
-    operations: ["subscribeTopic"],
-  },
-] as const satisfies readonly EventDeliveryConsumerRegistration[];
+    operations,
+  })),
+);
 
 const CORE_COMPATIBILITY_OUTPUTS: readonly CompatibilityOutput[] = [
   {
@@ -1430,40 +1225,8 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
     ...EMPTY_POLICY,
     eventCodecRegistries: root === "packages/event-bus" ? [EVENT_BUS_CODEC_REGISTRY] : [],
     resultDecoders: registrationsOf(WAVE_2_RESULT_DECODERS, root),
-    persistedCodecs: [
-      ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CODEC] : []),
-      ...routeRegistrations<PersistedCodecRegistration>(root, [
-        CORE_NATIVE_RECORD_PERSISTED_CODEC,
-        ...CORE_THREAD_PERSISTED_CODECS,
-        ...CORE_TRANSCRIPT_PERSISTED_CODECS,
-        CORE_RESOURCE_PERSISTED_CODEC,
-        CORE_AGENT_RUN_OPENED_PERSISTED_CODEC,
-        CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC,
-        CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC,
-        CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC,
-        CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC,
-        CORE_WORKFLOW_ROW_PERSISTED_CODEC,
-        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC,
-      ]),
-    ],
-    persistedStoreConsumers: [
-      ...(root === "apps/installer" ? [INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
-      ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
-      ...routeRegistrations<PersistedStoreConsumerRegistration>(root, [
-        ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS,
-        ...CORE_THREAD_PERSISTED_CONSUMERS,
-        ...CORE_TRANSCRIPT_PERSISTED_CONSUMERS,
-        CORE_CLAUDE_ATTEMPT_PERSISTED_CONSUMER,
-        CORE_RESOURCE_PERSISTED_CONSUMER,
-        CORE_AGENT_RUN_JOURNAL_PERSISTED_CONSUMER,
-        CORE_AGENT_RUN_OPENED_EVENT_PERSISTED_CONSUMER,
-        CORE_AGENT_RUN_CHECKPOINT_CHAIN_PERSISTED_CONSUMER,
-        ...CORE_AGENT_RUN_JOURNAL_ENCODER_CONSUMERS,
-        CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER,
-        CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CONSUMER,
-        ...CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS,
-      ]),
-    ],
+    persistedCodecs: routeRegistrations(root, PERSISTED_CODECS),
+    persistedStoreConsumers: routeRegistrations(root, PERSISTED_STORE_CONSUMER_REGISTRATIONS),
     sqliteTransactionAdapters:
       root === "packages/utils"
         ? [

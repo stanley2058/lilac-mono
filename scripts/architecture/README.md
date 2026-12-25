@@ -50,10 +50,10 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 
 Registrations name exact modules and symbols, and a registration whose symbol is gone fails its workspace.
 TaggedError formatters and structured loggers are not resolved, so remove their entries with their symbols.
-Specialized Result-bearing registrations are also operational Result APIs, without
-an entry in `operational-result-apis.ts`. Event codec registrations point to one strict `defineLilacEvents` catalog;
-the analyzer derives canonical and family membership and verifies that the codec registry is projected
-from that exact catalog.
+Specialized Result-bearing registrations are also operational Result APIs, without an entry in
+`operational-result-apis.ts`. Event codec registrations point to one strict `defineLilacEvents` catalog; the
+analyzer derives canonical and family membership and verifies that the codec registry is projected from that
+exact catalog.
 
 External-to-Result capture is intrinsic and is not an exception-adapter category or inventoried
 registration. `APPROVED_EXCEPTION_ADAPTERS_SHA256` is the digest of every exception-adapter registration, so
@@ -62,11 +62,12 @@ update the digest.
 
 ### Path-routed registrations
 
-Boundary decoders, operational Result APIs, and registrations of code that started in Core name their
-module from the repository root, such as `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
+Boundary decoders, persisted codecs and their consumers, operational Result APIs, and registrations of code
+that started in Core name their module from the repository root, such as
+`packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
 below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
-workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also
-changes the approved digest. The other registrations name modules relative to their workspace.
+workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter
+also changes the approved digest. The other registrations name modules relative to their workspace.
 
 References inside a registration follow the file they name:
 
@@ -166,10 +167,10 @@ production `src/fixtures` is checked, while fixtures under test-support trees ar
 Each `persistedCodecs` registration names one exact Result-returning callable, its persisted input parameter,
 one exported fixture catalog, and its complete success-provenance union. The catalog belongs in a test module,
 where a test decodes each of its cases. Success has the shape `{ value: Decoded; provenance }`; `current` is
-required. A normal compatibility codec also requires `migrated`. A clean-break codec declares
-`legacyOutcome: "rejected"`, omits `migrated`, and must reject its legacy fixture. `missing-defaulted` is
-allowed only for a genuine missing-value default contract. Decoded values and owned errors recursively exclude
-`any`, `unknown`, and `never`.
+required. A normal compatibility codec also requires `migrated`. A clean-break codec omits `migrated`, which
+makes the manifest register `legacyOutcome: "rejected"`, and must reject its legacy fixture.
+`missing-defaulted` is allowed only for a genuine missing-value default contract. Decoded values and owned
+errors recursively exclude `any`, `unknown`, and `never`.
 
 The fixture catalog contains exactly `current`, `legacy`, `missing-defaulted`, `unsupported-version`,
 `malformed-serialization`, and `corrupt-fields`. The current fixture succeeds with current provenance.
