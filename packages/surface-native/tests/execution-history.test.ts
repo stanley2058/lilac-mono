@@ -18,9 +18,10 @@ describe("native turn transcripts", () => {
         ? (stripLeadingSurfaceMetadataLine(text.text).split("\n\n").at(-1) ?? "")
         : "";
     });
-  const harness = (mode: Mode, direct = false) => {
+  const harness = (mode: Mode, direct = false, identical = false) => {
     const f = fixture(undefined, direct);
     let finished = 0;
+    const text = (kind: "m" | "a", turn: number) => (identical ? kind : `${kind}${turn}`);
     /**
      * A checkpoint is a run that compacted. A recovered run inherited that compaction from its
      * checkpoint, so it has no compaction metadata.
@@ -32,11 +33,11 @@ describe("native turn transcripts", () => {
       finished += 1;
       const request = f.request();
       const published = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
-      const answer: StoredMessageV1 = { role: "assistant", content: `a${finished}` };
+      const answer: StoredMessageV1 = { role: "assistant", content: text("a", finished) };
       if (thinking === "signed")
         answer.content = [
           { type: "reasoning", text: "", providerOptions: { anthropic: { signature: "old" } } },
-          { type: "text", text: `a${finished}` },
+          { type: "text", text: text("a", finished) },
         ];
       if (thinking === "separate")
         published.push({
@@ -87,13 +88,13 @@ describe("native turn transcripts", () => {
       );
       if (turnRows && !compaction && !thinking) {
         const saved = value(f.transcripts.getRequestTranscript({ requestId: request.requestId }));
-        expect(labels(saved!.messages)).toEqual([`m${finished}`, `a${finished}`]);
+        expect(labels(saved!.messages)).toEqual([text("m", finished), text("a", finished)]);
       }
       value(await f.execution.runnerLifecycle.settled(request, "completed"));
     };
     const send = async (at: number) => {
       f.setNow(at);
-      const receipt = f.submit(`m${finished + 1}`);
+      const receipt = f.submit(text("m", finished + 1));
       value(await f.execution.kick(f.thread.id));
       return {
         input: value(f.store.getInput(receipt.inputId)),
@@ -175,29 +176,38 @@ describe("native turn transcripts", () => {
     }
   });
 
-  test.each<Mode>(["full", "turn", "mixed"])(
-    "rebuilds the same history across an advancing cutoff from %s rows",
-    async (mode) => {
-      const { f, finish, send } = harness(mode);
+  test.each<[Mode, "distinct" | "identical"]>([
+    ["full", "distinct"],
+    ["turn", "distinct"],
+    ["mixed", "distinct"],
+    ["full", "identical"],
+  ])(
+    "rebuilds the same history across an advancing cutoff from %s rows of %s turns",
+    async (mode, turns) => {
+      const { f, finish, send } = harness(mode, false, turns === "identical");
+      const shown = (...texts: string[]) =>
+        turns === "identical" ? texts.map((text) => text[0]!) : texts;
       try {
-        expect((await send(1_000)).history).toEqual(["m1"]);
+        expect((await send(1_000)).history).toEqual(shown("m1"));
         await finish();
         const second = await send(2_000);
-        expect(second.history).toEqual(["m1", "a1", "m2"]);
+        expect(second.history).toEqual(shown("m1", "a1", "m2"));
         await finish();
         f.setMaxAge(1_500);
         const third = await send(3_000);
-        expect(third.history).toEqual(["m2", "a2", "m3"]);
+        expect(third.history).toEqual(shown("m2", "a2", "m3"));
         expect(third.input.canonicalHistoryStartRequestId).toBe(second.input.requestId);
         await finish();
-        expect((await send(3_100)).history).toEqual(["m2", "a2", "m3", "a3", "m4"]);
+        expect((await send(3_100)).history).toEqual(shown("m2", "a2", "m3", "a3", "m4"));
         await finish();
         const fifth = await send(3_600);
-        expect(fifth.history).toEqual(["m3", "a3", "m4", "a4", "m5"]);
+        expect(fifth.history).toEqual(shown("m3", "a3", "m4", "a4", "m5"));
         expect(fifth.input.canonicalHistoryStartRequestId).toBe(third.input.requestId);
         await finish();
         f.setMaxAge(undefined);
-        expect((await send(3_700)).history).toEqual(["m3", "a3", "m4", "a4", "m5", "a5", "m6"]);
+        const sixth = await send(3_700);
+        expect(sixth.history).toEqual(shown("m3", "a3", "m4", "a4", "m5", "a5", "m6"));
+        expect(sixth.input.canonicalHistoryStartRequestId).toBe(third.input.requestId);
       } finally {
         f.close();
       }
@@ -210,20 +220,27 @@ describe("native turn transcripts", () => {
       const { f, finish, send } = harness(mode, true);
       try {
         f.setDmGap(1_000);
-        await send(1_000);
+        const first = await send(1_000);
         await finish();
         await send(1_900);
         await finish();
-        expect((await send(2_800)).history).toEqual(["m1", "a1", "m2", "a2", "m3"]);
+        const third = await send(2_800);
+        expect(third.history).toEqual(["m1", "a1", "m2", "a2", "m3"]);
+        expect(third.input.canonicalHistoryStartRequestId).toBe(first.input.requestId);
         await finish();
+        const context = () => value(f.execution.context("owner", f.thread.id));
         f.setNow(3_700);
-        expect(value(f.execution.context("owner", f.thread.id))).toMatchObject({
-          firstTurnPosition: 0,
-        });
+        expect(context()).toMatchObject({ firstTurnPosition: 0, expiresAt: 2_800 + 1_000 + 1 });
+        f.setNow(3_801);
+        expect(context().firstTurnPosition).toBeNull();
         const fresh = await send(5_601);
         expect(fresh.history).toEqual(["m4"]);
+        expect(context()).toMatchObject({ active: true, firstTurnPosition: 3 });
+        expect(fresh.input.canonicalHistoryStartRequestId).toBe(fresh.input.requestId);
         await finish();
-        expect((await send(5_700)).history).toEqual(["m4", "a4", "m5"]);
+        const next = await send(5_700);
+        expect(next.history).toEqual(["m4", "a4", "m5"]);
+        expect(next.input.canonicalHistoryStartRequestId).toBe(fresh.input.requestId);
       } finally {
         f.close();
       }
