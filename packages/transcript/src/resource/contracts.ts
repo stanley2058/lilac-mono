@@ -14,16 +14,12 @@ export const RESOURCE_MATERIALIZE_MAX_COUNT = 32;
 export type ResourceLimits = {
   readonly maxBytes: number;
   readonly modelInlineMaxBytes: number;
-  readonly materializeCallMaxBytes: number;
-  readonly materializeMaxCount: number;
   readonly sniffBytes: number;
 };
 
 export const DEFAULT_RESOURCE_LIMITS: ResourceLimits = {
   maxBytes: RESOURCE_MAX_BYTES,
   modelInlineMaxBytes: RESOURCE_MODEL_INLINE_MAX_BYTES,
-  materializeCallMaxBytes: RESOURCE_MATERIALIZE_CALL_MAX_BYTES,
-  materializeMaxCount: RESOURCE_MATERIALIZE_MAX_COUNT,
   sniffBytes: 64 * 1024,
 };
 
@@ -116,7 +112,6 @@ export type ResourceDescriptor = {
   readonly declaredMediaType?: string;
   readonly detectedMediaType?: string;
   readonly reportedByteLength?: number;
-  readonly cachedByteLength?: number;
 };
 
 export type MaterializedResource = {
@@ -163,7 +158,6 @@ export function resourceDescriptorFromRecord(record: ResourceRecordV1): Resource
     ...(record.reportedByteLength === undefined
       ? {}
       : { reportedByteLength: record.reportedByteLength }),
-    ...(record.cache === undefined ? {} : { cachedByteLength: record.cache.blob.byteLength }),
   };
 }
 

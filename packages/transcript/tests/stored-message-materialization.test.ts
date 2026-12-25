@@ -40,7 +40,6 @@ function resourceAccess(input: {
   readonly openError?: ResourceOriginUnavailable | ResourceTooLarge;
   readonly onOpen?: (maxBytes: number) => void;
   readonly reportedByteLength?: number;
-  readonly cachedByteLength?: number;
   readonly onCancel?: () => void;
 }): Pick<ResourceAccess, "describe" | "open"> {
   const uri = "resource://r1_00000000000000000000000000000001" as const;
@@ -52,7 +51,6 @@ function resourceAccess(input: {
         ...(input.mediaType === undefined ? {} : { declaredMediaType: input.mediaType }),
         detectedMediaType: input.detectedMediaType,
         reportedByteLength: input.reportedByteLength,
-        cachedByteLength: input.cachedByteLength,
       }),
     open: async (_uri, options) => {
       input.onOpen?.(options.maxBytes);
@@ -1293,7 +1291,7 @@ describe("stored message materialization", () => {
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
   });
 
-  for (const sizeSource of ["reportedByteLength", "cachedByteLength", "size"] as const) {
+  for (const sizeSource of ["reportedByteLength", "size"] as const) {
     it(`checks actual bytes when image metadata overstates size (${sizeSource})`, async () => {
       const blobStore = resultValue(await createMemoryBlobStore());
       const original = [
