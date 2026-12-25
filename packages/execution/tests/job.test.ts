@@ -282,7 +282,7 @@ describe("bash background and the job tool", () => {
         refused.resolve();
         return reserved;
       });
-      const slow = bash({ command: `${waitForGate}; echo done` }, { detachAfterMs: 20 });
+      const slow = bash({ command: `( ${waitForGate}; echo done ) & exit 0` });
       await refused.promise;
       openGate();
       expect(await slow).toMatchObject({ exitCode: 0, stdout: "done\n" });

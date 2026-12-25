@@ -8,7 +8,6 @@ import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
 import {
-  nativeStoreTransaction,
   type NativeMessageLink,
   type NativeStoreError,
   type NativeStoreResult,

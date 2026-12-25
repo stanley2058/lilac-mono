@@ -55,7 +55,6 @@ import {
   type RunnerParams,
   startScriptedRunner,
   temporaryTranscriptStore,
-  throwPanic,
   scriptedModelConfig,
   temporaryDirectory,
   FICTIONAL_OPENAI_MODELS,

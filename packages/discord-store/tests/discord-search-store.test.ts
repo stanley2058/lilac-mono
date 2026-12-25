@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
-import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   LimitOpts,

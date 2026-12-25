@@ -55,8 +55,6 @@ import {
 
 const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";
-const OUTPUT_STILL_OPEN_NOTE =
-  "[A background process still held the output when the shell exited. Its later output is lost, and a write to it can end the process. Redirect the output of a process that must keep running, for example to a file.]";
 const DEFAULT_BASH_STDIN_MODE: BashStdinMode = "error";
 
 const DEFAULT_MAX_BASH_OUTPUT_BYTES = 40 * 1024;
@@ -150,6 +148,7 @@ type CapturedBashStream = {
   /** The text to persist, when it differs from the text to show. */
   readonly artifactText?: string;
   readonly capped: boolean;
+  readonly wasStopped?: boolean;
   readonly overflowPath?: string;
   /** Omitted when only the overflow file tells the size. */
   readonly totalBytes?: number;
@@ -729,11 +728,22 @@ function limitBashOutput(
   };
 }
 
+function bashTruncationMessage(uri?: string, stopped?: boolean): string {
+  if (stopped)
+    return uri
+      ? `Bash output capture stopped before EOF. Partial output: ${uri}.`
+      : "Bash output capture stopped before EOF.";
+  if (!uri)
+    return "Bash output was truncated and the complete output could not be retained. Re-run the command with narrower output if needed.";
+  return `Bash output was truncated. Complete output: ${uri}. Use read with this URI and start: { "type": "offset", "offset": 0 }. Reuse the returned nextStart unchanged while more content remains.`;
+}
+
 export function withLimitedBashOutput(
   output: BashToolOutput,
   options: {
     maxOutputBytes: number;
     truncated?: boolean;
+    captureStopped?: boolean;
     artifactUri?: string;
     originalStdoutBytes?: number;
     originalStderrBytes?: number;
@@ -744,15 +754,13 @@ export function withLimitedBashOutput(
     options.maxOutputBytes,
     { truncated: options.truncated },
   );
-  if (!limited.truncated) return output;
+  if (!limited.truncated && !options.captureStopped) return output;
 
   const originalStdoutBytes =
     options.originalStdoutBytes ?? Buffer.byteLength(output.stdout, "utf8");
   const originalStderrBytes =
     options.originalStderrBytes ?? Buffer.byteLength(output.stderr, "utf8");
-  const message = options.artifactUri
-    ? `Bash output was truncated. Complete output: ${options.artifactUri}. Use read with this URI and start: { "type": "offset", "offset": 0 }. Reuse the returned nextStart unchanged while more content remains.`
-    : "Bash output was truncated and the complete output could not be retained. Re-run the command with narrower output if needed.";
+  const message = bashTruncationMessage(options.artifactUri, options.captureStopped);
 
   logger.info("tool.result.truncated", {
     toolName: "bash",
@@ -774,7 +782,7 @@ export function withLimitedBashOutput(
       originalStderrBytes,
       previewBytes:
         Buffer.byteLength(limited.stdout, "utf8") + Buffer.byteLength(limited.stderr, "utf8"),
-      completeOutputRetained: options.artifactUri !== undefined,
+      completeOutputRetained: options.artifactUri !== undefined && !options.captureStopped,
     },
   };
 }
@@ -1204,16 +1212,18 @@ export async function executeBash(
       const pid = child?.pid;
       if (typeof pid === "number" && pid > 0) {
         killProcessGroupBestEffort(pid, "SIGKILL");
+        // A writer in a separate session can outlive both signals.
+        outputStop.abort();
       }
     }, HARD_KILL_DELAY_MS);
     hardKillTimer.unref?.();
   };
 
-  const OUTPUT_DRAIN_AFTER_EXIT_MS = 2000;
+  const HANDOFF_AFTER_EXIT_MS = 2000;
   const outputStop = new AbortController();
   const outputStillOpen = Promise.withResolvers<void>();
   let isDetached = false;
-  let outputStopTimer: ReturnType<typeof setTimeout> | null = null;
+  let handoffTimer: ReturnType<typeof setTimeout> | null = null;
 
   const terminate = (
     reason:
@@ -1286,9 +1296,9 @@ export async function executeBash(
       clearTimeout(hardKillTimer);
       hardKillTimer = null;
     }
-    if (outputStopTimer) {
-      clearTimeout(outputStopTimer);
-      outputStopTimer = null;
+    if (handoffTimer) {
+      clearTimeout(handoffTimer);
+      handoffTimer = null;
     }
     abortListener?.();
     abortListener = null;
@@ -1335,6 +1345,7 @@ export async function executeBash(
     const stdoutTextBytes = Buffer.byteLength(stdout.text, "utf8");
     const stderrTextBytes = Buffer.byteLength(stderr.text, "utf8");
     const limitOptions = {
+      captureStopped: stdout.wasStopped || stderr.wasStopped,
       truncated:
         stdout.capped ||
         stderr.capped ||
@@ -1581,16 +1592,15 @@ export async function executeBash(
         handoff: handoffFor("stderr"),
       }),
       child.exited.finally(() => {
-        if (isDetached) return;
-        outputStopTimer = setTimeout(() => {
+        if (!detachment || isDetached || termination) return;
+        handoffTimer = setTimeout(() => {
           outputStillOpen.resolve();
-        }, OUTPUT_DRAIN_AFTER_EXIT_MS);
-        outputStopTimer.unref?.();
+        }, HANDOFF_AFTER_EXIT_MS);
+        handoffTimer.unref?.();
       }),
     ]);
     const detached = await detachWhenSlow(child.pid, child.exited, captured);
     if (detached) return await detached.report();
-    void outputStillOpen.promise.then(() => outputStop.abort());
     const [stdoutResult, stderrResult, exitResult] = await captured;
     stopWatchingExecution();
     if (stdoutResult.status === "rejected" && isPanic(stdoutResult.reason)) {
@@ -1613,12 +1623,14 @@ export async function executeBash(
       {
         text: redactSecrets(stdout),
         capped: stdoutCapture?.capped ?? false,
+        wasStopped: stdoutCapture?.wasStopped,
         overflowPath: stdoutCapture?.overflowFilePath,
         totalBytes: stdoutCapture?.totalBytes,
       },
       {
         text: redactSecrets(stderr),
         capped: stderrCapture?.capped ?? false,
+        wasStopped: stderrCapture?.wasStopped,
         overflowPath: stderrCapture?.overflowFilePath,
         totalBytes: stderrCapture?.totalBytes,
       },
@@ -1705,7 +1717,7 @@ export async function executeBash(
       );
     }
 
-    const completed = finishCompleted(output, {
+    return finishCompleted(output, {
       exitCode,
       durationMs,
       stdoutChars: stdout.length,
@@ -1715,18 +1727,6 @@ export async function executeBash(
       stdoutCapped: stdoutResult.value.capped,
       stderrCapped: stderrResult.value.capped,
     });
-    if (!stdoutResult.value.wasStopped && !stderrResult.value.wasStopped) return completed;
-    const separator = completed.stderr && !completed.stderr.endsWith("\n") ? "\n" : "";
-    const withNote = completed.stderr + separator + OUTPUT_STILL_OPEN_NOTE;
-    if (
-      output.limitOptions.truncated ||
-      Buffer.byteLength(completed.stdout) + Buffer.byteLength(withNote) >
-        outputConfig.maxPreviewBytes
-    ) {
-      logBashWarn(OUTPUT_STILL_OPEN_NOTE, { requestId: context?.requestId, toolCallId });
-      return completed;
-    }
-    return { ...completed, stderr: withNote };
   };
   const executed = await settleBashExecution(runExecution);
   const cleanup = await cleanupBashSpills(

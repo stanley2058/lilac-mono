@@ -377,6 +377,7 @@ rmdir "$media_dir"`,
       timeoutMs?: number;
       cancel?: boolean;
       shell?: string;
+      artifacts?: ToolResultArtifactStore;
     }) {
       const controller = new AbortController();
       const result = await executeBash(
@@ -385,6 +386,14 @@ rmdir "$media_dir"`,
           timeoutMs: options.timeoutMs,
         },
         {
+          artifacts: options.artifacts,
+          toolCallId: "daemon",
+          context: { sessionId: "daemon", requestId: "daemon", requestClient: "test" },
+          outputConfig: {
+            maxPreviewBytes: 128,
+            artifactTtlMs: 60_000,
+            artifactMaxBytesPerSession: 1024 * 1024,
+          },
           abortSignal: controller.signal,
           onActivity: () => {
             if (options.cancel) controller.abort();
@@ -402,40 +411,20 @@ rmdir "$media_dir"`,
       expect(result.executionError).toMatchObject({ type: "aborted" });
     });
 
-    it("returns the captured output after the shell exits", async () => {
-      const result = await runWithDaemon({ shell: "exit 3" });
-      expect(result.exitCode).toBe(3);
-      expect(result.executionError).toBeUndefined();
-      expect(result.stderr).toContain("A background process still held the output");
-    });
-
-    it("keeps the preview within budget when the output stays open", async () => {
-      const result = await executeBash(
-        { command: "printf 12345678; while echo tick; do sleep 0.01; done &" },
-        {
-          outputConfig: {
-            maxPreviewBytes: 4,
-            artifactTtlMs: 1000,
-            artifactMaxBytesPerSession: 1024,
-          },
-        },
-      );
-      expect(Buffer.byteLength(result.stdout + result.stderr)).toBeLessThanOrEqual(4);
-      expect(result.truncation?.previewBytes).toBe(
-        Buffer.byteLength(result.stdout + result.stderr),
-      );
-    });
-
-    it("says that the later output of a printing background process is lost", async () => {
-      const result = await executeBash({
-        command: "while echo tick; do sleep 0.01; done & echo $! >&2",
+    it("continues reading after shell exit until the foreground deadline", async () => {
+      await using dir = await fs.mkdtempDisposable(path.join(tmpdir(), "bash-incomplete-"));
+      const artifacts = createToolResultArtifactStore(dir.path, await getTestBlobStore());
+      await artifacts.init();
+      const result = await runWithDaemon({
+        shell: "printf '%1024s' x >&2; exit 3",
+        timeoutMs: 350,
+        artifacts,
       });
-      const [pid, ...note] = result.stderr.split("\n");
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toStartWith("tick\n");
-      expect(note.join("\n")).toContain("Its later output is lost");
-      // test-wait-justification: nothing reports the end of a process that is not our child
-      while (isAlive(Number(pid))) await Bun.sleep(10);
+      expect(result.truncation?.artifactUri).toBeDefined();
+      expect(result.truncation?.completeOutputRetained).toBe(false);
+      expect(result.truncation?.message).toContain("Partial output");
+      expect(result.exitCode).toBe(3);
+      expect(result.executionError).toMatchObject({ type: "timeout", timeoutKind: "wall_clock" });
     });
 
     it("returns the captured output after the wall deadline", async () => {

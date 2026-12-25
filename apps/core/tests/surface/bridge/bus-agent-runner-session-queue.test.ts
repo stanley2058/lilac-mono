@@ -20,7 +20,6 @@ import {
   takeRecoveredCancel,
   type Enqueued,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
-import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";

@@ -15,7 +15,6 @@ import {
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,
-  RequestDeliveryAdmissionRejected,
   type RequestDeliveryCodecFailure,
   RequestDeliveryDeleteFailed,
   RequestDeliveryPublicationFenceRejected,

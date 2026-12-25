@@ -100,6 +100,10 @@ function controlledRuntime(
     immediateSleep?: boolean;
     controlledSleep?: boolean;
     stdinEndFailure?: Error;
+    pendingFlush?: boolean;
+    sigtermFailure?: Error;
+    sigkillFailure?: Error;
+    sleepFailure?: Error;
   } = {},
 ) {
   let spawnCount = 0;
@@ -140,6 +144,7 @@ function controlledRuntime(
           },
           end: () => {
             if (input.stdinEndFailure) throw input.stdinEndFailure;
+            if (input.pendingFlush) return new Promise<void>(() => {});
           },
         },
         stdout: new ReadableStream<Uint8Array>({
@@ -157,17 +162,23 @@ function controlledRuntime(
           killSignals.push(signal);
           if (signal === "SIGTERM") sigtermSent.resolve();
           else sigkillSent.resolve();
+          const failure = signal === "SIGTERM" ? input.sigtermFailure : input.sigkillFailure;
+          if (failure) throw failure;
           if ((signal === "SIGKILL" && !input.refuseSigkill) || input.exitOnSigterm) {
             exit(signal === "SIGKILL" ? 137 : 143);
           }
         },
       };
     },
-    sleep: input.controlledSleep
-      ? () => new Promise<void>((resolve) => sleepResolvers.push(resolve))
-      : input.immediateSleep
-        ? async () => {}
-        : Bun.sleep,
+    sleep: input.sleepFailure
+      ? async () => {
+          throw input.sleepFailure;
+        }
+      : input.controlledSleep
+        ? () => new Promise<void>((resolve) => sleepResolvers.push(resolve))
+        : input.immediateSleep
+          ? async () => {}
+          : Bun.sleep,
   };
   return {
     runtime,
@@ -183,6 +194,7 @@ function controlledRuntime(
     emit: (message: JsonValue) => {
       stdoutController?.enqueue(new TextEncoder().encode(`${JSON.stringify(message)}\n`));
     },
+    failStdout: (error: Error) => stdoutController?.error(error),
     emitStdout: (bytes: Uint8Array) => stdoutController?.enqueue(bytes),
     emitStderr: (bytes: Uint8Array) => stderrController?.enqueue(bytes),
     exit,
@@ -480,6 +492,84 @@ describe("workflow sandbox cancellation", () => {
     await expect(sandbox.cancel()).resolves.toMatchObject({ status: "ok" });
     expect(fake.killSignals).toEqual(["SIGTERM"]);
     await expect(sandboxResult(sandbox)).rejects.toThrow("cancelled");
+  });
+
+  it("captures signal and deadline failures while continuing forced cleanup", async () => {
+    const fake = controlledRuntime({
+      sigtermFailure: new Error("SIGTERM failed"),
+      sleepFailure: new Error("deadline failed"),
+    });
+    const sandbox = startWorkflowSandbox({
+      source: "while (true) {}",
+      args: {},
+      onCall: async () => null,
+      runtimeProbes: fake.runtime,
+    });
+
+    const cancelled = await sandbox.cancel();
+    expect(cancelled.status).toBe("error");
+    if (cancelled.status === "error") {
+      expect(cancelled.error.message).toContain("SIGTERM failed");
+      expect(cancelled.error.message).toContain("deadline failed");
+    }
+    expect(fake.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
+    await sandbox.result;
+  });
+
+  it("preserves cleanup Panic after attempting the remaining termination steps", async () => {
+    const panic = new Panic({ message: "stdin cleanup defect" });
+    const fake = controlledRuntime({ stdinEndFailure: panic, immediateSleep: true });
+    const sandbox = startWorkflowSandbox({
+      source: "while (true) {}",
+      args: {},
+      onCall: async () => null,
+      runtimeProbes: fake.runtime,
+    });
+
+    const outcomes = Promise.allSettled([sandbox.cancel(), sandbox.result]);
+    const [cancelled, result] = await outcomes;
+    expect(cancelled).toEqual({ status: "rejected", reason: panic });
+    expect(fake.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(result).toEqual({ status: "rejected", reason: panic });
+  });
+
+  it("settles cancellation even when SIGKILL fails and the child stays alive", async () => {
+    const fake = controlledRuntime({
+      sigkillFailure: new Error("kill failed"),
+      pendingFlush: true,
+      immediateSleep: true,
+    });
+    const sandbox = startWorkflowSandbox({
+      source: "",
+      args: {},
+      onCall: async () => null,
+      runtimeProbes: fake.runtime,
+    });
+    const cancelled = await sandbox.cancel();
+    expect(cancelled.isErr() && cancelled.error.message).toContain("kill failed");
+    await expect(sandboxResult(sandbox)).rejects.toThrow("kill failed");
+    fake.exit(137);
+  });
+
+  it("settles forced cleanup when stdout fails during an abort", async () => {
+    const panic = new Panic({ message: "SIGKILL defect" });
+    const fake = controlledRuntime({ sigkillFailure: panic, controlledSleep: true });
+    const controller = new AbortController();
+    const sandbox = startWorkflowSandbox({
+      source: "",
+      args: {},
+      onCall: async () => null,
+      signal: controller.signal,
+      runtimeProbes: fake.runtime,
+    });
+    const outcome = Promise.allSettled([sandbox.result]);
+    controller.abort();
+    await fake.sigtermSent;
+    fake.failStdout(new Error("stdout failed"));
+    fake.advanceSleep();
+    await fake.sigkillSent;
+    fake.advanceSleep();
+    expect(await outcome).toEqual([{ status: "rejected", reason: panic }]);
   });
 
   it("reports a child that survives SIGKILL", async () => {
