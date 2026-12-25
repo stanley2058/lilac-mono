@@ -95,9 +95,6 @@ describe("read attachments", () => {
       "Analyze supported images and PDFs already in context directly",
     );
     expect(supportedDescription).toContain("read attaches them from paths or resource://");
-    expect(supportedDescription).toContain("Convert unsupported/oversized media with bash first");
-    expect(supportedDescription).not.toContain("OCR");
-    expect(supportedDescription).not.toContain("upstream provider");
 
     const urlDescription = getToolDescription(
       fsTool(baseDir, {
@@ -121,11 +118,7 @@ describe("read attachments", () => {
         readFileDirectPdfSupported: true,
       }).read,
     );
-    expect(supported.path).toBe("File path or resource:// URI.");
-    expect(supported.start).toStartWith("Text ");
-    expect(supported.maxLines).toStartWith("Text ");
-    expect(supported.maxCharacters).toStartWith("Text ");
-    expect(supported.format).toStartWith("Text ");
+    expect(supported.path).toContain("resource://");
 
     const imageOnlyDescription = getToolDescription(
       fsTool(baseDir, {

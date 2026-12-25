@@ -53,7 +53,7 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 
-export const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
+const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";
 const OUTPUT_STILL_OPEN_NOTE =
   "[A background process still held the output when the shell exited. Its later output is lost, and a write to it can end the process. Redirect the output of a process that must keep running, for example to a file.]";

@@ -72,7 +72,7 @@ import {
 
 const WORKSPACE_MOUNT = "/workspace";
 const TMP_MOUNT = "/tmp";
-export const RESTRICTED_BASH_WALL_TIMEOUT_MS = 3 * 60 * 1000;
+const RESTRICTED_BASH_WALL_TIMEOUT_MS = 3 * 60 * 1000;
 const MAX_RESTRICTED_FILE_READ_BYTES = 10 * 1024 * 1024;
 const TOOL_SERVER_BACKEND_URL = process.env.TOOL_SERVER_BACKEND_URL || "http://localhost:8080";
 const logger = createLogger({ module: "restricted-bash" });

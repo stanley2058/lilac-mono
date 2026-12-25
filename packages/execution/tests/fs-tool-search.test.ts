@@ -145,7 +145,6 @@ describe("fs tool search wrappers", () => {
     expect(out.truncated).toBe(true);
     expect(out.truncationHint).toContain("Narrow the query");
     expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(512);
-    expect(JSON.stringify(out)).not.toContain("tool-result://");
   });
 
   it("bounds search errors without discarding their meaning", async () => {

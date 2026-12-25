@@ -17,7 +17,6 @@ import { Panic } from "better-result";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import { isAlive, SETSID, useShortGracePeriods } from "./ssh/remote-runner-hosts";
 import {
-  BASH_NO_OUTPUT_TIMEOUT_MS,
   executeBash as executeBashWithEnvironment,
   prepareBackgroundBashLaunch,
   type BashToolInput,
@@ -25,11 +24,7 @@ import {
 } from "../src/bash-impl";
 import { getPreOverflowRawByteLimit } from "../src/bash-output-sanitizer";
 import { bashToolWithCwd } from "../src/bash";
-import {
-  executeRestrictedBash,
-  prepareRestrictedBackgroundLaunch,
-  RESTRICTED_BASH_WALL_TIMEOUT_MS,
-} from "../src/restricted-bash";
+import { executeRestrictedBash, prepareRestrictedBackgroundLaunch } from "../src/restricted-bash";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import {
@@ -308,7 +303,6 @@ rmdir "$media_dir"`,
       expect(res.executionError.signal.length).toBeGreaterThan(0);
     }
     expect(res.stdout).toContain("tick");
-    expect(BASH_NO_OUTPUT_TIMEOUT_MS).toBe(3 * 60 * 1000);
     expect(res.exitCode).not.toBe(0);
   });
 
@@ -805,7 +799,6 @@ describe("executeRestrictedBash", () => {
         timeoutMs: 20,
         timeoutKind: "wall_clock",
       });
-      expect(RESTRICTED_BASH_WALL_TIMEOUT_MS).toBe(3 * 60 * 1000);
     } finally {
       await fs.rm(workspace, { recursive: true, force: true });
     }
