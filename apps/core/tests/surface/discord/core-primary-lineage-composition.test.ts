@@ -22,24 +22,19 @@ import {
   SurfacePermissionDenied,
   SurfaceUnavailable,
   type SurfaceOperationResult,
-  type SurfaceOutputStream,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
-  ContentOpts,
   LimitOpts,
   MsgRef,
-  SendOpts,
   SessionRef,
   SurfaceMessage,
-  SurfaceSelf,
-  SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
-import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import {
   CoreResourceService,
@@ -84,18 +79,14 @@ async function createStore(): Promise<{ dbPath: string; store: SqliteTranscriptS
   return { dbPath, store: new SqliteTranscriptStore(migratedTranscriptDb(dbPath)) };
 }
 
-class MutableAdapter extends SurfaceAdapterTestBase {
+class MutableAdapter extends SurfaceAdapterStub {
   readonly reactions = new Map<string, string[]>();
 
   constructor(readonly messages: SurfaceMessage[]) {
     super();
   }
 
-  async getSelf(): Promise<SurfaceSelf> {
-    return { platform: "discord", userId: "bot", userName: "lilac" };
-  }
-
-  async readMsg(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+  override async readMsg(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     return Result.ok(
       this.messages.find(
         (message) =>
@@ -104,7 +95,7 @@ class MutableAdapter extends SurfaceAdapterTestBase {
     );
   }
 
-  async listMsg(
+  override async listMsg(
     session: SessionRef,
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -119,48 +110,14 @@ class MutableAdapter extends SurfaceAdapterTestBase {
     return Result.ok(messages.slice(-Math.max(1, opts?.limit ?? 50)));
   }
 
-  async getReplyContext(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+  override async getReplyContext(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
     const messageResult = await this.readMsg(ref);
     if (messageResult.status === "error") return Result.err(messageResult.error);
     return Result.ok(messageResult.value ? [messageResult.value] : []);
   }
 
-  async listReactions(ref: MsgRef): Promise<SurfaceOperationResult<string[]>> {
+  override async listReactions(ref: MsgRef): Promise<SurfaceOperationResult<string[]>> {
     return Result.ok([...(this.reactions.get(ref.messageId) ?? [])]);
-  }
-
-  async connect(): Promise<void> {}
-  async disconnect(): Promise<void> {}
-  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-    throw new Error("not used");
-  }
-  async startOutput(): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-    throw new Error("not used");
-  }
-  async sendMsg(
-    _sessionRef: SessionRef,
-    _content: ContentOpts,
-    _opts?: SendOpts,
-  ): Promise<SurfaceOperationResult<MsgRef>> {
-    throw new Error("not used");
-  }
-  async editMsg(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async deleteMsg(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async addReaction(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async removeReaction(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async subscribe(): Promise<{ stop(): Promise<void> }> {
-    throw new Error("not used");
-  }
-  async markRead(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
   }
 }
 

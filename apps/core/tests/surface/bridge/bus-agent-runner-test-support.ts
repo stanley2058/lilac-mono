@@ -55,11 +55,10 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
-  SurfaceSelf,
   SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
-import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 import {
   subscribeForTest,
   type TestRawMessageHandler,
@@ -686,7 +685,7 @@ export type ProductionPathOutput = {
   readonly finished: Promise<void>;
 };
 
-export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
+export class ProductionPathDiscordAdapter extends SurfaceAdapterStub {
   readonly messages = new Map<string, SurfaceMessage>();
   readonly outputs: ProductionPathOutput[] = [];
   readonly updatedOutputMessageIds: string[] = [];
@@ -722,18 +721,11 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
     );
   }
 
-  async connect(): Promise<void> {}
-  async disconnect(): Promise<void> {}
-
-  async getSelf(): Promise<SurfaceSelf> {
-    return { platform: "discord", userId: "bot", userName: "lilac" };
-  }
-
-  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
+  override async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
     throw new Error("not used");
   }
 
-  async startOutput(
+  override async startOutput(
     sessionRef: SessionRef,
     opts?: StartOutputOpts,
   ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
@@ -794,7 +786,7 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
     });
   }
 
-  async sendMsg(
+  override async sendMsg(
     _sessionRef: SessionRef,
     _content: ContentOpts,
     _opts?: SendOpts,
@@ -802,11 +794,11 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
     throw new Error("not used");
   }
 
-  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+  override async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     return Result.ok(this.messages.get(msgRef.messageId) ?? null);
   }
 
-  async listMsg(
+  override async listMsg(
     sessionRef: SessionRef,
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -818,16 +810,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
         .toSorted((left, right) => left.ts - right.ts)
         .slice(-(opts?.limit ?? 50)),
     );
-  }
-
-  async editMsg(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async deleteMsg(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async getReplyContext(): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
   }
   override async planReplyChain(
     msgRef: MsgRef,
@@ -848,15 +830,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
 
     return Result.ok(refs.reverse());
   }
-  async addReaction(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async removeReaction(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-  async listReactions(): Promise<SurfaceOperationResult<string[]>> {
-    return Result.ok([]);
-  }
 
   async subscribe(handler: AdapterEventHandler): Promise<{ stop(): Promise<void> }> {
     this.handlers.add(handler);
@@ -865,10 +838,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
         this.handlers.delete(handler);
       },
     };
-  }
-
-  async markRead(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
   }
 }
 

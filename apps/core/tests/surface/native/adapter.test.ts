@@ -186,7 +186,7 @@ describe("native surface adapter", () => {
     const f = fixture();
     const one = (await f.scoped.sendMsg(f.ref, { text: "one" })).unwrap();
     const two = (await f.scoped.sendMsg(f.ref, { text: "two" })).unwrap();
-    (await f.scoped.markRead(f.ref, one)).unwrap();
+    f.surface.markRead("owner", f.source.id, "lilac", one.messageId).unwrap();
     const lilacCursor = {
       thread_id: f.source.id,
       reader_id: "lilac",
@@ -530,8 +530,8 @@ describe("native surface adapter", () => {
     ).unwrap();
     (await f.scoped.addReaction(one, "yes")).unwrap();
     (await other.addReaction(two, "yes")).unwrap();
-    (await f.scoped.markRead(f.ref, one)).unwrap();
-    (await other.markRead({ platform: "native", channelId: f.destination.id }, two)).unwrap();
+    f.surface.markRead("owner", f.source.id, "lilac", one.messageId).unwrap();
+    f.surface.markRead("other", f.destination.id, "lilac", two.messageId).unwrap();
     f.store.deleteThread("owner", { threadId: f.source.id, commandId: "delete-fixture" }).unwrap();
     expect(f.surface.pruneDeleted().unwrap()).toBe(2);
     expect(f.surface.pruneDeleted().unwrap()).toBe(0);

@@ -73,7 +73,7 @@ import type {
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { DiscordRequestBlobCleanupFailed } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import type { ModelMessage } from "ai";
-import { SurfaceAdapterTestBase } from "../../surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
 import { createTestResourceRegistry } from "../../transcript/tests/helpers/resource-registry";
 import { instantClock } from "../../utils/tests/instant-clock";
 import {
@@ -428,7 +428,7 @@ function createInMemoryRawBus(): TestRawBus {
   };
 }
 
-class FakeAdapter extends SurfaceAdapterTestBase {
+class FakeAdapter extends SurfaceAdapterStub {
   constructor(
     private readonly messages: Record<string, SurfaceMessage>,
     private readonly platform: "discord" | "github" = "discord",
@@ -436,48 +436,33 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     super();
   }
 
-  async connect(): Promise<void> {
+  override async connect(): Promise<void> {
     throw new Error("not implemented");
   }
-  async disconnect(): Promise<void> {
+  override async disconnect(): Promise<void> {
     throw new Error("not implemented");
   }
 
-  async getSelf(): Promise<SurfaceSelf> {
+  override async getSelf(): Promise<SurfaceSelf> {
     return { platform: this.platform, userId: "bot", userName: "lilac" };
-  }
-  async listSessions() {
-    return Result.ok([]);
-  }
-
-  async startOutput(_sessionRef: SessionRef) {
-    return Result.ok({
-      hydrateRecovery: () => "visible" as const,
-      push: async () => Result.ok("visible" as const),
-      finish: async () => {
-        const ref = { platform: "discord" as const, channelId: "unused", messageId: "unused" };
-        return Result.ok({ created: [ref], last: ref });
-      },
-      abort: async () => Result.ok(undefined),
-    });
   }
 
   readonly sent: Array<{ text?: string; replyTo?: string }> = [];
   readonly #noticeSent = Promise.withResolvers<void>();
   readonly noticeSent = this.#noticeSent.promise;
 
-  async sendMsg(_sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
+  override async sendMsg(_sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
     this.sent.push({ text: content.text, replyTo: opts?.replyTo?.messageId });
     this.#noticeSent.resolve();
     return Result.ok({ platform: "discord", channelId: "unused", messageId: "unused" } as const);
   }
 
-  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+  override async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     const key = `${msgRef.channelId}:${msgRef.messageId}`;
     return Result.ok(this.messages[key] ?? null);
   }
 
-  async listMsg(
+  override async listMsg(
     sessionRef: SessionRef,
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -504,15 +489,7 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     return Result.ok(eligible.slice(Math.max(0, eligible.length - limit)));
   }
 
-  async editMsg(_msgRef: MsgRef, _content: ContentOpts) {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg(_msgRef: MsgRef) {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext(
+  override async getReplyContext(
     msgRef: MsgRef,
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
@@ -534,26 +511,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     const after = all.filter((m) => m.ts > base.ts).slice(0, half);
 
     return Result.ok(before.concat(after));
-  }
-
-  async addReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async removeReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async listReactions(_msgRef: MsgRef) {
-    return Result.ok([]);
-  }
-
-  async subscribe(): Promise<{ stop(): Promise<void> }> {
-    throw new Error("not implemented");
-  }
-
-  async markRead(_sessionRef: SessionRef) {
-    return Result.ok(undefined);
   }
 }
 

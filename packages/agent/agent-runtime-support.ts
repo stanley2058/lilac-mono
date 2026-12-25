@@ -743,8 +743,6 @@ export function truncateToLastValidBoundary(messages: ModelMessage[]): {
 }
 
 export type AiSdkPiAgentEvent<TOOLS extends ToolSet = ToolSet> = AgentEvent<TOOLS>;
-export type AiSdkPiAssistantMessageEvent<TOOLS extends ToolSet = ToolSet> =
-  AgentAssistantMessageEvent<TOOLS>;
 
 export function canonicalToolName(name: string): string {
   switch (name) {

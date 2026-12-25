@@ -818,29 +818,6 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
       details.map((detail) => detail.emoji),
     );
   }
-  async markRead(
-    sessionRef: SessionRef,
-    upToMsgRef?: MsgRef,
-  ): Promise<SurfaceOperationResult<void>> {
-    return Result.gen(function* () {
-      const ref = yield* nativeSession("mark-read", sessionRef);
-      const request = yield* this.principal("mark-read");
-      if (upToMsgRef) {
-        const upTo = yield* nativeMessage("mark-read", upToMsgRef);
-        if (upTo.channelId !== ref.channelId)
-          return Result.err(
-            new SurfaceSessionMismatch({
-              operation: "mark-read",
-              refRole: "upToMsgRef",
-              message: "Read position belongs to another thread",
-            }),
-          );
-      }
-      return this.dependencies.surface
-        .markRead(request.principalId, ref.channelId, this.serviceUserId, upToMsgRef?.messageId)
-        .mapError((error) => nativeSurfaceError("mark-read", error));
-    }, this);
-  }
   async startOutput(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
     return nativeSession("start-output", sessionRef).andThen(() =>
       Result.err(unsupported("start-output", "Native output is published by the native runtime")),

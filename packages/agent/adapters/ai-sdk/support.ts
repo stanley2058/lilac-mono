@@ -209,4 +209,4 @@ export { canonicalToolName } from "../../agent-runtime-support";
 
 export { stripToolExecuteForModel } from "../../agent-runtime-support";
 
-export type { AiSdkPiAgentEvent, AiSdkPiAssistantMessageEvent } from "../../agent-runtime-support";
+export type { AiSdkPiAgentEvent } from "../../agent-runtime-support";

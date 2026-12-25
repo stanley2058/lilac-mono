@@ -42,8 +42,7 @@ export type SurfaceOperation =
   | "add-reaction"
   | "remove-reaction"
   | "list-reactions"
-  | "list-reaction-details"
-  | "mark-read";
+  | "list-reaction-details";
 
 export class SurfaceOperationUnsupported extends TaggedError("SurfaceOperationUnsupported")<{
   readonly platform: RegisteredSurfacePlatform;
@@ -278,8 +277,6 @@ export interface SurfaceAdapter {
   removeReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>>;
   listReactions(msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>>;
   listReactionDetails(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceReactionDetail[]>>;
-
-  markRead(sessionRef: SessionRef, upToMsgRef?: MsgRef): Promise<SurfaceOperationResult<void>>;
 }
 
 export type SurfaceBurstCacheInput = {

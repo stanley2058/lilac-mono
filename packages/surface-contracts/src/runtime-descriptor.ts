@@ -2,8 +2,7 @@ import type { AdapterPlatform, SurfaceMsgRef } from "@stanley2058/lilac-event-bu
 import type { WorkflowCard } from "@stanley2058/lilac-client-protocol";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAdapter } from "./adapter";
-import type { SurfaceOperationError } from "./adapter";
+import type { SurfaceAdapter, SurfaceOperationError, SurfaceOperationResult } from "./adapter";
 import type { ContentOpts, MsgRefFor, RegisteredSurfacePlatform, SessionRefFor } from "./types";
 import {
   createDescriptorBoundSurfaceAdapter,
@@ -264,6 +263,79 @@ export type SurfaceWorkflowProgressPort<P extends RegisteredSurfacePlatform> = {
     content: WorkflowProgressContent,
   ): Promise<ResultType<void, WorkflowProgressEditFailure>>;
 };
+
+type SurfaceWorkflowProgressPortOptions<P extends RegisteredSurfacePlatform> = {
+  readonly configurationRevision: string;
+  readonly withAdapter: <T>(
+    channelId: string,
+    effect: (adapter: SurfaceAdapter) => Promise<SurfaceOperationResult<T>>,
+  ) => Promise<SurfaceOperationResult<T>>;
+  readonly sessionRef: (channelId: string) => SessionRefFor<P>;
+  readonly messageRef: (target: WorkflowProgressMessageTarget) => MsgRefFor<P>;
+  readonly prepareSend?: (input: WorkflowProgressSendInput) => Promise<WorkflowProgressSendInput>;
+  readonly prepareEditContent?: (content: WorkflowProgressContent) => WorkflowProgressContent;
+};
+
+export function createSurfaceWorkflowProgressPort<P extends RegisteredSurfacePlatform>(
+  options: SurfaceWorkflowProgressPortOptions<P>,
+): SurfaceWorkflowProgressPort<P> {
+  const { configurationRevision, withAdapter, sessionRef, messageRef } = options;
+  const failed = (
+    operation: WorkflowProgressOperationFailed["operation"],
+    error: SurfaceOperationError,
+  ): WorkflowProgressCheckFailure => ({
+    kind: "failed",
+    error: workflowProgressOperationFailure(operation, error),
+  });
+  return {
+    configurationRevision,
+    checkMessage: async (target) => {
+      const checked = await withAdapter(target.channelId, (adapter) =>
+        adapter.readMsg(messageRef(target)),
+      );
+      return checked.match<ResultType<"found" | "missing", WorkflowProgressCheckFailure>>({
+        ok: (message) => Result.ok(message ? "found" : "missing"),
+        err: (error) =>
+          error._tag === "SurfaceMessageNotFound"
+            ? Result.ok("missing")
+            : Result.err(failed("check-message", error)),
+      });
+    },
+    send: async (requested) => {
+      const input = options.prepareSend ? await options.prepareSend(requested) : requested;
+      const { channelId, replyToMessageId, silent } = input;
+      const session = sessionRef(channelId);
+      const sent = await withAdapter(channelId, (adapter) =>
+        adapter.sendMsg(session, input.content, {
+          silent,
+          ...(replyToMessageId
+            ? { replyTo: messageRef({ channelId, messageId: replyToMessageId }) }
+            : {}),
+        }),
+      );
+      return sent.match<ResultType<MsgRefFor<P>, WorkflowProgressSendFailure<P>>>({
+        ok: (ref) => Result.ok(messageRef(ref)),
+        err: (error) =>
+          error._tag === "SurfaceOperationPartiallyCompleted" &&
+          error.created.platform === session.platform
+            ? Result.err({ kind: "created", ref: messageRef(error.created) })
+            : Result.err(failed("send", error)),
+      });
+    },
+    edit: async (target, content) => {
+      const edited = await withAdapter(target.channelId, (adapter) =>
+        adapter.editMsg(messageRef(target), options.prepareEditContent?.(content) ?? content),
+      );
+      return edited.match<ResultType<void, WorkflowProgressEditFailure>>({
+        ok: () => Result.ok(undefined),
+        err: (error) =>
+          error._tag === "SurfaceMessageNotFound"
+            ? Result.err({ kind: "not-found" })
+            : Result.err(failed("edit", error)),
+      });
+    },
+  };
+}
 
 export type RegisteredSurfaceWorkflowProgressPort =
   SurfaceWorkflowProgressPort<RegisteredSurfacePlatform>;

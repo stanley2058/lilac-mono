@@ -8,10 +8,7 @@ import {
   captureRuntimeError,
   projectCapturedRuntimeError,
 } from "@stanley2058/lilac-utils/runtime-error-format";
-import {
-  adaptToolResultToHost,
-  preserveToolPanic,
-} from "@stanley2058/lilac-utils/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "tool:env" });
 
@@ -157,10 +154,6 @@ export function parseToolEnvResult(
   }
 
   return Result.ok(result);
-}
-
-export function parseToolEnv(raw: unknown, now = Date.now()): Record<string, string> {
-  return adaptToolResultToHost(parseToolEnvResult(raw, now));
 }
 
 export async function loadToolEnv(dataDir: string): Promise<Record<string, string>> {

@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   discordRelayNonce,
   type DiscordRelayPort,
@@ -18,6 +17,7 @@ import type {
   SessionRef,
   SurfaceMessage,
 } from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterStub } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 
 const CHANNEL_ID = "111111111111111111";
 const OTHER_CHANNEL_ID = "222222222222222222";
@@ -40,45 +40,27 @@ function fakeAdapter(
   replyChains: Readonly<Record<string, readonly string[]>> = {},
 ) {
   const listed: { sessionRef: SessionRef; opts?: LimitOpts }[] = [];
-  const adapter = {
-    connect: async () => undefined,
-    disconnect: async () => undefined,
-    getSelf: async () => ({ platform: "discord" as const, userId: "bot", userName: "lilac" }),
-    listSessions: async () => Result.ok([]),
-    listSessionParticipants: async () =>
-      Result.ok({ source: "guild_members" as const, participants: [] }),
-    startOutput: async () => {
-      throw new Error("unused");
-    },
-    startTyping: async () => Result.ok({ stop: async () => Result.ok(undefined) }),
-    prepareSendMsg: async () => Result.ok(undefined),
-    sendMsg: async () => {
-      throw new Error("unused");
-    },
-    readMsg: async (msgRef: MsgRef) =>
-      Result.ok(messages.find((entry) => entry.ref.messageId === msgRef.messageId) ?? null),
-    listMsg: async (sessionRef: SessionRef, opts?: LimitOpts) => {
+  class ThreadAdapter extends SurfaceAdapterStub {
+    override async readMsg(msgRef: MsgRef) {
+      return Result.ok(messages.find((entry) => entry.ref.messageId === msgRef.messageId) ?? null);
+    }
+    override async listMsg(sessionRef: SessionRef, opts?: LimitOpts) {
       listed.push({ sessionRef, ...(opts ? { opts } : {}) });
       return Result.ok([...messages]);
-    },
-    editMsg: async () => Result.ok(undefined),
-    deleteMsg: async () => Result.ok(undefined),
-    getReplyContext: async () => Result.ok([]),
-    planReplyChain: async (msgRef: MsgRef) =>
-      Result.ok(
+    }
+    override async planReplyChain(msgRef: MsgRef) {
+      return Result.ok(
         (replyChains[msgRef.messageId] ?? [msgRef.messageId]).map((messageId) => ({
           ...msgRef,
           messageId,
         })),
-      ),
-    planMergeBlockEndingAt: async (msgRef: MsgRef) => Result.ok([msgRef]),
-    addReaction: async () => Result.ok(undefined),
-    removeReaction: async () => Result.ok(undefined),
-    listReactions: async () => Result.ok([]),
-    listReactionDetails: async () => Result.ok([]),
-    markRead: async () => Result.ok(undefined),
-  } satisfies SurfaceAdapter;
-  return { adapter, listed };
+      );
+    }
+    override async planMergeBlockEndingAt(msgRef: MsgRef) {
+      return Result.ok([msgRef]);
+    }
+  }
+  return { adapter: new ThreadAdapter(), listed };
 }
 
 function fakeRelay() {

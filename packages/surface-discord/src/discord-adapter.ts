@@ -378,20 +378,6 @@ export class DiscordAdapterUnavailable extends TaggedError("DiscordAdapterUnavai
   readonly message: string;
 }> {}
 
-export class DiscordPlatformUnsupported extends TaggedError("DiscordPlatformUnsupported")<{
-  readonly platform: string;
-  readonly message: string;
-}> {}
-
-export class DiscordChannelUnavailable extends TaggedError("DiscordChannelUnavailable")<{
-  readonly channelId: string;
-  readonly message: string;
-}> {}
-
-export class DiscordInvariantViolation extends TaggedError("DiscordInvariantViolation")<{
-  readonly message: string;
-}> {}
-
 function discordSessionRefResult(
   operation: SurfaceOperation,
   sessionRef: SessionRef,
@@ -2438,70 +2424,6 @@ export class DiscordAdapter
     };
   }
 
-  async markRead(
-    sessionRef: SessionRef,
-    upToMsgRef?: MsgRef,
-  ): Promise<SurfaceOperationResult<void>> {
-    const refResult = discordSessionRefResult("mark-read", sessionRef);
-    if (refResult.isErr()) return Result.err(refResult.error);
-    const discordRef = refResult.value;
-    let discordUpToRef: DiscordMsgRef | undefined;
-    if (upToMsgRef) {
-      const upToResult = discordNestedMsgRefResult({
-        operation: "mark-read",
-        sessionRef: discordRef,
-        msgRef: upToMsgRef,
-        refRole: "upToMsgRef",
-      });
-      if (upToResult.isErr()) return Result.err(upToResult.error);
-      discordUpToRef = upToResult.value;
-    }
-    const storeResult = this.storeResult("mark-read");
-    if (storeResult.isErr()) return Result.err(storeResult.error);
-    const store = storeResult.value;
-
-    if (discordUpToRef) {
-      const fetched = await captureDiscordOperation("mark-read", () =>
-        this.fetchDiscordMessage({
-          channelId: discordUpToRef.channelId,
-          messageId: discordUpToRef.messageId,
-        }),
-      );
-      if (fetched.isErr()) return Result.err(fetched.error);
-      const msg = fetched.value;
-
-      if (!msg) {
-        return Result.err(
-          new SurfaceMessageNotFound({
-            platform: "discord",
-            operation: "mark-read",
-            message: `Discord message not found: ${discordUpToRef.messageId}`,
-          }),
-        );
-      }
-
-      store.setReadState({
-        channelId: discordRef.channelId,
-        lastReadTs: getMessageTs(msg),
-        lastReadMessageId: msg.id,
-      });
-      return Result.ok(undefined);
-    }
-
-    const fetchedLatest = await captureDiscordOperation("mark-read", () =>
-      this.fetchLatestDiscordMessage(discordRef.channelId),
-    );
-    if (fetchedLatest.isErr()) return Result.err(fetchedLatest.error);
-    const latest = fetchedLatest.value;
-    if (!latest) return Result.ok(undefined);
-    store.setReadState({
-      channelId: discordRef.channelId,
-      lastReadTs: getMessageTs(latest),
-      lastReadMessageId: latest.id,
-    });
-    return Result.ok(undefined);
-  }
-
   private clientResult(operation: SurfaceOperation): ResultType<Client, SurfaceUnavailable> {
     return this.client ? Result.ok(this.client) : discordUnavailable(operation);
   }
@@ -3700,11 +3622,6 @@ export class DiscordAdapter
       }),
     );
     return resolved.filter((message): message is Message => message !== null);
-  }
-
-  private async fetchLatestDiscordMessage(channelId: string): Promise<Message | null> {
-    const list = await this.fetchDiscordMessages({ channelId, limit: 1 });
-    return list[0] ?? null;
   }
 
   private async fetchDiscordMessages(input: {

@@ -619,9 +619,11 @@ describe("shared Discord/GitHub adapter and descriptor contract", () => {
       expect(nestedPlatform).toBeInstanceOf(SurfacePlatformMismatch);
 
       const nestedSession = operationError(
-        await adapter.markRead(reference.createSessionRef(), {
-          ...reference.createMessageRef(),
-          channelId: `${reference.sessionId}-other`,
+        await adapter.startOutput(reference.createSessionRef(), {
+          replyTo: {
+            ...reference.createMessageRef(),
+            channelId: `${reference.sessionId}-other`,
+          },
         }),
       );
       expect(nestedSession).toBeInstanceOf(SurfaceSessionMismatch);

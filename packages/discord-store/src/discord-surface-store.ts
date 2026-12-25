@@ -26,13 +26,6 @@ export type DbDiscordChannelName = {
   updated_ts: number;
 };
 
-export type DbDiscordRoleName = {
-  guild_id: string;
-  role_id: string;
-  name: string | null;
-  updated_ts: number;
-};
-
 export type DbDiscordMessageRelation = {
   channel_id: string;
   message_id: string;
@@ -492,14 +485,6 @@ export class DiscordSurfaceStore {
     );
   }
 
-  getRoleName(guildId: string, roleId: string): DbDiscordRoleName | null {
-    return this.db
-      .query<DbDiscordRoleName, [string, string]>(
-        "SELECT * FROM discord_role_names WHERE guild_id = ? AND role_id = ?",
-      )
-      .get(guildId, roleId);
-  }
-
   upsertMessageRelation(input: {
     channelId: string;
     messageId: string;
@@ -605,19 +590,6 @@ export class DiscordSurfaceStore {
         AND message_id = ?
       `,
       [input.updatedTs, input.channelId, input.messageId],
-    );
-  }
-
-  setReadState(input: { channelId: string; lastReadTs: number; lastReadMessageId: string }) {
-    this.db.run(
-      `
-      INSERT INTO discord_read_state (channel_id, last_read_ts, last_read_message_id)
-      VALUES (?, ?, ?)
-      ON CONFLICT(channel_id) DO UPDATE SET
-        last_read_ts=excluded.last_read_ts,
-        last_read_message_id=excluded.last_read_message_id;
-      `,
-      [input.channelId, input.lastReadTs, input.lastReadMessageId],
     );
   }
 }

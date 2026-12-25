@@ -22,11 +22,7 @@ export class EventHandlerFailed extends TaggedError("EventHandlerFailed")<{
   readonly message: string;
 }> {}
 
-export class EventDeadLetterFailed extends TaggedError("EventDeadLetterFailed")<{
-  readonly message: string;
-}> {}
-
-export type EventDeliveryError = EventContractInvalid | EventHandlerFailed | EventDeadLetterFailed;
+export type EventDeliveryError = EventContractInvalid | EventHandlerFailed;
 
 export class EventPublishContractInvalid extends TaggedError("EventPublishContractInvalid")<{
   readonly eventType: string;
@@ -53,12 +49,13 @@ export class EventBusCloseFailed extends TaggedError("EventBusCloseFailed")<{
   readonly message: string;
 }> {}
 
-export function applyEventDeliveryPolicy(error: EventDeliveryError): DeliveryDisposition {
+export function applyEventDeliveryPolicy(
+  error: EventDeliveryError,
+): "dead-letter" | "park-pending" {
   switch (error._tag) {
     case "EventContractInvalid":
       return "dead-letter";
     case "EventHandlerFailed":
-    case "EventDeadLetterFailed":
       return "park-pending";
   }
 }

@@ -23,11 +23,7 @@ import {
   getGithubRequestMeta,
   type GithubAckState,
 } from "./github-state";
-import type {
-  SurfaceAdapter,
-  SurfaceOperationError,
-} from "@stanley2058/lilac-surface-contracts/adapter";
-import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import { resolveBuiltinSurfaceRequestMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { githubSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/github/github-surface-protocol";
 import type {
@@ -36,30 +32,15 @@ import type {
   SurfaceRequestIngress,
   SurfaceRuntimeDescriptor,
   SurfaceWorkflowProgressPort,
-  WorkflowProgressOperationFailed,
   WorkflowProgressSendInput,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
+  createSurfaceWorkflowProgressPort,
   SurfaceIngressAcknowledgementCleanupFailed,
-  workflowProgressOperationFailure,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-
-type GithubWorkflowProgressOperation = "check-message" | "send" | "edit";
-type GithubCheckMessageResult = Awaited<
-  ReturnType<SurfaceWorkflowProgressPort<"github">["checkMessage"]>
->;
-type GithubSendResult = Awaited<ReturnType<SurfaceWorkflowProgressPort<"github">["send"]>>;
-type GithubEditResult = Awaited<ReturnType<SurfaceWorkflowProgressPort<"github">["edit"]>>;
 
 // Bump when the declared workflow operation contract or failure policy changes.
 export const GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION = "github-workflow-progress-v1";
-
-function githubWorkflowError(
-  operation: GithubWorkflowProgressOperation,
-  error: SurfaceOperationError,
-): { readonly kind: "failed"; readonly error: WorkflowProgressOperationFailed } {
-  return { kind: "failed", error: workflowProgressOperationFailure(operation, error) };
-}
 
 export type GithubWorkflowProgressApi = {
   readonly getGithubWebBaseUrl: typeof getGithubWebBaseUrl;
@@ -68,89 +49,38 @@ export type GithubWorkflowProgressApi = {
 const DEFAULT_GITHUB_WORKFLOW_PROGRESS_API: GithubWorkflowProgressApi = { getGithubWebBaseUrl };
 
 /** GitHub comments have no native reply target, so replies carry a permalink prefix instead. */
-async function composeGithubWorkflowSendContent(
+async function prepareGithubWorkflowSend(
   input: WorkflowProgressSendInput,
   api: GithubWorkflowProgressApi,
-): Promise<ContentOpts> {
-  if (!input.replyToMessageId) return input.content;
+): Promise<WorkflowProgressSendInput> {
+  if (!input.replyToMessageId) return input;
   const prefix = githubReplyPrefix({
     sessionId: input.channelId,
     messageId: input.replyToMessageId,
     webBaseUrl: await api.getGithubWebBaseUrl(),
   });
-  return { ...input.content, text: `${prefix}${input.content.text ?? ""}` };
+  return {
+    channelId: input.channelId,
+    content: { ...input.content, text: `${prefix}${input.content.text ?? ""}` },
+    silent: input.silent,
+  };
 }
 
 export function createGithubWorkflowProgressPort(
   adapter: SurfaceAdapter,
   api: GithubWorkflowProgressApi = DEFAULT_GITHUB_WORKFLOW_PROGRESS_API,
 ): SurfaceWorkflowProgressPort<"github"> {
-  return {
+  return createSurfaceWorkflowProgressPort<"github">({
     configurationRevision: GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
-    checkMessage: async (target) => {
-      const checked = await adapter.readMsg({
-        platform: "github",
-        channelId: target.channelId,
-        messageId: target.messageId,
-      });
-      return checked.match<GithubCheckMessageResult>({
-        err: (error) =>
-          error._tag === "SurfaceMessageNotFound"
-            ? Result.ok("missing")
-            : Result.err(githubWorkflowError("check-message", error)),
-        ok: (value) => Result.ok(value ? "found" : "missing"),
-      });
-    },
-    send: async (input) => {
-      const content = await composeGithubWorkflowSendContent(input, api);
-      const sent = await adapter.sendMsg(
-        { platform: "github", channelId: input.channelId },
-        content,
-        { silent: input.silent },
-      );
-      return sent.match<GithubSendResult>({
-        err: (error) => {
-          if (error._tag === "SurfaceOperationPartiallyCompleted") {
-            return Result.err({
-              kind: "created",
-              ref: {
-                platform: "github",
-                channelId: error.created.channelId,
-                messageId: error.created.messageId,
-              },
-            });
-          }
-          return Result.err(githubWorkflowError("send", error));
-        },
-        ok: (value) =>
-          Result.ok({
-            platform: "github",
-            channelId: value.channelId,
-            messageId: value.messageId,
-          }),
-      });
-    },
-    edit: async (target, content) => {
-      const edited = await adapter.editMsg(
-        {
-          platform: "github",
-          channelId: target.channelId,
-          messageId: target.messageId,
-        },
-        {
-          ...content,
-          text: markGithubAgentComment(content.text ?? ""),
-        },
-      );
-      return edited.match<GithubEditResult>({
-        ok: () => Result.ok(undefined),
-        err: (error) =>
-          error._tag === "SurfaceMessageNotFound"
-            ? Result.err({ kind: "not-found" })
-            : Result.err(githubWorkflowError("edit", error)),
-      });
-    },
-  };
+    withAdapter: (_channelId, effect) => effect(adapter),
+    sessionRef: (channelId) => ({ platform: "github", channelId }),
+    messageRef: ({ channelId, messageId }) => ({ platform: "github", channelId, messageId }),
+    prepareSend: (input) => prepareGithubWorkflowSend(input, api),
+    prepareEditContent: (content) => ({
+      ...content,
+      text: markGithubAgentComment(content.text ?? ""),
+    }),
+  });
 }
 
 export type GithubAcknowledgementApi = {

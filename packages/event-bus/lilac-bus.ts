@@ -668,12 +668,7 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           }
           logContractInvalid(options.logger, topic, context.cursor, contractError);
           const disposition = applyEventDeliveryPolicy(contractError);
-          if (disposition === "retry") {
-            throw new Panic({
-              message: "Package event delivery policy cannot retry without a failure",
-            });
-          }
-          if (disposition !== "dead-letter") return { disposition };
+          if (disposition === "park-pending") return { disposition };
           return {
             disposition,
             reason: createContractInvalidDeadLetterReason({
