@@ -240,7 +240,20 @@ function localDraftId(key: string, scopeKey: string): string | undefined {
   if (!parsed.success || parsed.data[0] !== scopeKey) return undefined;
   return parsed.data[1];
 }
-async function deleteIndex(store: IDBObjectStore, index: string, key: string): Promise<void> {
+/** An earlier build can have left rows under its own projection version, which nothing reads. */
+function anyProjection(scope: CacheScope): IDBKeyRange {
+  const prefix = `${JSON.stringify([
+    scope.installationId,
+    scope.principalId,
+    scope.protocolVersion,
+  ]).slice(0, -1)},`;
+  return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+}
+async function deleteIndex(
+  store: IDBObjectStore,
+  index: string,
+  key: string | IDBKeyRange,
+): Promise<void> {
   const keys = await idbRequest(store.index(index).getAllKeys(key));
   if (!Array.isArray(keys)) return;
   for (const entry of keys) {
@@ -263,6 +276,7 @@ function trimScope<T>(map: Map<string, T>, scopeKey: string, limit: number): voi
 const storedBytesSchema = z.object({ bytes: revisionSchema });
 const threadUsageSchema = z.object({
   key: z.string(),
+  threadId: z.string(),
   updatedAt: revisionSchema,
   bytes: revisionSchema,
 });
@@ -729,9 +743,9 @@ export class WebNativeCache implements NativeCache {
         const tx = db.transaction(["threads", "slots", "drafts"], "readwrite");
         const done = completed(tx);
         const threads = tx.objectStore("threads");
-        const values = await idbRequest(threads.index("scope").getAll(scopeKey));
+        const values = await idbRequest(threads.index("scope").getAll(anyProjection(scope)));
         const rows = Array.isArray(values)
-          ? values.map(decodeThread).filter((row) => row !== undefined)
+          ? values.map(decodeThreadUsage).filter((row) => row !== undefined)
           : [];
         for (const row of rows) {
           if (row.threadId !== threadId && !row.threadId.startsWith(`subagent:${threadId}:`))
@@ -785,11 +799,8 @@ export class WebNativeCache implements NativeCache {
       const tx = db.transaction(["threads", "slots", "snapshots", "drafts"], "readwrite");
       const done = completed(tx);
       tx.objectStore("snapshots").delete(key);
-      // Also drop rows an older bundle wrote under the scope key before projections were versioned.
-      for (const scopeKey of new Set([key, projectionKey])) {
-        await deleteIndex(tx.objectStore("threads"), "scope", scopeKey);
-        await deleteIndex(tx.objectStore("slots"), "scope", scopeKey);
-      }
+      await deleteIndex(tx.objectStore("threads"), "scope", anyProjection(scope));
+      await deleteIndex(tx.objectStore("slots"), "scope", anyProjection(scope));
       await deleteIndex(tx.objectStore("drafts"), "scope", key);
       await assertCommitted(done);
     });

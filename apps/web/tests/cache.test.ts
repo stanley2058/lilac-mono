@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { IDBDatabase, IDBFactory, IDBIndex, IDBObjectStore, IDBTransaction } from "fake-indexeddb";
+import {
+  IDBDatabase,
+  IDBFactory,
+  IDBIndex,
+  IDBKeyRange,
+  IDBObjectStore,
+  IDBTransaction,
+} from "fake-indexeddb";
 import { NativeClient, type CachePatch, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
 import { mergeCachePatches, WebNativeCache } from "../src/cache";
+
+globalThis.IDBKeyRange = IDBKeyRange;
 
 const scope: CacheScope = {
   installationId: "install",
@@ -1048,6 +1057,71 @@ describe("projection version changes", () => {
       "new conversation",
     ]);
     expect(await reopened.read(scope, "old")).toBeUndefined();
+  });
+
+  async function seedVersion3(factory: IDBFactory): Promise<void> {
+    const seed = cache(factory);
+    await seed.commit(scope, "current", patch());
+    seed.close();
+    const db = await openRaw(factory);
+    const tx = db.transaction(["threads", "slots"], "readwrite");
+    for (const principal of ["owner", "other"]) {
+      const scopeKey = JSON.stringify(["install", principal, 1, 3]);
+      for (const threadId of ["old", "kept"]) {
+        const key = JSON.stringify([scopeKey, threadId]);
+        const { checkpoint, put } = patch();
+        tx.objectStore("threads").put({
+          key,
+          scopeKey,
+          threadId,
+          checkpoint,
+          updatedAt: 1,
+          bytes: 10,
+        });
+        tx.objectStore("slots").put({
+          key: JSON.stringify([key, "latest"]),
+          threadKey: key,
+          scopeKey,
+          data: put[0],
+          bytes: 10,
+        });
+      }
+    }
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+  }
+  async function storedThreads(factory: IDBFactory, store: "threads" | "slots") {
+    const db = await openRaw(factory);
+    const request = db.transaction(store).objectStore(store).getAll();
+    await new Promise((resolve) => (request.onsuccess = resolve));
+    db.close();
+    return request.result
+      .map((row) => {
+        const [scopeKey, threadId] = JSON.parse(store === "threads" ? row.key : row.threadKey);
+        return [JSON.parse(scopeKey)[1], threadId].join(":");
+      })
+      .sort();
+  }
+
+  test("removing a conversation removes the copy of an earlier version", async () => {
+    const factory = new IDBFactory();
+    await seedVersion3(factory);
+    const first = cache(factory);
+    await first.remove(scope, "old");
+    first.close();
+    const kept = ["other:kept", "other:old", "owner:current", "owner:kept"];
+    expect(await storedThreads(factory, "threads")).toEqual(kept);
+    expect(await storedThreads(factory, "slots")).toEqual(kept);
+  });
+
+  test("signing out removes the copies of earlier versions", async () => {
+    const factory = new IDBFactory();
+    await seedVersion3(factory);
+    const first = cache(factory);
+    await first.purge(scope);
+    first.close();
+    expect(await storedThreads(factory, "threads")).toEqual(["other:kept", "other:old"]);
+    expect(await storedThreads(factory, "slots")).toEqual(["other:kept", "other:old"]);
   });
 });
 

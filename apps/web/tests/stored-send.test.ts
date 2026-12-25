@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import type { CacheScope, CommandOutcome } from "@stanley2058/lilac-client";
 import type { NativeInput } from "@stanley2058/lilac-client-protocol";
 import { WebNativeCache } from "../src/cache";
@@ -19,6 +19,8 @@ import {
 } from "../src/stored-send";
 import type { Attachment, UploadReference } from "../src/types";
 import { BrowserTabs } from "./support/browser-tabs";
+
+globalThis.IDBKeyRange = IDBKeyRange;
 
 const scope: CacheScope = {
   installationId: "install",
