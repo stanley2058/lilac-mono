@@ -141,7 +141,7 @@ export function openAIHistoryProfile(
   };
 }
 
-export function googleHistoryProfile(
+function googleHistoryProfile(
   input: { readonly transport?: string } = {},
 ): ProviderHistoryProfile<"google"> {
   return {

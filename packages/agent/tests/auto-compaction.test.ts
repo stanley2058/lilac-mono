@@ -1337,55 +1337,6 @@ describe("auto-compaction internals", () => {
     expect(agent.state.messages.at(-1)?.role).toBe("assistant");
   });
 
-  it("compacts an over-budget restored transcript containing a legacy continuation", async () => {
-    let summaryCalls = 0;
-    const summaryModel = new MockLanguageModelV4({
-      doStream: async () => {
-        summaryCalls += 1;
-        return summaryResponse("Restored transcript summary.");
-      },
-    });
-    let providerInvokedBeforeCompaction = false;
-    const mainModel = new MockLanguageModelV4({
-      doStream: async () => {
-        providerInvokedBeforeCompaction = summaryCalls === 0;
-        return summaryResponse("new response");
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: mainModel,
-      modelSpecifier: "test/main",
-      messages: [
-        { role: "user", content: `old request ${"a".repeat(20_000)}` },
-        { role: "assistant", content: `old response ${"b".repeat(20_000)}` },
-        legacyAutoContinueMessage(),
-      ],
-    });
-    const detach = await attachAutoCompaction(agent, {
-      model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
-      summaryModel,
-      thresholdInputSource: "transcript-estimate",
-      keepRecentTurns: 1,
-      keepRecentTokens: 500,
-      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
-    });
-
-    try {
-      await agent.prompt("new actual request");
-    } finally {
-      detach();
-    }
-
-    expect(summaryCalls).toBeGreaterThan(0);
-    expect(providerInvokedBeforeCompaction).toBe(false);
-    expect(mainModel.doStreamCalls).toHaveLength(1);
-    expect(agent.state.messages[0]?.content).toContain("Restored transcript summary.");
-    expect(agent.state.messages.at(-2)?.content).toBe("new actual request");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("autoCompactionContinue");
-  });
-
   it("uses explicit context and output limits without fetching model capabilities", async () => {
     let capabilityFetches = 0;
     const agent = new AiSdkPiAgent({

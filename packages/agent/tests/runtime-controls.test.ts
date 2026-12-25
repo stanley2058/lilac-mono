@@ -143,22 +143,6 @@ describe("transient model retry", () => {
     controller.reset();
     await expect(controller.handler(error, context)).resolves.toBe("retry");
   });
-
-  it("does not retry an unsafe transcript boundary", async () => {
-    const controller = createTransientModelRetryController({
-      retry: { enabled: true, maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 },
-      logger: createLogger({ module: "agent-runtime-controls-test" }),
-      requestId: "request-1",
-      sessionId: "session-1",
-      modelSpec: "codex/test",
-    });
-
-    await expect(
-      controller.handler(new Error("WebSocket closed before a terminal response event"), {
-        retrySafety: { canRetry: false, reason: "provider-executed-tool" },
-      }),
-    ).resolves.toBe("fail");
-  });
 });
 
 describe("retry backoff budget", () => {

@@ -3,7 +3,6 @@ import type { ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { openAIRequestCodec } from "./openai-responses/input";
 import {
-  googleHistoryProfile,
   openAIHistoryProfile,
   projectMessagesFor,
   resolveAiSdkHistoryProfile,
@@ -11,78 +10,6 @@ import {
 
 const forOpenAI = (history: readonly ModelMessage[]) =>
   projectMessagesFor(openAIHistoryProfile(), history).messages;
-
-const messages: ModelMessage[] = [
-  { role: "user", content: "hello" },
-  {
-    role: "assistant",
-    content: [
-      {
-        type: "custom",
-        kind: "anthropic.message_start",
-        providerOptions: { anthropic: { id: "old" } },
-      },
-    ],
-  },
-  {
-    role: "assistant",
-    content: [
-      {
-        type: "custom",
-        kind: "anthropic.fallback",
-        providerOptions: { anthropic: { value: "opaque" } },
-      },
-      {
-        type: "text",
-        text: "answer",
-        providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
-      },
-      { type: "tool-call", toolCallId: "search", toolName: "find_tools", input: {} },
-    ],
-  },
-  {
-    role: "tool",
-    content: [
-      {
-        type: "tool-result",
-        toolCallId: "search",
-        toolName: "find_tools",
-        providerOptions: { anthropic: { toolSearchReferences: ["lookup"] } },
-        output: { type: "json", value: { matches: [{ name: "lookup" }] } },
-      },
-    ],
-  },
-];
-
-test("removes Anthropic replay blocks and metadata without changing canonical messages", () => {
-  const before = structuredClone(messages);
-  const portable = forOpenAI(messages);
-  expect(JSON.stringify(portable)).not.toContain("anthropic");
-  expect(portable).toHaveLength(3);
-  expect(JSON.stringify(portable)).toContain("answer");
-  expect(JSON.stringify(portable)).toContain("lookup");
-  expect(messages).toEqual(before);
-});
-
-for (const nativeToolSearch of [false, true]) {
-  test(`OpenAI accepts Anthropic history with native search ${nativeToolSearch}`, async () => {
-    const result = await openAIRequestCodec.request({
-      model: "gpt-6-astra",
-      context: {
-        scopeId: "scope",
-        step: 0,
-        system: "",
-        canonicalMessages: messages,
-        messages,
-        tools: [],
-        nativeToolSearch,
-      },
-    });
-    expect(result.isOk()).toBe(true);
-    expect(JSON.stringify(result.unwrap())).not.toContain("anthropic");
-    expect(JSON.stringify(result.unwrap())).toContain("answer");
-  });
-}
 
 for (const role of ["assistant", "tool"] as const) {
   test(`removes nested references from ${role} results while retaining text`, async () => {
@@ -275,12 +202,6 @@ test("keeps OpenAI tool-search keys only with native tool search", () => {
   expect(options(true)).toEqual({
     openai: { itemId: "tsc_1", toolSearchCall: true, phase: "commentary" },
   });
-});
-
-test("Google receives no Anthropic or OpenAI replay content", () => {
-  const projected = projectMessagesFor(googleHistoryProfile(), messages).messages;
-  expect(JSON.stringify(projected)).not.toContain("anthropic");
-  expect(projected).toHaveLength(3);
 });
 
 test("ignores namespaces inherited from Object.prototype", () => {

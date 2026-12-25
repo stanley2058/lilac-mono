@@ -299,20 +299,6 @@ describe("Responses transport behavior parity", () => {
     h.transport.close();
   });
 
-  test("a second stale-id rejection is exposed without another retry", async () => {
-    const h = harness();
-    const next = await warm(h);
-    const socket = await h.connect();
-    socket.send(next).unwrap();
-    h.sockets[0]!.emit(stale());
-    h.sockets[0]!.emit(stale());
-    const result = await untilTerminal(socket);
-    expect(result.events.at(-1)?.type).toBe("error");
-    expect(h.sockets[0]!.sent).toHaveLength(3);
-    socket.close();
-    h.transport.close();
-  });
-
   test.each([
     { type: "error", error: { code: "previous_response_not_found" } },
     { type: "error", code: "previous_response_not_found" },

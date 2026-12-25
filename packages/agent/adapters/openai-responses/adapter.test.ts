@@ -824,6 +824,7 @@ describe("OpenAI Responses native execution", () => {
     const continuation = await socket.nextSend();
     expect(continuation).toMatchObject({
       type: "response.create",
+      model: "gpt-6-astra",
       previous_response_id: "r1",
       input: [
         { type: "function_call_output", call_id: "call1", output: JSON.stringify("saved result") },
@@ -1387,28 +1388,6 @@ describe("OpenAI Responses native execution", () => {
       role: "tool",
       content: [{ toolCallId: "slow-call", output: { type: "error-text" } }],
     });
-  });
-
-  test("ordinary tool continuation reuses its parent with freshly prepared settings", async () => {
-    const { socket, agent } = fixture({
-      tools: { lookup: tool({ inputSchema: z.object({}), execute: () => "answer" }) },
-    });
-    const run = agent.prompt("question");
-    await socket.nextSend();
-    socket.created("r1");
-    socket.finished("r1", "", false, [
-      { type: "function_call", id: "fc", call_id: "call", name: "lookup", arguments: "{}" },
-    ]);
-    expect(await socket.nextSend()).toMatchObject({
-      type: "response.create",
-      model: "gpt-6-astra",
-      previous_response_id: "r1",
-      input: [{ type: "function_call_output", call_id: "call", output: '"answer"' }],
-    });
-    socket.created("r2", "r1");
-    socket.finished("r2", "done");
-    await run;
-    expect(agent.state.messages.filter((message) => message.role === "tool")).toHaveLength(1);
   });
 
   test("records the request that a chaining transport sent, including its full retry", async () => {
