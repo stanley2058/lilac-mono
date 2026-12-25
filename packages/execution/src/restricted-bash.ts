@@ -821,7 +821,15 @@ async function buildNestedToolInput(params: {
   signal?: AbortSignal;
   classifyTermination: RestrictedBashTerminationClassifier;
 }): Promise<ToolClientJsonObject> {
-  let input: ToolClientJsonObject = {};
+  let baseInput: ToolClientJsonObject | undefined;
+  const flagInput: ToolClientJsonObject = {};
+  const assertNoBaseInput = () => {
+    if (!baseInput) return;
+    signalNestedToolsInputFailure(
+      "CONFLICTING_TOOL_INPUT",
+      "Only one of --stdin/--input may be provided",
+    );
+  };
   const positionals: string[] = [];
   const bareBooleanFlags: string[] = [];
 
@@ -830,7 +838,8 @@ async function buildNestedToolInput(params: {
     if (arg === "--stdin" || arg.startsWith("--stdin=")) {
       const value = arg === "--stdin" ? true : parseBooleanLike(arg.slice("--stdin=".length));
       if (value === false) continue;
-      input = adaptToolResultToHost(
+      assertNoBaseInput();
+      baseInput = adaptToolResultToHost(
         decodeNestedToolInput(
           adaptToolResultToHost(decodeRestrictedJson(decodeBytesToUtf8(params.ctx.stdin))),
         ),
@@ -845,7 +854,10 @@ async function buildNestedToolInput(params: {
     }
     if (arg.startsWith("--input=")) {
       const value = arg.slice("--input=".length);
-      input = adaptToolResultToHost(decodeNestedToolInput(await readJsonSource(value, params.ctx)));
+      assertNoBaseInput();
+      baseInput = adaptToolResultToHost(
+        decodeNestedToolInput(await readJsonSource(value, params.ctx)),
+      );
       continue;
     }
     if (arg === "--") {
@@ -871,18 +883,19 @@ async function buildNestedToolInput(params: {
           `--${field}:json requires a value`,
         );
       }
-      input[field] = await readJsonSource(rawValue, params.ctx);
+      flagInput[field] = await readJsonSource(rawValue, params.ctx);
       continue;
     }
 
     if (eq === -1) {
       bareBooleanFlags.push(rawKey);
-      input[field] = true;
+      flagInput[field] = true;
     } else {
-      input[field] = parseBooleanLike(rawValue) ?? rawValue;
+      flagInput[field] = parseBooleanLike(rawValue) ?? rawValue;
     }
   }
 
+  const input = { ...baseInput, ...flagInput };
   if (positionals.length > 0) {
     const help = await fetchToolHelp(
       params.callableId,

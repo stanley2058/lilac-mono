@@ -1196,6 +1196,29 @@ describe("executeRestrictedBash", () => {
     }
   });
 
+  it("applies flags over the JSON input in any order and rejects a second input", async () => {
+    const bodies: unknown[] = [];
+    const restoreFetch = installMockFetch(async (_input, init) => {
+      bodies.push(typeof init?.body === "string" ? JSON.parse(init.body).input : undefined);
+      return Response.json({ status: "ok", value: null });
+    });
+    const run = (command: string) =>
+      executeRestrictedBash({ command }, { workspaceRoot: import.meta.dir });
+    try {
+      await run(`tools demo.echo --foo=1 --b:json=2 --input='{"a":1,"b":1}'`);
+      await run(`tools demo.echo --input='{"a":1,"b":1}' --foo=1 --b:json=2`);
+      await run(`echo '{"a":1,"b":1}' | tools demo.echo --foo=1 --b:json=2 --stdin`);
+      expect(bodies).toEqual(Array.from({ length: 3 }, () => ({ a: 1, b: 2, foo: "1" })));
+
+      const rejected = await run(`echo '{}' | tools demo.echo --stdin --input='{"a":1}'`);
+      expect(rejected.exitCode).not.toBe(0);
+      expect(rejected.stderr).toContain("Only one of --stdin/--input may be provided");
+      expect(bodies).toHaveLength(3);
+    } finally {
+      restoreFetch();
+    }
+  });
+
   it("passes variadic tool positionals through the nested tools command", async () => {
     const workspace = await fs.mkdtemp(
       path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
