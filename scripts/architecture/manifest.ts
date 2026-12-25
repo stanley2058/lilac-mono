@@ -205,7 +205,6 @@ export const PERSISTED_CODEC_FIXTURE_CASES = [
   "corrupt-fields",
 ] as const;
 
-export type PersistedCodecFixtureCase = (typeof PERSISTED_CODEC_FIXTURE_CASES)[number];
 export type PersistedValueProvenance = "current" | "migrated" | "missing-defaulted";
 export type PersistedMissingOutcome = "missing-defaulted" | "missing-rejected";
 export type PersistedLegacyOutcome = "migrated" | "rejected";
@@ -488,8 +487,6 @@ export const FINAL_EXCEPTION_IDENTITIES: FinalExceptionIdentities = {
   reviewedPanics: [],
   fatalSignals: finalIdentities(CORE_FATAL_SIGNAL_IDENTITIES),
 };
-
-export type ActiveWorkspaceRoot = (typeof ACTIVE_WORKSPACES)[number][0];
 
 const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[]>([
   [

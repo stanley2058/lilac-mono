@@ -53,27 +53,3 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
   ["packages/mcp/src/oauth-provider.ts", "oauthProviderError"],
   ["apps/core/src/runtime/main.ts", "handleUnhandledRejection"],
 ] as const;
-
-export const CORE_FINAL_CAPTURE_IDENTITIES = [
-  ["packages/coding-tools/src/apply-patch-core.ts", "captureApplyPatchOperation.catch"],
-  ["packages/execution/src/bash-output-sanitizer.ts", "captureBashOutputOperation.catch"],
-  ["packages/execution/src/bash-output-sanitizer.ts", "captureBashOutputPromise.catch"],
-  ["packages/execution/src/tool-env.ts", "captureToolEnvFileOperation.catch"],
-  ["packages/execution/src/tool-env.ts", "decodeToolEnvJson.catch"],
-  ["packages/execution/src/bash-impl.ts", "overflowStreamBytes.catch"],
-  ["packages/execution/src/bash-impl.ts", "readOverflowTail.catch"],
-  ["packages/execution/src/bash-impl.ts", "persistTruncatedOutput.catch"],
-  ["packages/execution/src/bash-impl.ts", "executeBash.killProcessGroupBestEffort.catch"],
-  ["packages/execution/src/restricted-bash.ts", "captureRestrictedBashOperation.catch"],
-  ["packages/execution/src/restricted-bash.ts", "captureRestrictedBashSync.catch"],
-  ["packages/execution/src/restricted-bash.ts", "decodeRestrictedJson.catch"],
-  ["apps/core/src/tools/subagent.ts", "captureSubagentOperation.catch"],
-  ["apps/core/src/runtime/process-handlers.ts", "createProcessHandlers.superviseFatal.catch"],
-  ["apps/core/src/runtime/main.ts", "catch"],
-  ["apps/core/src/runtime/main.ts", "handleProcessSignal.catch"],
-  [
-    "packages/mcp/src/registry.ts",
-    "McpRegistry.initializeCandidate.withDeadline.<callback@2>.onUncaughtError",
-  ],
-  ["packages/conversation-memory/src/thread-materializer.ts", "mapListChannelIdsError"],
-] as const;
