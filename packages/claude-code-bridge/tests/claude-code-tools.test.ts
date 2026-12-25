@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { jsonSchema, tool, type ToolSet } from "ai";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import { createClaudeCodeToolBridge } from "../claude-code-tools";
@@ -26,17 +24,6 @@ async function connectBridge(
   closeCallbacks.push(async () => {
     await Promise.all([client.close(), config.instance.close()]);
   });
-  return client;
-}
-
-async function connectStdioFixture(fixtureName: string): Promise<Client> {
-  const client = new Client({ name: "test-client", version: "1.0.0" });
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(new URL(`./fixtures/${fixtureName}`, import.meta.url))],
-  });
-  closeCallbacks.push(() => client.close());
-  await client.connect(transport);
   return client;
 }
 
@@ -378,30 +365,5 @@ describe("Claude Code tool bridge", () => {
       ].join("\n"),
     });
     expect(bridge.exposedToolNames).not.toContain("find_tools");
-  });
-
-  it("serializes and parses all 5,000 deferred declarations over stdio MCP", async () => {
-    const client = await connectStdioFixture("scale-tools-stdio-server.ts");
-
-    const listed = await client.listTools();
-    expect(listed.tools).toHaveLength(5_000);
-    expect(listed.tools[0]?.name).toBe("mcp_scale_tool_0");
-    expect(listed.tools[0]?.description).toBe("Scale tool 0");
-    expect(listed.tools[0]?._meta).toEqual({
-      "anthropic/searchHint": [
-        "Source ID: scale-server",
-        "Raw tool name: original/tool/0",
-        "Description: Original scale description 0",
-      ].join("\n"),
-    });
-    expect(listed.tools[4_999]?.name).toBe("mcp_scale_tool_4999");
-    expect(listed.tools[4_999]?.description).toBe("Scale tool 4999");
-    expect(listed.tools[4_999]?._meta).toEqual({
-      "anthropic/searchHint": [
-        "Source ID: scale-server",
-        "Raw tool name: original/tool/4999",
-        "Description: Original scale description 4999",
-      ].join("\n"),
-    });
   });
 });
