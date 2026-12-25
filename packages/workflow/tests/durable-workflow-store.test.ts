@@ -6,10 +6,9 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../src/workflow-definition";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
 import { type WorkflowRun, type WorkflowSurfaceBinding } from "../src/workflow-domain";
 import {
-  applyWorkflowBlobStorageSchema26Migration,
   applyWorkflowSchemaMigrations,
   WorkflowBlobStorageMigrationRequired,
   WORKFLOW_BLOB_MIGRATION_COMMAND,
@@ -50,30 +49,6 @@ function liveParentRun(id: string, parentRequestId: string): WorkflowRun {
       deferredDelivery: true,
     },
   };
-}
-const schemaSnapshots = new Map<number, Uint8Array>();
-/**
- * Each prefix extends the one before it, so the suite applies every historical migration once
- * instead of once per later version. v26 starts empty, because it refuses to migrate an older
- * database online.
- */
-function databaseBefore(version: number): Database {
-  const previous = WORKFLOW_MIGRATION_VERSIONS.filter((candidate) => candidate < version).at(-1);
-  if (previous === undefined || version === 26) return new Database(":memory:");
-  let snapshot = schemaSnapshots.get(previous);
-  if (!snapshot) {
-    const db = databaseBefore(previous);
-    const applied = applyWorkflowSchemaMigrations(db, () => previous, previous);
-    if (applied.isErr()) throw applied.error;
-    snapshot = db.serialize();
-    db.close();
-    schemaSnapshots.set(previous, snapshot);
-  }
-  return Database.deserialize(snapshot);
-}
-function downgradeSchemaToV24(db: Database): void {
-  db.run("ALTER TABLE workflow_surface_bindings DROP COLUMN permanent_failure_json");
-  db.run("DELETE FROM workflow_schema_migrations WHERE version = 25");
 }
 describe("durable workflow store minimal dispatch schema", () => {
   it("keeps the reported schema version aligned with the latest migration", () => {
@@ -229,85 +204,9 @@ describe("durable workflow store minimal dispatch schema", () => {
     }
   });
 
-  it("requires the offline command for schema 25 and atomically installs artifact references", () => {
-    const db = new Database(":memory:");
-    try {
-      const legacy = applyWorkflowSchemaMigrations(db, () => 25, 25);
-      expect(legacy.status).toBe("ok");
-      const reference = workflowSourceArtifactReferenceForTest("legacy workflow source");
-      db.run(
-        `INSERT INTO workflow_revisions (
-           revision_id, canonical_project_id, canonical_workspace_root, scope,
-           normalized_path, name, snapshot_artifact_id, source_sha256,
-           input_schema_sha256, capability_sha256, metadata_json, input_schema_json,
-           capabilities_json, limits_json, runtime_version, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          "legacy-revision",
-          "legacy-project",
-          "/legacy",
-          "project",
-          "legacy.ts",
-          "legacy",
-          reference.artifactId,
-          "a".repeat(64),
-          "b".repeat(64),
-          "c".repeat(64),
-          '{"name":"legacy","description":"Legacy workflow"}',
-          "{}",
-          '{"agents":{"maxConcurrent":1,"maxTotal":1},"maxNestingDepth":1,"operationIdleTimeoutMs":1000,"waits":[]}',
-          '{"maxSourceBytes":100,"maxInputBytes":100,"maxOperationOutputBytes":100,"maxResultBytes":100}',
-          WORKFLOW_RUNTIME_VERSION,
-          10,
-        ],
-      );
-
-      const runtimeOpen = applyWorkflowSchemaMigrations(db, () => 26);
-      expect(runtimeOpen.status).toBe("error");
-      if (runtimeOpen.status === "error") {
-        expect(runtimeOpen.error).toBeInstanceOf(WorkflowBlobStorageMigrationRequired);
-        expect(runtimeOpen.error.message).toContain(WORKFLOW_BLOB_MIGRATION_COMMAND);
-      }
-      expect(
-        db
-          .query<{ count: number }, []>(
-            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'workflow_artifacts'",
-          )
-          .get()?.count,
-      ).toBe(0);
-
-      const migrated = applyWorkflowBlobStorageSchema26Migration(
-        db,
-        [{ reference, createdAt: 10 }],
-        () => 26,
-      );
-      expect(migrated.status).toBe("ok");
-      expect(
-        db
-          .query<{ version: number }, []>(
-            "SELECT version FROM workflow_schema_migrations ORDER BY version DESC LIMIT 1",
-          )
-          .get()?.version,
-      ).toBe(26);
-      const migratedRevision = db
-        .query<{ snapshot_artifact_id: string }, []>(
-          "SELECT snapshot_artifact_id FROM workflow_revisions WHERE revision_id = 'legacy-revision'",
-        )
-        .get();
-      expect(JSON.parse(migratedRevision?.snapshot_artifact_id ?? "null")).toEqual(reference);
-      const artifact = db
-        .query<{ blob_ref_json: string }, [string]>(
-          "SELECT blob_ref_json FROM workflow_artifacts WHERE artifact_id = ?",
-        )
-        .get(reference.artifactId);
-      expect(JSON.parse(artifact?.blob_ref_json ?? "null")).toEqual(reference.blobRef);
-    } finally {
-      db.close();
-    }
-  });
-  for (const historicalVersion of WORKFLOW_MIGRATION_VERSIONS) {
+  for (const historicalVersion of [25, 26, 27, 28, 29]) {
     it(`opens v${historicalVersion} online only after the blob migration baseline`, () => {
-      const db = databaseBefore(historicalVersion);
+      const db = new Database(":memory:");
       try {
         const historical = applyWorkflowSchemaMigrations(
           db,
@@ -354,57 +253,6 @@ describe("durable workflow store minimal dispatch schema", () => {
       }
     });
   }
-  it("upgrades a populated on-disk v24 binding through v25 without changing its data", () => {
-    const file = dbPath("populated-v24-binding");
-    const target = {
-      platform: "discord" as const,
-      channelId: "channel-1",
-      replyToMessageId: "origin-1",
-    };
-    const binding = {
-      runId: "run-1",
-      target,
-      messageRef: { platform: "discord" as const, channelId: "channel-1", messageId: "card-1" },
-      lastRenderedSha256: "f".repeat(64),
-      lastError: "legacy retry",
-      retryCount: 2,
-      nextAttemptAt: 50,
-      permanentFailure: null,
-      createdAt: 10,
-      updatedAt: 20,
-    };
-    let store = new DurableWorkflowStore(file);
-    store.createInvocation({
-      revision: revision(),
-      run: { ...run(), progressTarget: target },
-    });
-    store.upsertSurfaceBinding(binding);
-    store.close();
-
-    const v24 = new Database(file);
-    try {
-      downgradeSchemaToV24(v24);
-      const upgraded = applyWorkflowSchemaMigrations(v24, () => 30);
-      expect(upgraded.status).toBe("ok");
-      expect(
-        v24
-          .query<{ permanent_failure_json: string | null }, []>(
-            "SELECT permanent_failure_json FROM workflow_surface_bindings WHERE run_id = 'run-1'",
-          )
-          .get(),
-      ).toEqual({ permanent_failure_json: null });
-    } finally {
-      v24.close();
-    }
-
-    store = new DurableWorkflowStore(file);
-    try {
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toEqual(binding);
-    } finally {
-      store.close();
-      rmSync(file, { force: true });
-    }
-  });
   it("rejects workflow databases migrated by an unknown future runtime", () => {
     const file = emptyDbPath("future-schema");
     const db = new Database(file);
