@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   createWorkflowTestBlobStore,
@@ -177,25 +178,9 @@ function registration(
     depth: 1,
     parentRequestId,
     parentSessionId: heartbeat ? "__heartbeat__" : "channel:1",
-    parentRequestClient: "discord",
     parentToolCallId: "tool:delegate",
     childRequestId: "sub:child:1",
     childSessionId: "sub:channel:1:named:audit",
-    parentHeaders: {
-      request_id: parentRequestId,
-      session_id: "channel:1",
-      request_client: "discord",
-    },
-    childHeaders: {
-      request_id: "sub:child:1",
-      session_id: "sub:channel:1:named:audit",
-      request_client: "unknown",
-      parent_request_id: parentRequestId,
-      parent_tool_call_id: "tool:delegate",
-      subagent_profile: "explore",
-      subagent_depth: "1",
-    },
-    initialMessages: [{ role: "user", content: "Audit the authentication flow" }],
     projectRoot,
     fallbackSurface: heartbeat
       ? null
@@ -414,7 +399,6 @@ describe("workflow subagent convergence", () => {
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentRunEventFailed({
           cause: undefined,
-          runId: "run:1",
           message: "run event failed",
         }),
       ),
@@ -423,22 +407,21 @@ describe("workflow subagent convergence", () => {
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentChildActivityFailed({
           cause: undefined,
-          runId: "run:1",
-          childRequestId: "child:1",
           message: "child activity failed",
         }),
       ),
     ).toBe("retry");
   });
   it("rejects delegation at global capacity without creating partial durable state", async () => {
-    const { projectRoot, store, dispatcher } = await setup(1);
+    const { projectRoot, dbPath, store, dispatcher } = await setup(1);
     const first = await dispatcher.delegate(registration(projectRoot, "parent:first"));
     await expect(dispatcher.delegate(registration(projectRoot, "parent:rejected"))).rejects.toThrow(
       "global workflow capacity is full (1/1 active runs)",
     );
     expect(workflowStoreValue(store.listRuns()).map((item) => item.runId)).toEqual([first.runId]);
     expect([...workflowStoreValue(store.listActiveLiveParentRuns("parent:rejected"))]).toEqual([]);
-    expect(workflowStoreValue(store.listRevisions())).toHaveLength(1);
+    using db = new Database(dbPath, { readonly: true });
+    expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toHaveLength(1);
     store.close();
   });
   it("creates an immutable run under the project root when the tool workspace differs", async () => {
@@ -561,16 +544,9 @@ describe("workflow subagent convergence", () => {
   it("retains the authoritative Discord origin without a nested surface fallback", async () => {
     const { projectRoot, store, dispatcher } = await setup();
     const syntheticParentSessionId = "sub:channel:1:named:outer";
-    const nested = registration(projectRoot, "wfr:nested-parent");
     const handle = await dispatcher.delegate({
-      ...nested,
+      ...registration(projectRoot, "wfr:nested-parent"),
       parentSessionId: syntheticParentSessionId,
-      parentRequestClient: "unknown",
-      parentHeaders: {
-        ...nested.parentHeaders,
-        session_id: syntheticParentSessionId,
-        request_client: "unknown",
-      },
     });
     const run = workflowStoreValue(store.getRun(handle.runId));
     expect(run?.origin).toMatchObject({
@@ -592,10 +568,6 @@ describe("workflow subagent convergence", () => {
     const handle = await dispatcher.delegate({
       ...registration(projectRoot),
       profile: "self",
-      childHeaders: {
-        ...registration(projectRoot).childHeaders,
-        subagent_profile: "self",
-      },
     });
     const run = workflowStoreValue(store.getRun(handle.runId));
     const revision = run ? workflowStoreValue(store.getRevision(run.revisionId)) : null;

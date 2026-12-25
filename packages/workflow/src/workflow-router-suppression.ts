@@ -1,9 +1,7 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 
-import {
-  DurableWorkflowStore,
-  signalDurableWorkflowReadErrorToHost,
-} from "./durable-workflow-store";
+import { DurableWorkflowStore } from "./durable-workflow-store";
 import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 
 export function shouldSuppressRouterForWorkflowReply(input: {
@@ -24,11 +22,7 @@ export function shouldSuppressRouterForWorkflowReply(input: {
     };
   }
   const matchKey = workflowReplyMatchKey(input.event.platform, input.event.channelId);
-  const readWaits = input.store.listActiveWaitsByMatchKey("reply", matchKey).match({
-    ok: (value) => () => value,
-    err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-  });
-  const waits = readWaits();
+  const waits = adaptToolResultToHost(input.store.listActiveWaitsByMatchKey("reply", matchKey));
   const wait = waits.find((candidate) => matchWorkflowReplyWait(candidate, input.event) !== null);
   return wait
     ? { suppress: true, reason: `workflow:${wait.runId}:${wait.operationId}:pending` }

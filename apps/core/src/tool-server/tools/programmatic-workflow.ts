@@ -111,8 +111,6 @@ function workflowArtifactFailure(error: WorkflowArtifactReadError): ServerToolFa
   switch (error._tag) {
     case "WorkflowArtifactAbsent":
       return workflowFailure("not_found", error.message);
-    case "WorkflowArtifactUnsafePath":
-      return workflowFailure("denied", error.message);
     case "WorkflowArtifactInvalidId":
     case "WorkflowArtifactFileTooLarge":
       return workflowFailure("usage", error.message);

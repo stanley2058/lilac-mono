@@ -488,31 +488,7 @@ export const WORKFLOW_MIGRATION_VERSIONS: readonly number[] = WORKFLOW_MIGRATION
   (migration) => migration.version,
 );
 
-export class WorkflowMigrationUnsupportedVersion extends TaggedError(
-  "WorkflowMigrationUnsupportedVersion",
-)<{
-  readonly version: number;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationNameMismatch extends TaggedError("WorkflowMigrationNameMismatch")<{
-  readonly version: number;
-  readonly expectedName: string;
-  readonly storedName: string;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationSqliteDriverFailure extends TaggedError(
-  "WorkflowMigrationSqliteDriverFailure",
-)<{
-  readonly operation: string;
-  readonly code: string;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationInvalidTimestamp extends TaggedError(
-  "WorkflowMigrationInvalidTimestamp",
-)<{
+export class WorkflowMigrationFailed extends TaggedError("WorkflowMigrationFailed")<{
   readonly message: string;
 }> {}
 
@@ -524,20 +500,15 @@ export class WorkflowBlobStorageMigrationRequired extends TaggedError(
   readonly message: string;
 }> {}
 
-export type WorkflowMigrationError =
-  | WorkflowMigrationUnsupportedVersion
-  | WorkflowMigrationNameMismatch
-  | WorkflowMigrationInvalidTimestamp
-  | WorkflowBlobStorageMigrationRequired
-  | WorkflowMigrationSqliteDriverFailure;
+export type WorkflowMigrationError = WorkflowMigrationFailed | WorkflowBlobStorageMigrationRequired;
 
 function captureWorkflowMigrationTimestamp(
   now: () => number,
-): ResultType<number, WorkflowMigrationInvalidTimestamp> {
+): ResultType<number, WorkflowMigrationFailed> {
   const timestamp = now();
   if (!Number.isInteger(timestamp) || timestamp < 0) {
     return Result.err(
-      new WorkflowMigrationInvalidTimestamp({
+      new WorkflowMigrationFailed({
         message: "Workflow migration timestamp must be a non-negative integer",
       }),
     );
@@ -545,15 +516,9 @@ function captureWorkflowMigrationTimestamp(
   return Result.ok(timestamp);
 }
 
-function classifyMigrationDriverFailure(
-  operation: string,
-  cause: Error,
-): WorkflowMigrationSqliteDriverFailure | undefined {
-  const sqliteError = classifyBunSqliteError(cause);
-  if (sqliteError === undefined) return undefined;
-  return new WorkflowMigrationSqliteDriverFailure({
-    operation,
-    code: sqliteError.code,
+function classifyMigrationDriverFailure(cause: Error): WorkflowMigrationFailed | undefined {
+  if (classifyBunSqliteError(cause) === undefined) return undefined;
+  return new WorkflowMigrationFailed({
     message: "Workflow schema migration SQLite operation failed",
   });
 }
@@ -565,109 +530,87 @@ export function applyWorkflowSchemaMigrations(
 ): ResultType<void, WorkflowMigrationError> {
   if (!WORKFLOW_MIGRATION_VERSIONS.includes(throughVersion)) {
     return Result.err(
-      new WorkflowMigrationUnsupportedVersion({
-        version: throughVersion,
+      new WorkflowMigrationFailed({
         message: `Workflow migration prefix v${throughVersion} is not supported`,
       }),
     );
   }
-  const capturedTimestamp = captureWorkflowMigrationTimestamp(now);
-  const apply = capturedTimestamp.match<() => ResultType<void, WorkflowMigrationError>>({
-    err: (error) => () => Result.err(error),
-    ok: (timestamp) => () => {
-      const inspected = runBunSqliteTransaction(
-        db,
-        () => {
-          const migrationTableExists =
-            db
-              .query<{ count: number }, []>(
-                `SELECT COUNT(*) AS count FROM sqlite_master
-                 WHERE type = 'table' AND name = 'workflow_schema_migrations'`,
-              )
-              .get()?.count === 1;
-          db.run(`CREATE TABLE IF NOT EXISTS workflow_schema_migrations (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        applied_at INTEGER NOT NULL
-      )`);
+  const timestamp = captureWorkflowMigrationTimestamp(now);
+  if (timestamp.isErr()) return Result.err(timestamp.error);
+  // One transaction: a ledger without the blob baseline is refused, so an interrupted first start
+  // must leave no ledger behind.
+  return runBunSqliteTransaction(
+    db,
+    () => applyPendingWorkflowMigrations(db, timestamp.value, throughVersion),
+    classifyMigrationDriverFailure,
+  );
+}
 
-          return Result.ok({
-            migrationTableExists,
-            rows: db
-              .query<{ version: number; name: string }, []>(
-                "SELECT version, name FROM workflow_schema_migrations ORDER BY version",
-              )
-              .all(),
-          });
-        },
-        (cause) => classifyMigrationDriverFailure("inspect", cause),
+function applyPendingWorkflowMigrations(
+  db: Database,
+  timestamp: number,
+  throughVersion: number,
+): ResultType<void, WorkflowMigrationError> {
+  const migrationTableExists =
+    db
+      .query<{ count: number }, []>(
+        `SELECT COUNT(*) AS count FROM sqlite_master
+         WHERE type = 'table' AND name = 'workflow_schema_migrations'`,
+      )
+      .get()?.count === 1;
+  db.run(`CREATE TABLE IF NOT EXISTS workflow_schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at INTEGER NOT NULL
+  )`);
+  const rows = db
+    .query<{ version: number; name: string }, []>(
+      "SELECT version, name FROM workflow_schema_migrations ORDER BY version",
+    )
+    .all();
+  const applied = new Map(rows.map((row) => [row.version, row.name]));
+  for (const version of applied.keys()) {
+    if (WORKFLOW_MIGRATION_VERSIONS.includes(version)) continue;
+    return Result.err(
+      new WorkflowMigrationFailed({
+        message: `Workflow database migration ${version} is newer than this runtime`,
+      }),
+    );
+  }
+  if (
+    throughVersion >= WORKFLOW_BLOB_SCHEMA_VERSION &&
+    migrationTableExists &&
+    !applied.has(WORKFLOW_BLOB_SCHEMA_VERSION)
+  ) {
+    const legacyVersion = Math.max(0, ...applied.keys());
+    return Result.err(
+      new WorkflowBlobStorageMigrationRequired({
+        version: legacyVersion,
+        command: WORKFLOW_BLOB_MIGRATION_COMMAND,
+        message:
+          `Workflow database schema ${legacyVersion} requires offline blob migration. ` +
+          `Run: ${WORKFLOW_BLOB_MIGRATION_COMMAND}`,
+      }),
+    );
+  }
+
+  for (const migration of WORKFLOW_MIGRATIONS) {
+    if (migration.version > throughVersion) break;
+    const appliedName = applied.get(migration.version);
+    if (appliedName === migration.name) continue;
+    if (appliedName !== undefined) {
+      return Result.err(
+        new WorkflowMigrationFailed({
+          message: `Workflow migration ${migration.version} name mismatch`,
+        }),
       );
-      if (inspected.isErr()) return Result.err(inspected.error);
-      const { migrationTableExists, rows } = inspected.value;
-      const applied = new Map(rows.map((row) => [row.version, row.name]));
-      const knownVersions = new Set(WORKFLOW_MIGRATION_VERSIONS);
-      for (const version of applied.keys()) {
-        if (!knownVersions.has(version)) {
-          return Result.err(
-            new WorkflowMigrationUnsupportedVersion({
-              version,
-              message: `Workflow database migration ${version} is newer than this runtime`,
-            }),
-          );
-        }
-      }
-      if (
-        throughVersion >= WORKFLOW_BLOB_SCHEMA_VERSION &&
-        migrationTableExists &&
-        !applied.has(WORKFLOW_BLOB_SCHEMA_VERSION)
-      ) {
-        const legacyVersion = Math.max(0, ...applied.keys());
-        return Result.err(
-          new WorkflowBlobStorageMigrationRequired({
-            version: legacyVersion,
-            command: WORKFLOW_BLOB_MIGRATION_COMMAND,
-            message:
-              `Workflow database schema ${legacyVersion} requires offline blob migration. ` +
-              `Run: ${WORKFLOW_BLOB_MIGRATION_COMMAND}`,
-          }),
-        );
-      }
-
-      const applyMigration = (index: number): ResultType<void, WorkflowMigrationError> => {
-        const migration = WORKFLOW_MIGRATIONS[index];
-        if (!migration || migration.version > throughVersion) return Result.ok(undefined);
-        const appliedName = applied.get(migration.version);
-        if (appliedName !== undefined) {
-          if (appliedName !== migration.name) {
-            return Result.err(
-              new WorkflowMigrationNameMismatch({
-                version: migration.version,
-                expectedName: migration.name,
-                storedName: appliedName,
-                message: `Workflow migration ${migration.version} name mismatch`,
-              }),
-            );
-          }
-          return applyMigration(index + 1);
-        }
-
-        const migrated = runBunSqliteTransaction(
-          db,
-          () => {
-            for (const statement of migration.statements) db.run(statement);
-            db.run(
-              "INSERT INTO workflow_schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-              [migration.version, migration.name, timestamp],
-            );
-            return Result.ok(undefined);
-          },
-          (cause) => classifyMigrationDriverFailure(`apply-v${migration.version}`, cause),
-        );
-        if (migrated.isErr()) return Result.err(migrated.error);
-        return applyMigration(index + 1);
-      };
-      return applyMigration(0);
-    },
-  });
-  return apply();
+    }
+    for (const statement of migration.statements) db.run(statement);
+    db.run("INSERT INTO workflow_schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", [
+      migration.version,
+      migration.name,
+      timestamp,
+    ]);
+  }
+  return Result.ok(undefined);
 }

@@ -1446,15 +1446,6 @@ describe("storage errors at intake", () => {
         blobStore: TEST_BLOB_STORE,
         dataDir: root,
       });
-      const childHeaders = {
-        request_id: "sub:intake-failed",
-        session_id: "sub:channel:named:audit",
-        request_client: "unknown" as const,
-        parent_request_id: "discord:channel:intake-failed",
-        parent_tool_call_id: "tool:delegate",
-        subagent_profile: "full",
-        subagent_depth: "1",
-      };
       const { runId } = await dispatcher.delegate({
         mode: "deferred",
         profile: "full",
@@ -1465,17 +1456,9 @@ describe("storage errors at intake", () => {
         depth: 1,
         parentRequestId: "discord:channel:intake-failed",
         parentSessionId: "channel",
-        parentRequestClient: "discord",
         parentToolCallId: "tool:delegate",
-        childRequestId: childHeaders.request_id,
-        childSessionId: childHeaders.session_id,
-        parentHeaders: {
-          request_id: "discord:channel:intake-failed",
-          session_id: "channel",
-          request_client: "discord",
-        },
-        childHeaders,
-        initialMessages: [{ role: "user", content: "Audit the login flow" }],
+        childRequestId: "sub:intake-failed",
+        childSessionId: "sub:channel:named:audit",
         projectRoot: root,
         fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
       });

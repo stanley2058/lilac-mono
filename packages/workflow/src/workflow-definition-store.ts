@@ -21,6 +21,7 @@ import type { DurableWorkflowStore } from "./durable-workflow-store";
 import { readWorkflowSourceArtifact, writeWorkflowSourceArtifact } from "./workflow-artifact-store";
 import type { WorkflowArtifactReference } from "./workflow-domain";
 import { compareCodeUnits, workflowScopeSchema, type WorkflowScope } from "./workflow-domain";
+import { Semaphore } from "./workflow-semaphore";
 
 export type WorkflowDefinitionScope = WorkflowScope | "auto";
 
@@ -181,6 +182,94 @@ async function readBoundedRegularFile(
   return Result.ok({ source, canonicalPath });
 }
 
+const definitionSaves = new Semaphore(1);
+
+async function checkExpectedSource(input: {
+  root: string;
+  candidate: string;
+  expectedSha256?: string;
+}): Promise<ResultType<void, WorkflowDefinitionStoreFailed>> {
+  if (!(await lstatOrNull(input.candidate))) {
+    return input.expectedSha256 === undefined
+      ? Result.ok(undefined)
+      : Result.err(
+          storeFailure("save", "Workflow does not exist, but expectedSha256 was provided"),
+        );
+  }
+  const existing = await readBoundedRegularFile(input.candidate, "save");
+  if (existing.isErr()) return Result.err(existing.error);
+  if (!isContained(input.root, existing.value.canonicalPath)) {
+    return Result.err(
+      storeFailure(
+        "save",
+        `Workflow definition escapes canonical scope root: ${existing.value.canonicalPath}`,
+      ),
+    );
+  }
+  const currentSha256 = sha256(existing.value.source);
+  if (!input.expectedSha256) {
+    return Result.err(
+      storeFailure(
+        "save",
+        `Workflow already exists; expectedSha256 is required (current ${currentSha256})`,
+      ),
+    );
+  }
+  if (input.expectedSha256 !== currentSha256) {
+    return Result.err(
+      storeFailure(
+        "save",
+        `Workflow optimistic hash mismatch: expected ${input.expectedSha256}, current ${currentSha256}`,
+      ),
+    );
+  }
+  return Result.ok(undefined);
+}
+
+async function commitDefinitionSource(input: {
+  name: string;
+  root: string;
+  candidate: string;
+  source: string;
+  expectedSha256?: string;
+  mode: number;
+}): Promise<ResultType<string, WorkflowDefinitionStoreFailed>> {
+  const expected = await checkExpectedSource(input);
+  if (expected.isErr()) return Result.err(expected.error);
+
+  const tempPath = path.join(input.root, `.${input.name}.${crypto.randomUUID()}.tmp`);
+  const [written] = await Promise.allSettled([
+    (async () => {
+      const handle = await fs.open(tempPath, "wx", input.mode);
+      await handle
+        .writeFile(input.source, "utf8")
+        .then(() => handle.sync())
+        .finally(() => handle.close());
+      await fs.rename(tempPath, input.candidate);
+      if (input.mode === 0o600) await fs.chmod(input.candidate, input.mode);
+    })(),
+  ]);
+  if (written.status === "rejected") {
+    await fs.rm(tempPath, { force: true });
+    if (isPanic(written.reason)) preserveToolPanic(written.reason);
+    return Result.err(
+      storeFailure(
+        "save",
+        `Could not commit workflow ${input.name}: ${opaqueErrorMessage(written.reason, "opaque save failure")}`,
+      ),
+    );
+  }
+
+  const saved = await readBoundedRegularFile(input.candidate, "save");
+  if (saved.isErr()) return Result.err(saved.error);
+  const { canonicalPath } = saved.value;
+  return isContained(input.root, canonicalPath)
+    ? Result.ok(canonicalPath)
+    : Result.err(
+        storeFailure("save", `Saved workflow escapes canonical scope root: ${canonicalPath}`),
+      );
+}
+
 export class WorkflowDefinitionStore {
   readonly canonicalWorkspaceRoot: string;
   readonly canonicalProjectId: string;
@@ -300,23 +389,12 @@ export class WorkflowDefinitionStore {
     }
     const scopes: readonly WorkflowScope[] =
       params.scope === "auto" ? ["project", "personal"] : [parsedScope.data!];
-    const resolveScope = async (
-      index: number,
-    ): Promise<ResultType<ResolvedWorkflowDefinition, WorkflowDefinitionStoreFailed>> => {
-      const scope = scopes[index];
-      if (!scope) {
-        return Result.err(
-          storeFailure(
-            "get",
-            `Workflow definition not found: ${params.name} (scope=${params.scope})`,
-          ),
-        );
-      }
+    for (const scope of scopes) {
       const locationResult = await this.definitionPath(scope, params.name, false, "get");
       if (locationResult.isErr()) return Result.err(locationResult.error);
       const location = locationResult.value;
       const rootStats = await lstatOrNull(location.root);
-      if (!rootStats) return resolveScope(index + 1);
+      if (!rootStats) continue;
       if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
         return Result.err(
           storeFailure("get", `Workflow scope root must be a real directory: ${location.root}`),
@@ -324,40 +402,28 @@ export class WorkflowDefinitionStore {
       }
       const root = await fs.realpath(location.root);
       const fileStats = await lstatOrNull(location.candidate);
-      if (!fileStats) return resolveScope(index + 1);
+      if (!fileStats) continue;
       const fileResult = await readBoundedRegularFile(location.candidate, "get");
-      const continueWithFile = fileResult.match<
-        () => Promise<ResultType<ResolvedWorkflowDefinition, WorkflowDefinitionStoreFailed>>
-      >({
-        err: (error) => async () => Result.err(error),
-        ok:
-          ({ source, canonicalPath }) =>
-          async () => {
-            if (!isContained(root, canonicalPath) || path.dirname(canonicalPath) !== root) {
-              return Result.err(
-                storeFailure(
-                  "get",
-                  `Workflow definition escapes canonical scope root: ${canonicalPath}`,
-                ),
-              );
-            }
-            const validationResult = await this.validateSource(
-              { name: location.name, source },
-              "get",
-            );
-            return validationResult.map((validation) => ({
-              scope,
-              name: location.name,
-              normalizedPath: `${location.name}.js`,
-              canonicalPath,
-              source,
-              validation,
-            }));
-          },
-      });
-      return continueWithFile();
-    };
-    return resolveScope(0);
+      if (fileResult.isErr()) return Result.err(fileResult.error);
+      const { source, canonicalPath } = fileResult.value;
+      if (!isContained(root, canonicalPath) || path.dirname(canonicalPath) !== root) {
+        return Result.err(
+          storeFailure("get", `Workflow definition escapes canonical scope root: ${canonicalPath}`),
+        );
+      }
+      const validationResult = await this.validateSource({ name: location.name, source }, "get");
+      return validationResult.map((validation) => ({
+        scope,
+        name: location.name,
+        normalizedPath: `${location.name}.js`,
+        canonicalPath,
+        source,
+        validation,
+      }));
+    }
+    return Result.err(
+      storeFailure("get", `Workflow definition not found: ${params.name} (scope=${params.scope})`),
+    );
   }
 
   async getResult(params: {
@@ -377,173 +443,29 @@ export class WorkflowDefinitionStore {
     if (!parsedScope.success) return Result.err(storeFailure("save", "Workflow scope is invalid"));
     const scope = parsedScope.data;
     const locationResult = await this.definitionPath(scope, params.name, true, "save");
-    const prepare = locationResult.match<
-      () => Promise<
-        ResultType<
-          {
-            location: { name: string; root: string; candidate: string };
-            validation: ValidatedWorkflowDefinition;
-          },
-          WorkflowDefinitionStoreFailed
-        >
-      >
-    >({
-      err: (error) => async () => Result.err(error),
-      ok: (location) => async () =>
-        (
-          await this.validateSource(
-            {
-              name: location.name,
-              source: params.source,
-            },
-            "save",
-          )
-        ).map((validation) => ({ location, validation })),
-    });
-    const prepared = await prepare();
-    const preparedOutcome = prepared.match<
-      | {
-          readonly kind: "ok";
-          readonly location: { name: string; root: string; candidate: string };
-          readonly validation: ValidatedWorkflowDefinition;
-        }
-      | { readonly kind: "error"; readonly error: WorkflowDefinitionStoreFailed }
-    >({
-      ok: ({ location, validation }) => ({ kind: "ok", location, validation }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (preparedOutcome.kind === "error") return Result.err(preparedOutcome.error);
-    const { location, validation } = preparedOutcome;
-    const lockPath = path.join(location.root, `.${location.name}.save.lock`);
-    const [openedLock] = await Promise.allSettled([fs.open(lockPath, "wx", 0o600)]);
-    if (openedLock.status === "rejected") {
-      if (isPanic(openedLock.reason)) preserveToolPanic(openedLock.reason);
-      return Result.err(
-        storeFailure(
-          "save",
-          `Could not acquire the save lock for workflow ${location.name}: ${opaqueErrorMessage(openedLock.reason, "opaque lock failure")}`,
-        ),
-      );
-    }
-    const lock = openedLock.value;
-    const outcome = await (async () => {
-      const existingStats = await lstatOrNull(location.candidate);
-      if (existingStats) {
-        const existingResult = await readBoundedRegularFile(location.candidate, "save");
-        const existingOutcome = existingResult.match<
-          | { readonly kind: "ok"; readonly source: string; readonly canonicalPath: string }
-          | { readonly kind: "error"; readonly error: WorkflowDefinitionStoreFailed }
-        >({
-          ok: (existing) => ({ kind: "ok", ...existing }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (existingOutcome.kind === "error")
-          return { status: "return", value: Result.err(existingOutcome.error) } as const;
-        const existing = existingOutcome;
-        if (!isContained(location.root, existing.canonicalPath)) {
-          return {
-            status: "return",
-            value: Result.err(
-              storeFailure(
-                "save",
-                `Workflow definition escapes canonical scope root: ${existing.canonicalPath}`,
-              ),
-            ),
-          } as const;
-        }
-        const currentSha256 = sha256(existing.source);
-        if (!params.expectedSha256) {
-          return {
-            status: "return",
-            value: Result.err(
-              storeFailure(
-                "save",
-                `Workflow already exists; expectedSha256 is required (current ${currentSha256})`,
-              ),
-            ),
-          } as const;
-        }
-        if (params.expectedSha256 !== currentSha256) {
-          return {
-            status: "return",
-            value: Result.err(
-              storeFailure(
-                "save",
-                `Workflow optimistic hash mismatch: expected ${params.expectedSha256}, current ${currentSha256}`,
-              ),
-            ),
-          } as const;
-        }
-      } else if (params.expectedSha256 !== undefined) {
-        return {
-          status: "return",
-          value: Result.err(
-            storeFailure("save", "Workflow does not exist, but expectedSha256 was provided"),
-          ),
-        } as const;
-      }
-
-      const tempPath = path.join(location.root, `.${location.name}.${crypto.randomUUID()}.tmp`);
-      const mode = scope === "personal" ? 0o600 : 0o644;
-      const handle = await fs.open(tempPath, "wx", mode);
-      await (async () => {
-        await handle.writeFile(params.source, "utf8");
-        await handle.sync();
-      })().finally(() => handle.close());
-      const [renamed] = await Promise.allSettled([
-        fs.rename(tempPath, location.candidate).then(async () => {
-          if (scope === "personal") await fs.chmod(location.candidate, 0o600);
-        }),
-      ]);
-      if (renamed.status === "rejected") {
-        if (isPanic(renamed.reason)) preserveToolPanic(renamed.reason);
-        await fs.rm(tempPath, { force: true });
-        return {
-          status: "return",
-          value: Result.err(
-            storeFailure(
-              "save",
-              `Could not commit workflow ${location.name}: ${opaqueErrorMessage(renamed.reason, "opaque save failure")}`,
-            ),
-          ),
-        } as const;
-      }
-
-      const saved = await readBoundedRegularFile(location.candidate, "save");
-      const savedOutcome = saved.match<
-        | { readonly kind: "ok"; readonly canonicalPath: string }
-        | { readonly kind: "error"; readonly error: WorkflowDefinitionStoreFailed }
-      >({
-        ok: ({ canonicalPath }) => ({ kind: "ok", canonicalPath }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (savedOutcome.kind === "error")
-        return { status: "return", value: Result.err(savedOutcome.error) } as const;
-      const { canonicalPath } = savedOutcome;
-      if (!isContained(location.root, canonicalPath)) {
-        return {
-          status: "return",
-          value: Result.err(
-            storeFailure("save", `Saved workflow escapes canonical scope root: ${canonicalPath}`),
-          ),
-        } as const;
-      }
-      return {
-        status: "return",
-        value: Result.ok({
-          scope,
-          name: location.name,
-          normalizedPath: `${location.name}.js`,
-          canonicalPath,
-          source: params.source,
-          validation,
-        }),
-      } as const;
-    })().finally(async () => {
-      await lock.close();
-      await fs.rm(lockPath, { force: true });
-    });
-    return outcome.value;
+    if (locationResult.isErr()) return Result.err(locationResult.error);
+    const location = locationResult.value;
+    const validated = await this.validateSource(
+      { name: location.name, source: params.source },
+      "save",
+    );
+    if (validated.isErr()) return Result.err(validated.error);
+    const committed = await definitionSaves.use(() =>
+      commitDefinitionSource({
+        ...location,
+        source: params.source,
+        expectedSha256: params.expectedSha256,
+        mode: scope === "personal" ? 0o600 : 0o644,
+      }),
+    );
+    return committed.map((canonicalPath) => ({
+      scope,
+      name: location.name,
+      normalizedPath: `${location.name}.js`,
+      canonicalPath,
+      source: params.source,
+      validation: validated.value,
+    }));
   }
 
   async saveResult(params: {
@@ -591,15 +513,8 @@ export class WorkflowDefinitionStore {
     > = [];
     for (const scope of scopes) {
       const rootResult = await this.scopeRoot(scope, false, "list");
-      const rootOutcome = rootResult.match<
-        | { readonly kind: "ok"; readonly root: string }
-        | { readonly kind: "error"; readonly error: WorkflowDefinitionStoreFailed }
-      >({
-        ok: (root) => ({ kind: "ok", root }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (rootOutcome.kind === "error") return Result.err(rootOutcome.error);
-      const rootCandidate = rootOutcome.root;
+      if (rootResult.isErr()) return Result.err(rootResult.error);
+      const rootCandidate = rootResult.value;
       const rootStats = await lstatOrNull(rootCandidate);
       if (!rootStats) continue;
       if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {

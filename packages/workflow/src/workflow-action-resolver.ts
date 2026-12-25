@@ -56,7 +56,6 @@ const progressRequestedSchema = z.strictObject({
 });
 
 class WorkflowActionMalformed extends TaggedError("WorkflowActionMalformed")<{
-  readonly eventId: string;
   readonly message: string;
 }> {}
 
@@ -65,17 +64,14 @@ class WorkflowActionResolverStopping extends TaggedError("WorkflowActionResolver
 }> {}
 
 class WorkflowActionPersistenceFailed extends TaggedError("WorkflowActionPersistenceFailed")<{
-  readonly storeErrorTag: string;
   readonly message: string;
 }> {}
 
 class WorkflowActionOutboxInvalid extends TaggedError("WorkflowActionOutboxInvalid")<{
-  readonly outboxId: string;
   readonly message: string;
 }> {}
 
 class WorkflowActionOutboxPublishFailed extends TaggedError("WorkflowActionOutboxPublishFailed")<{
-  readonly outboxId: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -83,7 +79,6 @@ class WorkflowActionOutboxPublishFailed extends TaggedError("WorkflowActionOutbo
 class WorkflowActionOutboxCompletionConflict extends TaggedError(
   "WorkflowActionOutboxCompletionConflict",
 )<{
-  readonly outboxId: string;
   readonly message: string;
 }> {}
 
@@ -131,7 +126,6 @@ function decodeWorkflowActionOutboxEvent(
       if (!decoded.success) {
         return Result.err(
           new WorkflowActionOutboxInvalid({
-            outboxId: entry.outboxId,
             message: "Workflow run-changed outbox payload is invalid",
           }),
         );
@@ -143,7 +137,6 @@ function decodeWorkflowActionOutboxEvent(
       if (!decoded.success) {
         return Result.err(
           new WorkflowActionOutboxInvalid({
-            outboxId: entry.outboxId,
             message: "Workflow progress-requested outbox payload is invalid",
           }),
         );
@@ -153,7 +146,6 @@ function decodeWorkflowActionOutboxEvent(
     default:
       return Result.err(
         new WorkflowActionOutboxInvalid({
-          outboxId: entry.outboxId,
           message: `Unsupported workflow action outbox event: ${entry.eventType}`,
         }),
       );
@@ -161,7 +153,6 @@ function decodeWorkflowActionOutboxEvent(
 }
 
 function decodeWorkflowSurfaceAction(
-  eventId: string,
   data: EvtAdapterActionInvokedData,
   surfaceProtocolResolver: SurfaceProtocolResolver | undefined,
 ): ResultType<
@@ -181,7 +172,6 @@ function decodeWorkflowSurfaceAction(
   if (!decoded.success || !resolved || !messageRef) {
     return Result.err(
       new WorkflowActionMalformed({
-        eventId,
         message: "Rejected malformed authenticated surface action event",
       }),
     );
@@ -195,7 +185,6 @@ function decodeWorkflowSurfaceAction(
     .mapError(
       () =>
         new WorkflowActionMalformed({
-          eventId,
           message: "Rejected malformed authenticated surface action event",
         }),
     );
@@ -216,7 +205,6 @@ async function captureWorkflowActionOutboxPublication(
         .mapError(
           (cause) =>
             new WorkflowActionOutboxPublishFailed({
-              outboxId,
               cause,
               message: "Workflow action outbox publication failed",
             }),
@@ -231,7 +219,6 @@ async function captureWorkflowActionOutboxPublication(
         .mapError(
           (cause) =>
             new WorkflowActionOutboxPublishFailed({
-              outboxId,
               cause,
               message: "Workflow action outbox publication failed",
             }),
@@ -297,7 +284,6 @@ export async function startWorkflowActionResolver(input: {
             ? Result.ok(undefined)
             : Result.err(
                 new WorkflowActionOutboxCompletionConflict({
-                  outboxId: entry.outboxId,
                   message: "Workflow action outbox publication was already completed",
                 }),
               ),
@@ -363,7 +349,6 @@ export async function startWorkflowActionResolver(input: {
         }
         const handled = Result.gen(function* () {
           const event = yield* decodeWorkflowSurfaceAction(
-            message.id,
             message.data,
             input.surfaceProtocolResolver,
           ).mapError((error) => {
@@ -378,7 +363,6 @@ export async function startWorkflowActionResolver(input: {
               platform: event.platform,
               userId: event.userId,
               messageRef: event.messageRef,
-              sourceMessageId: event.sourceMessageId,
               now: input.now?.() ?? Date.now(),
             })
             .mapError((error) => {
@@ -387,7 +371,6 @@ export async function startWorkflowActionResolver(input: {
                 ...formatTaggedErrorForLog(error),
               });
               return new WorkflowActionPersistenceFailed({
-                storeErrorTag: error._tag,
                 message: "Workflow surface action could not be persisted",
               });
             });

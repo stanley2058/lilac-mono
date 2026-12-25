@@ -531,13 +531,6 @@ export const workflowSurfaceActionSchema = z
   });
 export type WorkflowSurfaceAction = z.infer<typeof workflowSurfaceActionSchema>;
 
-export const workflowSchemaMigrationSchema = z.strictObject({
-  version: z.number().int().positive(),
-  name: z.string().min(1).max(200),
-  appliedAt: timestampSchema,
-});
-export type WorkflowSchemaMigration = z.infer<typeof workflowSchemaMigrationSchema>;
-
 const RUN_TRANSITIONS = {
   queued: ["running", "paused", "cancelled"],
   running: ["blocked", "paused", "succeeded", "failed", "cancelled"],

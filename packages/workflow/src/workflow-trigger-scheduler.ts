@@ -5,13 +5,12 @@ import { createLogger, isPanic } from "@stanley2058/lilac-utils";
 import type { Panic } from "better-result";
 
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
-
 import {
-  DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS,
-  DurableWorkflowStore,
-  signalDurableWorkflowReadErrorToHost,
-} from "./durable-workflow-store";
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
+
+import { DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS, DurableWorkflowStore } from "./durable-workflow-store";
 import { computeNextCronAtMsResult } from "./cron";
 import { sha256 } from "./workflow-definition";
 import type { WorkflowRun, WorkflowTrigger } from "./workflow-domain";
@@ -120,13 +119,9 @@ export class WorkflowTriggerScheduler {
   private async tickOnce(): Promise<void> {
     const now = this.input.now?.() ?? Date.now();
     this.reconcileTimestampCompletion(now);
-    const readDueTriggers = this.input.store
-      .listTriggers({ state: "active", dueBefore: now })
-      .match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-    const dueTriggers = readDueTriggers();
+    const dueTriggers = adaptToolResultToHost(
+      this.input.store.listTriggers({ state: "active", dueBefore: now }),
+    );
     for (const trigger of dueTriggers) {
       const claimed = this.input.store.tryClaimDueTrigger({
         triggerId: trigger.triggerId,
@@ -138,13 +133,13 @@ export class WorkflowTriggerScheduler {
   }
 
   private reconcileTimestampCompletion(now: number): void {
-    const readActiveTriggers = this.input.store
-      .listTriggers({ state: "active", awaitingTimestampCompletion: true, limit: 1_000 })
-      .match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-    const activeTriggers = readActiveTriggers();
+    const activeTriggers = adaptToolResultToHost(
+      this.input.store.listTriggers({
+        state: "active",
+        awaitingTimestampCompletion: true,
+        limit: 1_000,
+      }),
+    );
     for (const trigger of activeTriggers) {
       if (
         trigger.definition.kind !== "timestamp" ||
@@ -153,11 +148,7 @@ export class WorkflowTriggerScheduler {
       ) {
         continue;
       }
-      const readRun = this.input.store.getRun(trigger.lastRunId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
+      const run = adaptToolResultToHost(this.input.store.getRun(trigger.lastRunId));
       if (!run || !TERMINAL_RUN_STATES.has(run.state)) continue;
       this.input.store.transitionTrigger({
         triggerId: trigger.triggerId,
@@ -177,11 +168,7 @@ export class WorkflowTriggerScheduler {
   }
 
   private async fire(trigger: WorkflowTrigger, now: number): Promise<void> {
-    const readRevision = this.input.store.getRevision(trigger.revisionId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const revision = readRevision();
+    const revision = adaptToolResultToHost(this.input.store.getRevision(trigger.revisionId));
     const fireAt = trigger.nextFireAt;
     if (!revision || fireAt === null) return;
     let nextFireAt: number | null = null;

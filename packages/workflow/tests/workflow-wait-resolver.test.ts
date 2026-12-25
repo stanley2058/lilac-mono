@@ -1,10 +1,6 @@
 import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
-  createLilacBus,
   lilacEventTypes,
   type FetchOptions,
   type Message,
@@ -21,9 +17,8 @@ import {
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { shouldSuppressRouterForWorkflowReply } from "../src/workflow-router-suppression";
-import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
-import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
-import { createRunAndWait, waitFor } from "./helpers/workflow-wait";
+import { openWorkflowHarness } from "./helpers/workflow-harness";
+import { createRunAndWait, pendingWait, replyMatch, waitFor } from "./helpers/workflow-wait";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
   private sequence = 0;
@@ -83,26 +78,7 @@ class IdleRawBus implements RawBus {
   async watermark(topic: string) {
     return this.watermarks.get(topic) ?? null;
   }
-  setWatermark(topic: string, cursor: string): void {
-    this.watermarks.set(topic, cursor);
-  }
   async close() {}
-}
-class FailingFirstWakeupRawBus extends IdleRawBus {
-  wakeupFailures = 0;
-  override async publish<TData>(
-    message: Omit<Message<TData>, "id" | "ts">,
-    options: PublishOptions,
-  ) {
-    if (
-      message.type === lilacEventTypes.EvtWorkflowProgressRequested &&
-      this.wakeupFailures === 0
-    ) {
-      this.wakeupFailures += 1;
-      throw new Error("simulated advisory wakeup failure");
-    }
-    return await super.publish(message, options);
-  }
 }
 class ConfigurablePublicationFailureRawBus extends IdleRawBus {
   barrierFailure: Error | null = null;
@@ -227,13 +203,13 @@ class CompletingRawBus extends IdleRawBus {
 }
 describe("WorkflowWaitResolver", () => {
   it("paces lease heartbeats independently of timer polls and adapter events", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-heartbeat-${crypto.randomUUID()}.sqlite`);
-    const store = new HeartbeatTrackingWaitStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new IdleRawBus());
+    await using harness = openWorkflowHarness({
+      Store: HeartbeatTrackingWaitStore,
+      raw: new IdleRawBus(),
+    });
+    const { store, bus } = harness;
     let now = 100;
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    const resolver = harness.resolver({
       now: () => now,
       pollMs: 1000000,
       leaseHeartbeatMs: 1000,
@@ -249,202 +225,128 @@ describe("WorkflowWaitResolver", () => {
         raw: {},
       });
     };
-    try {
-      await resolver.start();
-      expect(store.resolverLeaseRefreshes).toEqual([]);
-      now = 350;
-      await resolver.reconcileTimers();
-      now = 600;
-      await publishAdapterEvent("early-event");
-      now = 1099;
-      await resolver.reconcileTimers();
-      expect(store.resolverLeaseRefreshes).toEqual([]);
-      now = 1100;
-      await publishAdapterEvent("due-event");
-      await publishAdapterEvent("same-time-event");
-      expect(store.resolverLeaseRefreshes).toEqual([1100]);
-      now = 2100;
-      await resolver.reconcileTimers();
-      expect(store.resolverLeaseRefreshes).toEqual([1100, 2100]);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await resolver.start();
+    expect(store.resolverLeaseRefreshes).toEqual([]);
+    now = 350;
+    await resolver.reconcileTimers();
+    now = 600;
+    await publishAdapterEvent("early-event");
+    now = 1099;
+    await resolver.reconcileTimers();
+    expect(store.resolverLeaseRefreshes).toEqual([]);
+    now = 1100;
+    await publishAdapterEvent("due-event");
+    await publishAdapterEvent("same-time-event");
+    expect(store.resolverLeaseRefreshes).toEqual([1100]);
+    now = 2100;
+    await resolver.reconcileTimers();
+    expect(store.resolverLeaseRefreshes).toEqual([1100, 2100]);
   });
   it("checks lease ownership without refreshing before timer side effects", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-read-ownership-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new IdleRawBus());
+    await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
+    const { store } = harness;
     let now = 50;
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    const resolver = harness.resolver({
       now: () => now,
       pollMs: 1000000,
       leaseHeartbeatMs: 1000,
     });
-    try {
-      createRunAndWait(store, {
-        runId: "lease-lost-sleep",
-        operationId: "sleep-1",
-        wait: {
-          state: "pending",
-          match: { kind: "sleep" },
-          matchKey: "sleep:100",
-          dueAt: 100,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await resolver.start();
-      expect(
-        store.claimWorkflowWaitResolverLease({
-          ownerId: "successor",
-          now: 60,
-          staleBefore: Number.MAX_SAFE_INTEGER,
-        }),
-      ).toBe(true);
-      now = 100;
-      await resolver.reconcileTimers();
-      expect(workflowStoreValue(store.getWait("lease-lost-sleep", "sleep-1"))?.state).toBe(
-        "pending",
-      );
-      expect(store.isWorkflowWaitResolverLeaseOwner("successor")).toBe(true);
-    } finally {
-      await resolver.stop();
-      store.releaseWorkflowWaitResolverLease("successor");
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    createRunAndWait(store, {
+      runId: "lease-lost-sleep",
+      operationId: "sleep-1",
+      wait: pendingWait({ match: { kind: "sleep" }, dueAt: 100 }),
+    });
+    await resolver.start();
+    expect(
+      store.claimWorkflowWaitResolverLease({
+        ownerId: "successor",
+        now: 60,
+        staleBefore: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toBe(true);
+    now = 100;
+    await resolver.reconcileTimers();
+    expect(workflowStoreValue(store.getWait("lease-lost-sleep", "sleep-1"))?.state).toBe("pending");
+    expect(store.isWorkflowWaitResolverLeaseOwner("successor")).toBe(true);
   });
 
   for (const termination of ["completion", "failure"] as const) {
     it(`releases its lease and resubscribes after unexpected subscription ${termination}`, async () => {
-      const dbPath = join(tmpdir(), `workflow-wait-subscription-${crypto.randomUUID()}.sqlite`);
-      const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
       const raw = new CompletingRawBus();
-      const bus = createLilacBus(raw);
-      const resolver = new WorkflowWaitResolver({
-        bus,
-        store,
+      await using harness = openWorkflowHarness({ Store: LeaseTrackingWaitStore, raw });
+      const { store } = harness;
+      const resolver = harness.resolver({
         pollMs: 1000000,
         subscriptionRecoveryRetryMs: 0,
       });
-      try {
-        await resolver.start();
-        const resubscribed = raw.observeNextSubscription();
-        raw.terminate(0, termination === "failure" ? new Error("subscription failed") : undefined);
-        await resubscribed;
-        expect(raw.subscriptionCount).toBe(2);
-        expect(store.resolverLeaseReleases).toBe(1);
-        expect(
-          store.claimWorkflowWaitResolverLease({
-            ownerId: "competing-resolver",
-            now: Date.now(),
-            staleBefore: Number.MIN_SAFE_INTEGER,
-          }),
-        ).toBe(false);
-      } finally {
-        await resolver.stop();
-        await bus.close();
-        store.close();
-        rmSync(dbPath, { force: true });
-      }
+      await resolver.start();
+      const resubscribed = raw.observeNextSubscription();
+      raw.terminate(0, termination === "failure" ? new Error("subscription failed") : undefined);
+      await resubscribed;
+      expect(raw.subscriptionCount).toBe(2);
+      expect(store.resolverLeaseReleases).toBe(1);
+      expect(
+        store.claimWorkflowWaitResolverLease({
+          ownerId: "competing-resolver",
+          now: Date.now(),
+          staleBefore: Number.MIN_SAFE_INTEGER,
+        }),
+      ).toBe(false);
     });
   }
   it("continues subscription recovery beyond transient startup failures", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-subscription-retry-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new CompletingRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    await using harness = openWorkflowHarness({ Store: LeaseTrackingWaitStore, raw });
+    const { store } = harness;
+    const resolver = harness.resolver({
       pollMs: 1000000,
       subscriptionRecoveryRetryMs: 0,
     });
-    try {
-      await resolver.start();
-      raw.failNextSubscriptions(6);
-      const resubscribed = raw.observeNextSubscription();
-      raw.terminate(0, new Error("subscription failed"));
-      await resubscribed;
-      expect(raw.subscriptionAttempts).toBe(8);
-      expect(raw.subscriptionCount).toBe(2);
-      expect(store.resolverLeaseReleases).toBe(7);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await resolver.start();
+    raw.failNextSubscriptions(6);
+    const resubscribed = raw.observeNextSubscription();
+    raw.terminate(0, new Error("subscription failed"));
+    await resubscribed;
+    expect(raw.subscriptionAttempts).toBe(8);
+    expect(raw.subscriptionCount).toBe(2);
+    expect(store.resolverLeaseReleases).toBe(7);
   });
   it("keeps the startup failure primary when subscription cleanup returns an error", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-startup-cleanup-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseLosingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new StopFailingRawBus();
     raw.subscriptionStopFailure = new Error("cleanup unavailable");
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-    });
+    await using harness = openWorkflowHarness({ Store: LeaseLosingWaitStore, raw });
+    const { store } = harness;
+    const resolver = harness.resolver();
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
       await expect(resolver.start()).rejects.toMatchObject({
-        _tag: "WorkflowWaitResolverStartupLeaseLost",
+        message: "Ordered workflow wait resolver lease was lost during startup",
       });
       expect(raw.subscriptionStops).toBe(1);
       expect(store.resolverLeaseReleases).toBe(0);
     } finally {
       logged.mockRestore();
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
     }
   });
   it("releases its lease when it is stopped while its subscription starts", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-startup-stop-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new CompletingRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({ bus, store });
-    const successor = new WorkflowWaitResolver({ bus, store, leaseAcquireTimeoutMs: 0 });
-    try {
-      const stopped = raw.observeNextSubscription().then(() => resolver.stop());
-      await expect(resolver.start()).rejects.toMatchObject({
-        _tag: "WorkflowWaitResolverStartupLeaseLost",
-      });
-      await stopped;
-      expect(store.resolverLeaseReleases).toBe(1);
-      await successor.start();
-    } finally {
-      await successor.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await using harness = openWorkflowHarness({ Store: LeaseTrackingWaitStore, raw });
+    const { store } = harness;
+    const resolver = harness.resolver();
+    const successor = harness.resolver({ leaseAcquireTimeoutMs: 0 });
+    const stopped = raw.observeNextSubscription().then(() => resolver.stop());
+    await expect(resolver.start()).rejects.toMatchObject({
+      message: "Ordered workflow wait resolver lease was lost during startup",
+    });
+    await stopped;
+    expect(store.resolverLeaseReleases).toBe(1);
+    await successor.start();
   });
   it("releases its lease when the public stop adapter rejects a cleanup Result", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-stop-result-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new StopFailingRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-    });
+    await using harness = openWorkflowHarness({ Store: LeaseTrackingWaitStore, raw });
+    const { store } = harness;
+    const resolver = harness.resolver();
     try {
       await resolver.start();
       raw.subscriptionStopFailure = new Error("cleanup unavailable");
@@ -452,118 +354,28 @@ describe("WorkflowWaitResolver", () => {
       expect(store.resolverLeaseReleases).toBe(1);
     } finally {
       raw.subscriptionStopFailure = null;
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
     }
   });
   it("does not recover a subscription completed by intentional stop", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-subscription-stop-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CompletingRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    await using harness = openWorkflowHarness({ raw });
+
+    const resolver = harness.resolver({
       pollMs: 1000000,
       subscriptionRecoveryRetryMs: 0,
     });
-    try {
-      await resolver.start();
-      await resolver.stop();
-      await Promise.resolve();
-      expect(raw.subscriptionCount).toBe(1);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("advances its checkpoint and processes the next reply after wakeup publication fails", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-advisory-wakeup-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new FailingFirstWakeupRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 10,
-    });
-    try {
-      for (const index of [1, 2]) {
-        createRunAndWait(store, {
-          runId: `run-${index}`,
-          operationId: `wait-${index}`,
-          wait: {
-            state: "pending",
-            match: {
-              kind: "reply",
-              platform: "discord",
-              channelId: `channel-${index}`,
-              messageId: `anchor-${index}`,
-              fromUserId: "user-1",
-            },
-            matchKey: `discord:channel-${index}`,
-            dueAt: null,
-            deadlineAt: 1000,
-            resolverCursor: null,
-            result: null,
-            resolvedBy: null,
-            claimedBy: null,
-            claimedAt: null,
-            createdAt: 3,
-            updatedAt: 3,
-            resolvedAt: null,
-          },
-        });
-      }
-      await resolver.start();
-      const firstResult = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: "channel-1",
-        messageId: "reply-1",
-        userId: "user-1",
-        text: "first",
-        ts: 10,
-        raw: { discord: { replyToMessageId: "anchor-1" } },
-      });
-      const secondResult = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: "channel-2",
-        messageId: "reply-2",
-        userId: "user-1",
-        text: "second",
-        ts: 10,
-        raw: { discord: { replyToMessageId: "anchor-2" } },
-      });
-      if (firstResult.status === "error") throw firstResult.error;
-      if (secondResult.status === "error") throw secondResult.error;
-      const first = firstResult.value;
-      const second = secondResult.value;
-      expect(raw.wakeupFailures).toBe(1);
-      expect(workflowStoreValue(store.getWait("run-1", "wait-1"))?.state).toBe("resolved");
-      expect(workflowStoreValue(store.getWait("run-2", "wait-2"))?.state).toBe("resolved");
-      expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBe(second.cursor);
-      expect(first.cursor).not.toBe(second.cursor);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await resolver.start();
+    await resolver.stop();
+    await Promise.resolve();
+    expect(raw.subscriptionCount).toBe(1);
   });
   it("clears reconciliation state and preserves barrier publication Panic identity", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-barrier-panic-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new ConfigurablePublicationFailureRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     const panic = new Panic({ message: "barrier publication defect" });
     let now = 50;
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    const resolver = harness.resolver({
       now: () => now,
       pollMs: 1000000,
     });
@@ -571,27 +383,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "barrier-panic-run",
         operationId: "barrier-panic-wait",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: null,
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch(), deadlineAt: 100 }),
       });
       await resolver.start();
       now = 100;
@@ -609,80 +401,49 @@ describe("WorkflowWaitResolver", () => {
       ).toBe("expired");
     } finally {
       raw.barrierFailure = null;
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
     }
   });
   it("enforces one ordered resolver consumer and releases its durable lease", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-lease-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus();
-    const bus = createLilacBus(raw);
-    const first = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 100,
-    });
-    const second = new WorkflowWaitResolver({
-      bus,
-      store,
+    await using harness = openWorkflowHarness({ raw });
+
+    const first = harness.resolver({ now: () => 100 });
+    const second = harness.resolver({
       now: () => 100,
       leaseAcquireTimeoutMs: 10,
       leaseRetryMs: 2,
     });
-    try {
-      await first.start();
-      await expect(second.start()).rejects.toThrow("ordered workflow wait resolver");
-      await first.stop();
-      await second.start();
-      await second.stop();
-    } finally {
-      await first.stop();
-      await second.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await first.start();
+    await expect(second.start()).rejects.toThrow("ordered workflow wait resolver");
+    await first.stop();
+    await second.start();
+    await second.stop();
   });
   it("waits for and takes over a crashed resolver lease after it becomes stale", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-crash-lease-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new IdleRawBus());
+    await using harness = openWorkflowHarness({
+      Store: LeaseTrackingWaitStore,
+      raw: new IdleRawBus(),
+    });
+    const { store } = harness;
     let now = 100;
-    const crashed = new WorkflowWaitResolver({
-      bus,
-      store,
+    const crashed = harness.resolver({
       now: () => now,
       leaseStaleMs: 20,
     });
-    const replacement = new WorkflowWaitResolver({
-      bus,
-      store,
+    const replacement = harness.resolver({
       now: () => now,
       leaseStaleMs: 20,
       leaseAcquireTimeoutMs: 200,
       leaseRetryMs: 0,
     });
-    try {
-      await crashed.start();
-      const acquisitionAttempted = store.observeNextLeaseClaim();
-      const takeover = replacement.start();
-      await acquisitionAttempted;
-      now = 121;
-      await takeover;
-    } finally {
-      await replacement.stop();
-      await crashed.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await crashed.start();
+    const acquisitionAttempted = store.observeNextLeaseClaim();
+    const takeover = replacement.start();
+    await acquisitionAttempted;
+    now = 121;
+    await takeover;
   });
   it("resumes after its durable checkpoint and processes replies published during downtime", async () => {
-    const dbPath = join(tmpdir(), `workflow-reply-checkpoint-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus([
       {
         topic: "evt.adapter",
@@ -700,77 +461,37 @@ describe("WorkflowWaitResolver", () => {
         },
       },
     ]);
-    const bus = createLilacBus(raw);
-    const first = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 15,
+    await using harness = openWorkflowHarness({ raw });
+    const { store, bus } = harness;
+    const first = harness.resolver({ now: () => 15 });
+    const restarted = harness.resolver({ now: () => 200 });
+    createRunAndWait(store, {
+      runId: "checkpoint-run",
+      operationId: "checkpoint-wait",
+      wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 20 }),
     });
-    const restarted = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 200,
+    await first.start();
+    await first.stop();
+    expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBe("checkpoint-1");
+    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
+      platform: "discord",
+      channelId: "channel-1",
+      messageId: "reply-during-downtime",
+      userId: "user-1",
+      text: "resume",
+      ts: 19,
+      raw: { discord: { replyToMessageId: "anchor-1" } },
     });
-    try {
-      createRunAndWait(store, {
-        runId: "checkpoint-run",
-        operationId: "checkpoint-wait",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 20,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await first.start();
-      await first.stop();
-      expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBe("checkpoint-1");
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: "channel-1",
-        messageId: "reply-during-downtime",
-        userId: "user-1",
-        text: "resume",
-        ts: 19,
-        raw: { discord: { replyToMessageId: "anchor-1" } },
-      });
-      expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))?.state).toBe(
-        "pending",
-      );
-      await restarted.start();
-      expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))).toMatchObject({
-        state: "resolved",
-        result: { messageId: "reply-during-downtime", text: "resume" },
-      });
-    } finally {
-      await restarted.stop();
-      await first.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))?.state).toBe(
+      "pending",
+    );
+    await restarted.start();
+    expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))).toMatchObject({
+      state: "resolved",
+      result: { messageId: "reply-during-downtime", text: "resume" },
+    });
   });
   it("does not advance the tail when the SQLite checkpoint cannot advance", async () => {
-    const dbPath = join(
-      tmpdir(),
-      `workflow-reply-checkpoint-failure-${crypto.randomUUID()}.sqlite`,
-    );
-    const store = new CheckpointRejectingWaitStore(migratedWorkflowDb(dbPath));
     const raw = new IdleRawBus([
       {
         topic: "evt.adapter",
@@ -791,29 +512,17 @@ describe("WorkflowWaitResolver", () => {
     const actions: string[] = [];
     testDeliveryActions.set(raw, actions);
     testDeliveriesRemainOpenOnPolicyStop.add(raw);
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 20,
-    });
-    try {
-      await resolver.start();
-      expect(store.checkpointAttempts).toBe(1);
-      expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBeNull();
-      expect(actions).toEqual(["stop"]);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await using harness = openWorkflowHarness({ Store: CheckpointRejectingWaitStore, raw });
+    const { store } = harness;
+    const resolver = harness.resolver({ now: () => 20 });
+    await resolver.start();
+    expect(store.checkpointAttempts).toBe(1);
+    expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBeNull();
+    expect(actions).toEqual(["stop"]);
   });
   it("replays an offline reply, persists its cursor, and expires router suppression after consumption", async () => {
-    const dbPath = join(tmpdir(), `workflow-reply-wait-${crypto.randomUUID()}.sqlite`);
-    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new IdleRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
+    const { store } = harness;
     const event = {
       platform: "discord" as const,
       channelId: "channel-1",
@@ -823,79 +532,47 @@ describe("WorkflowWaitResolver", () => {
       ts: 20,
       raw: { discord: { replyToMessageId: "anchor-1" } },
     };
-    try {
-      createRunAndWait(store, {
-        runId: "reply-wait",
-        operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 1000,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 10 }).suppress).toBe(true);
-      const resolver = new WorkflowWaitResolver({
-        bus,
+    createRunAndWait(store, {
+      runId: "reply-wait",
+      operationId: "wait-1",
+      wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 1000 }),
+    });
+    expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 10 }).suppress).toBe(true);
+    const resolver = harness.resolver({
+      now: () => 20,
+      pollMs: 10,
+    });
+    await resolver.start();
+    await resolver.resolveAdapterEvent({ ...event, messageId: "historical", ts: 2 }, "0-1");
+    await resolver.resolveAdapterEvent({ ...event, messageId: "late", ts: 1001 }, "0-2");
+    expect(workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state).toBe("pending");
+    expect(
+      shouldSuppressRouterForWorkflowReply({
         store,
-        now: () => 20,
-        pollMs: 10,
-      });
-      await resolver.start();
-      await resolver.resolveAdapterEvent({ ...event, messageId: "historical", ts: 2 }, "0-1");
-      await resolver.resolveAdapterEvent({ ...event, messageId: "late", ts: 1001 }, "0-2");
-      expect(workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state).toBe("pending");
-      expect(
-        shouldSuppressRouterForWorkflowReply({
-          store,
-          event: { ...event, messageId: "exact", ts: 1000 },
-          now: 20,
-        }).suppress,
-      ).toBe(false);
-      await resolver.resolveAdapterEvent(event, "1-0");
-      await waitFor(
-        () => workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state === "resolved",
-      );
-      const resolved = workflowStoreValue(store.getWait("reply-wait", "wait-1"));
-      expect(resolved).toMatchObject({
-        resolverCursor: "1-0",
-        result: { text: "continue", messageId: "reply-1" },
-      });
-      expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 21 }).suppress).toBe(true);
-      expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 22 }).suppress).toBe(true);
-      expect(
-        shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 5 * 60000 }).suppress,
-      ).toBe(false);
-      await resolver.stop();
-    } finally {
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+        event: { ...event, messageId: "exact", ts: 1000 },
+        now: 20,
+      }).suppress,
+    ).toBe(false);
+    await resolver.resolveAdapterEvent(event, "1-0");
+    await waitFor(
+      () => workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state === "resolved",
+    );
+    const resolved = workflowStoreValue(store.getWait("reply-wait", "wait-1"));
+    expect(resolved).toMatchObject({
+      resolverCursor: "1-0",
+      result: { text: "continue", messageId: "reply-1" },
+    });
+    expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 21 }).suppress).toBe(true);
+    expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 22 }).suppress).toBe(true);
+    expect(
+      shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 5 * 60000 }).suppress,
+    ).toBe(false);
   });
 
   it("expires an exact-deadline reply deterministically regardless of resolver order", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-deadline-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new IdleRawBus());
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
+    await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
+    const { store } = harness;
+    const resolver = harness.resolver({
       now: () => 100,
     });
     const event = {
@@ -907,177 +584,57 @@ describe("WorkflowWaitResolver", () => {
       ts: 100,
       raw: { discord: { replyToMessageId: "anchor-1" } },
     };
-    try {
-      createRunAndWait(store, {
-        runId: "exact-deadline",
-        operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await resolver.start();
-      await resolver.resolveAdapterEvent(event, "1-0");
-      expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("pending");
-      await resolver.reconcileTimers();
-      expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
-      await resolver.resolveAdapterEvent(event, "1-1");
-      expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("waits until its ordered adapter barrier is processed before expiring a reply", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-watermark-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new IdleRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-      now: () => 100,
+    createRunAndWait(store, {
+      runId: "exact-deadline",
+      operationId: "wait-1",
+      wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 100 }),
     });
-    try {
-      createRunAndWait(store, {
-        runId: "watermark-wait",
-        operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await resolver.start();
-      expect(workflowStoreValue(store.getWait("watermark-wait", "wait-1"))?.state).toBe("pending");
-      await resolver.reconcileTimers();
-      expect(workflowStoreValue(store.getWait("watermark-wait", "wait-1"))?.state).toBe("expired");
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await resolver.start();
+    await resolver.resolveAdapterEvent(event, "1-0");
+    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("pending");
+    await resolver.reconcileTimers();
+    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
+    await resolver.resolveAdapterEvent(event, "1-1");
+    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
   });
   it("resolves sleeps once, expires reply deadlines, and recovers both after restart", async () => {
-    const dbPath = join(tmpdir(), `workflow-timer-wait-${crypto.randomUUID()}.sqlite`);
-    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new IdleRawBus());
+    await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
+    let { store } = harness;
     let now = 50;
-    const resolver = new WorkflowWaitResolver({
-      bus,
+    const resolver = harness.resolver({
+      now: () => now,
+      pollMs: 5,
+    });
+    createRunAndWait(store, {
+      runId: "sleep-wait",
+      operationId: "sleep-1",
+      wait: pendingWait({ match: { kind: "sleep" }, dueAt: 100 }),
+    });
+    createRunAndWait(store, {
+      runId: "timeout-wait",
+      operationId: "reply-2",
+      wait: pendingWait({ match: replyMatch(), deadlineAt: 90 }),
+    });
+    await resolver.start();
+    await resolver.stop();
+    expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state).toBe("pending");
+    store.close();
+    store = harness.reopenStore();
+    now = 100;
+    const restarted = harness.resolver({
       store,
       now: () => now,
       pollMs: 5,
     });
-    try {
-      createRunAndWait(store, {
-        runId: "sleep-wait",
-        operationId: "sleep-1",
-        wait: {
-          state: "pending",
-          match: { kind: "sleep" },
-          matchKey: "sleep:100",
-          dueAt: 100,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      createRunAndWait(store, {
-        runId: "timeout-wait",
-        operationId: "reply-2",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: null,
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 90,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await resolver.start();
-      await resolver.stop();
-      expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state).toBe("pending");
-      store.close();
-      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      now = 100;
-      const restarted = new WorkflowWaitResolver({
-        bus,
-        store,
-        now: () => now,
-        pollMs: 5,
-      });
-      await restarted.start();
-      await waitFor(
-        () => workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state === "resolved",
-      );
-      await waitFor(
-        () => workflowStoreValue(store.getWait("timeout-wait", "reply-2"))?.state === "expired",
-      );
-      expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.result).toMatchObject({
-        dueAt: 100,
-      });
-      await restarted.stop();
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await restarted.start();
+    await waitFor(
+      () => workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state === "resolved",
+    );
+    await waitFor(
+      () => workflowStoreValue(store.getWait("timeout-wait", "reply-2"))?.state === "expired",
+    );
+    expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.result).toMatchObject({
+      dueAt: 100,
+    });
   });
 });

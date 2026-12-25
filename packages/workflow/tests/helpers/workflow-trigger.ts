@@ -1,40 +1,10 @@
 import type { DurableWorkflowStore } from "../../src/durable-workflow-store";
-import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../../src/workflow-definition";
+import { canonicalJsonSha256 } from "../../src/workflow-definition";
 import type { WorkflowTrigger } from "../../src/workflow-domain";
-import { normalizeWorkflowResourcePolicy } from "../workflow-store-test-helpers";
-import { workflowArtifactReferenceForTest } from "../workflow-test-blob-store";
+import { revision } from "./workflow-records";
 
 export function createRevision(store: DurableWorkflowStore): void {
-  const resources = normalizeWorkflowResourcePolicy({
-    agents: { maxConcurrent: 1, maxTotal: 1 },
-    maxNestingDepth: 2,
-    operationIdleTimeoutMs: 10000,
-    waits: [],
-  });
-  const limits = {
-    maxSourceBytes: 10000,
-    maxInputBytes: 10000,
-    maxOperationOutputBytes: 10000,
-    maxResultBytes: 10000,
-  };
-  store.createRevision({
-    revisionId: "revision-1",
-    canonicalProjectId: "project-1",
-    canonicalWorkspaceRoot: "/workspace",
-    scope: "project",
-    normalizedPath: "scheduled.js",
-    name: "scheduled",
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${"a".repeat(64)}`),
-    sourceSha256: "a".repeat(64),
-    inputSchemaSha256: "b".repeat(64),
-    resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
-    metadata: { name: "scheduled", description: "Scheduled workflow" },
-    inputSchema: { type: "object", additionalProperties: false },
-    resources,
-    limits,
-    runtimeVersion: WORKFLOW_RUNTIME_VERSION,
-    createdAt: 1,
-  });
+  store.createRevision({ ...revision(), createdAt: 1 });
 }
 export function trigger(): WorkflowTrigger {
   return {

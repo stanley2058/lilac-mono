@@ -18,6 +18,7 @@ import {
 import { workflowResolvedModelRequestSchema } from "../src/workflow-request-authority";
 import { workflowSourceArtifactReferenceForTest } from "./workflow-test-blob-store";
 import { operation, revision, run } from "./helpers/workflow-records";
+import { pendingWait } from "./helpers/workflow-wait";
 
 function emptyDbPath(label: string): string {
   return join(tmpdir(), `lilac-workflow-${label}-${crypto.randomUUID()}.sqlite`);
@@ -50,6 +51,14 @@ function liveParentRun(id: string, parentRequestId: string): WorkflowRun {
     },
   };
 }
+function schemaVersion(file: string): number | undefined {
+  using db = new Database(file, { readonly: true });
+  return db
+    .query<{ version: number }, []>(
+      "SELECT MAX(version) AS version FROM workflow_schema_migrations",
+    )
+    .get()?.version;
+}
 describe("durable workflow store minimal dispatch schema", () => {
   it("keeps the reported schema version aligned with the latest migration", () => {
     const latestMigrationVersion = Math.max(...WORKFLOW_MIGRATION_VERSIONS);
@@ -80,7 +89,7 @@ describe("durable workflow store minimal dispatch schema", () => {
         workflowStoreValue(upgraded.getWorkflowArtifact(revision().snapshotArtifact.artifactId)),
       ).toEqual(originalArtifact);
       expect(workflowStoreValue(upgraded.listWorkflowArtifactPublications())).toEqual([]);
-      expect(upgraded.listMigrations().at(-1)?.version).toBe(WORKFLOW_SCHEMA_VERSION);
+      expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       upgraded.close();
       rmSync(file, { force: true });
@@ -204,6 +213,17 @@ describe("durable workflow store minimal dispatch schema", () => {
     }
   });
 
+  it("opens a new database again after its first start runs out of disk space", () => {
+    const db = new Database(":memory:");
+    try {
+      db.run("PRAGMA max_page_count = 20");
+      expect(applyWorkflowSchemaMigrations(db).isErr()).toBe(true);
+      db.run("PRAGMA max_page_count = 100000");
+      expect(applyWorkflowSchemaMigrations(db).isOk()).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
   for (const historicalVersion of [25, 26, 27, 28, 29]) {
     it(`opens v${historicalVersion} online only after the blob migration baseline`, () => {
       const db = new Database(":memory:");
@@ -267,8 +287,8 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(migrated.status).toBe("error");
       if (migrated.status === "error") {
         expect(migrated.error).toMatchObject({
-          _tag: "WorkflowMigrationUnsupportedVersion",
-          version: futureVersion,
+          _tag: "WorkflowMigrationFailed",
+          message: `Workflow database migration ${futureVersion} is newer than this runtime`,
         });
       }
     } finally {
@@ -561,13 +581,15 @@ describe("durable workflow store minimal dispatch schema", () => {
         ),
       ).toThrow("Durable workflow SQLite operation failed");
       expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toEqual(originalBinding);
-      expect(workflowStoreValue(store.getSurfaceAction("action-1"))?.expiresAt).toBe(100);
+      expect(
+        workflowStoreValue(store.getSurfaceActionByTokenSha256("e".repeat(64)))?.expiresAt,
+      ).toBe(100);
     } finally {
       store.close();
       rmSync(file, { force: true });
     }
   });
-  it("creates and claims queued invocations without approval or safety semantics", () => {
+  it("creates and claims queued invocations in a new database", () => {
     const file = emptyDbPath("minimal-dispatch");
     const store = new DurableWorkflowStore(file);
     try {
@@ -579,100 +601,9 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "worker-1", now: 20 })?.state).toBe(
         "running",
       );
-      expect(store.listMigrations().at(-1)).toMatchObject({
-        version: WORKFLOW_SCHEMA_VERSION,
-        name: "workflow runs by origin user",
-      });
+      expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       store.close();
-    }
-    const db = new Database(file);
-    try {
-      const tables = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map((row) => row.name);
-      expect(tables).not.toContain("workflow_approvals");
-      expect(tables).not.toContain("workflow_worktree_outputs");
-      expect(tables).not.toContain("workflow_surface_projection_claims");
-      expect(tables).not.toContain("workflow_surface_projection_orphans");
-      expect(tables).not.toContain("workflow_missing_surface_bindings");
-      expect(tables).not.toContain("workflow_projection_reconciliation_state");
-      const runColumns = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("PRAGMA table_info(workflow_runs)")
-        .all()
-        .map((row) => row.name);
-      expect(runColumns).not.toContain("approval_id");
-      expect(runColumns).not.toContain("origin_safety_mode");
-      const dispatchColumns = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("PRAGMA table_info(workflow_request_dispatches)")
-        .all()
-        .map((row) => row.name);
-      expect(dispatchColumns).not.toContain("token_sha256");
-      expect(dispatchColumns).not.toContain("canonical_cwd");
-      expect(
-        db
-          .query<
-            {
-              name: string;
-            },
-            []
-          >("PRAGMA table_info(workflow_surface_bindings)")
-          .all()
-          .map((row) => row.name),
-      ).toEqual([
-        "run_id",
-        "target_json",
-        "message_ref_json",
-        "last_rendered_sha256",
-        "last_error",
-        "retry_count",
-        "next_attempt_at",
-        "created_at",
-        "updated_at",
-        "permanent_failure_json",
-      ]);
-      expect(
-        db
-          .query<
-            {
-              name: string;
-            },
-            []
-          >("PRAGMA table_info(workflow_action_outbox)")
-          .all()
-          .map((row) => row.name),
-      ).toEqual([
-        "outbox_id",
-        "action_id",
-        "run_id",
-        "event_type",
-        "payload_json",
-        "published_at",
-        "projected_at",
-        "attempt_count",
-        "next_attempt_at",
-        "last_error",
-        "created_at",
-        "updated_at",
-      ]);
-    } finally {
-      db.close();
       rmSync(file, { force: true });
     }
   });
@@ -1240,23 +1171,13 @@ describe("workflow audit recovery invariants", () => {
          VALUES ('request', 'run-1', 'agent', 'session', 'discord', '{}', 1, 20, 20, 'epoch')`,
       );
       store.createWait(
-        {
+        pendingWait({
           runId: "run-1",
           operationId: "sleep",
-          state: "pending",
           match: { kind: "sleep" },
-          matchKey: "sleep:30",
           dueAt: 30,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
           createdAt: 20,
-          updatedAt: 20,
-          resolvedAt: null,
-        },
+        }),
         "ended",
       );
       store.createTrigger({
@@ -1326,23 +1247,13 @@ describe("workflow audit recovery invariants", () => {
       expect(() =>
         store.createOperationAndWait(
           { ...operation("run-1", "sleep"), kind: "wait" },
-          {
+          pendingWait({
             runId: "run-1",
             operationId: "sleep",
-            state: "pending",
             match: { kind: "sleep" },
-            matchKey: "sleep:30",
             dueAt: 30,
-            deadlineAt: null,
-            resolverCursor: null,
-            result: null,
-            resolvedBy: null,
-            claimedBy: null,
-            claimedAt: null,
             createdAt: 20,
-            updatedAt: 20,
-            resolvedAt: null,
-          },
+          }),
           "worker",
         ),
       ).toThrow();

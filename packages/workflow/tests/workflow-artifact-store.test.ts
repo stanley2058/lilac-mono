@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import {
-  deleteWorkflowArtifactIfUnreferenced,
   readWorkflowValueArtifact,
   writeWorkflowValueArtifact,
   WorkflowArtifactValueTooLarge,
@@ -59,28 +58,6 @@ describe("workflow artifact store", () => {
     expect(written.status).toBe("error");
     if (written.status === "error")
       expect(written.error).toBeInstanceOf(WorkflowArtifactValueTooLarge);
-    workflowStore.close();
-  });
-
-  it("removes registry ownership before deleting an unreferenced blob", async () => {
-    const blobStore = await createWorkflowTestBlobStore();
-    const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());
-    const written = await writeWorkflowValueArtifact({
-      blobStore,
-      workflowStore,
-      value: "orphan",
-      maxBytes: 1_024,
-    });
-    if (written.status === "error") throw written.error;
-
-    const deleted = await deleteWorkflowArtifactIfUnreferenced({
-      blobStore,
-      workflowStore,
-      artifactId: written.value.artifactId,
-    });
-    expect(deleted.unwrap()).toBe("deleted");
-    expect(workflowStore.getWorkflowArtifact(written.value.artifactId).unwrap()).toBeNull();
-    expect((await blobStore.open(written.value.blobRef)).status).toBe("error");
     workflowStore.close();
   });
 });

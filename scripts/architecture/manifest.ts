@@ -3056,7 +3056,6 @@ const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
     dispatch: "missing-rejected",
     receipt: "missing-rejected",
     outbox: "missing-rejected",
-    "legacy-audit": "missing-rejected",
     artifact: "missing-rejected",
   },
 } as const satisfies PersistedCodecRegistration;
@@ -3082,13 +3081,11 @@ const CORE_WORKFLOW_STORE_READ_RESULT_APIS = [
   "captureWorkflowRead",
   "DurableWorkflowStore.getRevision",
   "DurableWorkflowStore.findRevisionByIdentity",
-  "DurableWorkflowStore.listRevisions",
   "DurableWorkflowStore.getRun",
   "DurableWorkflowStore.listRuns",
   "DurableWorkflowStore.listSubagentRuns",
   "DurableWorkflowStore.listRunsByOriginUser",
   "DurableWorkflowStore.listRunsWithExpiredClaims",
-  "DurableWorkflowStore.listActiveRuns",
   "DurableWorkflowStore.listRunsNeedingProjectionReconciliation",
   "DurableWorkflowStore.listActiveLiveParentRuns",
   "DurableWorkflowStore.listPendingLiveParentCompletions",
@@ -3107,9 +3104,7 @@ const CORE_WORKFLOW_STORE_READ_RESULT_APIS = [
   "DurableWorkflowStore.listTriggers",
   "DurableWorkflowStore.getSurfaceBinding",
   "DurableWorkflowStore.listSurfaceBindings",
-  "DurableWorkflowStore.getSurfaceAction",
   "DurableWorkflowStore.getSurfaceActionByTokenSha256",
-  "DurableWorkflowStore.listSurfaceActions",
   "DurableWorkflowStore.listPendingActionOutboxEvents",
   "DurableWorkflowStore.listPendingActionOutboxProjections",
   "DurableWorkflowStore.getWorkflowArtifactPublication",
@@ -4248,7 +4243,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeWorkflowRequestDispatchRow",
           "decodeWorkflowRequestTerminalReceiptRow",
           "decodeWorkflowActionOutboxRow",
-          "decodeWorkflowLegacyAuditRow",
           "decodeWorkflowArtifactRow",
           "decodeWorkflowPersistenceRow",
         ].map((exportName) => ({
@@ -5241,7 +5235,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "stopWorkflowWaitResolverResult",
           "captureWorkflowWaitResolverBarrierPublication",
           "reconcileTimersResult",
-          "captureWorkflowWaitResolverWakeupPublication",
         ].map((exportName) => ({
           module: "packages/workflow/src/workflow-wait-resolver.ts",
           exportName: `WorkflowWaitResolver.${exportName}`,
@@ -5406,7 +5399,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "01b5d40f6cde2a7f555cebf8fb7dbd89a670e8d4e3a5794db9bded58c8c91c43";
+  "f8242568b30fa7b430313a5a64e2d528291cd6027b97fc0dbe4ddf2893b35fe9";
 
 export const architectureManifest = {
   version: 1,

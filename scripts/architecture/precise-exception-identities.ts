@@ -481,7 +481,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["packages/workflow/src/workflow-sandbox-child.js", "send", "signal"],
   ["packages/workflow/src/workflow-sandbox-child.js", "jsonClone", "signal"],
-  ["packages/workflow/src/workflow-sandbox-child.js", "parseCallSiteManifest", "signal"],
   ["packages/workflow/src/workflow-sandbox-child.js", "decodeInputMessage", "signal"],
   ["packages/workflow/src/workflow-sandbox-child.js", "hostCall", "signal"],
   ["packages/workflow/src/workflow-sandbox-child.js", "lockDownPrimordials.value", "signal"],

@@ -30,10 +30,7 @@ import {
   adaptToolResultToHost,
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
-import {
-  DurableWorkflowStore,
-  signalDurableWorkflowReadErrorToHost,
-} from "./durable-workflow-store";
+import { DurableWorkflowStore } from "./durable-workflow-store";
 import type { WorkflowRun } from "./workflow-domain";
 import {
   adaptWorkflowArtifactResultToException,
@@ -90,7 +87,6 @@ export class WorkflowLiveParentRunEventFailed extends TaggedError(
   "WorkflowLiveParentRunEventFailed",
 )<{
   readonly cause: unknown;
-  readonly runId: string;
   readonly message: string;
 }> {}
 
@@ -98,8 +94,6 @@ export class WorkflowLiveParentChildActivityFailed extends TaggedError(
   "WorkflowLiveParentChildActivityFailed",
 )<{
   readonly cause: unknown;
-  readonly runId: string;
-  readonly childRequestId: string;
   readonly message: string;
 }> {}
 
@@ -107,7 +101,6 @@ export class WorkflowLiveParentSubscriptionStartFailed extends TaggedError(
   "WorkflowLiveParentSubscriptionStartFailed",
 )<{
   readonly cause: EventDeliveryStartFailed;
-  readonly runId: string;
   readonly message: string;
 }> {}
 
@@ -128,7 +121,6 @@ export function applyWorkflowLiveParentDeliveryPolicy(
 }
 
 async function captureRunEvent(
-  runId: string,
   handle: () => Promise<void | ResultType<void, WorkflowLiveParentTopicError>>,
 ): Promise<
   ResultType<void, WorkflowLiveParentRunEventFailed | WorkflowLiveParentSubscriptionStartFailed>
@@ -143,7 +135,6 @@ async function captureRunEvent(
             (cause) =>
               new WorkflowLiveParentRunEventFailed({
                 cause,
-                runId,
                 message: "Live-parent workflow event handling failed",
               }),
           );
@@ -160,7 +151,6 @@ async function captureRunEvent(
       return Result.err(
         new WorkflowLiveParentSubscriptionStartFailed({
           cause,
-          runId,
           message: "Live-parent child output subscription failed",
         }),
       );
@@ -168,7 +158,6 @@ async function captureRunEvent(
     return Result.err(
       new WorkflowLiveParentRunEventFailed({
         cause,
-        runId,
         message: "Live-parent workflow event handling failed",
       }),
     );
@@ -177,8 +166,6 @@ async function captureRunEvent(
 }
 
 async function captureChildActivity(
-  runId: string,
-  childRequestId: string,
   handle: () => Promise<void>,
 ): Promise<ResultType<void, WorkflowLiveParentChildActivityFailed>> {
   const attempt = await Result.tryPromise({
@@ -195,8 +182,6 @@ async function captureChildActivity(
     return Result.err(
       new WorkflowLiveParentChildActivityFailed({
         cause,
-        runId,
-        childRequestId,
         message: "Live-parent child activity handling failed",
       }),
     );
@@ -266,18 +251,12 @@ function toCompletionIdentity(
       Result.err(
         new WorkflowLiveParentRunEventFailed({
           cause: null,
-          runId: run.runId,
           message: `Workflow run ${run.runId} has no live-parent completion target`,
         }),
       ),
     );
   }
-  const operations = store.listOperations(run.runId, { limit: 1_000 });
-  const readEntries = operations.match({
-    ok: (value) => () => value,
-    err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-  });
-  const entries = readEntries();
+  const entries = adaptToolResultToHost(store.listOperations(run.runId, { limit: 1_000 }));
   const timedOut = entries.some((operation) => operation.state === "timed_out");
   const status = toCompletionStatus(run.state, timedOut);
   return {
@@ -304,7 +283,6 @@ async function toCompletion(
       Result.err(
         new WorkflowLiveParentRunEventFailed({
           cause: null,
-          runId: run.runId,
           message: `Workflow run ${run.runId} has no live-parent completion target`,
         }),
       ),
@@ -370,7 +348,7 @@ export class WorkflowLiveParentBridge {
           message.type === lilacEventTypes.EvtWorkflowOperationChanged ||
           message.type === lilacEventTypes.EvtWorkflowRunChanged
         ) {
-          return await captureRunEvent(message.data.runId, async () => {
+          return await captureRunEvent(async () => {
             return await this.handleRunEvent(message.data.runId);
           });
         }
@@ -447,26 +425,21 @@ export class WorkflowLiveParentBridge {
       publishToolStatus: input.publishToolStatus,
     };
     const runsById = new Map<string, WorkflowRun>();
-    const activeRuns = this.input.store.listActiveLiveParentRuns(input.parentRequestId);
-    const readActiveRuns = activeRuns.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const active = readActiveRuns();
+    const active = adaptToolResultToHost(
+      this.input.store.listActiveLiveParentRuns(input.parentRequestId),
+    );
     for (const run of active) {
       runsById.set(run.runId, run);
     }
-    const pendingRuns = this.input.store.listPendingLiveParentCompletions(
-      input.parentRequestId,
-      1_000,
-      input.recoverSynchronousDeliveries,
-    );
-    const readPendingRuns = pendingRuns.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const pending = readPendingRuns();
-    for (const run of pending) {
+    const listPendingRuns = () =>
+      adaptToolResultToHost(
+        this.input.store.listPendingLiveParentCompletions(
+          input.parentRequestId,
+          1_000,
+          input.recoverSynchronousDeliveries,
+        ),
+      );
+    for (const run of listPendingRuns()) {
       runsById.set(run.runId, run);
     }
     const protection = this.protectedParents.get(input.parentRequestId);
@@ -491,16 +464,11 @@ export class WorkflowLiveParentBridge {
           [...runsById.values()].map(async (run) => {
             if (isTerminalRun(run)) {
               const reconciled = await this.reconcileTerminalChildActivity(run, signal);
-              const reconciliationError = reconciled.match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (reconciliationError) {
+              if (reconciled.isErr()) {
                 adaptToolResultToHost(
                   Result.err(
                     new WorkflowLiveParentRunEventFailed({
-                      cause: reconciliationError,
-                      runId: run.runId,
+                      cause: reconciled.error,
                       message: "Live-parent terminal child activity reconciliation failed",
                     }),
                   ),
@@ -544,16 +512,7 @@ export class WorkflowLiveParentBridge {
         };
       },
       listPending: (): WorkflowLiveParentCompletion[] => {
-        const listed = this.input.store.listPendingLiveParentCompletions(
-          input.parentRequestId,
-          1_000,
-          input.recoverSynchronousDeliveries,
-        );
-        const readRuns = listed.match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const runs = readRuns();
+        const runs = listPendingRuns();
         return runs.map((run) => {
           if (run.resultArtifact) {
             throw new Error("Artifact-backed completion requires listPendingAsync");
@@ -587,16 +546,7 @@ export class WorkflowLiveParentBridge {
         });
       },
       listPendingAsync: async (): Promise<WorkflowLiveParentCompletion[]> => {
-        const listed = this.input.store.listPendingLiveParentCompletions(
-          input.parentRequestId,
-          1_000,
-          input.recoverSynchronousDeliveries,
-        );
-        const readRuns = listed.match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const runs = readRuns();
+        const runs = listPendingRuns();
         return await Promise.all(
           runs.map(
             async (run) =>
@@ -610,16 +560,7 @@ export class WorkflowLiveParentBridge {
         );
       },
       listPendingIdentities: (): WorkflowLiveParentCompletionIdentity[] => {
-        const listed = this.input.store.listPendingLiveParentCompletions(
-          input.parentRequestId,
-          1_000,
-          input.recoverSynchronousDeliveries,
-        );
-        const readRuns = listed.match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const runs = readRuns();
+        const runs = listPendingRuns();
         return runs.map((run) => toCompletionIdentity(run, this.input.store));
       },
       isPending: (runId: string): boolean =>
@@ -630,16 +571,7 @@ export class WorkflowLiveParentBridge {
           | { loaded: false; identity: WorkflowLiveParentCompletionIdentity; error: unknown }
         >
       > => {
-        const listed = this.input.store.listPendingLiveParentCompletions(
-          input.parentRequestId,
-          1_000,
-          input.recoverSynchronousDeliveries,
-        );
-        const readRuns = listed.match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const runs = readRuns();
+        const runs = listPendingRuns();
         return await Promise.all(
           runs.map(async (run) => {
             const identity = toCompletionIdentity(run, this.input.store);
@@ -736,22 +668,13 @@ export class WorkflowLiveParentBridge {
   private async handleRunEvent(
     runId: string,
   ): Promise<ResultType<void, WorkflowLiveParentTopicError>> {
-    const runResult = this.input.store.getRun(runId);
-    const readRun = runResult.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const run = readRun();
+    const run = adaptToolResultToHost(this.input.store.getRun(runId));
     if (!run || run.completionTarget.kind !== "live_parent") return Result.ok(undefined);
     const signal = this.parents.get(run.completionTarget.parentRequestId);
     if (signal) {
       if (isTerminalRun(run)) {
         const reconciled = await this.reconcileTerminalChildActivity(run, signal);
-        const reconciliationError = reconciled.match({
-          ok: () => null,
-          err: (error) => error,
-        });
-        if (reconciliationError) return Result.err(reconciliationError);
+        if (reconciled.isErr()) return Result.err(reconciled.error);
         this.notify(signal);
         return Result.ok(undefined);
       }
@@ -792,15 +715,15 @@ export class WorkflowLiveParentBridge {
         try: () => this.ensureChildActivityForwarding(active, signal),
         catch: captureError,
       });
-      const failure = attempt.match({ ok: () => null, err: ({ cause }) => ({ cause }) });
-      if (!failure) return;
-      if (!EventDeliveryStartFailed.is(failure.cause)) {
-        return adaptToolResultToHost(Result.err(failure.cause));
+      const cause = attempt.match({ ok: () => null, err: (failure) => failure.cause });
+      if (!cause) return;
+      if (!EventDeliveryStartFailed.is(cause)) {
+        return adaptToolResultToHost(Result.err(cause));
       }
       if (!waiting) {
         this.logger.warn("live parent waits for a connection", {
           runId: run.runId,
-          ...formatTaggedErrorForLog(failure.cause),
+          ...formatTaggedErrorForLog(cause),
         });
       }
       waiting = true;
@@ -818,7 +741,6 @@ export class WorkflowLiveParentBridge {
         Result.err(
           new WorkflowLiveParentRunEventFailed({
             cause: null,
-            runId: run.runId,
             message: `Workflow run ${run.runId} has no live-parent completion target`,
           }),
         ),
@@ -856,7 +778,7 @@ export class WorkflowLiveParentBridge {
         outReqTopic(childRequestId),
         { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 250 } },
         async (message) =>
-          await captureChildActivity(forwarding.runId, childRequestId, async () => {
+          await captureChildActivity(async () => {
             await this.handleChildActivity(forwarding, target, signal, childRequestId, message);
           }),
         applyWorkflowLiveParentDeliveryPolicy,
@@ -900,12 +822,9 @@ export class WorkflowLiveParentBridge {
 
   private resolveChildRequestIds(run: WorkflowRun, target: LiveParentTarget): string[] {
     const requestIds = new Set([target.childRequestId]);
-    const operations = this.input.store.listOperations(run.runId, { limit: 1_000 });
-    const readEntries = operations.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const entries = readEntries();
+    const entries = adaptToolResultToHost(
+      this.input.store.listOperations(run.runId, { limit: 1_000 }),
+    );
     for (const operation of entries) {
       if (operation.kind === "agent" && operation.requestId !== null) {
         requestIds.add(operation.requestId);
@@ -1081,24 +1000,16 @@ export class WorkflowLiveParentBridge {
           | "max";
       }
     | undefined {
-    const operations = this.input.store.listOperations(runId, { limit: 1_000 });
-    const readEntries = operations.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const entries = readEntries();
+    const entries = adaptToolResultToHost(this.input.store.listOperations(runId, { limit: 1_000 }));
     const requestIds = entries
       .flatMap((operation) =>
         operation.kind === "agent" && operation.requestId ? [operation.requestId] : [],
       )
       .reverse();
     for (const requestId of requestIds) {
-      const policyResult = this.input.store.getWorkflowRequestDispatchPolicy(requestId);
-      const readPolicy = policyResult.match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const policy = readPolicy();
+      const policy = adaptToolResultToHost(
+        this.input.store.getWorkflowRequestDispatchPolicy(requestId),
+      );
       if (!policy) continue;
       const reasoning = policy.resolvedModelRequest.reasoning;
       return {
@@ -1144,16 +1055,9 @@ export class WorkflowLiveParentBridge {
       for (const childRequestId of this.resolveChildRequestIds(run, target)) {
         const topic = outReqTopic(childRequestId);
         const watermarkResult = await this.input.bus.getTopicWatermark(topic);
-        const watermarkOutcome = watermarkResult.match<
-          | { readonly kind: "ok"; readonly watermark: string | null }
-          | { readonly kind: "error"; readonly error: WorkflowLiveParentTopicError }
-        >({
-          ok: (watermark) => ({ kind: "ok", watermark }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (watermarkOutcome.kind === "error")
-          return { status: "return", value: Result.err(watermarkOutcome.error) } as const;
-        const { watermark } = watermarkOutcome;
+        if (watermarkResult.isErr())
+          return { status: "return", value: Result.err(watermarkResult.error) } as const;
+        const watermark = watermarkResult.value;
         if (!watermark) continue;
         await this.replayChildToolCalls(forwarding, childRequestId, topic, watermark);
       }
@@ -1297,17 +1201,6 @@ export class WorkflowLiveParentBridge {
         cancelledCount: orphaned.filter((transition) => transition.cancelled).length,
       });
     }
-  }
-
-  private async cancelRun(run: WorkflowRun, detail: string): Promise<void> {
-    const cancelled = this.input.store.cancelRunAndChildren({
-      runId: run.runId,
-      now: this.now(),
-      detail,
-    });
-    if (cancelled?.state !== "cancelled") return;
-    const published = await this.publishRunCancelled(cancelled, run.state, detail);
-    adaptToolResultToHost(published);
   }
 
   private async publishRunCancelled(

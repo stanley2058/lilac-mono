@@ -906,9 +906,7 @@ describe("core tool plugin manager", () => {
       workflowRunId: "run:false-attachment-metadata",
     });
     expect(delegationCount).toBe(1);
-    expect(getToolDescription(toolset.tools, "read")).not.toContain(
-      "Analyze supported images and PDFs already attached to context directly",
-    );
+    expect(getToolDescription(toolset.tools, "read")).not.toContain("already in context directly");
   });
 
   it("passes a child run's profile and root thread to resource access", async () => {

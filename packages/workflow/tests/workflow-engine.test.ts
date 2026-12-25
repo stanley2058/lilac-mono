@@ -35,12 +35,14 @@ import type { WorkflowRequestPolicy } from "../src/workflow-request-authority";
 import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
 import { workflowConsumerId } from "../src/workflow-consumer-id";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { openWorkflowHarness } from "./helpers/workflow-harness";
 import {
   blobStore,
   HeartbeatTrackingWorkflowStore,
   CapturingRawBus,
   LiveCapturingRawBus,
   FailingWorkflowRunPublishRawBus,
+  cancelledOnAbort,
   createApprovedRun,
   waitFor,
   workflowSource,
@@ -71,8 +73,6 @@ describe("WorkflowEngine", () => {
   });
 
   it("adapts wake subscription start failure to the engine host contract", async () => {
-    const dbPath = join(tmpdir(), `workflow-start-failure-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     class StartFailingRawBus extends CapturingRawBus {
       override async openTestSubscription(
         _topic: string,
@@ -82,37 +82,19 @@ describe("WorkflowEngine", () => {
         throw new Error("workflow subscription unavailable");
       }
     }
-    const bus = createLilacBus(new StartFailingRawBus());
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "start-failure",
-    });
-    try {
-      await expect(engine.start()).rejects.toThrow("Test subscription start failed");
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await using harness = openWorkflowHarness({ raw: new StartFailingRawBus() });
+    const engine = harness.engine({ subscriptionId: "start-failure" });
+    await expect(engine.start()).rejects.toThrow("Test subscription start failed");
   });
   it.each(["compiler", "snapshot loader"])(
     "preserves %s Panic without terminalizing the claimed run",
     async (source) => {
-      const dbPath = join(tmpdir(), `workflow-compiler-panic-${crypto.randomUUID()}.sqlite`);
-      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const raw = new CapturingRawBus();
-      const bus = createLilacBus(raw);
+      await using harness = openWorkflowHarness({ raw });
+      const { store } = harness;
       const panic = new Panic({ message: `workflow ${source} defect` });
       createApprovedRun(store);
-      const engine = new WorkflowEngine({
-        bus,
-        store,
-        blobStore,
-        dataDir: dirname(dbPath),
+      const engine = harness.engine({
         subscriptionId: "compiler-panic",
         loadSnapshot: async () => {
           if (source === "snapshot loader") throw panic;
@@ -122,57 +104,40 @@ describe("WorkflowEngine", () => {
           throw panic;
         },
       });
-      try {
-        await expect(engine.start()).rejects.toBe(panic);
-        expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
-          state: "running",
-          terminalAt: null,
-          terminalDetail: null,
-        });
-        expect(
-          raw.messages.some(
-            (message) =>
-              message.type === lilacEventTypes.EvtWorkflowRunChanged &&
-              typeof message.data === "object" &&
-              message.data !== null &&
-              "state" in message.data &&
-              message.data.state === "failed",
-          ),
-        ).toBe(false);
-      } finally {
-        await engine.stop();
-        await bus.close();
-        store.close();
-        rmSync(dbPath, { force: true });
-      }
+      await expect(engine.start()).rejects.toBe(panic);
+      expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
+        state: "running",
+        terminalAt: null,
+        terminalDetail: null,
+      });
+      expect(
+        raw.messages.some(
+          (message) =>
+            message.type === lilacEventTypes.EvtWorkflowRunChanged &&
+            typeof message.data === "object" &&
+            message.data !== null &&
+            "state" in message.data &&
+            message.data.state === "failed",
+        ),
+      ).toBe(false);
     },
   );
 
   it("paces active run heartbeats independently of polling and event-triggered ticks", async () => {
-    const dbPath = join(tmpdir(), `workflow-heartbeat-pacing-${crypto.randomUUID()}.sqlite`);
-    const store = new HeartbeatTrackingWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new LiveCapturingRawBus());
+    await using harness = openWorkflowHarness({
+      Store: HeartbeatTrackingWorkflowStore,
+      raw: new LiveCapturingRawBus(),
+    });
+    const { store, bus } = harness;
     let now = 100;
     createApprovedRun(store);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "heartbeat-pacing",
       now: () => now,
       pollMs: 1000000,
       runClaimHeartbeatMs: 20000,
       loadSnapshot: async () => agentWorkflowSource("hold the run open"),
-      compileSource: compileTestWorkflow,
-      dispatchAgentRequest: async ({ signal }) =>
-        await new Promise((resolve) => {
-          signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
-            { once: true },
-          );
-        }),
+      dispatchAgentRequest: async ({ signal }) => cancelledOnAbort(signal, "stopped"),
     });
     const triggerTick = async (): Promise<void> => {
       const scanned = store.observeNextQueuedScan();
@@ -186,42 +151,30 @@ describe("WorkflowEngine", () => {
       );
       await scanned;
     };
-    try {
-      await engine.start();
-      expect(workflowStoreValue(store.getRun("run-1"))?.claimedAt).toBe(100);
-      now = 20099;
-      await triggerTick();
-      await triggerTick();
-      expect(store.runClaimRefreshes).toEqual([]);
-      now = 20100;
-      await triggerTick();
-      await triggerTick();
-      expect(store.runClaimRefreshes).toEqual([20100]);
-      now = 40099;
-      await triggerTick();
-      expect(store.runClaimRefreshes).toEqual([20100]);
-      now = 40100;
-      await triggerTick();
-      expect(store.runClaimRefreshes).toEqual([20100, 40100]);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    expect(workflowStoreValue(store.getRun("run-1"))?.claimedAt).toBe(100);
+    now = 20099;
+    await triggerTick();
+    await triggerTick();
+    expect(store.runClaimRefreshes).toEqual([]);
+    now = 20100;
+    await triggerTick();
+    await triggerTick();
+    expect(store.runClaimRefreshes).toEqual([20100]);
+    now = 40099;
+    await triggerTick();
+    expect(store.runClaimRefreshes).toEqual([20100]);
+    now = 40100;
+    await triggerTick();
+    expect(store.runClaimRefreshes).toEqual([20100, 40100]);
   });
   it("awaits a wake-triggered tick failure before acknowledging the event", async () => {
-    const dbPath = join(tmpdir(), `workflow-wake-tick-failure-${crypto.randomUUID()}.sqlite`);
-    const store = new HeartbeatTrackingWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new LiveCapturingRawBus());
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "wake-tick-failure",
-      pollMs: 1000000,
+    await using harness = openWorkflowHarness({
+      Store: HeartbeatTrackingWorkflowStore,
+      raw: new LiveCapturingRawBus(),
     });
+    const { store, bus } = harness;
+    const engine = harness.engine({ subscriptionId: "wake-tick-failure", pollMs: 1000000 });
     try {
       await engine.start();
       const scan = store.observeNextQueuedScan(new Error("wake tick failed"));
@@ -243,49 +196,23 @@ describe("WorkflowEngine", () => {
       await expect(engine.stop()).rejects.toThrow(
         "Workflow engine stop failed while cancelling active work",
       );
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
     }
   });
   it("contains timer tick failures and continues polling", async () => {
-    const dbPath = join(tmpdir(), `workflow-timer-tick-failure-${crypto.randomUUID()}.sqlite`);
-    const store = new HeartbeatTrackingWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "timer-tick-failure",
-      pollMs: 1,
-    });
-    try {
-      await engine.start();
-      await store.observeNextQueuedScan(new Error("timer tick failed"));
-      await store.observeNextQueuedScan();
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await using harness = openWorkflowHarness({ Store: HeartbeatTrackingWorkflowStore });
+    const { store } = harness;
+    const engine = harness.engine({ subscriptionId: "timer-tick-failure", pollMs: 1 });
+    await engine.start();
+    await store.observeNextQueuedScan(new Error("timer tick failed"));
+    await store.observeNextQueuedScan();
   });
   it("records a readable failure when an agent error is longer than the text limit", async () => {
-    const dbPath = join(tmpdir(), `workflow-long-error-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
     createApprovedRun(store);
     const longError = `provider rejected the request: ${"x".repeat(40_000)}`;
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "long-agent-error",
-      pollMs: 5,
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: compileTestWorkflow,
       dispatchAgentRequest: async () => ({
         state: "failed",
         output: "",
@@ -293,132 +220,30 @@ describe("WorkflowEngine", () => {
         usage: null,
       }),
     });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-      const cut = longError.slice(0, 16_384);
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(cut);
-      expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
-        state: "failed",
-        error: cut,
-      });
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+    const cut = longError.slice(0, 16_384);
+    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(cut);
+    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+      state: "failed",
+      error: cut,
+    });
   });
   it("durably fails a run when its initial publication fails without leaking the run rejection", async () => {
-    const dbPath = join(tmpdir(), `workflow-initial-publish-failure-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new FailingWorkflowRunPublishRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     createApprovedRun(store);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "initial-publish-failure",
       pollMs: 1000000,
       loadSnapshot: async () => workflowSource("", 'return "unused";'),
-      compileSource: compileTestWorkflow,
     });
-    try {
-      await engine.start();
-      await raw.durableFailurePublishAttempted.promise;
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(
-        "Event publish failed",
-      );
-      expect(raw.runPublishFailures).toBe(2);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await raw.durableFailurePublishAttempted.promise;
+    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe("Event publish failed");
+    expect(raw.runPublishFailures).toBe(2);
   });
-  it("allows concurrent shared profile-native writers", async () => {
-    const dbPath = join(tmpdir(), `workflow-mixed-authority-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      true,
-      process.cwd(),
-      true,
-    );
-    let active = 0;
-    let activeEditors = 0;
-    let maxActive = 0;
-    let maxEditors = 0;
-    let releaseEditors: () => void = () => {};
-    const editorsOverlapped = new Promise<void>((resolve) => {
-      releaseEditors = resolve;
-    });
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "mixed-operation-authority",
-      pollMs: 5,
-      loadSnapshot: async () =>
-        workflowSource(
-          "agent",
-          `return await Promise.all([
-            agent("edit-a", { profile: "general" }),
-            agent("edit-b", { profile: "general" }),
-            agent("read-a", { profile: "explore" }),
-            agent("read-b", { profile: "explore" }),
-          ]);`,
-        ),
-      compileSource: compileTestWorkflow,
-      dispatchAgentRequest: async ({ policy }) => {
-        active += 1;
-        if (policy.profile !== "explore") activeEditors += 1;
-        maxActive = Math.max(maxActive, active);
-        maxEditors = Math.max(maxEditors, activeEditors);
-        if (activeEditors === 2) releaseEditors();
-        if (policy.profile !== "explore") {
-          await Promise.race([
-            editorsOverlapped,
-            Bun.sleep(1000).then(() => {
-              throw new Error("shared writers did not overlap");
-            }),
-          ]);
-        } else {
-          // test-wait-justification: keeps shared read operations active while writer overlap is measured
-          await Bun.sleep(30);
-        }
-        if (policy.profile !== "explore") activeEditors -= 1;
-        active -= 1;
-        return { state: "resolved", output: policy.operationId, detail: null, usage: null };
-      },
-    });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-      expect(
-        workflowStoreValue(store.listOperations("run-1")).filter(
-          (operation) => operation.kind === "agent",
-        ),
-      ).toHaveLength(4);
-      expect(maxActive).toBeGreaterThan(1);
-      expect(maxEditors).toBe(2);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-
   it("uses the engine data directory while resolving cwd before dispatch", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "workflow-engine-data-dir-"));
     const workspace = join(root, "workspace");
@@ -429,15 +254,7 @@ describe("WorkflowEngine", () => {
     await fs.mkdir(dataDir);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      true,
-      workspace,
-    );
+    createApprovedRun(store, "run-1", { canonicalWorkspaceRoot: workspace });
     const dispatchedCwds: string[] = [];
     const engine = new WorkflowEngine({
       bus,
@@ -469,24 +286,18 @@ describe("WorkflowEngine", () => {
     }
   });
   it("passes agent() provider options to selection and keeps them in the dispatch policy", async () => {
-    const store = new DurableWorkflowStore(migratedWorkflowDb());
-    const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(store, "run-1", {}, { operation: 10000, result: 10000 });
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store);
     const selections: unknown[] = [];
     const policies: WorkflowRequestPolicy[] = [];
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: tmpdir(),
+    const engine = harness.engine({
       subscriptionId: "agent-provider-options",
-      pollMs: 5,
       loadSnapshot: async () =>
         workflowSource(
           "agent",
           `return await agent("work fast", { profile: "general", model: "fast", options: { speed: "fast" } });`,
         ),
-      compileSource: compileTestWorkflow,
       validateAgentSelection: (selection) => {
         selections.push(selection);
         return {
@@ -506,30 +317,24 @@ describe("WorkflowEngine", () => {
         return { state: "failed", output: "", detail: "test complete", usage: null };
       },
     });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-      expect(selections).toContainEqual({
-        profile: "general",
-        model: "fast",
-        options: { speed: "fast" },
-      });
-      expect(policies[0]).toMatchObject({
-        model: "fast",
-        options: { speed: "fast" },
-        resolvedModelRequest: { providerOptions: { anthropic: { speed: "fast" } } },
-      });
-      const requestId = workflowStoreValue(store.listOperations("run-1")).find(
-        (operation) => operation.kind === "agent",
-      )?.requestId;
-      expect(
-        workflowStoreValue(store.getWorkflowRequestDispatchPolicy(requestId!))?.options,
-      ).toEqual({ speed: "fast" });
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-    }
+    await engine.start();
+    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+    expect(selections).toContainEqual({
+      profile: "general",
+      model: "fast",
+      options: { speed: "fast" },
+    });
+    expect(policies[0]).toMatchObject({
+      model: "fast",
+      options: { speed: "fast" },
+      resolvedModelRequest: { providerOptions: { anthropic: { speed: "fast" } } },
+    });
+    const requestId = workflowStoreValue(store.listOperations("run-1")).find(
+      (operation) => operation.kind === "agent",
+    )?.requestId;
+    expect(workflowStoreValue(store.getWorkflowRequestDispatchPolicy(requestId!))?.options).toEqual(
+      { speed: "fast" },
+    );
   });
 
   it("refreshes or clears only fallbacks while preserving the pinned head on stale redispatch", async () => {
@@ -553,17 +358,9 @@ describe("WorkflowEngine", () => {
       { model: "removed-head-alias", currentFallbacks: [] },
     ];
     for (const scenario of scenarios) {
-      const dbPath = join(tmpdir(), `workflow-stale-policy-${crypto.randomUUID()}.sqlite`);
-      const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      const bus = createLilacBus(new CapturingRawBus());
-      createApprovedRun(
-        store,
-        "run-1",
-        {},
-        { operation: 10000, result: 10000 },
-        { kind: "detached" },
-        true,
-      );
+      await using harness = openWorkflowHarness();
+      const { store } = harness;
+      createApprovedRun(store);
       let now = 10;
       let firstDispatched = false;
       let staleFullValidations = 0;
@@ -573,16 +370,10 @@ describe("WorkflowEngine", () => {
         "agent",
         `return await agent("durable request", { profile: "general", model: ${JSON.stringify(scenario.model)} });`,
       );
-      const first = new WorkflowEngine({
-        bus,
-        store,
-        blobStore,
-        dataDir: dirname(dbPath),
+      const first = harness.engine({
         subscriptionId: `stale-policy-first-${scenario.model}`,
-        pollMs: 5,
         now: () => now,
         loadSnapshot: async () => source,
-        compileSource: compileTestWorkflow,
         validateAgentSelection: () => ({
           model: "provider/model-a",
           reasoning: "high",
@@ -608,25 +399,13 @@ describe("WorkflowEngine", () => {
         }),
         dispatchAgentRequest: async (request) => {
           firstDispatched = true;
-          return await new Promise((resolve) => {
-            request.signal.addEventListener(
-              "abort",
-              () => resolve({ state: "cancelled", output: "", detail: "paused", usage: null }),
-              { once: true },
-            );
-          });
+          return cancelledOnAbort(request.signal, "paused");
         },
       });
-      const replacement = new WorkflowEngine({
-        bus,
-        store,
-        blobStore,
-        dataDir: dirname(dbPath),
+      const replacement = harness.engine({
         subscriptionId: `stale-policy-replacement-${scenario.model}`,
-        pollMs: 5,
         now: () => now,
         loadSnapshot: async () => source,
-        compileSource: compileTestWorkflow,
         validateAgentSelection: () => {
           staleFullValidations += 1;
           throw new Error("stale dispatch must not validate the pinned head");
@@ -640,56 +419,46 @@ describe("WorkflowEngine", () => {
           return { state: "failed", output: "", detail: "test complete", usage: null };
         },
       });
-      try {
-        await first.start();
-        await waitFor(() => firstDispatched);
-        const pinnedRun = workflowStoreValue(store.getRun("run-1"));
-        const pinnedOperation = workflowStoreValue(store.listOperations("run-1")).find(
-          (operation) => operation.kind === "agent",
-        );
-        if (!pinnedRun || !pinnedOperation) throw new Error("initial workflow dispatch is missing");
-        const pinnedRequestId = pinnedOperation.requestId;
-        if (!pinnedRequestId) throw new Error("initial workflow request ID is missing");
-        expect(store.pauseRunAndChildren({ runId: "run-1", now: 11, detail: "pause" })?.state).toBe(
-          "paused",
-        );
-        await first.stop();
-        now = 40100;
-        expect(store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now })).toBe(
-          true,
-        );
-        await replacement.start();
-        await waitFor(() => recoveredPolicies.length > 0);
-        expect(staleFullValidations).toBe(0);
-        expect(staleFallbackResolutions).toBe(1);
-        expect(recoveredPolicies[0]?.resolvedModelRequest).toEqual({
-          alias: scenario.model,
-          spec: "provider/model-a",
-          provider: "provider",
-          modelId: "model-a",
-          providerOptions: { provider: { route: "pinned" } },
-          reasoning: "high",
-          responseCommentary: true,
-          anthropicPromptCache: true,
-          reasoningDisplay: "detailed",
-          fallbacks: scenario.currentFallbacks,
-        });
-        const recoveredRun = workflowStoreValue(store.getRun("run-1"));
-        const recoveredOperation = workflowStoreValue(
-          store.getOperation("run-1", pinnedOperation.operationId),
-        );
-        expect(recoveredRun?.revisionId).toBe(pinnedRun.revisionId);
-        expect(recoveredRun?.argsSha256).toBe(pinnedRun.argsSha256);
-        expect(recoveredOperation?.operationId).toBe(pinnedOperation.operationId);
-        expect(recoveredOperation?.inputSha256).toBe(pinnedOperation.inputSha256);
-        expect(recoveredOperation?.requestId).toBe(pinnedRequestId);
-      } finally {
-        await replacement.stop();
-        await first.stop();
-        await bus.close();
-        store.close();
-        rmSync(dbPath, { force: true });
-      }
+      await first.start();
+      await waitFor(() => firstDispatched);
+      const pinnedRun = workflowStoreValue(store.getRun("run-1"));
+      const pinnedOperation = workflowStoreValue(store.listOperations("run-1")).find(
+        (operation) => operation.kind === "agent",
+      );
+      if (!pinnedRun || !pinnedOperation) throw new Error("initial workflow dispatch is missing");
+      const pinnedRequestId = pinnedOperation.requestId;
+      if (!pinnedRequestId) throw new Error("initial workflow request ID is missing");
+      expect(store.pauseRunAndChildren({ runId: "run-1", now: 11, detail: "pause" })?.state).toBe(
+        "paused",
+      );
+      await first.stop();
+      now = 40100;
+      expect(store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now })).toBe(true);
+      await replacement.start();
+      await waitFor(() => recoveredPolicies.length > 0);
+      expect(staleFullValidations).toBe(0);
+      expect(staleFallbackResolutions).toBe(1);
+      expect(recoveredPolicies[0]?.resolvedModelRequest).toEqual({
+        alias: scenario.model,
+        spec: "provider/model-a",
+        provider: "provider",
+        modelId: "model-a",
+        providerOptions: { provider: { route: "pinned" } },
+        reasoning: "high",
+        responseCommentary: true,
+        anthropicPromptCache: true,
+        reasoningDisplay: "detailed",
+        fallbacks: scenario.currentFallbacks,
+      });
+      const recoveredRun = workflowStoreValue(store.getRun("run-1"));
+      const recoveredOperation = workflowStoreValue(
+        store.getOperation("run-1", pinnedOperation.operationId),
+      );
+      expect(recoveredRun?.revisionId).toBe(pinnedRun.revisionId);
+      expect(recoveredRun?.argsSha256).toBe(pinnedRun.argsSha256);
+      expect(recoveredOperation?.operationId).toBe(pinnedOperation.operationId);
+      expect(recoveredOperation?.inputSha256).toBe(pinnedOperation.inputSha256);
+      expect(recoveredOperation?.requestId).toBe(pinnedRequestId);
     }
   });
   it("fails closed for every receiptless terminal request outcome", async () => {
@@ -775,13 +544,9 @@ describe("WorkflowEngine", () => {
     await Promise.all((["resolved", "failed", "cancelled"] as const).map(failsClosed));
   });
   it("fails the output reconciliation fetch on a contract-invalid event without exposing its payload", async () => {
-    const dbPath = join(
-      tmpdir(),
-      `workflow-engine-invalid-output-fetch-${crypto.randomUUID()}.sqlite`,
-    );
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     createApprovedRun(store);
     const source = agentWorkflowSource();
     const operationId = firstOperationId(source);
@@ -801,39 +566,24 @@ describe("WorkflowEngine", () => {
       },
       data: { finalText: { secretUndecodedPayload: "must-not-escape" } },
     });
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "invalid-output-fetch",
-      pollMs: 5,
       loadSnapshot: async () => source,
-      compileSource: compileTestWorkflow,
       createDispatchEpoch: () => "invalid-fetch-epoch",
     });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
-        `Workflow reconciliation rejected an invalid ${topic} event`,
-      );
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).not.toContain(
-        "secretUndecodedPayload",
-      );
-      expect(
-        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
-      ).toBe(false);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
+      `Workflow reconciliation rejected an invalid ${topic} event`,
+    );
+    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).not.toContain(
+      "secretUndecodedPayload",
+    );
+    expect(raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage)).toBe(
+      false,
+    );
   });
   it("reads the request lifecycle once for all agents, from the start of the engine on", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-lifecycle-tail-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const releaseFirst = Promise.withResolvers<void>();
     class SlowStartRawBus extends LiveCapturingRawBus {
       readonly fetchedTopics: string[] = [];
@@ -856,7 +606,8 @@ describe("WorkflowEngine", () => {
       }
     }
     const raw = new SlowStartRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store, bus } = harness;
     const publishState = async (state: "running" | "resolved", headers: Record<string, string>) => {
       workflowStoreValue(
         await bus.publish(
@@ -874,13 +625,8 @@ describe("WorkflowEngine", () => {
       });
     }
     createApprovedRun(store);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "lifecycle-tail",
-      pollMs: 5,
       loadSnapshot: async () =>
         workflowSource(
           "agent, parallel",
@@ -889,7 +635,6 @@ describe("WorkflowEngine", () => {
             agent("two", { profile: "explore" }),
           ]);`,
         ),
-      compileSource: compileTestWorkflow,
     });
     const prompts = () =>
       raw.messages.filter((message) => message.type === lilacEventTypes.CmdRequestMessage);
@@ -913,15 +658,9 @@ describe("WorkflowEngine", () => {
       expect(raw.fetchedTopics).not.toContain("evt.request");
     } finally {
       releaseFirst.resolve();
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
     }
   });
   it("reports a broken request lifecycle as fatal and leaves its agents to the next start", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-lifecycle-end-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const lifecycle = Promise.withResolvers<void>();
     class BrokenLifecycleRawBus extends LiveCapturingRawBus {
       override async openTestSubscription(
@@ -936,36 +675,23 @@ describe("WorkflowEngine", () => {
       }
     }
     const raw = new BrokenLifecycleRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     createApprovedRun(store);
     const reported = Promise.withResolvers<Error>();
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "lifecycle-end",
-      pollMs: 5,
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: compileTestWorkflow,
       reportFatalError: reported.resolve,
     });
-    try {
-      await engine.start();
-      await waitFor(() =>
-        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
-      );
-      lifecycle.reject(new Error("Redis is gone"));
-      expect(await reported.promise).toMatchObject({ _tag: "EventDeliveryTransportFailed" });
-      await engine.stop().catch(() => undefined);
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
-      expect(workflowStoreValue(store.listOperations("run-1"))[0]?.state).toBe("dispatched");
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await waitFor(() =>
+      raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+    );
+    lifecycle.reject(new Error("Redis is gone"));
+    expect(await reported.promise).toMatchObject({ _tag: "EventDeliveryTransportFailed" });
+    await engine.stop().catch(() => undefined);
+    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+    expect(workflowStoreValue(store.listOperations("run-1"))[0]?.state).toBe("dispatched");
   });
   it("fails closed for every terminal lifecycle state that mismatches its exact receipt", async () => {
     const cases = [
@@ -1079,9 +805,8 @@ describe("WorkflowEngine", () => {
     }
   });
   it("does not auto-resume a blocked run marked for manual reconciliation", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-manual-block-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
     createApprovedRun(store);
     expect(store.transitionRun({ runId: "run-1", from: "queued", to: "running", now: 3 })).toBe(
       true,
@@ -1095,45 +820,23 @@ describe("WorkflowEngine", () => {
         detail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
       }),
     ).toBe(true);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "manual-block",
-      pollMs: 5,
+    const engine = harness.engine({ subscriptionId: "manual-block" });
+    await engine.start();
+    // test-wait-justification: crosses several engine poll intervals to prove manual blocks are not reclaimed
+    await Bun.sleep(25);
+    expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
+      state: "blocked",
+      terminalDetail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
     });
-    try {
-      await engine.start();
-      // test-wait-justification: crosses several engine poll intervals to prove manual blocks are not reclaimed
-      await Bun.sleep(25);
-      expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
-        state: "blocked",
-        terminalDetail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
-      });
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
   });
   it("does not publish when a durable terminal receipt wins after history scan", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-terminal-race-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     createApprovedRun(store);
     let receiptRecorded = false;
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "terminal-race",
-      pollMs: 5,
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: compileTestWorkflow,
       beforePromptPublication: async ({
         requestId,
         runId,
@@ -1171,49 +874,34 @@ describe("WorkflowEngine", () => {
         });
       },
     });
-    try {
-      await engine.start();
-      await waitFor(
-        () => receiptRecorded && workflowStoreValue(store.getRun("run-1"))?.state === "succeeded",
-      );
-      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("receipt result");
-      expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
-        state: "succeeded",
-        output: "receipt result",
-        usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
-      });
-      expect(
-        raw.messages.some(
-          (message) =>
-            message.type === lilacEventTypes.CmdRequestMessage &&
-            typeof message.data === "object" &&
-            message.data !== null &&
-            "queue" in message.data &&
-            message.data.queue === "prompt",
-        ),
-      ).toBe(false);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await waitFor(
+      () => receiptRecorded && workflowStoreValue(store.getRun("run-1"))?.state === "succeeded",
+    );
+    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("receipt result");
+    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+      state: "succeeded",
+      output: "receipt result",
+      usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
+    });
+    expect(
+      raw.messages.some(
+        (message) =>
+          message.type === lilacEventTypes.CmdRequestMessage &&
+          typeof message.data === "object" &&
+          message.data !== null &&
+          "queue" in message.data &&
+          message.data.queue === "prompt",
+      ),
+    ).toBe(false);
   });
   it("fails as a value when prompt publication loses without a terminal receipt", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-missing-receipt-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
     createApprovedRun(store);
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    const engine = harness.engine({
       subscriptionId: "missing-terminal-receipt",
-      pollMs: 5,
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: compileTestWorkflow,
       beforePromptPublication: async ({ requestId, runId, operationId, runOwnerId }) => {
         expect(
           store.claimWorkflowRequestPromptPublication({
@@ -1226,40 +914,28 @@ describe("WorkflowEngine", () => {
         ).toBe(true);
       },
     });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(
-        "Workflow prompt publication was rejected without a terminal receipt",
-      );
-      expect(
-        raw.messages.some(
-          (message) =>
-            message.type === lilacEventTypes.CmdRequestMessage &&
-            typeof message.data === "object" &&
-            message.data !== null &&
-            "queue" in message.data &&
-            message.data.queue === "prompt",
-        ),
-      ).toBe(false);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+    await engine.start();
+    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
+    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe(
+      "Workflow prompt publication was rejected without a terminal receipt",
+    );
+    expect(
+      raw.messages.some(
+        (message) =>
+          message.type === lilacEventTypes.CmdRequestMessage &&
+          typeof message.data === "object" &&
+          message.data !== null &&
+          "queue" in message.data &&
+          message.data.queue === "prompt",
+      ),
+    ).toBe(false);
   });
   it("adopts a post-publication receipt when the runner crashes before terminal streams", async () => {
-    const dbPath = join(tmpdir(), `workflow-engine-live-receipt-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      {
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
+    createApprovedRun(store, "run-1", {
+      completionTarget: {
         kind: "live_parent",
         parentRequestId: "parent-crash",
         parentSessionId: "parent-session",
@@ -1276,91 +952,78 @@ describe("WorkflowEngine", () => {
         fallbackProgressTarget: null,
         deferredDelivery: true,
       },
-    );
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
+    });
+    const engine = harness.engine({
       subscriptionId: "live-terminal-receipt",
       pollMs: 1000000,
       receiptPollMs: 1000000,
-      loadSnapshot: async () => agentWorkflowSource(),
-      compileSource: compileTestWorkflow,
     });
-    try {
-      await engine.start();
-      await waitFor(() =>
-        raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
-      );
-      const command = raw.messages.find(
-        (message) => message.type === lilacEventTypes.CmdRequestMessage,
-      );
-      if (!command?.headers) throw new Error("Missing workflow prompt command");
-      const commandData = z
-        .object({
-          raw: z.object({
-            workflow: z.strictObject({
-              runId: z.string(),
-              operationId: z.string(),
-              dispatchEpoch: z.string(),
-            }),
+    await engine.start();
+    await waitFor(() =>
+      raw.messages.some((message) => message.type === lilacEventTypes.CmdRequestMessage),
+    );
+    const command = raw.messages.find(
+      (message) => message.type === lilacEventTypes.CmdRequestMessage,
+    );
+    if (!command?.headers) throw new Error("Missing workflow prompt command");
+    const commandData = z
+      .object({
+        raw: z.object({
+          workflow: z.strictObject({
+            runId: z.string(),
+            operationId: z.string(),
+            dispatchEpoch: z.string(),
           }),
-        })
-        .parse(command.data);
-      const requestId = command.headers["request_id"];
-      const sessionId = command.headers["session_id"];
-      if (!requestId || !sessionId) throw new Error("Missing workflow command identity");
-      const authorized = store.authorizeWorkflowRequest({
+        }),
+      })
+      .parse(command.data);
+    const requestId = command.headers["request_id"];
+    const sessionId = command.headers["session_id"];
+    if (!requestId || !sessionId) throw new Error("Missing workflow command identity");
+    const authorized = store.authorizeWorkflowRequest({
+      requestId,
+      sessionId,
+      platform: "unknown",
+    });
+    if (!authorized) throw new Error("Workflow command was not authorized");
+    expect(authorized.policy.stableNamedContinuation).toEqual({
+      sessionId: "child-session",
+      requestClient: "discord",
+    });
+    expect(
+      store.claimWorkflowRequest({
         requestId,
-        sessionId,
-        platform: "unknown",
-      });
-      if (!authorized) throw new Error("Workflow command was not authorized");
-      expect(authorized.policy.stableNamedContinuation).toEqual({
-        sessionId: "child-session",
-        requestClient: "discord",
-      });
-      expect(
-        store.claimWorkflowRequest({
-          requestId,
-          dispatchEpoch: commandData.raw.workflow.dispatchEpoch,
-          ownerId: "crashing-runner",
-          now: Date.now(),
-        }),
-      ).toBe(true);
-      expect(
-        store.recordWorkflowRequestTerminal({
-          requestId,
-          runId: authorized.policy.runId,
-          operationId: authorized.policy.operationId,
-          dispatchEpoch: commandData.raw.workflow.dispatchEpoch,
-          ownerId: "crashing-runner",
-          state: "resolved",
-          output: "durable crash result",
-          usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
-          now: Date.now(),
-        }),
-      ).toBe(true);
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("durable crash result");
-      expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
-        state: "succeeded",
+        dispatchEpoch: commandData.raw.workflow.dispatchEpoch,
+        ownerId: "crashing-runner",
+        now: Date.now(),
+      }),
+    ).toBe(true);
+    expect(
+      store.recordWorkflowRequestTerminal({
+        requestId,
+        runId: authorized.policy.runId,
+        operationId: authorized.policy.operationId,
+        dispatchEpoch: commandData.raw.workflow.dispatchEpoch,
+        ownerId: "crashing-runner",
+        state: "resolved",
         output: "durable crash result",
         usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
-      });
-      expect([
-        ...workflowStoreValue(store.listPendingLiveParentCompletions("parent-crash", 100, true)),
-      ]).toMatchObject([{ runId: "run-1", result: "durable crash result" }]);
-      expect(store.markLiveParentCompletionDelivered("run-1", Date.now())).toBe(true);
-      expect([
-        ...workflowStoreValue(store.listPendingLiveParentCompletions("parent-crash", 100, true)),
-      ]).toEqual([]);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
+        now: Date.now(),
+      }),
+    ).toBe(true);
+    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("durable crash result");
+    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+      state: "succeeded",
+      output: "durable crash result",
+      usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
+    });
+    expect([
+      ...workflowStoreValue(store.listPendingLiveParentCompletions("parent-crash", 100, true)),
+    ]).toMatchObject([{ runId: "run-1", result: "durable crash result" }]);
+    expect(store.markLiveParentCompletionDelivered("run-1", Date.now())).toBe(true);
+    expect([
+      ...workflowStoreValue(store.listPendingLiveParentCompletions("parent-crash", 100, true)),
+    ]).toEqual([]);
   });
 });

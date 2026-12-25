@@ -1,8 +1,8 @@
 import type { DurableWorkflowStore } from "../src/durable-workflow-store";
-import type { WorkflowOperation, WorkflowRevision, WorkflowRun } from "../src/workflow-domain";
-import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../src/workflow-definition";
+import type { WorkflowOperation, WorkflowRun } from "../src/workflow-domain";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
 import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
-import { workflowArtifactReferenceForTest } from "./workflow-test-blob-store";
+import * as records from "./helpers/workflow-records";
 
 export function seedNativeWorkflowRun(
   workflows: DurableWorkflowStore,
@@ -26,40 +26,23 @@ export function seedNativeWorkflowRun(
     operationIdleTimeoutMs: 10000,
     waits: [],
   });
-  const limits: WorkflowRevision["limits"] = {
-    maxSourceBytes: 10000,
-    maxInputBytes: 10000,
-    maxOperationOutputBytes: 10000,
-    maxResultBytes: 10000,
-  };
-  const revision: WorkflowRevision = {
-    revisionId: `revision-${options.id}`,
+  const base = records.revision(`revision-${options.id}`);
+  const revision = {
+    ...base,
     canonicalProjectId: "native-workflow-view",
-    canonicalWorkspaceRoot: "/workspace",
-    scope: "project",
     normalizedPath: `${options.id}.js`,
     name: options.name,
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${"a".repeat(64)}`),
-    sourceSha256: "a".repeat(64),
-    inputSchemaSha256: "b".repeat(64),
-    resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
+    resourcePolicySha256: canonicalJsonSha256({ resources, limits: base.limits }),
     metadata: { name: options.name, description: options.name },
-    inputSchema: { type: "object", additionalProperties: false },
     resources,
-    limits,
-    runtimeVersion: WORKFLOW_RUNTIME_VERSION,
     createdAt: options.createdAt,
   };
   workflows.createRevision(revision);
   const terminal = ["succeeded", "failed", "cancelled"].includes(options.state);
   const channelId = options.threadId ?? (options.platform ? "external-channel" : undefined);
   const run: WorkflowRun = {
-    runId: `wfrun:${options.id}`,
-    revisionId: revision.revisionId,
+    ...records.run(`wfrun:${options.id}`, revision.revisionId),
     state: "running",
-    inputSchemaSnapshot: {},
-    args: {},
-    argsSha256: canonicalJsonSha256({}),
     origin: {
       requestId: `request-${options.id}`,
       sessionId: channelId ?? `session-${options.id}`,
@@ -75,39 +58,21 @@ export function seedNativeWorkflowRun(
           replyToMessageId: null,
         }
       : null,
-    terminalDetail: null,
-    result: null,
-    resultArtifact: null,
     claimedBy: "test-worker",
     claimedAt: options.createdAt,
     createdAt: options.createdAt,
     startedAt: options.createdAt,
     updatedAt: options.createdAt,
-    terminalAt: null,
   };
   workflows.createRun(run);
   const unfinishedState = terminal ? "cancelled" : "queued";
   for (let index = 0; index < (options.total ?? 0); index += 1) {
     const done = index < (options.completed ?? 0);
     const operation: WorkflowOperation = {
-      runId: run.runId,
-      operationId: `agent-${index}`,
-      callSiteId: `agent-${index}`,
-      parentOperationId: null,
-      phase: null,
+      ...records.operation(run.runId, `agent-${index}`),
       label: `Step ${index + 1}`,
-      kind: "agent",
-      input: { prompt: "Work", options: { profile: "general", cwd: "/workspace" } },
-      inputSha256: "c".repeat(64),
       state: done ? "succeeded" : unfinishedState,
-      attempt: 0,
       requestId: `wfr:${options.id}:agent-${index}:0`,
-      output: null,
-      resultArtifact: null,
-      error: null,
-      usage: null,
-      claimedBy: null,
-      claimedAt: null,
       createdAt: options.createdAt,
       startedAt: done || terminal ? options.createdAt : null,
       updatedAt: options.createdAt,

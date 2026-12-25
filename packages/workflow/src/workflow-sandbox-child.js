@@ -5,10 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // The host has the same limit. See workflow-sandbox.ts.
 const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024 + 64 * 1024;
 const MAX_ERROR_CHARS = 16_384;
-const MANIFEST_PREFIX = "/*lilac-workflow-call-sites:";
-const HOST_KINDS = new Set(["agent", "parallel", "pipeline", "phase", "waitForReply", "sleep"]);
 const bunRuntime = Bun;
-const bufferFrom = Buffer.from.bind(Buffer);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const SafePromise = Promise;
 const jsonStringify = JSON.stringify.bind(JSON);
@@ -23,13 +20,11 @@ const reflectOwnKeys = Reflect.ownKeys.bind(Reflect);
 const mapGet = Function.call.bind(Map.prototype.get);
 const mapSet = Function.call.bind(Map.prototype.set);
 const mapDelete = Function.call.bind(Map.prototype.delete);
-const mapHas = Function.call.bind(Map.prototype.has);
 const setAdd = Function.call.bind(Set.prototype.add);
 const setDelete = Function.call.bind(Set.prototype.delete);
 const setHas = Function.call.bind(Set.prototype.has);
 const promiseAll = Promise.all.bind(Promise);
 const promiseFinally = Function.call.bind(Promise.prototype.finally);
-const stringStartsWith = Function.call.bind(String.prototype.startsWith);
 const stringIndexOf = Function.call.bind(String.prototype.indexOf);
 const stringSlice = Function.call.bind(String.prototype.slice);
 const mathMax = Math.max.bind(Math);
@@ -62,30 +57,6 @@ function jsonClone(value, label) {
   return jsonParse(encoded);
 }
 
-function parseCallSiteManifest(source) {
-  if (!stringStartsWith(source, MANIFEST_PREFIX)) return new Map();
-  const end = stringIndexOf(source, "*/");
-  if (end < 0) throw new Error("Compiled workflow call-site manifest is malformed");
-  const encoded = stringSlice(source, MANIFEST_PREFIX.length, end);
-  const entries = jsonParse(bufferFrom(encoded, "base64url").toString("utf8"));
-  if (!arrayIsArray(entries)) throw new Error("Compiled workflow call-site manifest is malformed");
-  const manifest = new Map();
-  for (const entry of entries) {
-    if (
-      !entry ||
-      typeof entry !== "object" ||
-      !setHas(HOST_KINDS, entry.kind) ||
-      typeof entry.callSiteId !== "string" ||
-      !/^wfcs:[a-f0-9]{32}$/u.test(entry.callSiteId) ||
-      mapHas(manifest, entry.callSiteId)
-    ) {
-      throw new Error("Compiled workflow call-site manifest is malformed");
-    }
-    mapSet(manifest, entry.callSiteId, entry.kind);
-  }
-  return manifest;
-}
-
 function decodeInputMessage(value) {
   if (!value || typeof value !== "object" || arrayIsArray(value)) {
     throw new Error("Sandbox protocol input is invalid");
@@ -93,10 +64,12 @@ function decodeInputMessage(value) {
   const keys = objectKeys(value);
   if (
     value.type === "start" &&
-    keys.length === 3 &&
+    keys.length === 4 &&
     keys.includes("source") &&
+    keys.includes("callSites") &&
     keys.includes("args") &&
     typeof value.source === "string" &&
+    arrayIsArray(value.callSites) &&
     value.args &&
     typeof value.args === "object" &&
     !arrayIsArray(value.args)
@@ -306,7 +279,9 @@ function lockDownPrimordials() {
 }
 
 async function start(message) {
-  const allowedCallSites = parseCallSiteManifest(message.source);
+  const allowedCallSites = new Map(
+    message.callSites.map(({ callSiteId, kind }) => [callSiteId, kind]),
+  );
   const hostApis = createHostApis(allowedCallSites);
   const sandboxGlobal = objectCreate(null);
   const safeGlobalNames = new Set([

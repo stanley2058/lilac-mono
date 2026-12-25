@@ -1,4 +1,5 @@
-import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
+import { expect } from "bun:test";
+import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
 import {
   lilacEventTypes,
   type FetchOptions,
@@ -12,29 +13,13 @@ import {
   type TestRawMessageHandler,
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import {
-  createWorkflowTestBlobStore,
-  workflowArtifactReferenceForTest,
-} from "./workflow-test-blob-store";
+import { revision, run } from "./helpers/workflow-records";
+import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
 import { type WorkflowCompletionTarget } from "../src/workflow-domain";
-import {
-  compileWorkflowSourceResult,
-  parseWorkflowCallSiteManifestUnchecked,
-} from "../src/workflow-source-compiler";
+import type { WorkflowEngine } from "../src/workflow-engine";
+import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
-export function compileWorkflowSource(source: string, sourceSha256: string): string {
-  const result = compileWorkflowSourceResult(source, sourceSha256);
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
-export function parseWorkflowCallSiteManifest(source: string) {
-  const result = parseWorkflowCallSiteManifestUnchecked(source);
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-export const HASH_A = "a".repeat(64);
 export const blobStore = await createWorkflowTestBlobStore();
 export class HandoffInterceptStore extends DurableWorkflowStore {
   beforeHandoff: (() => void) | null = null;
@@ -207,66 +192,57 @@ export class DeferredInterruptFailureRawBus extends LiveCapturingRawBus {
     };
   }
 }
-export function createTrustedRun(
+export function createApprovedRun(
   store: DurableWorkflowStore,
   runId = "run-1",
-  args: Record<string, boolean> = {},
-  outputLimits: {
-    operation: number;
-    result: number;
-  } = { operation: 10000, result: 10000 },
-  completionTarget: WorkflowCompletionTarget = { kind: "detached" },
-  editing = false,
-  canonicalWorkspaceRoot = process.cwd(),
-  mixedEditing = false,
-  operationIdleTimeoutMs = 2000,
-  originUserId: string | null = "user-1",
+  options: {
+    args?: Record<string, boolean>;
+    maxOutputBytes?: number;
+    completionTarget?: WorkflowCompletionTarget;
+    canonicalWorkspaceRoot?: string;
+    operationIdleTimeoutMs?: number;
+    originUserId?: string | null;
+  } = {},
 ) {
+  const {
+    args = {},
+    maxOutputBytes = 10000,
+    completionTarget = { kind: "detached" },
+    canonicalWorkspaceRoot = process.cwd(),
+    operationIdleTimeoutMs = 2000,
+    originUserId = "user-1",
+  } = options;
   const inputSchema = {
     type: "object",
     additionalProperties: false,
     properties: { timeout: { type: "boolean" } },
   };
   const resources = normalizeWorkflowResourcePolicy({
-    agents: {
-      maxConcurrent: mixedEditing ? 3 : editing ? 1 : 2,
-      maxTotal: 4,
-    },
+    agents: { maxConcurrent: 2, maxTotal: 4 },
     maxNestingDepth: 4,
     operationIdleTimeoutMs,
     waits: ["reply", "sleep"],
   });
+  const base = revision();
   const limits = {
-    maxSourceBytes: 100000,
-    maxInputBytes: 10000,
-    maxOperationOutputBytes: outputLimits.operation,
-    maxResultBytes: outputLimits.result,
+    ...base.limits,
+    maxOperationOutputBytes: maxOutputBytes,
+    maxResultBytes: maxOutputBytes,
   };
-  const revision = {
-    revisionId: "revision-1",
-    canonicalProjectId: "project-1",
-    canonicalWorkspaceRoot,
-    scope: "project" as const,
-    normalizedPath: "audit.js",
-    name: "audit",
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${HASH_A}`),
-    sourceSha256: HASH_A,
-    inputSchemaSha256: canonicalJsonSha256(inputSchema),
-    resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
-    metadata: { name: "audit", description: "Audit" },
-    inputSchema,
-    resources,
-    limits,
-    runtimeVersion: "lilac-workflow-js-v4",
-    createdAt: 1,
-  };
-  const invocation = store.createInvocation({
-    revision,
+  return store.createInvocation({
+    revision: {
+      ...base,
+      canonicalWorkspaceRoot,
+      inputSchemaSha256: canonicalJsonSha256(inputSchema),
+      resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
+      inputSchema,
+      resources,
+      limits,
+      createdAt: 1,
+    },
     run: {
-      runId,
-      revisionId: revision.revisionId,
-      state: "queued",
-      inputSchemaSnapshot: revision.inputSchema,
+      ...run(runId, base.revisionId),
+      inputSchemaSnapshot: inputSchema,
       args,
       argsSha256: canonicalJsonSha256(args),
       origin: {
@@ -277,21 +253,47 @@ export function createTrustedRun(
         projectCwd: canonicalWorkspaceRoot,
       },
       completionTarget,
-      progressTarget: null,
-      terminalDetail: null,
-      result: null,
-      resultArtifact: null,
-      claimedBy: null,
-      claimedAt: null,
       createdAt: 1,
-      startedAt: null,
       updatedAt: 1,
-      terminalAt: null,
     },
   });
-  return invocation;
 }
-export const createApprovedRun = createTrustedRun;
+type AgentDispatch = Parameters<
+  NonNullable<ConstructorParameters<typeof WorkflowEngine>[0]["dispatchAgentRequest"]>
+>[0];
+
+export function claimDispatch(
+  store: DurableWorkflowStore,
+  { requestId, dispatchEpoch, run, operation }: AgentDispatch,
+  ownerId: string,
+  now: number,
+) {
+  const { runId } = run;
+  const { operationId } = operation;
+  const runOwnerId = workflowStoreValue(store.getRun(runId))?.claimedBy;
+  if (!runOwnerId) throw new Error("Missing run owner");
+  expect(
+    store.claimWorkflowRequestPromptPublication({ requestId, runId, operationId, runOwnerId, now }),
+  ).toBe(true);
+  expect(store.claimWorkflowRequest({ requestId, dispatchEpoch, ownerId, now })).toBe(true);
+  return { requestId, runId, operationId, dispatchEpoch };
+}
+
+export function cancelledOnAbort(
+  signal: AbortSignal,
+  detail: string,
+): ReturnType<
+  NonNullable<ConstructorParameters<typeof WorkflowEngine>[0]["dispatchAgentRequest"]>
+> {
+  return new Promise((resolve) => {
+    signal.addEventListener(
+      "abort",
+      () => resolve({ state: "cancelled", output: "", detail, usage: null }),
+      { once: true },
+    );
+  });
+}
+
 export async function waitFor(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
   while (!predicate()) {
@@ -300,14 +302,8 @@ export async function waitFor(predicate: () => boolean): Promise<void> {
     await Bun.sleep(10);
   }
 }
-export function persistedAgentInput(prompt: string, editing = false, cwd = process.cwd()) {
-  return {
-    prompt,
-    options: {
-      profile: editing ? "general" : "explore",
-      cwd,
-    },
-  };
+export function persistedAgentInput(prompt: string) {
+  return { prompt, options: { profile: "explore", cwd: process.cwd() } };
 }
 export function workflowSource(bindings: string, body: string): string {
   return `import { defineWorkflow } from "@lilac/workflow";
@@ -318,8 +314,8 @@ export default defineWorkflow({
 });
 `;
 }
-export function compileTestWorkflow(source: string): string {
-  return compileWorkflowSource(source, sha256(source));
+export function compileTestWorkflow(source: string) {
+  return compileWorkflowSourceResult(source, sha256(source)).unwrap();
 }
 export function agentWorkflowSource(
   prompt = "inspect",
@@ -328,7 +324,7 @@ export function agentWorkflowSource(
   return workflowSource("agent", `return await agent(${JSON.stringify(prompt)}, ${options});`);
 }
 export function firstOperationId(source: string): string {
-  const callSite = parseWorkflowCallSiteManifest(compileTestWorkflow(source))[0];
+  const callSite = compileTestWorkflow(source).callSites[0];
   if (!callSite) throw new Error("Test workflow has no host call");
   return `wfop:${sha256(`root:${callSite.callSiteId}:0`).slice(0, 40)}`;
 }

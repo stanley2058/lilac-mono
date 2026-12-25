@@ -6,7 +6,6 @@ import {
   type BlobDeleteError,
   type BlobReadError,
   type BlobReadTerminalError,
-  type BlobRefV1,
   type BlobStore,
   type BlobUploadStartError,
   type BlobWriteError,
@@ -57,13 +56,6 @@ export class WorkflowArtifactAbsent extends TaggedError("WorkflowArtifactAbsent"
   readonly message: string;
 }> {}
 
-export class WorkflowArtifactUnsafePath extends TaggedError("WorkflowArtifactUnsafePath")<{
-  readonly artifactId: string;
-  readonly location: "root" | "artifact";
-  readonly issue: "symlink" | "not-directory" | "not-file" | "escaped-root";
-  readonly message: string;
-}> {}
-
 export class WorkflowArtifactIoFailed extends TaggedError("WorkflowArtifactIoFailed")<{
   readonly artifactId: string;
   readonly operation: WorkflowArtifactIoOperation;
@@ -95,7 +87,6 @@ export class WorkflowArtifactWriteAndCleanupFailed extends TaggedError(
 export type WorkflowArtifactReadError =
   | WorkflowArtifactInvalidId
   | WorkflowArtifactAbsent
-  | WorkflowArtifactUnsafePath
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactCodecError;
@@ -103,7 +94,6 @@ export type WorkflowArtifactReadError =
 export type WorkflowArtifactWriteError =
   | WorkflowArtifactInvalidId
   | WorkflowArtifactAbsent
-  | WorkflowArtifactUnsafePath
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactValueTooLarge
@@ -293,19 +283,12 @@ async function reconcilePublication(
       version: 1,
       objectId: reference.blobRef.objectId,
     });
-    const adoption = adopted.match<
-      | { readonly kind: "adopted"; readonly blobRef: BlobRefV1 }
-      | { readonly kind: "error"; readonly error: BlobResolveError }
-    >({
-      ok: (blobRef) => ({ kind: "adopted" as const, blobRef }),
-      err: (error) => ({ kind: "error" as const, error }),
-    });
-    if (adoption.kind === "error") {
+    if (adopted.isErr()) {
       if (
-        !(adoption.error instanceof BlobObjectAbsent) &&
-        !(adoption.error instanceof BlobObjectExpired)
+        !(adopted.error instanceof BlobObjectAbsent) &&
+        !(adopted.error instanceof BlobObjectExpired)
       ) {
-        return Result.err(ioFailure(reference.artifactId, "adopt-upload", adoption.error));
+        return Result.err(ioFailure(reference.artifactId, "adopt-upload", adopted.error));
       }
       const canonical = yield* input.workflowStore
         .getWorkflowArtifact(reference.artifactId)
@@ -314,7 +297,7 @@ async function reconcilePublication(
       yield* Result.await(discardPublication(input, reference));
       return Result.ok(null);
     }
-    const adoptedReference = { artifactId: reference.artifactId, blobRef: adoption.blobRef };
+    const adoptedReference = { artifactId: reference.artifactId, blobRef: adopted.value };
     if (!sameArtifactReference(reference, adoptedReference)) {
       return Result.err(
         new WorkflowArtifactIoFailed({
@@ -399,12 +382,11 @@ async function publishArtifact(
       reference,
       input.createdAt,
     );
-    const recordFailure = recorded.match({ ok: () => null, err: (error) => error });
-    if (recordFailure !== null) {
+    if (recorded.isErr()) {
       return await deleteUploadedAfterFailure({
         blobStore: input.blobStore,
         reference,
-        primary: ioFailure(input.artifactId, "record-publication", recordFailure),
+        primary: ioFailure(input.artifactId, "record-publication", recorded.error),
       });
     }
     const canonical = yield* Result.await(reconcilePublication(input, reference));
@@ -540,28 +522,4 @@ export async function readWorkflowSourceArtifact(input: {
           );
     });
   });
-}
-
-export async function deleteWorkflowArtifactIfUnreferenced(input: {
-  readonly blobStore: BlobStore;
-  readonly workflowStore: DurableWorkflowStore;
-  readonly artifactId: string;
-}): Promise<ResultType<"deleted" | "retained" | "absent", WorkflowArtifactIoFailed>> {
-  const released = input.workflowStore
-    .releaseWorkflowArtifactIfUnreferenced(input.artifactId)
-    .mapError((error) => ioFailure(input.artifactId, "lookup-artifact", error));
-  const releaseOutcome = released.match<
-    | { readonly kind: "released"; readonly reference: WorkflowArtifactReference }
-    | { readonly kind: "retained" }
-    | { readonly kind: "error"; readonly error: WorkflowArtifactIoFailed }
-  >({
-    ok: (reference) =>
-      reference === null ? { kind: "retained" } : { kind: "released", reference },
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (releaseOutcome.kind === "error") return Result.err(releaseOutcome.error);
-  if (releaseOutcome.kind === "retained") return Result.ok("retained");
-  return (await input.blobStore.delete(releaseOutcome.reference.blobRef))
-    .map((status) => (status === "absent" ? "absent" : "deleted"))
-    .mapError((error) => ioFailure(input.artifactId, "delete-artifact", error));
 }

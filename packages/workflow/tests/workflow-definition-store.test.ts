@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -119,6 +119,44 @@ describe("WorkflowDefinitionStore", () => {
     });
     expect((await store.get({ scope: "auto", name: "audit-routes" })).scope).toBe("project");
     expect(await store.list({ scope: "auto" })).toHaveLength(1);
+  });
+
+  it("saves a name again after an interrupted save and serializes concurrent saves", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-definition-interrupted-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const workflowRoot = path.join(workspaceRoot, ".lilac", "workflows");
+    await fs.mkdir(workflowRoot, { recursive: true });
+    await fs.writeFile(path.join(workflowRoot, ".demo.save.lock"), "");
+    const store = await createStore({ workspaceRoot, dataDir: path.join(root, "data") });
+
+    const saves = await Promise.all(
+      ["First", "Second"].map((description) =>
+        store.saveResult({ scope: "project", name: "demo", source: source("demo", description) }),
+      ),
+    );
+
+    const failures = saves.flatMap((saved) => (saved.isErr() ? [saved.error.message] : []));
+    expect(failures).toEqual([expect.stringContaining("expectedSha256 is required")]);
+  });
+
+  it("removes the temporary file when a write fails", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-definition-enospc-"));
+    const workspaceRoot = path.join(root, "workspace");
+    await fs.mkdir(workspaceRoot);
+    const store = await createStore({ workspaceRoot, dataDir: path.join(root, "data") });
+    const open = fs.open;
+    const openSpy = spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      handle.writeFile = () => Promise.reject(new Error("ENOSPC: no space left on device"));
+      return handle;
+    });
+
+    const failed = await store
+      .saveResult({ scope: "project", name: "demo", source: source("demo") })
+      .finally(() => openSpy.mockRestore());
+
+    expect(failed.isErr() && failed.error.message).toContain("ENOSPC");
+    expect(await fs.readdir(path.join(workspaceRoot, ".lilac", "workflows"))).toEqual([]);
   });
 
   it("rejects symlink roots and files, traversal names, and creates immutable snapshots", async () => {

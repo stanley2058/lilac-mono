@@ -514,11 +514,18 @@ describe("surface workflow progress ports", () => {
           channelId: "channel",
           content: { text: "Queued" },
         });
-        expect(sent.status).toBe("error");
-        if (sent.status === "error" && sent.error.kind === "failed") {
-          expect(sent.error.error).toMatchObject({ disposition, reason, operation: "send" });
-          if (reason === "rate-limited") expect(sent.error.error.retryAfterMs).toBe(100);
-        }
+        expect(sent).toMatchObject({
+          status: "error",
+          error: {
+            kind: "failed",
+            error: {
+              disposition,
+              reason,
+              operation: "send",
+              ...(reason === "rate-limited" ? { retryAfterMs: 100 } : {}),
+            },
+          },
+        });
       }
 
       const notFoundAdapter = new TestAdapter(platform);
@@ -587,14 +594,13 @@ describe("surface workflow progress ports", () => {
         { channelId: "channel", messageId: "message" },
         { text: "Running" },
       );
-      expect(edited.status).toBe("error");
-      if (edited.status === "error" && edited.error.kind === "failed") {
-        expect(edited.error.error).toMatchObject({
-          operation: "edit",
-          disposition: "permanent",
-          reason: "unsupported",
-        });
-      }
+      expect(edited).toMatchObject({
+        status: "error",
+        error: {
+          kind: "failed",
+          error: { operation: "edit", disposition: "permanent", reason: "unsupported" },
+        },
+      });
 
       const partialAdapter = new TestAdapter(platform);
       const created: MsgRef =

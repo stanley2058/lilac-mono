@@ -1,12 +1,8 @@
 import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Logger } from "@stanley2058/simple-module-logger";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { Panic, Result, TaggedError } from "better-result";
 import {
-  createLilacBus,
   type FetchOptions,
   type Message,
   type PublishOptions,
@@ -14,14 +10,13 @@ import {
   type RawDeliveryHandler,
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
-import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { computeNextCronAtMs, computeNextCronAtMsResult } from "../src/cron";
-import { canonicalJsonSha256 } from "../src/workflow-definition";
+import { computeNextCronAtMsResult } from "../src/cron";
 import type { WorkflowProgressCardService } from "../src/workflow-progress-projector";
 import { formatWorkflowErrorForLog } from "../src/workflow-error-log";
 import { WorkflowTriggerScheduler } from "../src/workflow-trigger-scheduler";
 
-import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { openWorkflowHarness } from "./helpers/workflow-harness";
+import { run } from "./helpers/workflow-records";
 import { createRevision, trigger } from "./helpers/workflow-trigger";
 
 class SchedulerLogFailure extends TaggedError("SchedulerLogFailure")<{
@@ -61,50 +56,39 @@ describe("workflow trigger scheduler", () => {
     expect(JSON.stringify(projected)).not.toContain("secret-scheduler-token");
   });
 
-  it("keeps cron compatibility output and returns invalid schedules as values", () => {
+  it("computes the next cron time and returns invalid schedules as values", () => {
     const now = Date.UTC(2026, 0, 1, 12, 0, 0);
-    const computed = computeNextCronAtMsResult({ expr: "*/5 * * * *" }, now);
-    expect(computed.status).toBe("ok");
-    if (computed.status === "ok") {
-      expect(computed.value).toBe(computeNextCronAtMs({ expr: "*/5 * * * *" }, now));
-    }
+    expect(computeNextCronAtMsResult({ expr: "*/5 * * * *" }, now)).toEqual(Result.ok(now));
+    expect(computeNextCronAtMsResult({ expr: "0 9 * * *", tz: "Asia/Taipei" }, now)).toEqual(
+      Result.ok(Date.UTC(2026, 0, 2, 1, 0, 0)),
+    );
     const invalid = computeNextCronAtMsResult({ expr: "* * *" }, now);
     expect(invalid.status).toBe("error");
     if (invalid.status === "error") expect(invalid.error._tag).toBe("WorkflowCronInvalid");
   });
 
   it("fires the immutable trusted owner snapshot directly into the queue", async () => {
-    const file = join(tmpdir(), `workflow-scheduler-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
-    try {
-      createRevision(store);
-      store.createTrigger(trigger());
-      const scheduler = new WorkflowTriggerScheduler({ bus, store, now: () => 100 });
-      await scheduler.tick();
-      const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
-      const fired = storedTrigger?.lastRunId
-        ? workflowStoreValue(store.getRun(storedTrigger.lastRunId))
-        : null;
-      expect(fired).toMatchObject({
-        state: "queued",
-        revisionId: "revision-1",
-        origin: { client: "discord", userId: "owner-1" },
-      });
-      expect(raw.messages.some((message) => message.type === "evt.workflow.run.changed")).toBe(
-        true,
-      );
-    } finally {
-      await bus.close();
-      store.close();
-      rmSync(file, { force: true });
-    }
+    await using harness = openWorkflowHarness({ raw });
+    const { store, bus } = harness;
+    createRevision(store);
+    store.createTrigger(trigger());
+    const scheduler = new WorkflowTriggerScheduler({ bus, store, now: () => 100 });
+    await scheduler.tick();
+    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    const fired = storedTrigger?.lastRunId
+      ? workflowStoreValue(store.getRun(storedTrigger.lastRunId))
+      : null;
+    expect(fired).toMatchObject({
+      state: "queued",
+      revisionId: "revision-1",
+      origin: { client: "discord", userId: "owner-1" },
+    });
+    expect(raw.messages.some((message) => message.type === "evt.workflow.run.changed")).toBe(true);
   });
   it("preserves progress-card Panic after atomically firing the trigger", async () => {
-    const file = join(tmpdir(), `workflow-scheduler-card-panic-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
-    const bus = createLilacBus(new CapturingRawBus());
+    await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
+    const { store, bus } = harness;
     const panic = new Panic({ message: "progress card defect" });
     const progressCards: WorkflowProgressCardService = {
       resolveTarget: () => "discord",
@@ -113,38 +97,31 @@ describe("workflow trigger scheduler", () => {
       },
       requestProjection: () => {},
     };
-    try {
-      createRevision(store);
-      store.createTrigger({
-        ...trigger(),
-        progressTarget: {
-          platform: "discord",
-          channelId: "scheduled-channel",
-          replyToMessageId: null,
-        },
-      });
-      const scheduler = new WorkflowTriggerScheduler({
-        bus,
-        store,
-        progressCards,
-        now: () => 100,
-      });
-      await expect(scheduler.tick()).rejects.toBe(panic);
-      const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
-      expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
-      expect(
-        storedTrigger?.lastRunId ? workflowStoreValue(store.getRun(storedTrigger.lastRunId)) : null,
-      ).toMatchObject({ state: "queued", terminalAt: null });
-    } finally {
-      await bus.close();
-      store.close();
-      rmSync(file, { force: true });
-    }
+    createRevision(store);
+    store.createTrigger({
+      ...trigger(),
+      progressTarget: {
+        platform: "discord",
+        channelId: "scheduled-channel",
+        replyToMessageId: null,
+      },
+    });
+    const scheduler = new WorkflowTriggerScheduler({
+      bus,
+      store,
+      progressCards,
+      now: () => 100,
+    });
+    await expect(scheduler.tick()).rejects.toBe(panic);
+    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
+    expect(
+      storedTrigger?.lastRunId ? workflowStoreValue(store.getRun(storedTrigger.lastRunId)) : null,
+    ).toMatchObject({ state: "queued", terminalAt: null });
   });
   it("logs scheduled progress-card failures with run context and redaction", async () => {
-    const file = join(tmpdir(), `workflow-scheduler-card-log-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
-    const bus = createLilacBus(new CapturingRawBus());
+    await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
+    const { store, bus } = harness;
     const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const progressCards: WorkflowProgressCardService = {
       resolveTarget: () => "discord",
@@ -180,15 +157,11 @@ describe("workflow trigger scheduler", () => {
       expect(logged).not.toContain("secret-scheduled-card");
     } finally {
       warning.mockRestore();
-      await bus.close();
-      store.close();
-      rmSync(file, { force: true });
     }
   });
   it("warns when a cron trigger loses its slot because all run slots are taken", async () => {
-    const file = join(tmpdir(), `workflow-scheduler-skip-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
-    const bus = createLilacBus(new CapturingRawBus());
+    await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
+    const { store, bus } = harness;
     const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const definition = { kind: "cron", expression: "* * * * *", timezone: "UTC" } as const;
     try {
@@ -220,77 +193,48 @@ describe("workflow trigger scheduler", () => {
       ]);
     } finally {
       warning.mockRestore();
-      await bus.close();
-      store.close();
-      rmSync(file, { force: true });
     }
   });
   it("defers a timestamp trigger at global capacity and fires after capacity is released", async () => {
-    const file = join(tmpdir(), `workflow-scheduler-cap-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(file));
     const raw = new CapturingRawBus();
-    const bus = createLilacBus(raw);
-    try {
-      createRevision(store);
-      store.createRun({
+    await using harness = openWorkflowHarness({ raw });
+    const { store, bus } = harness;
+    createRevision(store);
+    store.createRun(run("ordinary-active-run"));
+    store.createTrigger(trigger());
+    const scheduler = new WorkflowTriggerScheduler({
+      bus,
+      store,
+      now: () => 100,
+      getMaxActiveRuns: () => 1,
+    });
+    await scheduler.tick();
+    expect(workflowStoreValue(store.getTrigger("trigger-1"))).toMatchObject({
+      state: "active",
+      nextFireAt: 100,
+      lastFireAt: null,
+      lastRunId: null,
+    });
+    expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+    expect(
+      store.transitionRun({
         runId: "ordinary-active-run",
-        revisionId: "revision-1",
-        state: "queued",
-        inputSchemaSnapshot: { type: "object", additionalProperties: false },
-        args: {},
-        argsSha256: canonicalJsonSha256({}),
-        origin: trigger().origin,
-        completionTarget: { kind: "detached" },
-        progressTarget: null,
-        terminalDetail: null,
-        result: null,
-        resultArtifact: null,
-        claimedBy: null,
-        claimedAt: null,
-        createdAt: 1,
-        startedAt: null,
-        updatedAt: 1,
-        terminalAt: null,
-      });
-      store.createTrigger(trigger());
-      const scheduler = new WorkflowTriggerScheduler({
-        bus,
-        store,
-        now: () => 100,
-        getMaxActiveRuns: () => 1,
-      });
-      await scheduler.tick();
-      expect(workflowStoreValue(store.getTrigger("trigger-1"))).toMatchObject({
-        state: "active",
-        nextFireAt: 100,
-        lastFireAt: null,
-        lastRunId: null,
-      });
-      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
-      expect(
-        store.transitionRun({
-          runId: "ordinary-active-run",
-          from: "queued",
-          to: "cancelled",
-          now: 101,
-        }),
-      ).toBe(true);
-      await scheduler.tick();
-      const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
-      expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
-      expect(storedTrigger?.lastRunId).toBeTruthy();
-      expect(store.countActiveRuns()).toBe(1);
-    } finally {
-      await bus.close();
-      store.close();
-      rmSync(file, { force: true });
-    }
+        from: "queued",
+        to: "cancelled",
+        now: 101,
+      }),
+    ).toBe(true);
+    await scheduler.tick();
+    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
+    expect(storedTrigger?.lastRunId).toBeTruthy();
+    expect(store.countActiveRuns()).toBe(1);
   });
 });
 
 it("awaits an active trigger tick during stop", async () => {
-  const store = new DurableWorkflowStore(migratedWorkflowDb());
-  const bus = createLilacBus(new CapturingRawBus());
+  await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
+  const { store, bus } = harness;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<number>();
   createRevision(store);
@@ -316,36 +260,29 @@ it("awaits an active trigger tick during stop", async () => {
   await tick;
   await stop;
   expect(stopped).toBe(true);
-  store.close();
-  await bus.close();
 });
 
 it("lists only timestamp triggers awaiting completion", async () => {
-  const store = new DurableWorkflowStore(migratedWorkflowDb());
+  await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
+  const { store, bus } = harness;
   createRevision(store);
-  const bus = createLilacBus(new CapturingRawBus());
-  try {
-    store.createTrigger(trigger());
-    await new WorkflowTriggerScheduler({ bus, store, now: () => 100 }).tick();
-    const fired = workflowStoreValue(store.getTrigger("trigger-1"));
-    if (!fired?.lastRunId) throw new Error("Missing scheduled run");
-    store.transitionTrigger({ triggerId: "trigger-1", from: "active", to: "completed", now: 101 });
-    const base = { ...trigger(), nextFireAt: null, lastRunId: fired.lastRunId };
-    store.createTrigger({ ...base, triggerId: "awaiting" });
-    store.createTrigger({ ...base, triggerId: "scheduled", nextFireAt: 200 });
-    store.createTrigger({ ...base, triggerId: "unfired", lastRunId: null });
-    store.createTrigger({
-      ...base,
-      triggerId: "recurring",
-      definition: { kind: "cron", expression: "* * * * *", timezone: null },
-    });
-    expect(
-      workflowStoreValue(
-        store.listTriggers({ state: "active", awaitingTimestampCompletion: true }),
-      ).map((item) => item.triggerId),
-    ).toEqual(["awaiting"]);
-  } finally {
-    await bus.close();
-    store.close();
-  }
+  store.createTrigger(trigger());
+  await new WorkflowTriggerScheduler({ bus, store, now: () => 100 }).tick();
+  const fired = workflowStoreValue(store.getTrigger("trigger-1"));
+  if (!fired?.lastRunId) throw new Error("Missing scheduled run");
+  store.transitionTrigger({ triggerId: "trigger-1", from: "active", to: "completed", now: 101 });
+  const base = { ...trigger(), nextFireAt: null, lastRunId: fired.lastRunId };
+  store.createTrigger({ ...base, triggerId: "awaiting" });
+  store.createTrigger({ ...base, triggerId: "scheduled", nextFireAt: 200 });
+  store.createTrigger({ ...base, triggerId: "unfired", lastRunId: null });
+  store.createTrigger({
+    ...base,
+    triggerId: "recurring",
+    definition: { kind: "cron", expression: "* * * * *", timezone: null },
+  });
+  expect(
+    workflowStoreValue(
+      store.listTriggers({ state: "active", awaitingTimestampCompletion: true }),
+    ).map((item) => item.triggerId),
+  ).toEqual(["awaiting"]);
 });

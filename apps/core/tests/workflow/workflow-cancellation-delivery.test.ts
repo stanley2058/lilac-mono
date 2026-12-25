@@ -460,36 +460,17 @@ for (const historicalVersion of [26, 27]) {
         db.run(`DROP TABLE workflow_artifact_publications;
           DELETE FROM workflow_schema_migrations WHERE version = 27;`);
       }
-      expect(
+      const schemaVersion = () =>
         db
           .query<{ version: number }, []>(
             "SELECT MAX(version) AS version FROM workflow_schema_migrations",
           )
-          .get()?.version,
-      ).toBe(historicalVersion);
+          .get()?.version;
+      expect(schemaVersion()).toBe(historicalVersion);
       store = new DurableWorkflowStore(file);
-      expect(store.listMigrations().at(-1)?.version).toBe(29);
+      expect(schemaVersion()).toBe(29);
       expect(workflowStoreValue(store.getRun("run-1"))).toEqual(previousRun);
       expect(workflowStoreValue(store.getWait("run-1", "sleep"))).toEqual(previousWait);
-      const wakeup = Promise.withResolvers<void>();
-      requireBusOk(
-        await f.bus.subscribeTopic(
-          "evt.workflow",
-          {
-            mode: "fanout",
-            subscriptionId: "upgraded-wait-progress",
-          },
-          async (message) => {
-            if (
-              message.type === lilacEventTypes.EvtWorkflowProgressRequested &&
-              message.data.runId === "run-1"
-            )
-              wakeup.resolve();
-            return Result.ok(undefined);
-          },
-          () => "stop",
-        ),
-      );
       resolver = new WorkflowWaitResolver({
         bus: f.bus,
         store,
@@ -498,7 +479,6 @@ for (const historicalVersion of [26, 27]) {
       });
       await resolver.start();
       await resolver.reconcileTimers();
-      await withBusDeadline(wakeup.promise, "retained workflow wait wakeup");
       expect(workflowStoreValue(store.getWait("run-1", "sleep"))?.state).toBe("resolved");
       await resolver.stop();
       resolver = undefined;

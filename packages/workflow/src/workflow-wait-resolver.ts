@@ -20,49 +20,27 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
-import type { WorkflowWait } from "./workflow-domain";
 import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 
 const WORKFLOW_WAIT_RESOLVER_LEASE_HEARTBEAT_MS = 1_000;
 
 class WorkflowWaitResolverLeaseLost extends TaggedError("WorkflowWaitResolverLeaseLost")<{
-  readonly cursor: string;
   readonly message: string;
 }> {}
 
 class WorkflowWaitResolverCheckpointNotAdvanced extends TaggedError(
   "WorkflowWaitResolverCheckpointNotAdvanced",
 )<{
-  readonly cursor: string;
   readonly message: string;
 }> {}
 
-class WorkflowWaitResolverLeaseAcquisitionStopped extends TaggedError(
-  "WorkflowWaitResolverLeaseAcquisitionStopped",
-)<{ readonly message: string }> {}
-
-class WorkflowWaitResolverLeaseAcquisitionTimedOut extends TaggedError(
-  "WorkflowWaitResolverLeaseAcquisitionTimedOut",
-)<{ readonly message: string }> {}
-
-class WorkflowWaitResolverSubscriptionStartFailed extends TaggedError(
-  "WorkflowWaitResolverSubscriptionStartFailed",
-)<{
-  readonly cause: EventDeliveryStartFailed;
-  readonly message: string;
-}> {}
-
-class WorkflowWaitResolverStartupLeaseLost extends TaggedError(
-  "WorkflowWaitResolverStartupLeaseLost",
-)<{ readonly message: string }> {}
-
-class WorkflowWaitResolverStartupStopped extends TaggedError("WorkflowWaitResolverStartupStopped")<{
+class WorkflowWaitResolverStartFailed extends TaggedError("WorkflowWaitResolverStartFailed")<{
+  readonly cause?: unknown;
   readonly message: string;
 }> {}
 
 class WorkflowWaitResolverTrimFailed extends TaggedError("WorkflowWaitResolverTrimFailed")<{
   readonly cause: unknown;
-  readonly cursor: string;
   readonly message: string;
 }> {}
 
@@ -70,27 +48,8 @@ class WorkflowWaitResolverBarrierPublishFailed extends TaggedError(
   "WorkflowWaitResolverBarrierPublishFailed",
 )<{
   readonly cause: unknown;
-  readonly barrierId: string;
   readonly message: string;
 }> {}
-
-class WorkflowWaitResolverWakeupPublishFailed extends TaggedError(
-  "WorkflowWaitResolverWakeupPublishFailed",
-)<{
-  readonly cause: unknown;
-  readonly runId: string;
-  readonly operationId: string;
-  readonly message: string;
-}> {}
-
-type WorkflowWaitResolverLeaseAcquisitionError =
-  | WorkflowWaitResolverLeaseAcquisitionStopped
-  | WorkflowWaitResolverLeaseAcquisitionTimedOut;
-type WorkflowWaitResolverActivationError =
-  | WorkflowWaitResolverLeaseAcquisitionError
-  | WorkflowWaitResolverSubscriptionStartFailed
-  | WorkflowWaitResolverStartupLeaseLost
-  | WorkflowWaitResolverStartupStopped;
 
 type WorkflowWaitResolverDeliveryError =
   | WorkflowWaitResolverLeaseLost
@@ -119,7 +78,7 @@ function workflowWaitResolverDeliveryPolicy(
 }
 
 function adaptWorkflowWaitResolverStartResultToHost(
-  started: ResultType<void, WorkflowWaitResolverActivationError>,
+  started: ResultType<void, WorkflowWaitResolverStartFailed>,
 ): void {
   adaptToolResultToHost(started);
 }
@@ -161,27 +120,21 @@ export class WorkflowWaitResolver {
   }
 
   private async startWorkflowWaitResolverResult(): Promise<
-    ResultType<void, WorkflowWaitResolverActivationError>
+    ResultType<void, WorkflowWaitResolverStartFailed>
   > {
     const activated = await this.activateSubscriptionResult();
-    const activationError = activated.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (activationError) return Result.err(activationError);
+    if (activated.isErr()) return Result.err(activated.error);
     this.startTimer();
     await this.reconcileTimers();
     return Result.ok(undefined);
   }
 
-  private async acquireLeaseResult(): Promise<
-    ResultType<void, WorkflowWaitResolverLeaseAcquisitionError>
-  > {
+  private async acquireLeaseResult(): Promise<ResultType<void, WorkflowWaitResolverStartFailed>> {
     const acquireDeadline = Date.now() + (this.input.leaseAcquireTimeoutMs ?? 7_500);
     while (!this.leaseOwned) {
       if (this.stopping) {
         return Result.err(
-          new WorkflowWaitResolverLeaseAcquisitionStopped({
+          new WorkflowWaitResolverStartFailed({
             message: "Workflow wait resolver stopped during lease acquisition",
           }),
         );
@@ -199,7 +152,7 @@ export class WorkflowWaitResolver {
       }
       if (Date.now() >= acquireDeadline) {
         return Result.err(
-          new WorkflowWaitResolverLeaseAcquisitionTimedOut({
+          new WorkflowWaitResolverStartFailed({
             message: "Timed out waiting for the ordered workflow wait resolver lease",
           }),
         );
@@ -222,15 +175,11 @@ export class WorkflowWaitResolver {
         },
         async (message, context): Promise<ResultType<void, WorkflowWaitResolverDeliveryError>> => {
           if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost(context.cursor));
+            return Result.err(this.leaseLost());
           }
           if (message.type === lilacEventTypes.EvtAdapterMessageCreated) {
             const resolved = await this.resolveAdapterEvent(message.data, context.cursor);
-            const resolutionError = resolved.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (resolutionError) return Result.err(resolutionError);
+            if (resolved.isErr()) return Result.err(resolved.error);
           } else if (message.type === lilacEventTypes.EvtWorkflowWaitResolverBarrier) {
             this.input.store.markWaitExpiryBarrierProcessed(
               message.data.barrierId,
@@ -239,7 +188,7 @@ export class WorkflowWaitResolver {
             );
           }
           if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost(context.cursor));
+            return Result.err(this.leaseLost());
           }
           if (
             !this.input.store.advanceWorkflowWaitResolverCheckpoint({
@@ -251,13 +200,12 @@ export class WorkflowWaitResolver {
           ) {
             return Result.err(
               new WorkflowWaitResolverCheckpointNotAdvanced({
-                cursor: context.cursor,
                 message: "Workflow wait resolver checkpoint was not advanced",
               }),
             );
           }
           if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost(context.cursor));
+            return Result.err(this.leaseLost());
           }
           const trimmed = await this.captureWorkflowWaitResolverTrim(context.cursor);
           trimmed.match({
@@ -299,7 +247,6 @@ export class WorkflowWaitResolver {
         (cause) =>
           new WorkflowWaitResolverTrimFailed({
             cause,
-            cursor,
             message: "Workflow adapter stream reclamation failed",
           }),
       );
@@ -307,8 +254,8 @@ export class WorkflowWaitResolver {
 
   private async failWorkflowWaitResolverActivation(
     subscription: WorkflowWaitResolverSubscription,
-    error: WorkflowWaitResolverActivationError,
-  ): Promise<ResultType<void, WorkflowWaitResolverActivationError>> {
+    error: WorkflowWaitResolverStartFailed,
+  ): Promise<ResultType<void, WorkflowWaitResolverStartFailed>> {
     const stopped = await subscription.stop();
     stopped.match({
       ok: () => undefined,
@@ -322,37 +269,26 @@ export class WorkflowWaitResolver {
   }
 
   private async activateSubscriptionResult(): Promise<
-    ResultType<void, WorkflowWaitResolverActivationError>
+    ResultType<void, WorkflowWaitResolverStartFailed>
   > {
     const lease = await this.acquireLeaseResult();
-    const leaseError = lease.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (leaseError) return Result.err(leaseError);
+    if (lease.isErr()) return Result.err(lease.error);
     const checkpoint = this.input.store.getWorkflowWaitResolverCheckpoint("evt.adapter");
     const started = await this.startWorkflowWaitSubscriptionResult(checkpoint);
-    const startOutcome = started.match<
-      | { readonly kind: "ok"; readonly subscription: WorkflowWaitResolverSubscription }
-      | { readonly kind: "error"; readonly error: EventDeliveryStartFailed }
-    >({
-      ok: (subscription) => ({ kind: "ok", subscription }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (startOutcome.kind === "error") {
+    if (started.isErr()) {
       this.releaseLease();
       return Result.err(
-        new WorkflowWaitResolverSubscriptionStartFailed({
-          cause: startOutcome.error,
+        new WorkflowWaitResolverStartFailed({
+          cause: started.error,
           message: "Workflow wait resolver subscription failed to start",
         }),
       );
     }
-    const { subscription } = startOutcome;
+    const subscription = started.value;
     if (!this.ensureLeaseOwnership(this.now())) {
       return this.failWorkflowWaitResolverActivation(
         subscription,
-        new WorkflowWaitResolverStartupLeaseLost({
+        new WorkflowWaitResolverStartFailed({
           message: "Ordered workflow wait resolver lease was lost during startup",
         }),
       );
@@ -360,7 +296,7 @@ export class WorkflowWaitResolver {
     if (this.stopping) {
       return this.failWorkflowWaitResolverActivation(
         subscription,
-        new WorkflowWaitResolverStartupStopped({
+        new WorkflowWaitResolverStartFailed({
           message: "Workflow wait resolver stopped during subscription startup",
         }),
       );
@@ -424,22 +360,18 @@ export class WorkflowWaitResolver {
     while (!this.stopping) {
       attempt += 1;
       const activated = await this.activateSubscriptionResult();
-      const activationError = activated.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (!activationError) {
-        if (this.stopping) return Result.ok(undefined);
-        this.startTimer();
-        await this.reconcileTimers();
-        return Result.ok(undefined);
-      }
       if (this.stopping) return Result.ok(undefined);
-      this.logger.warn("Workflow wait resolver subscription recovery failed", {
-        attempt,
-        ...formatTaggedErrorForLog(activationError),
-      });
-      await Bun.sleep(Math.min(retryMs * 2 ** Math.min(attempt - 1, 10), 30_000));
+      if (activated.isErr()) {
+        this.logger.warn("Workflow wait resolver subscription recovery failed", {
+          attempt,
+          ...formatTaggedErrorForLog(activated.error),
+        });
+        await Bun.sleep(Math.min(retryMs * 2 ** Math.min(attempt - 1, 10), 30_000));
+        continue;
+      }
+      this.startTimer();
+      await this.reconcileTimers();
+      return Result.ok(undefined);
     }
     return Result.ok(undefined);
   }
@@ -465,11 +397,7 @@ export class WorkflowWaitResolver {
     this.subscription = null;
     if (subscription) {
       const stopped = await this.stopWorkflowWaitSubscriptionResult(subscription);
-      const stopError = stopped.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (stopError) return Result.err(stopError);
+      if (stopped.isErr()) return Result.err(stopped.error);
       const done = await subscription.done;
       done.match({
         ok: () => undefined,
@@ -493,9 +421,8 @@ export class WorkflowWaitResolver {
     return this.input.now?.() ?? Date.now();
   }
 
-  private leaseLost(cursor: string): WorkflowWaitResolverLeaseLost {
+  private leaseLost(): WorkflowWaitResolverLeaseLost {
     return new WorkflowWaitResolverLeaseLost({
-      cursor,
       message: "Ordered workflow wait resolver lease was lost during delivery",
     });
   }
@@ -524,20 +451,13 @@ export class WorkflowWaitResolver {
   ): Promise<ResultType<void, DurableWorkflowReadError>> {
     const key = workflowReplyMatchKey(event.platform, event.channelId);
     const candidates = this.input.store.listActiveWaitsByMatchKey("reply", key);
-    const activeWaits = candidates.match<
-      | { readonly kind: "ok"; readonly waits: WorkflowWait[] }
-      | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-    >({
-      ok: (waits) => ({ kind: "ok", waits }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (activeWaits.kind === "error") return Result.err(activeWaits.error);
-    for (const candidate of activeWaits.waits) {
+    if (candidates.isErr()) return Result.err(candidates.error);
+    for (const candidate of candidates.value) {
       const result = matchWorkflowReplyWait(candidate, event);
       if (result === null) continue;
       const now = this.now();
       if (!this.ensureLeaseOwnership(now)) return Result.ok(undefined);
-      const resolved = this.input.store.resolveReplyWaitAndSuppress({
+      this.input.store.resolveReplyWaitAndSuppress({
         runId: candidate.runId,
         operationId: candidate.operationId,
         platform: event.platform,
@@ -548,7 +468,6 @@ export class WorkflowWaitResolver {
         result,
         now,
       });
-      if (resolved) await this.publishWakeupAdvisory(resolved);
     }
     return Result.ok(undefined);
   }
@@ -579,7 +498,6 @@ export class WorkflowWaitResolver {
         (cause) =>
           new WorkflowWaitResolverBarrierPublishFailed({
             cause,
-            barrierId,
             message: "Workflow wait resolver barrier publication failed",
           }),
       );
@@ -595,16 +513,9 @@ export class WorkflowWaitResolver {
       if (!this.ensureLeaseOwnership(now))
         return { status: "return", value: Result.ok(undefined) } as const;
       const candidates = this.input.store.listDueWaits(now);
-      const dueWaits = candidates.match<
-        | { readonly kind: "ok"; readonly waits: WorkflowWait[] }
-        | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-      >({
-        ok: (waits) => ({ kind: "ok", waits }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (dueWaits.kind === "error")
-        return { status: "return", value: Result.err(dueWaits.error) } as const;
-      for (const candidate of dueWaits.waits) {
+      if (candidates.isErr())
+        return { status: "return", value: Result.err(candidates.error) } as const;
+      for (const candidate of candidates.value) {
         if (candidate.match.kind === "reply") {
           if (!this.ensureLeaseOwnership(this.now()))
             return { status: "return", value: Result.ok(undefined) } as const;
@@ -623,39 +534,22 @@ export class WorkflowWaitResolver {
               barrier.barrierId,
               now,
             );
-            const publication = published.match<
-              | { readonly kind: "ok"; readonly cursor: string }
-              | {
-                  readonly kind: "error";
-                  readonly error: WorkflowWaitResolverBarrierPublishFailed;
-                }
-            >({
-              ok: ({ cursor }) => ({ kind: "ok", cursor }),
-              err: (error) => ({ kind: "error", error }),
-            });
-            if (publication.kind === "error")
-              return { status: "return", value: Result.err(publication.error) } as const;
+            if (published.isErr())
+              return { status: "return", value: Result.err(published.error) } as const;
             if (!this.ensureLeaseOwnership(this.now()))
               return { status: "return", value: Result.ok(undefined) } as const;
             this.input.store.recordWaitExpiryBarrierCursor(
               barrier.barrierId,
-              publication.cursor,
+              published.value.cursor,
               this.now(),
             );
           }
           if (!barrier.processed) continue;
         }
         const runResult = this.input.store.getRun(candidate.runId);
-        const runOutcome = runResult.match<
-          | { readonly kind: "ok"; readonly ownerId: string | null | undefined }
-          | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-        >({
-          ok: (run) => ({ kind: "ok", ownerId: run?.claimedBy }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (runOutcome.kind === "error")
-          return { status: "return", value: Result.err(runOutcome.error) } as const;
-        const runOwnerId = runOutcome.ownerId;
+        if (runResult.isErr())
+          return { status: "return", value: Result.err(runResult.error) } as const;
+        const runOwnerId = runResult.value?.claimedBy;
         if (!runOwnerId) continue;
         if (!this.ensureLeaseOwnership(this.now()))
           return { status: "return", value: Result.ok(undefined) } as const;
@@ -686,7 +580,7 @@ export class WorkflowWaitResolver {
         const to = isSleep ? "resolved" : "expired";
         if (!this.ensureLeaseOwnership(this.now()))
           return { status: "return", value: Result.ok(undefined) } as const;
-        const changed = this.input.store.transitionWait({
+        this.input.store.transitionWait({
           runId: claimed.runId,
           operationId: claimed.operationId,
           from: "claimed",
@@ -696,59 +590,11 @@ export class WorkflowWaitResolver {
           resolvedBy: `${to}:${now}`,
           runOwnerId,
         });
-        if (changed) await this.publishWakeupAdvisory(claimed);
       }
       return { status: "return", value: Result.ok(undefined) } as const;
     })().finally(() => {
       this.polling = false;
     });
     return outcome.value;
-  }
-
-  private async captureWorkflowWaitResolverWakeupPublication(
-    wait: WorkflowWait,
-  ): Promise<ResultType<void, WorkflowWaitResolverWakeupPublishFailed | DurableWorkflowReadError>> {
-    const runResult = this.input.store.getRun(wait.runId);
-    const runOutcome = runResult.match<
-      | { readonly kind: "ok"; readonly run: { runId: string; revisionId: string } | null }
-      | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-    >({
-      ok: (run) => ({ kind: "ok", run }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (runOutcome.kind === "error") return Result.err(runOutcome.error);
-    const { run } = runOutcome;
-    if (!run) return Result.ok(undefined);
-    const published = await this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
-      runId: run.runId,
-      revisionId: run.revisionId,
-      reason: "operation_changed",
-      ts: this.now(),
-    });
-    return published
-      .map(() => undefined)
-      .mapError(
-        (cause) =>
-          new WorkflowWaitResolverWakeupPublishFailed({
-            cause,
-            runId: wait.runId,
-            operationId: wait.operationId,
-            message: "Workflow wait wakeup publication failed after durable resolution",
-          }),
-      );
-  }
-
-  private async publishWakeupAdvisory(wait: WorkflowWait): Promise<void> {
-    if (!this.ensureLeaseOwnership(this.now())) return;
-    const published = await this.captureWorkflowWaitResolverWakeupPublication(wait);
-    published.match({
-      ok: () => undefined,
-      err: (error) =>
-        this.logger.warn("Workflow wait wakeup publication failed after durable resolution", {
-          runId: wait.runId,
-          operationId: wait.operationId,
-          ...formatTaggedErrorForLog(error),
-        }),
-    });
   }
 }
