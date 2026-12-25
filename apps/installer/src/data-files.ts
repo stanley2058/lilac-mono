@@ -143,50 +143,36 @@ async function runDataHelper(
   request: DataRequest,
 ): Promise<ResultType<{ code: number; stdout: string }, InstallerDataFailed>> {
   const mount = `type=bind,"source=${dataDir.replaceAll('"', '""')}",target=/data${request.action === "read" ? ",readonly" : ""}`;
-  return Result.tryPromise({
-    try: async () => {
-      const child = Bun.spawn(
-        [
-          "docker",
-          "run",
-          "--rm",
-          "--pull=never",
-          "--interactive",
-          "--user",
-          "0:0",
-          "--network",
-          "none",
-          "--read-only",
-          "--mount",
-          mount,
-          "--entrypoint",
-          "/usr/local/bin/bun",
-          image,
-          "--eval",
-          DATA_FILES_PROGRAM,
-          "--",
-          "/data",
-        ],
-        {
-          stdin: new Blob([JSON.stringify(request)]),
-          stdout: "pipe",
-          stderr: "pipe",
-          signal: AbortSignal.timeout(120_000),
-        },
-      );
-      const [code, stdout] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      return { code, stdout };
-    },
-    catch: () =>
+  const finished = await command(
+    [
+      "docker",
+      "run",
+      "--rm",
+      "--pull=never",
+      "--interactive",
+      "--user",
+      "0:0",
+      "--network",
+      "none",
+      "--read-only",
+      "--mount",
+      mount,
+      "--entrypoint",
+      "/usr/local/bin/bun",
+      image,
+      "--eval",
+      DATA_FILES_PROGRAM,
+      "--",
+      "/data",
+    ],
+    { stdin: new Blob([JSON.stringify(request)]), timeoutMs: 120_000 },
+  );
+  return finished.mapError(
+    (failure) =>
       new InstallerDataFailed({
-        message:
-          "Could not access Lilac data through Docker. Check Docker access and the installed Core image.",
+        message: `Could not access Lilac data. ${failure.message} Check Docker access and the installed Core image.`,
       }),
-  });
+  );
 }
 
 export async function readDataFileResult(

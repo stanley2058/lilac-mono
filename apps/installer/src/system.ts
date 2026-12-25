@@ -4,33 +4,46 @@ export class InstallerSystemFailed extends TaggedError("InstallerSystemFailed")<
   readonly message: string;
 }> {}
 
+// A Docker plugin can outlive the SIGTERM its parent received and hold the output pipes open.
+const STOP_GRACE_MS = 2_000;
+
 export async function command(
   args: string[],
-  options: { cwd?: string; inherit?: boolean; timeoutMs?: number } = {},
+  options: { cwd?: string; inherit?: boolean; stdin?: Blob; timeoutMs?: number } = {},
 ) {
-  return Result.tryPromise({
+  const name = args[0] ?? "command";
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const stop = AbortSignal.timeout(timeoutMs);
+  const abandon = AbortSignal.timeout(timeoutMs + STOP_GRACE_MS);
+  const timedOut = () => new InstallerSystemFailed({ message: `${name} timed out.` });
+  const readText = (stream: ReadableStream<Uint8Array>) =>
+    new Response(stream.pipeThrough(new TransformStream(), { signal: abandon })).text();
+  const finished = await Result.tryPromise({
     try: async () => {
       const child = Bun.spawn(args, {
         cwd: options.cwd,
-        stdin: "ignore",
+        stdin: options.stdin ?? "ignore",
         stdout: options.inherit ? "inherit" : "pipe",
         stderr: options.inherit ? "inherit" : "pipe",
         env: { ...process.env, COMPOSE_IGNORE_ORPHANS: "true" },
-        signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+        signal: stop,
       });
+      abandon.addEventListener("abort", () => child.kill("SIGKILL"));
       const [code, stdout] = await Promise.all([
         child.exited,
-        child.stdout instanceof ReadableStream
-          ? new Response(child.stdout).text()
-          : Promise.resolve(""),
-        child.stderr instanceof ReadableStream
-          ? new Response(child.stderr).text()
-          : Promise.resolve(""),
+        child.stdout instanceof ReadableStream ? readText(child.stdout) : Promise.resolve(""),
+        child.stderr instanceof ReadableStream ? readText(child.stderr) : Promise.resolve(""),
       ]);
       return { code, stdout };
     },
-    catch: () => new InstallerSystemFailed({ message: `Could not run ${args[0] ?? "command"}.` }),
+    catch: () =>
+      abandon.aborted
+        ? timedOut()
+        : new InstallerSystemFailed({ message: `Could not run ${name}.` }),
   });
+  return finished.andThen((result) =>
+    stop.aborted && result.code !== 0 ? Result.err(timedOut()) : Result.ok(result),
+  );
 }
 
 export async function checkMachine() {
