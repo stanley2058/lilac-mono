@@ -92,13 +92,12 @@ describe("native search authority", () => {
     const created = thread("alice", "You know", "unrelated");
     const append = (id: string, createdAt: number, text: string) =>
       store
-        .appendMessage(
-          created.id,
-          0,
-          created.turnId,
-          { id, role: "assistant", metadata: { createdAt }, parts: [{ type: "text", text }] },
-          `evt_${id}`,
-        )
+        .appendMessage(created.id, 0, created.turnId, {
+          id,
+          role: "assistant",
+          metadata: { createdAt },
+          parts: [{ type: "text", text }],
+        })
         .unwrap();
     append("phrase_old", 1001, "as You Know already");
     append("phrase_new", 1002, "you know it");
@@ -294,18 +293,12 @@ describe("native search authority", () => {
     const first = thread("alice", "Billing Ops", "First invoice approved");
     for (let i = 1; i <= 4; i++) {
       store
-        .appendMessage(
-          first.id,
-          0,
-          first.turnId,
-          {
-            id: `msg_billing_${i}`,
-            role: "assistant",
-            metadata: { createdAt: 1000 + i },
-            parts: [{ type: "text", text: `Followup note ${i} with deploy_marker_${i}` }],
-          },
-          `evt_billing_${i}`,
-        )
+        .appendMessage(first.id, 0, first.turnId, {
+          id: `msg_billing_${i}`,
+          role: "assistant",
+          metadata: { createdAt: 1000 + i },
+          parts: [{ type: "text", text: `Followup note ${i} with deploy_marker_${i}` }],
+        })
         .unwrap();
     }
     thread("alice", "Other Thread", "go check db");
@@ -366,13 +359,11 @@ describe("native search authority", () => {
   test("finds the text of a running answer, and indexes its turn only when a search needs it", () => {
     const running = thread("alice", "Running", "question");
     store
-      .appendMessage(
-        running.id,
-        0,
-        running.turnId,
-        { id: "msg_answer", role: "assistant", parts: [{ type: "text", text: "first_words" }] },
-        "evt_answer",
-      )
+      .appendMessage(running.id, 0, running.turnId, {
+        id: "msg_answer",
+        role: "assistant",
+        parts: [{ type: "text", text: "first_words" }],
+      })
       .unwrap();
     const found = (query: string) =>
       messages
@@ -411,13 +402,11 @@ describe("native search authority", () => {
     const running = thread("alice", "Running", "question");
     const append = (word: string) =>
       store
-        .appendMessage(
-          running.id,
-          0,
-          running.turnId,
-          { id: `msg_${word}`, role: "assistant", parts: [{ type: "text", text: word }] },
-          `evt_${word}`,
-        )
+        .appendMessage(running.id, 0, running.turnId, {
+          id: `msg_${word}`,
+          role: "assistant",
+          parts: [{ type: "text", text: word }],
+        })
         .unwrap();
     const found = (query: string) =>
       messages

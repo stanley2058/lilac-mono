@@ -3102,7 +3102,6 @@ export class NativeStore {
     historyGeneration: number,
     turnId: string,
     message: DisplayMessage,
-    eventId?: string,
   ): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -3113,11 +3112,6 @@ export class NativeStore {
           thread.historyGeneration !== historyGeneration
         )
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
-        if (
-          eventId &&
-          this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId)
-        )
-          return Result.ok(undefined);
         const record = yield* this.readRecord("turn", turnId);
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
@@ -3135,12 +3129,6 @@ export class NativeStore {
         this.bump(thread, "turn", turnId, [
           { kind: "append-message", turnId, position: slot.position, message },
         ]);
-        if (eventId)
-          this.db
-            .query(
-              "INSERT INTO native_projection_receipts(event_id,thread_id,generation) VALUES(?,?,?)",
-            )
-            .run(eventId, threadId, historyGeneration);
         return Result.ok(undefined);
       }, this),
     );

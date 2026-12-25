@@ -273,18 +273,12 @@ describe("native RPC service projection", () => {
       })
       .unwrap();
     state.store
-      .appendMessage(
-        state.thread.id,
-        0,
-        input.turnId!,
-        {
-          id: "scattered",
-          role: "assistant",
-          metadata: { createdAt: Date.now() + 1000 },
-          parts: [{ type: "text", text: "know what you want" }],
-        },
-        "evt_scattered",
-      )
+      .appendMessage(state.thread.id, 0, input.turnId!, {
+        id: "scattered",
+        role: "assistant",
+        metadata: { createdAt: Date.now() + 1000 },
+        parts: [{ type: "text", text: "know what you want" }],
+      })
       .unwrap();
     const found = (await state.services.search.query(principal, { query: "you know" })).unwrap();
     expect(found.items.map((item) => item.excerpt)).toEqual([

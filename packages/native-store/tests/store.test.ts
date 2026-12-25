@@ -121,24 +121,12 @@ describe("native store authority and admission", () => {
         .isErr(),
     ).toBe(true);
     expect(store.getThreadRecord(thread.id).unwrap().revision).toBe(before);
-    store
-      .appendMessage(
-        thread.id,
-        0,
-        receipt.turnId!,
-        { id: "assistant", role: "assistant", parts: [{ type: "text", text: "Hi" }] },
-        "event1",
-      )
-      .unwrap();
-    store
-      .appendMessage(
-        thread.id,
-        0,
-        receipt.turnId!,
-        { id: "assistant", role: "assistant", parts: [{ type: "text", text: "Hi" }] },
-        "event1",
-      )
-      .unwrap();
+    const apply = () =>
+      store.projectTurn(thread.id, 0, "event1", receipt.turnId!, (slot) =>
+        Result.ok({ slot, changes: [] }),
+      );
+    apply().unwrap();
+    apply().unwrap();
     expect(store.getThreadRecord(thread.id).unwrap().revision).toBe(before + 1);
   });
   test("rewind removes suffix, preserves prefix canonical pointer, fences late output", () => {
