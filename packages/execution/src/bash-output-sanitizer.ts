@@ -569,13 +569,6 @@ export type StreamHandoff = {
   readonly signal: AbortSignal;
 };
 
-export type StreamOutputBudget = {
-  maxBytes: number;
-  consumedBytes: number;
-  exceeded: boolean;
-  onExceeded(): void;
-};
-
 export class BashOutputStreamError extends TaggedError("BashOutputStreamError")<{
   readonly operation: string;
   readonly cause: unknown;
@@ -698,7 +691,6 @@ export async function readSanitizedStreamTextCappedResult(
     overflowFilePath?: string;
     literalSecrets?: readonly string[];
     onActivity?: () => void;
-    outputBudget?: StreamOutputBudget;
     overflowOperations?: BashOutputOverflowOperations;
     /** Ends the read early and returns the output captured so far. */
     stopSignal?: AbortSignal;
@@ -864,25 +856,6 @@ export async function readSanitizedStreamTextCappedResult(
     if (options?.stopSignal?.aborted) stopReading();
     options?.stopSignal?.addEventListener("abort", stopReading, { once: true });
     let primaryError: BashOutputStreamError | undefined;
-    const consumeOutputBudget = (byteLength: number): BashOutputStreamError | Panic | undefined => {
-      const budget = options?.outputBudget;
-      if (!budget) return undefined;
-      budget.consumedBytes += byteLength;
-      if (budget.consumedBytes <= budget.maxBytes) return undefined;
-      if (!budget.exceeded) {
-        budget.exceeded = true;
-        const exceeded = captureBashOutputOperation({
-          operation: "reporting the exceeded output budget",
-          run: budget.onExceeded,
-        });
-        if (exceeded.isErr()) return exceeded.error;
-      }
-      return new BashOutputStreamError({
-        operation: "enforcing the cumulative output budget",
-        cause: new RangeError("Bash cumulative output budget exceeded"),
-        message: `Bash output exceeded the ${budget.maxBytes}-byte cumulative budget`,
-      });
-    };
     /** Returns "stop" when overflow handling deferred a panic. */
     const processChunk = async (
       value: Uint8Array,
@@ -894,8 +867,6 @@ export async function readSanitizedStreamTextCappedResult(
           })
         : Result.ok();
       if (activity.isErr()) return activity.error;
-      const budgetFailure = consumeOutputBudget(value.byteLength);
-      if (budgetFailure) return budgetFailure;
       const sanitized = captureBashOutputOperation({
         operation: "sanitizing output",
         run: () => sanitizer.write(value),
@@ -1033,7 +1004,6 @@ export async function readSanitizedStreamTextCapped(
     overflowFilePath?: string;
     literalSecrets?: readonly string[];
     onActivity?: () => void;
-    outputBudget?: StreamOutputBudget;
     overflowOperations?: BashOutputOverflowOperations;
     /** Ends the read early and returns the output captured so far. */
     stopSignal?: AbortSignal;
