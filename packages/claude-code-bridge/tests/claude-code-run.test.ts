@@ -1,15 +1,14 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { claudeCodeExecutableSettings } from "@stanley2058/lilac-utils/claude-code-executable";
 import { tool } from "ai";
-import { createClaudeCode, type ClaudeCodeSettings } from "@stanley2058/lilac-utils/claude-sdk";
 import { Panic } from "better-result";
 import { z } from "zod";
 
 import { materializeClaudeCodeRunResult } from "../claude-code-run";
+import { materializeTestRun, queryController } from "./test-support";
 
 describe("materializeClaudeCodeRunResult", () => {
   it("bounds disposal when query settlement never resolves", async () => {
-    const provider = createClaudeCode();
     const started = Promise.withResolvers<void>();
     let expire = () => {};
     const schedule = globalThis.setTimeout;
@@ -20,25 +19,15 @@ describe("materializeClaudeCodeRunResult", () => {
       }, schedule),
     );
     try {
-      const run = (
-        await materializeClaudeCodeRunResult({
-          modelId: "sonnet",
-          cwd: process.cwd(),
-          tools: {},
-          execute: async () => {
-            throw new Error("unused");
+      const { run } = await materializeTestRun({
+        nativeSession: { mode: "ephemeral" },
+        controller: queryController({
+          settle: () => {
+            started.resolve();
+            return new Promise(() => {});
           },
-          createModel: (id, settings) => provider(id, settings),
-          controller: {
-            interrupt: async () => {},
-            getContextUsage: async () => null,
-            settle: () => {
-              started.resolve();
-              return new Promise(() => {});
-            },
-          },
-        })
-      ).unwrap();
+        }),
+      });
       const disposed = run.disposeResult();
       await started.promise;
       expire();
@@ -49,25 +38,14 @@ describe("materializeClaudeCodeRunResult", () => {
   });
 
   it("retains a failed query settlement for disposal", async () => {
-    const provider = createClaudeCode();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        execute: async () => {
-          throw new Error("unused");
+    const { run } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      controller: queryController({
+        settle: async () => {
+          throw new Error("settlement failed");
         },
-        createModel: (id, settings) => provider(id, settings),
-        controller: {
-          interrupt: async () => {},
-          getContextUsage: async () => null,
-          settle: async () => {
-            throw new Error("settlement failed");
-          },
-        },
-      })
-    ).unwrap();
+      }),
+    });
     expect((await run.settleExecutionResult!()).status).toBe("error");
     expect((await run.disposeResult()).status).toBe("error");
   });
@@ -218,34 +196,22 @@ describe("materializeClaudeCodeRunResult", () => {
   });
 
   it("isolates the tool-enabled agent model from the no-tools utility model", async () => {
-    const settings: ClaudeCodeSettings[] = [];
-    const provider = createClaudeCode();
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {
-          read: tool({
-            description: "Read a value",
-            inputSchema: z.object({ path: z.string() }),
-            execute: ({ path }) => path,
-          }),
-          batch: tool({
-            description: "Expand calls",
-            inputSchema: z.object({}),
-            execute: () => "not exposed",
-          }),
-        },
-        execute: () => {
-          throw new Error("not called");
-        },
-        createModel: (modelId, modelSettings) => {
-          settings.push(modelSettings);
-          return provider(modelId, modelSettings);
-        },
-      })
-    ).unwrap();
+    const { run, settings } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      tools: {
+        read: tool({
+          description: "Read a value",
+          inputSchema: z.object({ path: z.string() }),
+          execute: ({ path }) => path,
+        }),
+        batch: tool({
+          description: "Expand calls",
+          inputSchema: z.object({}),
+          execute: () => "not exposed",
+        }),
+      },
+    });
 
     expect(settings).toHaveLength(1);
     expect(settings[0]).toMatchObject({
@@ -303,23 +269,11 @@ describe("materializeClaudeCodeRunResult", () => {
   });
 
   it("preserves caller built-ins, appends ToolSearch once, and keeps utility tools empty", async () => {
-    const settings: ClaudeCodeSettings[] = [];
-    const provider = createClaudeCode();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: { read: tool({ inputSchema: z.object({}), execute: () => "value" }) },
-        builtInTools: ["WebSearch", "ToolSearch"],
-        execute: () => {
-          throw new Error("not called");
-        },
-        createModel: (modelId, modelSettings) => {
-          settings.push(modelSettings);
-          return provider(modelId, modelSettings);
-        },
-      })
-    ).unwrap();
+    const { run, settings } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      tools: { read: tool({ inputSchema: z.object({}), execute: () => "value" }) },
+      builtInTools: ["WebSearch", "ToolSearch"],
+    });
 
     expect(settings[0]?.tools).toEqual(["WebSearch", "ToolSearch"]);
     expect(settings[0]?.env).toEqual({ ENABLE_TOOL_SEARCH: "true" });

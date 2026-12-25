@@ -15,12 +15,14 @@ import {
   type ClaudeNativeSessionLifecycle,
   type MaterializedClaudeCodeRun,
 } from "../claude-code-run";
+import {
+  CANDIDATE_ID,
+  materializeTestRun,
+  queryController,
+  type ClaudeCodeSettings,
+} from "./test-support";
 
 const SOURCE_ID = "11111111-1111-4111-8111-111111111111";
-const CANDIDATE_ID = "22222222-2222-4222-8222-222222222222";
-type ClaudeCodeSettings = Parameters<
-  NonNullable<Parameters<typeof materializeClaudeCodeRunResult>[0]["createModel"]>
->[1];
 
 class FakeSpawnedProcess extends EventEmitter implements SpawnedProcess {
   readonly stdin = new PassThrough();
@@ -37,14 +39,6 @@ class FakeSpawnedProcess extends EventEmitter implements SpawnedProcess {
     this.exitCode = code;
     this.emit("exit", code, signal);
   }
-}
-
-function createModelCapture(settings: ClaudeCodeSettings[]) {
-  const provider = createClaudeCode();
-  return (modelId: string, modelSettings: ClaudeCodeSettings) => {
-    settings.push(modelSettings);
-    return provider(modelId, modelSettings);
-  };
 }
 
 async function emitSdkMessage(settings: ClaudeCodeSettings, message: object): Promise<void> {
@@ -104,12 +98,18 @@ async function emitQueryController(
   });
 }
 
-function successfulInit(sessionId: string, model = "claude-sonnet-4-6"): object {
-  return { type: "system", subtype: "init", session_id: sessionId, model };
+function successfulInit(sessionId: string): object {
+  return { type: "system", subtype: "init", session_id: sessionId, model: "claude-sonnet-4-6" };
 }
 
 function successfulResult(sessionId: string): object {
   return { type: "result", subtype: "success", session_id: sessionId };
+}
+
+async function completeCall(settings: ClaudeCodeSettings): Promise<void> {
+  await emitSdkMessage(settings, successfulInit(CANDIDATE_ID));
+  await emitSdkMessage(settings, successfulResult(CANDIDATE_ID));
+  await runStopHook(settings);
 }
 
 function nativeSession(run: MaterializedClaudeCodeRun): ClaudeNativeSessionLifecycle {
@@ -131,18 +131,9 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("keeps omitted session mode ephemeral and rejects ephemeral finalization", async () => {
-    const settings: ClaudeCodeSettings[] = [];
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        execute: () => {
-          throw new Error("not called");
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
+    const { run, settings } = await materializeTestRun({
+      nativeSession: undefined,
+    });
 
     expect(settings[0]).toMatchObject({ persistSession: false });
     expect(settings[0]?.sessionId).toBeUndefined();
@@ -161,36 +152,21 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("materializes a fresh persisted candidate and finalizes authoritative observations", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     let usageCalls = 0;
     let injectorClosed = false;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "opus",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
+    const { run, settings, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => {
+          usageCalls += 1;
+          return { totalTokens: 1_250, maxTokens: 200_000 };
         },
-        controller: {
-          getContextUsage: async () => {
-            usageCalls += 1;
-            return { totalTokens: 1_250, maxTokens: 200_000 };
-          },
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId, options) => {
-          expect(options).toEqual({ dir: cwd });
-          return { sessionId, cwd, lastModified: 50 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+      }),
+      getSessionInfo: async (sessionId, options) => {
+        expect(options).toEqual({ dir: cwd });
+        return { sessionId, cwd, lastModified: 50 };
+      },
+    });
 
     expect(agentSettings).toMatchObject({
       persistSession: true,
@@ -212,9 +188,7 @@ describe("Claude native session lifecycle", () => {
         injectorClosed = true;
       },
     });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID, "claude-opus-4-6"));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
     expect(usageCalls).toBe(1);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
@@ -250,26 +224,16 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("interrupts only through the supported query controller", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     let interrupts = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        execute: () => {
-          throw new Error("not called");
+    const { run } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 0, maxTokens: 1 }),
+        interrupt: async () => {
+          interrupts += 1;
         },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 0, maxTokens: 1 }),
-          interrupt: async () => {
-            interrupts += 1;
-          },
-          settle: async () => undefined,
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
+      }),
+    });
 
     expect((await run.control.interruptResult()).unwrap()).toBe(true);
     expect(interrupts).toBe(1);
@@ -279,42 +243,29 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("forks from a preflight snapshot and permits model changes", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const reads: string[] = [];
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "opus",
-        cwd,
-        tools: {},
-        nativeSession: {
-          mode: "fork",
-          baseSessionId: SOURCE_ID,
-          sessionId: CANDIDATE_ID,
-          expectedSourceLastModified: 10,
-        },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 5_000, maxTokens: 200_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId, options) => {
-          reads.push(sessionId);
-          expect(options).toEqual({ dir: cwd });
-          return {
-            sessionId,
-            cwd,
-            lastModified: sessionId === SOURCE_ID ? 10 : 20,
-          };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, settings, agentSettings } = await materializeTestRun({
+      modelId: "opus",
+      nativeSession: {
+        mode: "fork",
+        baseSessionId: SOURCE_ID,
+        sessionId: CANDIDATE_ID,
+        expectedSourceLastModified: 10,
+      },
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 5_000, maxTokens: 200_000 }),
+      }),
+      getSessionInfo: async (sessionId, options) => {
+        reads.push(sessionId);
+        expect(options).toEqual({ dir: cwd });
+        return {
+          sessionId,
+          cwd,
+          lastModified: sessionId === SOURCE_ID ? 10 : 20,
+        };
+      },
+    });
 
     expect(reads).toEqual([SOURCE_ID]);
     expect(agentSettings).toMatchObject({
@@ -329,9 +280,7 @@ describe("Claude native session lifecycle", () => {
     });
     expect(settings[1]?.forkSession).toBeUndefined();
     expect(settings[1]?.sessionId).toBeUndefined();
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID, "claude-opus-4-6"));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
@@ -340,41 +289,27 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("settles the native query before taking the promotable snapshot", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const usage = Promise.withResolvers<unknown>();
     const events: string[] = [];
     let injectorClosed = false;
     let lastModified = 30;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: () => {
+          events.push("usage-requested");
+          return usage.promise;
         },
-        controller: {
-          getContextUsage: () => {
-            events.push("usage-requested");
-            return usage.promise;
-          },
-          interrupt: async () => undefined,
-          settle: async () => {
-            events.push("query-settled");
-            lastModified = 31;
-          },
+        settle: async () => {
+          events.push("query-settled");
+          lastModified = 31;
         },
-        getSessionInfo: async (sessionId) => {
-          events.push("session-read");
-          return { sessionId, cwd, lastModified };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+      }),
+      getSessionInfo: async (sessionId) => {
+        events.push("session-read");
+        return { sessionId, cwd, lastModified };
+      },
+    });
     agentSettings.onStreamStart?.({
       inject: () => undefined,
       close: () => {
@@ -382,9 +317,7 @@ describe("Claude native session lifecycle", () => {
         injectorClosed = true;
       },
     });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     expect(events).toEqual(["usage-requested"]);
     const finalizationPromise = nativeSession(run).finalizeResult();
@@ -399,39 +332,24 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("waits for actual process exit after timed-out Query.return cleanup resolves", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const childProcess = new FakeSpawnedProcess();
     const queryReturned = Promise.withResolvers<void>();
     let metadataReads = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => childProcess,
-        getSessionInfo: async (sessionId) => {
-          metadataReads += 1;
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      spawnClaudeCodeProcess: () => childProcess,
+      getSessionInfo: async (sessionId) => {
+        metadataReads += 1;
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     expect(spawnTrackedProcess(agentSettings, cwd)).toBe(childProcess);
     await emitQueryController(agentSettings, {
       returnQuery: async () => {
         queryReturned.resolve();
       },
     });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     const finalization = nativeSession(run).finalizeResult();
     await queryReturned.promise;
@@ -443,37 +361,22 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("fails closed without process exit proof and never reads native metadata", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const childProcess = new FakeSpawnedProcess();
     let metadataReads = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => childProcess,
-        waitForProcessExit: async () => {
-          throw new Error("test exit proof unavailable");
-        },
-        getSessionInfo: async (sessionId) => {
-          metadataReads += 1;
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      spawnClaudeCodeProcess: () => childProcess,
+      waitForProcessExit: async () => {
+        throw new Error("test exit proof unavailable");
+      },
+      getSessionInfo: async (sessionId) => {
+        metadataReads += 1;
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     spawnTrackedProcess(agentSettings, cwd);
     await emitQueryController(agentSettings, { returnQuery: async () => undefined });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     expect(await nativeSession(run).finalizeResult()).toMatchObject({
       status: "error",
@@ -483,35 +386,22 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("drains a query controller registered while disposal is settling", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const firstProcess = new FakeSpawnedProcess();
     const secondProcess = new FakeSpawnedProcess();
     const processes = [firstProcess, secondProcess];
     const events: string[] = [];
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => {
-          const process = processes.shift();
-          if (!process) throw new Error("unexpected process spawn");
-          return process;
-        },
-        getSessionInfo: async (sessionId) => {
-          events.push("metadata-read");
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      spawnClaudeCodeProcess: () => {
+        const process = processes.shift();
+        if (!process) throw new Error("unexpected process spawn");
+        return process;
+      },
+      getSessionInfo: async (sessionId) => {
+        events.push("metadata-read");
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     spawnTrackedProcess(agentSettings, cwd);
     spawnTrackedProcess(agentSettings, cwd);
     await emitQueryController(agentSettings, {
@@ -526,39 +416,24 @@ describe("Claude native session lifecycle", () => {
         firstProcess.exit();
       },
     });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     expect((await nativeSession(run).finalizeResult()).unwrap().status).toBe("promotable");
     expect(events).toEqual(["first-query-returned", "late-query-returned", "metadata-read"]);
   });
 
   it("closes injectors and MCP when query settlement rejects", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const childProcess = new FakeSpawnedProcess();
     let injectorClosed = false;
     let metadataReads = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => childProcess,
-        getSessionInfo: async (sessionId) => {
-          metadataReads += 1;
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      spawnClaudeCodeProcess: () => childProcess,
+      getSessionInfo: async (sessionId) => {
+        metadataReads += 1;
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     const mcp = agentSettings.mcpServers?.["lilac"];
     if (mcp?.type !== "sdk") throw new Error("Lilac SDK MCP server was not installed");
     const closeSpy = spyOn(mcp.instance, "close");
@@ -576,9 +451,7 @@ describe("Claude native session lifecycle", () => {
           throw new Error("query settlement failed");
         },
       });
-      await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-      await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-      await runStopHook(agentSettings);
+      await completeCall(agentSettings);
 
       expect(await nativeSession(run).finalizeResult()).toMatchObject({
         status: "error",
@@ -600,34 +473,20 @@ describe("Claude native session lifecycle", () => {
 
   for (const operation of ["dispose", "finalize"] as const) {
     it(`attempts all cleanup and preserves the first Panic during ${operation}`, async () => {
-      const settings: ClaudeCodeSettings[] = [];
       const observer = Promise.withResolvers<void>();
       const observerPanic = new Panic({ message: `${operation} observer panic` });
       const clearPanic = new Panic({ message: `${operation} clear panic` });
       const bridgePanic = new Panic({ message: `${operation} bridge panic` });
       const events: string[] = [];
-      const run = (
-        await materializeClaudeCodeRunResult({
-          modelId: "sonnet",
-          cwd: process.cwd(),
-          tools: {},
-          nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-          execute: () => {
-            throw new Error("not called");
+      const { run, agentSettings } = await materializeTestRun({
+        controller: queryController({
+          getContextUsage: async () => ({ totalTokens: 1, maxTokens: 10 }),
+          settle: async () => {
+            events.push("query-settled");
           },
-          controller: {
-            getContextUsage: async () => ({ totalTokens: 1, maxTokens: 10 }),
-            interrupt: async () => undefined,
-            settle: async () => {
-              events.push("query-settled");
-            },
-          },
-          onSdkMessage: () => observer.promise,
-          createModel: createModelCapture(settings),
-        })
-      ).unwrap();
-      const agentSettings = settings[0];
-      if (!agentSettings) throw new Error("agent settings were not captured");
+        }),
+        onSdkMessage: () => observer.promise,
+      });
       const mcp = agentSettings.mcpServers?.["lilac"];
       if (mcp?.type !== "sdk") throw new Error("Lilac SDK MCP server was not installed");
       const closeSpy = spyOn(mcp.instance, "close").mockImplementation(async () => {
@@ -669,38 +528,23 @@ describe("Claude native session lifecycle", () => {
   }
 
   it("attempts every injector and controller after a synchronous settle throw", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const childProcess = new FakeSpawnedProcess();
     const events: string[] = [];
     let metadataReads = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        settle: () => {
+          events.push("injected-settle");
+          throw new Error("synchronous settle failure");
         },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 700, maxTokens: 100_000 }),
-          interrupt: async () => undefined,
-          settle: () => {
-            events.push("injected-settle");
-            throw new Error("synchronous settle failure");
-          },
-        },
-        spawnClaudeCodeProcess: () => childProcess,
-        getSessionInfo: async (sessionId) => {
-          metadataReads += 1;
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+      }),
+      spawnClaudeCodeProcess: () => childProcess,
+      getSessionInfo: async (sessionId) => {
+        metadataReads += 1;
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     const mcp = agentSettings.mcpServers?.["lilac"];
     if (mcp?.type !== "sdk") throw new Error("Lilac SDK MCP server was not installed");
     const closeSpy = spyOn(mcp.instance, "close");
@@ -729,9 +573,7 @@ describe("Claude native session lifecycle", () => {
           childProcess.exit();
         },
       });
-      await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-      await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-      await runStopHook(agentSettings);
+      await completeCall(agentSettings);
 
       expect(await nativeSession(run).finalizeResult()).toMatchObject({
         status: "error",
@@ -761,52 +603,33 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("attempts every process exit wait after a synchronous callback throw", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     const processes = [new FakeSpawnedProcess(), new FakeSpawnedProcess()];
     let exitWaitCalls = 0;
     let metadataReads = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 700, maxTokens: 100_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        spawnClaudeCodeProcess: () => {
-          const childProcess = processes.shift();
-          if (!childProcess) throw new Error("unexpected process spawn");
-          return childProcess;
-        },
-        waitForProcessExit: () => {
-          exitWaitCalls += 1;
-          throw new Error(`synchronous exit wait failure ${exitWaitCalls}`);
-        },
-        getSessionInfo: async (sessionId) => {
-          metadataReads += 1;
-          return { sessionId, cwd, lastModified: 31 };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController(),
+      spawnClaudeCodeProcess: () => {
+        const childProcess = processes.shift();
+        if (!childProcess) throw new Error("unexpected process spawn");
+        return childProcess;
+      },
+      waitForProcessExit: () => {
+        exitWaitCalls += 1;
+        throw new Error(`synchronous exit wait failure ${exitWaitCalls}`);
+      },
+      getSessionInfo: async (sessionId) => {
+        metadataReads += 1;
+        return { sessionId, cwd, lastModified: 31 };
+      },
+    });
     const mcp = agentSettings.mcpServers?.["lilac"];
     if (mcp?.type !== "sdk") throw new Error("Lilac SDK MCP server was not installed");
     const closeSpy = spyOn(mcp.instance, "close");
     try {
       spawnTrackedProcess(agentSettings, cwd);
       spawnTrackedProcess(agentSettings, cwd);
-      await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-      await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-      await runStopHook(agentSettings);
+      await completeCall(agentSettings);
 
       expect(await nativeSession(run).finalizeResult()).toMatchObject({
         status: "error",
@@ -821,43 +644,27 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("rejects source mutation that occurs while the candidate query settles", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     let sourceLastModified = 10;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "opus",
+    const { run, agentSettings } = await materializeTestRun({
+      nativeSession: {
+        mode: "fork",
+        baseSessionId: SOURCE_ID,
+        sessionId: CANDIDATE_ID,
+        expectedSourceLastModified: sourceLastModified,
+      },
+      controller: queryController({
+        settle: async () => {
+          sourceLastModified += 1;
+        },
+      }),
+      getSessionInfo: async (sessionId) => ({
+        sessionId,
         cwd,
-        tools: {},
-        nativeSession: {
-          mode: "fork",
-          baseSessionId: SOURCE_ID,
-          sessionId: CANDIDATE_ID,
-          expectedSourceLastModified: sourceLastModified,
-        },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 700, maxTokens: 100_000 }),
-          interrupt: async () => undefined,
-          settle: async () => {
-            sourceLastModified += 1;
-          },
-        },
-        getSessionInfo: async (sessionId) => ({
-          sessionId,
-          cwd,
-          lastModified: sessionId === SOURCE_ID ? sourceLastModified : 20,
-        }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+        lastModified: sessionId === SOURCE_ID ? sourceLastModified : 20,
+      }),
+    });
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
 
@@ -866,41 +673,27 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("reports source mutation and native identity conflicts without throwing", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     let sourceReadCount = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: {
-          mode: "fork",
-          baseSessionId: SOURCE_ID,
-          sessionId: CANDIDATE_ID,
-          expectedSourceLastModified: 1,
-        },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 800, maxTokens: 100_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => {
-          if (sessionId === SOURCE_ID) sourceReadCount += 1;
-          return {
-            sessionId,
-            cwd,
-            lastModified: sessionId === SOURCE_ID ? sourceReadCount : 25,
-          };
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      nativeSession: {
+        mode: "fork",
+        baseSessionId: SOURCE_ID,
+        sessionId: CANDIDATE_ID,
+        expectedSourceLastModified: 1,
+      },
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 800, maxTokens: 100_000 }),
+      }),
+      getSessionInfo: async (sessionId) => {
+        if (sessionId === SOURCE_ID) sourceReadCount += 1;
+        return {
+          sessionId,
+          cwd,
+          lastModified: sessionId === SOURCE_ID ? sourceReadCount : 25,
+        };
+      },
+    });
 
     await emitSdkMessage(agentSettings, successfulInit("33333333-3333-4333-8333-333333333333"));
     await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
@@ -1000,33 +793,18 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("turns missing native state and callback failures into bounded observations", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const longError = "x".repeat(5_000);
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => {
-            throw new Error(longError);
-          },
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async () => undefined,
-        onSdkMessage: () => {
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => {
           throw new Error(longError);
         },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+      }),
+      getSessionInfo: async () => undefined,
+      onSdkMessage: () => {
+        throw new Error(longError);
+      },
+    });
 
     await expect(emitSdkMessage(agentSettings, { type: "system", subtype: "init" })).resolves.toBe(
       undefined,
@@ -1049,28 +827,13 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("ignores realistic unrelated SDK messages without subtype", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
+      }),
+      getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
+    });
 
     await emitSdkMessage(agentSettings, {
       type: "assistant",
@@ -1079,42 +842,23 @@ describe("Claude native session lifecycle", () => {
       uuid: "message-id",
       session_id: CANDIDATE_ID,
     });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
   });
 
   it("does not promote after a required observability callback failure", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
+      }),
+      getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
+    });
 
     await emitSdkMessage(agentSettings, { type: "system", subtype: "init" });
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
@@ -1125,35 +869,18 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("keeps optional SDK message callback failures promotable", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
-        onSdkMessage: () => {
-          throw new Error("optional observer failed");
-        },
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 10, maxTokens: 1_000 }),
+      }),
+      getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
+      onSdkMessage: () => {
+        throw new Error("optional observer failed");
+      },
+    });
 
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
@@ -1161,35 +888,18 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("returns explicit candidate metadata validation issues", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 1, maxTokens: 10 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async () => ({
-          sessionId: SOURCE_ID,
-          cwd: `${cwd}/other`,
-          lastModified: 100,
-        }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 1, maxTokens: 10 }),
+      }),
+      getSessionInfo: async () => ({
+        sessionId: SOURCE_ID,
+        cwd: `${cwd}/other`,
+        lastModified: 100,
+      }),
+    });
+    await completeCall(agentSettings);
 
     const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
@@ -1205,36 +915,19 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("retains the latest successful usage but rejects a failed terminal capture", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
     let usageCall = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => {
+          usageCall += 1;
+          if (usageCall === 2) throw new Error("terminal usage unavailable");
+          return { totalTokens: 12, maxTokens: 1_000 };
         },
-        controller: {
-          getContextUsage: async () => {
-            usageCall += 1;
-            if (usageCall === 2) throw new Error("terminal usage unavailable");
-            return { totalTokens: 12, maxTokens: 1_000 };
-          },
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+      }),
+      getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
+    });
+    await completeCall(agentSettings);
     expect(await nativeSession(run).waitForObservation()).toMatchObject({
       contextTokens: 12,
       contextMaxTokens: 1_000,
@@ -1262,32 +955,15 @@ describe("Claude native session lifecycle", () => {
   });
 
   it("delivers init and result identities only when freshly observed for that outer call", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const cwd = process.cwd();
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd,
-        tools: {},
-        nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
-        execute: () => {
-          throw new Error("not called");
-        },
-        controller: {
-          getContextUsage: async () => ({ totalTokens: 25, maxTokens: 1_000 }),
-          interrupt: async () => undefined,
-          settle: async () => undefined,
-        },
-        getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const agentSettings = settings[0];
-    if (!agentSettings) throw new Error("agent settings were not captured");
+    const { run, agentSettings } = await materializeTestRun({
+      controller: queryController({
+        getContextUsage: async () => ({ totalTokens: 25, maxTokens: 1_000 }),
+      }),
+      getSessionInfo: async (sessionId) => ({ sessionId, cwd, lastModified: 100 }),
+    });
 
-    await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID));
-    await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    await runStopHook(agentSettings);
+    await completeCall(agentSettings);
     expect(await nativeSession(run).waitForObservation()).toMatchObject({
       initSessionId: CANDIDATE_ID,
       resultSessionId: CANDIDATE_ID,
@@ -1314,25 +990,15 @@ describe("Claude native session lifecycle", () => {
 
 describe("Claude reusable execution settlement", () => {
   it("awaits exit proof and accepts another query without disposing the run", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const processes = [new FakeSpawnedProcess(), new FakeSpawnedProcess()];
     let spawned = 0;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        execute: async () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => processes[spawned++]!,
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const modelSettings = settings[0]!;
+    const { run, agentSettings } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      spawnClaudeCodeProcess: () => processes[spawned++]!,
+    });
     const firstReturned = Promise.withResolvers<void>();
-    spawnTrackedProcess(modelSettings, process.cwd());
-    await emitQueryController(modelSettings, {
+    spawnTrackedProcess(agentSettings, process.cwd());
+    await emitQueryController(agentSettings, {
       returnQuery: async () => {
         firstReturned.resolve();
       },
@@ -1347,7 +1013,7 @@ describe("Claude reusable execution settlement", () => {
     processes[0]!.exit();
     expect((await settlement).status).toBe("ok");
     let injected = false;
-    modelSettings.onStreamStart?.({
+    agentSettings.onStreamStart?.({
       inject() {
         injected = true;
       },
@@ -1355,8 +1021,8 @@ describe("Claude reusable execution settlement", () => {
     });
     expect(run.control.inject("new query")).toBe(true);
     expect(injected).toBe(true);
-    spawnTrackedProcess(modelSettings, process.cwd());
-    await emitQueryController(modelSettings, {
+    spawnTrackedProcess(agentSettings, process.cwd());
+    await emitQueryController(agentSettings, {
       returnQuery: async () => {
         processes[1]!.exit();
       },
@@ -1367,31 +1033,21 @@ describe("Claude reusable execution settlement", () => {
   });
 
   it("settles the query when injector cleanup panics and preserves that defect", async () => {
-    const settings: ClaudeCodeSettings[] = [];
     const child = new FakeSpawnedProcess();
     const panic = new Panic({ message: "injector settlement defect" });
     let querySettled = false;
-    const run = (
-      await materializeClaudeCodeRunResult({
-        modelId: "sonnet",
-        cwd: process.cwd(),
-        tools: {},
-        execute: async () => {
-          throw new Error("not called");
-        },
-        spawnClaudeCodeProcess: () => child,
-        createModel: createModelCapture(settings),
-      })
-    ).unwrap();
-    const modelSettings = settings[0]!;
-    modelSettings.onStreamStart?.({
+    const { run, agentSettings } = await materializeTestRun({
+      nativeSession: { mode: "ephemeral" },
+      spawnClaudeCodeProcess: () => child,
+    });
+    agentSettings.onStreamStart?.({
       inject() {},
       close() {
         throw panic;
       },
     });
-    spawnTrackedProcess(modelSettings, process.cwd());
-    await emitQueryController(modelSettings, {
+    spawnTrackedProcess(agentSettings, process.cwd());
+    await emitQueryController(agentSettings, {
       returnQuery: async () => {
         querySettled = true;
         child.exit();
