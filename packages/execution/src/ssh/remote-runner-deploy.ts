@@ -23,7 +23,6 @@ const DEPLOY_TIMEOUT_MS = 2 * 60 * 1000;
 export type RemoteRunnerDeployment =
   | {
       readonly kind: "runner";
-      readonly target: RemoteRunnerTarget;
       /** Remote command words that start the runner; the caller appends its missing-runner token. */
       readonly command: readonly string[];
     }
@@ -190,7 +189,6 @@ async function deploy(params: {
   }
   const deployment: RemoteRunnerDeployment = {
     kind: "runner",
-    target,
     command: ["sh", "-c", quoteRemoteWord(LAUNCH_SCRIPT) ?? "", runnerPath],
   };
   if (report.installed.has(binary.hash)) return Result.ok(deployment);

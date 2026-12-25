@@ -29,16 +29,6 @@ import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters
 
 const logger = createLogger({ module: "ssh-exec" });
 
-export type SshBashStdinMode = "error" | "eof";
-
-export type SshExecOptions = {
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  /** Per stream. */
-  maxOutputChars: number;
-  overflowOutputPath?: string;
-};
-
 export type SshExecResult = {
   stdout: string;
   stderr: string;
@@ -719,8 +709,6 @@ type SshExecBashParams = {
   host: string;
   cmd: string;
   cwd?: string;
-  /** Accepted for parity with local bash. Remote commands always read an empty stdin. */
-  stdinMode?: SshBashStdinMode;
   timeoutMs?: number;
   signal?: AbortSignal;
   maxOutputChars: number;
@@ -1014,7 +1002,7 @@ async function runRemoteJob(
     for (const timer of timers) clearTimeout(timer);
   };
 
-  const outcome = await (async () => {
+  return (async () => {
     const sshArgs = await buildSshArgs(params.host, invocation.remoteArgs);
 
     child = Bun.spawn(["ssh", ...sshArgs], {
@@ -1071,41 +1059,37 @@ async function runRemoteJob(
     const transportError = exitCode === 255 ? inferTransportError(stderr) : undefined;
 
     return {
-      status: "return",
-      value: {
-        stdout,
-        stderr,
-        exitCode,
-        durationMs: Date.now() - startedAt,
-        timedOut: termination === "timeout",
-        aborted: termination === "aborted",
-        capped: {
-          stdout: stdoutResult.capped,
-          stderr: stderrResult.capped,
-        },
-        overflowPaths: {
-          stdout: stdoutResult.overflowFilePath,
-          stderr: stderrResult.overflowFilePath,
-        },
-        transportError,
-        errors: {
-          stdoutRead: stdoutCapture.match({
-            ok: () => undefined,
-            err: (error) =>
-              error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
-          }),
-          stderrRead: stderrCapture.match({
-            ok: () => undefined,
-            err: (error) =>
-              error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
-          }),
-          exitRead: exit.readFailure,
-        },
+      stdout,
+      stderr,
+      exitCode,
+      durationMs: Date.now() - startedAt,
+      timedOut: termination === "timeout",
+      aborted: termination === "aborted",
+      capped: {
+        stdout: stdoutResult.capped,
+        stderr: stderrResult.capped,
       },
-    } as const;
+      overflowPaths: {
+        stdout: stdoutResult.overflowFilePath,
+        stderr: stderrResult.overflowFilePath,
+      },
+      transportError,
+      errors: {
+        stdoutRead: stdoutCapture.match({
+          ok: () => undefined,
+          err: (error) =>
+            error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
+        }),
+        stderrRead: stderrCapture.match({
+          ok: () => undefined,
+          err: (error) =>
+            error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
+        }),
+        exitRead: exit.readFailure,
+      },
+    };
   })().finally(() => {
     stopWatchingExecution();
     for (const timer of timers) clearTimeout(timer);
   });
-  return outcome.value;
 }

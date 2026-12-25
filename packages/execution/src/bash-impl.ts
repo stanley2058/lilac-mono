@@ -1356,7 +1356,6 @@ export async function executeBash(
             host: cwdTarget.host,
             cmd: command,
             cwd: cwdTarget.cwd,
-            stdinMode: effectiveStdinMode,
             signal: controller.signal,
             maxOutputChars: outputConfig.maxPreviewBytes,
             overflowOutputPath: truncatedOutputPaths.outputPath,

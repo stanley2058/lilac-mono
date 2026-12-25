@@ -1176,7 +1176,7 @@ function getWorkspaceOverlay(params: {
 }
 
 export async function executeRestrictedBash(
-  { command, cwd, timeoutMs, stdinMode }: BashToolInput,
+  { command, cwd, timeoutMs }: BashToolInput,
   options: {
     workspaceRoot?: string;
     context?: RestrictedBashContext;
@@ -1186,10 +1186,6 @@ export async function executeRestrictedBash(
     outputConfig?: CoreConfig["tools"]["output"];
   } = {},
 ): Promise<BashToolOutput> {
-  if (stdinMode === "eof") {
-    // just-bash commands see empty stdin by default; keep accepting this compatibility flag.
-  }
-
   const context = { ...options.context, toolCallId: options.toolCallId };
   const workspaceRoot = path.resolve(expandTilde(options.workspaceRoot ?? process.cwd()));
   const sessionTmpDir = resolveRestrictedSessionTmpDir(context.sessionId);

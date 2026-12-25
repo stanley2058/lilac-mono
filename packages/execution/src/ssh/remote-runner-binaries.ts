@@ -11,9 +11,7 @@ import {
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export type RemoteRunnerBinary = {
-  readonly target: RemoteRunnerTarget;
   readonly hash: string;
-  readonly size: number;
   readonly gzipped: Uint8Array<ArrayBuffer>;
   readonly raw: Uint8Array<ArrayBuffer>;
 };
@@ -60,9 +58,7 @@ async function readBinary(
   return read.match<() => ResultType<RemoteRunnerBinary, RemoteRunnerBinaryMissingError>>({
     ok: (raw) => () =>
       Result.ok({
-        target,
         hash: crypto.createHash("sha256").update(raw).digest("hex"),
-        size: raw.byteLength,
         gzipped: new Uint8Array(gzipSync(raw, { level: 9 })),
         raw,
       }),
