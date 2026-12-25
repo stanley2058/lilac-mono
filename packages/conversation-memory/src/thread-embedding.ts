@@ -150,14 +150,6 @@ function createConversationThreadEmbeddingAdapterFromResolved(
   };
 }
 
-export function createConversationThreadEmbeddingAdapter(
-  cfg: CoreConfig,
-): ResultType<ConversationThreadEmbeddingAdapter | null, ModelResolutionFailed> {
-  return resolveConversationThreadEmbeddingModel(cfg).map((resolved) =>
-    createConversationThreadEmbeddingAdapterFromResolved(resolved, openAICompatibleServersOf(cfg)),
-  );
-}
-
 export function createConversationThreadEmbeddingAdapterResolver(
   getConfig: () => Promise<CoreConfig>,
 ): ConversationThreadEmbeddingAdapterResolver {
