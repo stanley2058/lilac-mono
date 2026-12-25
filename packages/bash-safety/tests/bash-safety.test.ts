@@ -648,3 +648,21 @@ describe("wrapper directories", () => {
     expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
   });
 });
+
+describe("wrappers with a dynamic option value", () => {
+  it.each([
+    'timeout "$T" git reset --hard',
+    'timeout -k "$K" 5 git reset --hard',
+    'timeout -s "$S" 5 rm -rf /',
+    'nice -n "$N" rm -rf /',
+    'for i in $(seq 3); do timeout "$T" git clean -fd; done',
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command)).not.toBeNull();
+  });
+  it.each(['timeout "$T" bun test', 'timeout "$T" "$CMD" x', 'nohup "$X" git reset --hard'])(
+    "allows %s",
+    (command) => {
+      expect(analyzeBashCommand(command)).toBeNull();
+    },
+  );
+});

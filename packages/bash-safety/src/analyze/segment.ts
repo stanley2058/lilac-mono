@@ -194,11 +194,11 @@ export function analyzeSegment(
     return analyzeSensitiveTokens(stripped.map(stripExpansionMarkers));
   }
 
-  if (hasDynamicCommandHead(stripped)) {
+  const commandIndex = commandTokenIndex(stripped);
+  if (hasDynamicExpansion(stripped[commandIndex] ?? "")) {
     return null;
   }
 
-  const commandIndex = commandTokenIndex(stripped);
   const staticTokens = stripped.map(stripExpansionMarkers);
   const staticCommandIndex = commandTokenIndex(staticTokens);
   const executableTokens = stripped.slice(commandIndex);
@@ -437,27 +437,6 @@ function resolveChildCwd(
   if (isAbsolute(childCwd)) return resolve(childCwd);
   const base = effectiveCwd ?? originalCwd;
   return base ? resolve(base, childCwd) : null;
-}
-
-function hasDynamicCommandHead(tokens: readonly string[]): boolean {
-  let commandIndex = commandTokenIndex(tokens);
-
-  let commandToken = tokens[commandIndex];
-  let wrapper = commandToken ? normalizeCommandToken(commandToken) : "";
-  while (commandToken && COMMAND_EXECUTION_WRAPPERS.has(wrapper)) {
-    commandIndex++;
-    while (tokens[commandIndex]?.startsWith("-")) {
-      if (wrapper === "exec" && tokens[commandIndex] === "-a") {
-        commandIndex += 2;
-      } else {
-        commandIndex++;
-      }
-    }
-    commandToken = tokens[commandIndex];
-    wrapper = commandToken ? normalizeCommandToken(commandToken) : "";
-  }
-
-  return commandToken ? hasDynamicExpansion(commandToken) : false;
 }
 
 function commandTokenIndex(tokens: readonly string[]): number {
