@@ -56,12 +56,10 @@ an entry in `operational-result-apis.ts`. Event codec registrations point to one
 the analyzer derives canonical and family membership and verifies that the codec registry is projected
 from that exact catalog.
 
-`APPROVED_EXCEPTION_ADAPTER_CATALOG` is derived only from exact host-signal and Panic-observation
-registrations. External-to-Result capture is intrinsic and is not an exception-adapter category or
-inventoried registration. Manifest integrity validates callable identity,
-direction, syntax kinds, provenance, external/host relationship, reason, complete registration coverage,
-and `APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256`. Change the owning registration, review the derived
-catalog metadata, then update the digest and focused tests.
+External-to-Result capture is intrinsic and is not an exception-adapter category or inventoried
+registration. `APPROVED_EXCEPTION_ADAPTERS_SHA256` is the digest of every exception-adapter registration, so
+adding, removing, or editing one takes a second, reviewed edit. Change the owning registration, review it, then
+update the digest.
 
 ### Path-routed registrations
 
@@ -69,7 +67,7 @@ Boundary decoders, operational Result APIs, and registrations of code that start
 module from the repository root, such as `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
 below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
 workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also
-changes the catalog digest. The other registrations name modules relative to their workspace.
+changes the approved digest. The other registrations name modules relative to their workspace.
 
 References inside a registration follow the file they name:
 
@@ -262,7 +260,7 @@ production and test code, so `source-policy.ts` stays the one definition.
 The crate also builds `provider-option-schema`, which resolves the AI SDK option types for
 `scripts/generate-provider-option-schema.ts`.
 
-Cross-workspace rules read the package-root, event-delivery, persistence, and approved-exception catalogs that
+Cross-workspace rules read the package-root, event-delivery, persistence, and signal-host catalogs that
 `runner.ts` derives from the whole manifest. A workspace that cannot be judged fails the command after the
 findings of the other workspaces are printed.
 

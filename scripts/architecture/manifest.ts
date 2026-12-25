@@ -7,7 +7,6 @@ import {
   CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES,
 } from "./core-final-boundary-identities.ts";
 import {
-  CORE_FATAL_SIGNAL_IDENTITIES,
   CORE_PRECISE_EXCEPTION_IDENTITIES,
   PRECISE_EXCEPTION_IDENTITIES,
   type PreciseExceptionIdentity,
@@ -110,47 +109,6 @@ export interface ExceptionAdapter {
   readonly category: ExceptionAdapterCategory;
   readonly externalApi: ExternalSymbolIdentity;
   readonly direction: ExceptionDirection;
-  readonly reason: string;
-}
-
-export interface FinalExceptionIdentity extends SymbolIdentity {
-  readonly workspace: string;
-}
-
-/** Callables whose exception adapters must keep exactly the reviewed metadata. */
-export interface FinalExceptionIdentities {
-  readonly signals: readonly FinalExceptionIdentity[];
-  readonly reviewedPanics: readonly FinalExceptionIdentity[];
-  readonly fatalSignals: readonly FinalExceptionIdentity[];
-}
-
-export type ExceptionAdapterSyntaxKind =
-  | "throw-statement"
-  | "host-rejection-call"
-  | "registered-host-signal-call"
-  | "panic-observation";
-
-export type ExceptionAdapterProvenance =
-  | "precise-exception-identities"
-  | "core-reviewed-panic-identities"
-  | "core-fatal-signal-identities"
-  | "workspace-reviewed-manifest";
-
-export type ExceptionAdapterRelationship =
-  | "external-package"
-  | "host-contract"
-  | "language-runtime"
-  | "panic-brand";
-
-export interface ApprovedExceptionAdapter {
-  readonly workspace: string;
-  readonly callable: SymbolIdentity;
-  readonly category: ExceptionAdapterCategory;
-  readonly externalApi: ExternalSymbolIdentity;
-  readonly mode: ExceptionDirection;
-  readonly syntaxKinds: readonly ExceptionAdapterSyntaxKind[];
-  readonly relationship: ExceptionAdapterRelationship;
-  readonly provenance: ExceptionAdapterProvenance;
   readonly reason: string;
 }
 
@@ -290,26 +248,10 @@ export interface WorkspaceArchitecture {
   readonly eventDeliveryConsumers: readonly EventDeliveryConsumerRegistration[];
 }
 
-type WorkspaceArchitectureWithoutExceptionAdapters = Omit<
-  WorkspaceArchitecture,
-  "exceptionAdapters"
-> & {
-  readonly exceptionAdapters: readonly [];
-};
-
-export type ArchitectureManifest =
-  | {
-      readonly version: 1;
-      readonly approvedExceptionAdapters?: undefined;
-      readonly approvedExceptionAdapterCatalogSha256?: undefined;
-      readonly workspaces: readonly WorkspaceArchitectureWithoutExceptionAdapters[];
-    }
-  | {
-      readonly version: 1;
-      readonly approvedExceptionAdapters: readonly ApprovedExceptionAdapter[];
-      readonly approvedExceptionAdapterCatalogSha256: string;
-      readonly workspaces: readonly WorkspaceArchitecture[];
-    };
+export interface ArchitectureManifest {
+  readonly version: 1;
+  readonly workspaces: readonly WorkspaceArchitecture[];
+}
 
 export const EXACT_REGISTRATION_ARCHITECTURE_RULES = new Set<ArchitectureRule>([
   "architecture/open-protocol-normalization",
@@ -470,22 +412,6 @@ function registrationsOf<T extends Parameters<typeof routeRegistrations>[1][numb
     ...routeRegistrations(root, catalog.get(PATH_ROUTED) ?? []),
   ];
 }
-
-function finalIdentities(
-  identities: readonly (readonly [module: string, exportName: string, ...details: unknown[]])[],
-): readonly FinalExceptionIdentity[] {
-  return identities.map(([path, exportName]) => {
-    const { workspace, module } = registrationRouter.locate(path);
-    return { workspace, module, exportName };
-  });
-}
-
-/** Checked in whichever workspace holds the callable. */
-export const FINAL_EXCEPTION_IDENTITIES: FinalExceptionIdentities = {
-  signals: finalIdentities(CORE_PRECISE_EXCEPTION_IDENTITIES),
-  reviewedPanics: [],
-  fatalSignals: finalIdentities(CORE_FATAL_SIGNAL_IDENTITIES),
-};
 
 function symbolsByModule(
   table: Readonly<Record<string, readonly string[]>>,
@@ -1773,129 +1699,32 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
   };
 });
 
-function exceptionAdapterKey(
-  workspace: string,
-  { module, exportName }: SymbolIdentity,
-  direction: ExceptionDirection,
-): string {
-  return `${workspace}\0${module}\0${exportName}\0${direction}`;
-}
+/** Reviewed together with the registrations. A changed exception adapter needs the new digest here. */
+export const APPROVED_EXCEPTION_ADAPTERS_SHA256 =
+  "b33e45cc7c378de96f0b95ff8eb891ec3809dc4b557faeafcebafc69c7bab8dc";
 
-const PRECISE_EXCEPTION_ADAPTER_KEYS = new Set([
-  ...Object.entries(PRECISE_EXCEPTION_IDENTITIES).flatMap(([workspace, identities]) =>
-    identities.map(([module, exportName]) =>
-      exceptionAdapterKey(workspace, { module, exportName }, "signal-host"),
-    ),
-  ),
-  ...FINAL_EXCEPTION_IDENTITIES.signals.map((identity) =>
-    exceptionAdapterKey(identity.workspace, identity, "signal-host"),
-  ),
-]);
-
-const REVIEWED_PANIC_ADAPTER_KEYS = new Set(
-  FINAL_EXCEPTION_IDENTITIES.reviewedPanics.map((identity) =>
-    exceptionAdapterKey(identity.workspace, identity, "observe-panic"),
-  ),
-);
-
-const FATAL_SIGNAL_ADAPTER_KEYS = new Set(
-  FINAL_EXCEPTION_IDENTITIES.fatalSignals.map((identity) =>
-    exceptionAdapterKey(identity.workspace, identity, "signal-host"),
-  ),
-);
-
-function exceptionAdapterSyntaxKinds(
-  direction: ExceptionAdapter["direction"],
-): readonly ExceptionAdapterSyntaxKind[] {
-  switch (direction) {
-    case "signal-host":
-      return ["throw-statement", "host-rejection-call", "registered-host-signal-call"];
-    case "observe-panic":
-      return ["panic-observation"];
-  }
-}
-
-function exceptionAdapterProvenance(
-  workspace: string,
-  adapter: ExceptionAdapter,
-): ExceptionAdapterProvenance {
-  const key = exceptionAdapterKey(workspace, adapter.identity, adapter.direction);
-  if (PRECISE_EXCEPTION_ADAPTER_KEYS.has(key)) return "precise-exception-identities";
-  if (REVIEWED_PANIC_ADAPTER_KEYS.has(key)) return "core-reviewed-panic-identities";
-  if (FATAL_SIGNAL_ADAPTER_KEYS.has(key)) return "core-fatal-signal-identities";
-  return "workspace-reviewed-manifest";
-}
-
-function exceptionAdapterRelationship(
-  workspace: string,
-  packageName: string,
-  adapter: ExceptionAdapter,
-): ExceptionAdapterRelationship {
-  if (adapter.externalApi.package === "global") return "language-runtime";
-  if (adapter.externalApi.package === "Intl") return "language-runtime";
-  if (
-    adapter.externalApi.package === "better-result" &&
-    adapter.externalApi.exportName === "Panic.is"
-  ) {
-    return "panic-brand";
-  }
-  if (
-    adapter.direction === "signal-host" &&
-    (adapter.category === "result-to-framework" ||
-      adapter.category === "rollback" ||
-      adapter.category === "defect-supervisor")
-  ) {
-    return "host-contract";
-  }
-  return "external-package";
-}
-
-export const APPROVED_EXCEPTION_ADAPTER_CATALOG = ARCHITECTURE_WORKSPACES.flatMap((workspace) =>
-  workspace.exceptionAdapters.map((adapter): ApprovedExceptionAdapter => ({
-    workspace: workspace.name,
-    callable: adapter.identity,
-    category: adapter.category,
-    externalApi: adapter.externalApi,
-    mode: adapter.direction,
-    syntaxKinds: exceptionAdapterSyntaxKinds(adapter.direction),
-    relationship: exceptionAdapterRelationship(workspace.name, workspace.packageName, adapter),
-    provenance: exceptionAdapterProvenance(workspace.name, adapter),
-    reason: adapter.reason,
-  })),
-);
-
-function approvedExceptionAdapterCatalogSha256(
-  approvals: readonly ApprovedExceptionAdapter[],
-): string {
+function exceptionAdaptersSha256(workspaces: readonly WorkspaceArchitecture[]): string {
   const hash = createHash("sha256");
-  for (const approval of approvals) {
-    hash.update(
-      JSON.stringify([
-        approval.workspace,
-        approval.callable.module,
-        approval.callable.exportName,
-        approval.category,
-        approval.externalApi.package,
-        approval.externalApi.exportName,
-        approval.mode,
-        approval.syntaxKinds,
-        approval.relationship,
-        approval.provenance,
-        approval.reason,
-      ]),
-    );
-    hash.update("\n");
+  for (const { name, exceptionAdapters } of workspaces) {
+    for (const { identity, category, externalApi, direction, reason } of exceptionAdapters) {
+      const adapter = [
+        name,
+        identity.module,
+        identity.exportName,
+        category,
+        externalApi.package,
+        externalApi.exportName,
+        direction,
+        reason,
+      ];
+      hash.update(`${JSON.stringify(adapter)}\n`);
+    }
   }
   return hash.digest("hex");
 }
 
-export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "86cec07ae69b3e96a782c8c503988d37e4b50d2aebb2614612a243062b703ddb";
-
 export const architectureManifest = {
   version: 1,
-  approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
-  approvedExceptionAdapterCatalogSha256: APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256,
   workspaces: ARCHITECTURE_WORKSPACES,
 } satisfies ArchitectureManifest;
 
@@ -1939,28 +1768,6 @@ function requireExactExceptionAdapterIdentity(adapter: ExceptionAdapter): void {
 
 function identityKey(identity: SymbolIdentity): string {
   return `${identity.module}#${identity.exportName}`;
-}
-
-function approvedExceptionAdapterKey(
-  workspace: string,
-  identity: SymbolIdentity,
-  direction: ExceptionAdapter["direction"],
-): string {
-  return `${workspace}/${identityKey(identity)}@${direction}`;
-}
-
-function exceptionAdapterMatchesApproval(
-  adapter: ExceptionAdapter,
-  approval: ApprovedExceptionAdapter,
-): boolean {
-  return (
-    identityKey(adapter.identity) === identityKey(approval.callable) &&
-    adapter.category === approval.category &&
-    adapter.externalApi.package === approval.externalApi.package &&
-    adapter.externalApi.exportName === approval.externalApi.exportName &&
-    adapter.direction === approval.mode &&
-    adapter.reason === approval.reason
-  );
 }
 
 function requireParameterIndex(value: number, description: string): void {
@@ -2095,96 +1902,6 @@ export function assertBlobStorageArchitecturePolicyIntegrity(
 
 export function assertArchitectureManifestIntegrity(manifest: ArchitectureManifest): void {
   assertBlobStorageArchitecturePolicyIntegrity(manifest);
-  const workspacesByName = new Map(
-    manifest.workspaces.map((workspace) => [workspace.name, workspace] as const),
-  );
-  const hasExceptionAdapters = manifest.workspaces.some(
-    (workspace) => workspace.exceptionAdapters.length > 0,
-  );
-  if (
-    hasExceptionAdapters &&
-    (manifest.approvedExceptionAdapters === undefined ||
-      manifest.approvedExceptionAdapterCatalogSha256 === undefined)
-  ) {
-    throw new Error(
-      "Architecture manifests with exception adapters must declare the approved global catalog and its exact digest.",
-    );
-  }
-  if (
-    (manifest.approvedExceptionAdapters === undefined) !==
-    (manifest.approvedExceptionAdapterCatalogSha256 === undefined)
-  ) {
-    throw new Error(
-      "Architecture manifest approved exception adapters and catalog digest must be declared together.",
-    );
-  }
-  const approvedExceptionAdapters = new Map<string, ApprovedExceptionAdapter>();
-  if (manifest.approvedExceptionAdapterCatalogSha256 !== undefined) {
-    const actualDigest = approvedExceptionAdapterCatalogSha256(
-      manifest.approvedExceptionAdapters ?? [],
-    );
-    if (
-      manifest.approvedExceptionAdapterCatalogSha256 !==
-        APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 ||
-      actualDigest !== APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256
-    ) {
-      throw new Error(
-        `Approved global exception adapter catalog digest mismatch: expected ${APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256}, received ${actualDigest}.`,
-      );
-    }
-  }
-  for (const approval of manifest.approvedExceptionAdapters ?? []) {
-    requireExactIdentity(approval.callable, "approved exception adapter callable");
-    requireNonempty(approval.externalApi.package, "approved exception adapter external package");
-    requireNonempty(
-      approval.externalApi.exportName,
-      "approved exception adapter external exportName",
-    );
-    requireNonempty(approval.reason, "approved exception adapter reason");
-    const expectedSyntaxKinds = exceptionAdapterSyntaxKinds(approval.mode);
-    if (
-      approval.syntaxKinds.length !== expectedSyntaxKinds.length ||
-      approval.syntaxKinds.some((kind, index) => kind !== expectedSyntaxKinds[index])
-    ) {
-      throw new Error(
-        `Approved exception adapter ${approvedExceptionAdapterKey(approval.workspace, approval.callable, approval.mode)} has syntax kinds that do not match its mode.`,
-      );
-    }
-    const expectedProvenance = exceptionAdapterProvenance(approval.workspace, {
-      identity: approval.callable,
-      category: approval.category,
-      externalApi: approval.externalApi,
-      direction: approval.mode,
-      reason: approval.reason,
-    });
-    if (approval.provenance !== expectedProvenance) {
-      throw new Error(
-        `Approved exception adapter ${approvedExceptionAdapterKey(approval.workspace, approval.callable, approval.mode)} has mismatched provenance.`,
-      );
-    }
-    const expectedRelationship = exceptionAdapterRelationship(
-      approval.workspace,
-      workspacesByName.get(approval.workspace)?.packageName ?? "",
-      {
-        identity: approval.callable,
-        category: approval.category,
-        externalApi: approval.externalApi,
-        direction: approval.mode,
-        reason: approval.reason,
-      },
-    );
-    if (approval.relationship !== expectedRelationship) {
-      throw new Error(
-        `Approved exception adapter ${approvedExceptionAdapterKey(approval.workspace, approval.callable, approval.mode)} has a mismatched external/host relationship.`,
-      );
-    }
-    const key = approvedExceptionAdapterKey(approval.workspace, approval.callable, approval.mode);
-    if (approvedExceptionAdapters.has(key)) {
-      throw new Error(`Duplicate approved exception adapter: ${key}.`);
-    }
-    approvedExceptionAdapters.set(key, approval);
-  }
-  const registeredExceptionAdapters = new Set<string>();
   for (const workspace of manifest.workspaces) {
     for (const rule of FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES) {
       const zones = workspace.ruleZones[rule] ?? [];
@@ -2401,22 +2118,17 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
       requireExactIdentity(exception.identity, "reasoned symbol registration");
       requireNonempty(exception.reason, "reasoned symbol registration reason");
     }
+    const exceptionAdapterKeys = new Set<string>();
     for (const adapter of workspace.exceptionAdapters) {
       requireExactExceptionAdapterIdentity(adapter);
       requireNonempty(adapter.externalApi.package, "exception adapter external package");
       requireNonempty(adapter.externalApi.exportName, "exception adapter external exportName");
       requireNonempty(adapter.reason, "exception adapter reason");
-      const key = approvedExceptionAdapterKey(workspace.name, adapter.identity, adapter.direction);
-      const approval = approvedExceptionAdapters.get(key);
-      if (!approval || !exceptionAdapterMatchesApproval(adapter, approval)) {
-        throw new Error(
-          `Exception adapter ${key} is not an exact member of the approved global catalog.`,
-        );
+      const key = `${identityKey(adapter.identity)}@${adapter.direction}`;
+      if (exceptionAdapterKeys.has(key)) {
+        throw new Error(`Duplicate exception adapter registration in ${workspace.name}: ${key}.`);
       }
-      if (registeredExceptionAdapters.has(key)) {
-        throw new Error(`Duplicate exception adapter registration: ${key}.`);
-      }
-      registeredExceptionAdapters.add(key);
+      exceptionAdapterKeys.add(key);
     }
     for (const api of workspace.operationalResultApis) {
       requireExactIdentity(api, "operational Result API");
@@ -2584,11 +2296,11 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
       identities.add(identity);
     }
   }
-  for (const key of approvedExceptionAdapters.keys()) {
-    if (!registeredExceptionAdapters.has(key)) {
-      throw new Error(
-        `Approved global exception adapter ${key} is not registered by its workspace.`,
-      );
-    }
+  if (manifest.workspaces.every(({ exceptionAdapters }) => exceptionAdapters.length === 0)) return;
+  const digest = exceptionAdaptersSha256(manifest.workspaces);
+  if (digest !== APPROVED_EXCEPTION_ADAPTERS_SHA256) {
+    throw new Error(
+      `Exception adapter registrations differ from the approved digest: expected ${APPROVED_EXCEPTION_ADAPTERS_SHA256}, received ${digest}.`,
+    );
   }
 }

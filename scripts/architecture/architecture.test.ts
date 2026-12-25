@@ -17,7 +17,6 @@ import { tmpdir } from "node:os";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import type {
-  ApprovedExceptionAdapter,
   ArchitectureManifest,
   ExceptionAdapter,
   OpenProtocolAdapter,
@@ -30,7 +29,6 @@ import type {
 } from "./manifest.ts";
 import {
   ACTIVE_WORKSPACES,
-  APPROVED_EXCEPTION_ADAPTER_CATALOG,
   architectureManifest,
   assertArchitectureManifestIntegrity,
   EXACT_REGISTRATION_ARCHITECTURE_RULES,
@@ -152,7 +150,6 @@ async function analyze(
       })),
       scanAllProductionModules: false,
     },
-    approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
     signalHosts: [],
     ...analysis,
   } satisfies WorkspaceAnalysis;
@@ -309,47 +306,6 @@ describe.concurrent("deprecated API references", () => {
   });
 });
 
-function fixtureExceptionSyntaxKinds(
-  direction: ExceptionAdapter["direction"],
-): ApprovedExceptionAdapter["syntaxKinds"] {
-  switch (direction) {
-    case "signal-host":
-      return ["throw-statement", "host-rejection-call", "registered-host-signal-call"];
-    case "observe-panic":
-      return ["panic-observation"];
-  }
-}
-
-function fixtureExceptionRelationship(
-  adapter: ExceptionAdapter,
-): ApprovedExceptionAdapter["relationship"] {
-  if (adapter.externalApi.package === "global" || adapter.externalApi.package === "Intl") {
-    return "language-runtime";
-  }
-  if (adapter.externalApi.package === "better-result") return "panic-brand";
-  if (adapter.direction === "signal-host" && adapter.category === "result-to-framework") {
-    return "host-contract";
-  }
-  return "external-package";
-}
-
-function fixtureExceptionApproval(
-  adapter: ExceptionAdapter,
-  workspace: string = BASE_WORKSPACE.name,
-): ApprovedExceptionAdapter {
-  return {
-    workspace,
-    callable: adapter.identity,
-    category: adapter.category,
-    externalApi: adapter.externalApi,
-    mode: adapter.direction,
-    syntaxKinds: fixtureExceptionSyntaxKinds(adapter.direction),
-    relationship: fixtureExceptionRelationship(adapter),
-    provenance: "workspace-reviewed-manifest",
-    reason: adapter.reason,
-  };
-}
-
 async function findingsFor(
   rule: ArchitectureRule,
   file: string,
@@ -360,13 +316,7 @@ async function findingsFor(
     ...overrides,
     ruleZones: { [rule]: [{ include: file }] },
   } satisfies WorkspaceArchitecture;
-  return analyze(workspace, {
-    analysis: {
-      approvedExceptionAdapters: workspace.exceptionAdapters.map((adapter) =>
-        fixtureExceptionApproval(adapter),
-      ),
-    },
-  });
+  return analyze(workspace);
 }
 
 function expectMentions(
@@ -397,15 +347,13 @@ function findingsOf(
   return findings.filter((finding) => finding.rule === rule);
 }
 
-type AdapterFreeWorkspace = WorkspaceArchitecture & { readonly exceptionAdapters: readonly [] };
-
-function expectValidManifest(workspace: AdapterFreeWorkspace): void {
+function expectValidManifest(workspace: WorkspaceArchitecture): void {
   expect(() =>
     assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
   ).not.toThrow();
 }
 
-function expectManifestError(message: string, workspace: AdapterFreeWorkspace): void {
+function expectManifestError(message: string, workspace: WorkspaceArchitecture): void {
   expect(() =>
     assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
   ).toThrow(message);
@@ -532,15 +480,7 @@ describe.concurrent("boundary validation rules", () => {
     };
     await withProgramFixture(files, async ({ repositoryRoot, workspace }) => {
       await expect(
-        analyze(
-          { ...workspace, exceptionAdapters: [adapter] },
-          {
-            repositoryRoot,
-            analysis: {
-              approvedExceptionAdapters: [fixtureExceptionApproval(adapter, workspace.name)],
-            },
-          },
-        ),
+        analyze({ ...workspace, exceptionAdapters: [adapter] }, { repositoryRoot }),
       ).rejects.toThrow("has no smallest-callable signal-host relationship");
     });
   });
@@ -570,7 +510,6 @@ describe.concurrent("boundary validation rules", () => {
                 },
                 { packageName: "@fixture/linked", root: path.join(repositoryRoot, "linked") },
               ],
-              approvedExceptionAdapters: [fixtureExceptionApproval(adapter, workspace.name)],
               signalHosts,
             },
           },
@@ -585,18 +524,8 @@ describe.concurrent("boundary validation rules", () => {
   test("validates every exception adapter registration", async () => {
     const registration = (exportName: string) =>
       signalHostAdapter("stage7-boundary.ts", exportName, "Fixture host signal.");
-    const verify = async (adapter: ExceptionAdapter, approved = true): Promise<void> => {
-      const workspaceName = "apps/tool-bridge";
-      await analyze(
-        { ...BASE_WORKSPACE, name: workspaceName, exceptionAdapters: [adapter] },
-        {
-          analysis: {
-            approvedExceptionAdapters: approved
-              ? [fixtureExceptionApproval(adapter, workspaceName)]
-              : [],
-          },
-        },
-      );
+    const verify = async (adapter: ExceptionAdapter): Promise<void> => {
+      await analyze({ ...BASE_WORKSPACE, exceptionAdapters: [adapter] });
     };
 
     await Promise.all([
@@ -608,9 +537,6 @@ describe.concurrent("boundary validation rules", () => {
       expect(verify(registration("unrelatedExceptionBoundary"))).rejects.toThrow(
         "has no recognizable externalApi or host relationship",
       ),
-      expect(verify(registration("signalExceptionBoundary"), false)).rejects.toThrow(
-        "is not an exact member of the approved global catalog",
-      ),
       expect(
         verify({
           ...registration("signalExceptionBoundary"),
@@ -620,69 +546,35 @@ describe.concurrent("boundary validation rules", () => {
     ]);
   });
 
-  function workspacesWithForged(adapter: ExceptionAdapter): readonly WorkspaceArchitecture[] {
-    return architectureManifest.workspaces.map((workspace) =>
-      workspace.name === "apps/tool-bridge"
-        ? { ...workspace, exceptionAdapters: [...workspace.exceptionAdapters, adapter] }
-        : workspace,
-    );
-  }
-
-  test("rejects a non-Core generic adapter appended outside the approved global catalog", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata.",
-    );
-    const forgedManifest: ArchitectureManifest = {
+  test("rejects exception adapters that the approved digest does not cover", () => {
+    const withBridgeAdapters = (
+      change: (adapters: readonly ExceptionAdapter[]) => readonly ExceptionAdapter[],
+    ): ArchitectureManifest => ({
       ...architectureManifest,
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
+      workspaces: architectureManifest.workspaces.map((workspace) =>
+        workspace.name === "apps/tool-bridge"
+          ? { ...workspace, exceptionAdapters: change(workspace.exceptionAdapters) }
+          : workspace,
+      ),
+    });
+    const forged = signalHostAdapter("client.ts", "captureBridgeFailure", "Fixture host signal.");
 
-    expect(() => assertArchitectureManifestIntegrity(forgedManifest)).toThrow(
-      "is not an exact member of the approved global catalog",
-    );
-  });
-
-  test("rejects copied generic adapter approval when the required digest is omitted", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata and approval.",
-    );
-    const forgedManifest = {
-      version: architectureManifest.version,
-      approvedExceptionAdapters: [
-        ...architectureManifest.approvedExceptionAdapters,
-        fixtureExceptionApproval(forgedAdapter, "apps/tool-bridge"),
+    for (const [change, message] of [
+      [(adapters) => [...adapters, forged], "differ from the approved digest"],
+      [(adapters) => adapters.slice(1), "differ from the approved digest"],
+      [
+        (adapters) => adapters.map((adapter) => ({ ...adapter, reason: "Changed reason." })),
+        "differ from the approved digest",
       ],
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
-
-    expect(() =>
-      // @ts-expect-error catalog and digest are an inseparable manifest contract
-      assertArchitectureManifestIntegrity(forgedManifest),
-    ).toThrow("must declare the approved global catalog and its exact digest");
-  });
-
-  test("rejects appended registration and approval when the catalog digest is stale", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata and approval with stale digest.",
-    );
-    const forgedManifest: ArchitectureManifest = {
-      ...architectureManifest,
-      approvedExceptionAdapters: [
-        ...architectureManifest.approvedExceptionAdapters,
-        fixtureExceptionApproval(forgedAdapter, "apps/tool-bridge"),
+      [
+        (adapters) => [...adapters, ...adapters.slice(0, 1)],
+        "Duplicate exception adapter registration",
       ],
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
-
-    expect(() => assertArchitectureManifestIntegrity(forgedManifest)).toThrow(
-      "Approved global exception adapter catalog digest mismatch",
-    );
+    ] satisfies [Parameters<typeof withBridgeAdapters>[0], string][]) {
+      expect(() => assertArchitectureManifestIntegrity(withBridgeAdapters(change))).toThrow(
+        message,
+      );
+    }
   });
 
   test("resolves imported schemas and aliases but permits registered decoder ownership", async () => {
@@ -1032,10 +924,7 @@ describe.concurrent("failure flow rules", () => {
     });
     const verify = async (exportName: string): Promise<void> => {
       const adapter = observer(exportName);
-      await analyze(
-        { ...BASE_WORKSPACE, exceptionAdapters: [adapter] },
-        { analysis: { approvedExceptionAdapters: [fixtureExceptionApproval(adapter)] } },
-      );
+      await analyze({ ...BASE_WORKSPACE, exceptionAdapters: [adapter] });
     };
 
     await Promise.all([
@@ -1305,29 +1194,11 @@ describe.concurrent("Stage 2 union rules", () => {
         { identity: { module: "domain.ts", exportName: "<module>" }, reason: "broad" },
       ],
     });
-    expect(() =>
-      assertArchitectureManifestIntegrity({
-        version: 1,
-        approvedExceptionAdapters: architectureManifest.approvedExceptionAdapters,
-        approvedExceptionAdapterCatalogSha256:
-          architectureManifest.approvedExceptionAdapterCatalogSha256,
-        workspaces: [
-          {
-            ...BASE_WORKSPACE,
-            ruleZones: PERMANENT_RULE_ZONES,
-            exceptionAdapters: [
-              {
-                identity: { module: "adapter.ts", exportName: "signalFailure" },
-                category: "result-to-framework",
-                externalApi: { package: "fixture", exportName: "host failure contract" },
-                direction: "signal-host",
-                reason: "",
-              },
-            ],
-          },
-        ],
-      }),
-    ).toThrow("reason must be nonempty");
+    expectManifestError("reason must be nonempty", {
+      ...BASE_WORKSPACE,
+      ruleZones: PERMANENT_RULE_ZONES,
+      exceptionAdapters: [signalHostAdapter("adapter.ts", "signalFailure", "")],
+    });
   });
 });
 
@@ -2409,7 +2280,7 @@ describe.concurrent("permanent architecture governance", () => {
     }
   });
 
-  test("retains critical exact exception registrations and approvals", () => {
+  test("retains critical exact exception registrations", () => {
     const registrations = new Set(
       architectureManifest.workspaces.flatMap((workspace) =>
         workspace.exceptionAdapters.map(
@@ -2418,19 +2289,12 @@ describe.concurrent("permanent architecture governance", () => {
         ),
       ),
     );
-    const approvals = new Set(
-      architectureManifest.approvedExceptionAdapters.map(
-        ({ workspace, callable, category, externalApi, mode }) =>
-          `${workspace}/${callable.module}#${callable.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${mode}`,
-      ),
-    );
     const required = [
       "packages/surface-contracts/src/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
     ];
 
     for (const identity of required) {
       expect(registrations).toContain(identity);
-      expect(approvals).toContain(identity);
     }
 
     for (const stale of [
@@ -2441,7 +2305,6 @@ describe.concurrent("permanent architecture governance", () => {
       "packages/plugin-runtime/define-server-tool.ts#adaptServerToolDispatchResultToHost",
     ]) {
       expect([...registrations].some((registration) => registration.startsWith(stale))).toBeFalse();
-      expect([...approvals].some((approval) => approval.startsWith(stale))).toBeFalse();
     }
   });
 

@@ -2,11 +2,7 @@ import path from "node:path";
 
 import { buildAnalyzer } from "./build.ts";
 import type { ArchitectureManifest } from "./manifest.ts";
-import {
-  APPROVED_EXCEPTION_ADAPTER_CATALOG,
-  architectureManifest,
-  assertArchitectureManifestIntegrity,
-} from "./manifest.ts";
+import { architectureManifest, assertArchitectureManifestIntegrity } from "./manifest.ts";
 import type { ArchitectureDiagnostic } from "./model.ts";
 import {
   type AnalysisOptions,
@@ -48,8 +44,6 @@ export function planWorkspaceAnalyses(
       ),
       scanAllProductionModules: true,
     },
-    approvedExceptionAdapters:
-      manifest.approvedExceptionAdapters ?? APPROVED_EXCEPTION_ADAPTER_CATALOG,
     signalHosts: workspaces.flatMap(({ packageName, exceptionAdapters }) =>
       exceptionAdapters
         .filter(({ direction }) => direction === "signal-host")

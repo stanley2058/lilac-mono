@@ -1,9 +1,6 @@
 use crate::cx::{Cx, Fallible};
 use crate::identity::{NodeIdentity, expression_name, identity_matches, identity_owns};
-use crate::model::{
-    ApprovedExceptionAdapter, CompatibilitySink, ExceptionAdapter, ExternalSymbolIdentity,
-    SymbolIdentity,
-};
+use crate::model::{CompatibilitySink, ExceptionAdapter, ExternalSymbolIdentity, SymbolIdentity};
 use crate::registry::{function_has_implementation, is_implemented_callable};
 use crate::ts::*;
 use crate::types::{BETTER_RESULT, is_default_library_declaration};
@@ -82,15 +79,6 @@ fn declaration_references_package(declaration: Node, package: &str) -> bool {
         .and_then(|imported| imported.strip_prefix(package))
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     imports_package || file_path(declaration).contains(&format!("/node_modules/{package}/"))
-}
-
-fn adapter_matches_approval(
-    adapter: &ExceptionAdapter,
-    approval: &ApprovedExceptionAdapter,
-) -> bool {
-    adapter.category == approval.category
-        && adapter.external_api == approval.external_api
-        && adapter.reason == approval.reason
 }
 
 /// Drops the numbers that tell callbacks with equal paths apart.
@@ -370,33 +358,26 @@ impl Cx<'_> {
     fn has_recognizable_external_api(
         &mut self,
         adapter: &ExceptionAdapter,
-        approval: &ApprovedExceptionAdapter,
         declaration: Node,
     ) -> bool {
         let package = adapter.external_api.package.as_str();
         let export_name = adapter.external_api.export_name.as_str();
         let direction = adapter.direction.as_str();
-        match approval.relationship.as_str() {
-            "language-runtime" => match package {
-                "global" if export_name == LANGUAGE_HOST_FAILURE_SIGNAL => {
-                    self.callable_has_exception_relationship(declaration, direction)
-                }
-                "global" => !export_name.trim().is_empty(),
-                "Intl" => self.callable_references_date_time_format(declaration),
-                _ => false,
-            },
-            "panic-brand" => {
-                package == BETTER_RESULT
-                    && export_name == PANIC_CHECK
-                    && direction == OBSERVE_PANIC
+        match (package, export_name) {
+            ("global", LANGUAGE_HOST_FAILURE_SIGNAL) => {
+                self.callable_has_exception_relationship(declaration, direction)
+            }
+            ("global", _) => !export_name.trim().is_empty(),
+            ("Intl", _) => self.callable_references_date_time_format(declaration),
+            (BETTER_RESULT, PANIC_CHECK) => {
+                direction == OBSERVE_PANIC
                     && self.callable_has_exception_relationship(declaration, direction)
             }
-            "host-contract" => direction == SIGNAL_HOST,
-            "external-package" => {
+            _ if direction == SIGNAL_HOST && adapter.category != "compatibility" => true,
+            _ => {
                 package != self.ws.package_name
                     && self.callable_references_package(declaration, package)
             }
-            _ => false,
         }
     }
 
@@ -454,20 +435,6 @@ impl Cx<'_> {
     }
 
     fn check_exception_adapter(&mut self, adapter: &'static ExceptionAdapter) -> Fallible {
-        let workspace = self.ws;
-        let analysis = self.shared.analysis;
-        let approval = analysis
-            .approved_exception_adapters
-            .iter()
-            .rfind(|approval| {
-                approval.workspace == workspace.name
-                    && approval.callable == adapter.identity
-                    && approval.mode == adapter.direction
-            })
-            .filter(|approval| adapter_matches_approval(adapter, approval));
-        let Some(approval) = approval else {
-            return Err("is not an exact member of the approved global catalog.".to_owned());
-        };
         if adapter.identity.export_name == "<module>" {
             return Err("is not an exact callable identity.".to_owned());
         }
@@ -478,7 +445,7 @@ impl Cx<'_> {
                 declarations.len(),
             ));
         };
-        if !self.has_recognizable_external_api(adapter, approval, declaration) {
+        if !self.has_recognizable_external_api(adapter, declaration) {
             return Err("has no recognizable externalApi or host relationship.".to_owned());
         }
         if !self.callable_has_exception_relationship(declaration, &adapter.direction) {

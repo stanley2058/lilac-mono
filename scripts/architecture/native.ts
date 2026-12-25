@@ -2,7 +2,6 @@ import path from "node:path";
 
 import { ANALYZER_BINARY, ANALYZER_TARGET } from "./build.ts";
 import type {
-  ApprovedExceptionAdapter,
   BlobStorageArchitecturePolicy,
   SymbolIdentity,
   WorkspaceArchitecture,
@@ -38,7 +37,6 @@ export interface WorkspaceAnalysis {
   readonly packageRoots: readonly WorkspacePackageRoot[];
   readonly eventDeliveryApiPackages: readonly string[];
   readonly persistence: ActivePersistenceInfrastructure;
-  readonly approvedExceptionAdapters: readonly ApprovedExceptionAdapter[];
   /** Callables of every workspace that signal a host failure. */
   readonly signalHosts: readonly PackageIdentity[];
 }

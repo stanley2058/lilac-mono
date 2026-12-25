@@ -1,12 +1,5 @@
 export type PreciseExceptionIdentity = readonly [module: string, exportName: string];
 
-export const CORE_FATAL_SIGNAL_IDENTITIES = [
-  [
-    "packages/surface-discord/src/discord-adapter.ts",
-    "DiscordAdapter.reportDetachedPanic.queueMicrotask.<callback@1>",
-  ],
-] as const;
-
 export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/agent/claude-composition.ts", "canonicalClaudeExecutionCwd"],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "bridgeBusToAdapter.startRelay"],

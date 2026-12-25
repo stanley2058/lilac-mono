@@ -104,7 +104,6 @@ pub struct Analysis {
     pub package_roots: Vec<PackageRoot>,
     pub event_delivery_api_packages: Vec<String>,
     pub persistence: ActivePersistenceInfrastructure,
-    pub approved_exception_adapters: Vec<ApprovedExceptionAdapter>,
     /// Callables of every workspace that signal a host failure.
     pub signal_hosts: Vec<PackageIdentity>,
 }
@@ -216,19 +215,6 @@ pub struct ExceptionAdapter {
     pub category: String,
     pub external_api: ExternalSymbolIdentity,
     pub direction: String,
-    pub reason: String,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovedExceptionAdapter {
-    pub workspace: String,
-    pub callable: SymbolIdentity,
-    pub category: String,
-    pub external_api: ExternalSymbolIdentity,
-    pub mode: String,
-    pub relationship: String,
-    pub reason: String,
 }
 
 #[derive(Deserialize)]
