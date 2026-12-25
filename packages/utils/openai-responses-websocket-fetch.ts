@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import type { ResponsesTransportMode } from "./env";
@@ -95,55 +95,11 @@ export function signalResponsesStreamError<T>(
   controller.error(error);
 }
 
-type CapturedResponsesFailure =
-  | { readonly kind: "panic"; readonly panic: import("better-result").Panic }
-  | { readonly kind: "error"; readonly error: Error };
-
-type CapturedResponsesResult<T> =
-  | { readonly kind: "value"; readonly value: T }
-  | CapturedResponsesFailure;
-
-function captureResponsesFailure(restoreCause: () => unknown): CapturedResponsesFailure {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  return panic
-    ? { kind: "panic", panic }
-    : {
-        kind: "error",
-        error:
-          cause instanceof Error
-            ? cause
-            : new Error(
-                typeof cause === "object" && cause !== null
-                  ? "Opaque Responses stream failure"
-                  : String(cause),
-              ),
-      };
-}
-
-function settleResponsesResult<T>(
-  result: ResultType<T, { readonly restoreCause: () => unknown }>,
-): CapturedResponsesResult<T> {
-  return result.match<CapturedResponsesResult<T>>({
-    ok: (value) => ({ kind: "value", value }),
-    err: ({ restoreCause }) => captureResponsesFailure(restoreCause),
-  });
-}
-
-function responsesFailureError(failure: CapturedResponsesFailure): Error {
-  return failure.kind === "panic" ? failure.panic : failure.error;
-}
-
-function captureResponsesSyncFailure(effect: () => void): CapturedResponsesFailure | null {
-  const captured = Result.try({
-    try: effect,
-    catch: (cause) => ({ restoreCause: () => cause }),
-  });
-  const outcome = settleResponsesResult(captured);
-  return outcome.kind === "value" ? null : outcome;
+function captureResponsesFailure(cause: unknown): Error {
+  if (cause instanceof Error) return cause;
+  return new Error(
+    typeof cause === "object" && cause !== null ? "Opaque Responses stream failure" : String(cause),
+  );
 }
 
 type ResponsesContinuationCacheEntry = {
@@ -192,7 +148,7 @@ export function createOpenAIResponsesWebSocketFetch(
   const sockets = new Set<WebSocket>();
   const dedicatedConnects = new Set<AbortController>();
   let ws: WebSocket | null = null;
-  let connecting: Promise<ResultType<WebSocket, CapturedResponsesFailure>> | null = null;
+  let connecting: Promise<ResultType<WebSocket, Error>> | null = null;
   let connectingAbortController: AbortController | null = null;
   let connectingKey: string | null = null;
   let reusableBusy = false;
@@ -337,14 +293,12 @@ export function createOpenAIResponsesWebSocketFetch(
     socketUrl: string,
     headers: Record<string, string>,
     signal?: AbortSignal,
-  ): Promise<ResultType<WebSocket, CapturedResponsesFailure>> {
+  ): Promise<ResultType<WebSocket, Error>> {
     const captured = await Result.tryPromise({
       try: () => connectOpenAIResponsesWebSocket({ url: socketUrl, headers, signal }),
-      catch: (cause) => ({ restoreCause: () => cause }),
+      catch: captureResponsesFailure,
     });
-    const outcome = settleResponsesResult(captured);
-    if (outcome.kind !== "value") return Result.err(outcome);
-    return outcome.value.mapError((failure) => captureResponsesFailure(() => failure.error));
+    return captured.andThen((connected) => connected.mapError((failure) => failure.error));
   }
 
   function getConnectionKey(socketUrl: string, headers: Record<string, string>): string {
@@ -357,7 +311,7 @@ export function createOpenAIResponsesWebSocketFetch(
     socketUrl: string,
     headers: Record<string, string>,
     signal?: AbortSignal,
-  ): Promise<ResultType<WebSocket, CapturedResponsesFailure>> {
+  ): Promise<ResultType<WebSocket, Error>> {
     const key = getConnectionKey(socketUrl, headers);
 
     if (ws?.readyState === WEBSOCKET_OPEN_STATE && connectionHeadersKey === key) {
@@ -384,7 +338,7 @@ export function createOpenAIResponsesWebSocketFetch(
       const connected = captureResultOutcome(
         await connectWebSocket(socketUrl, headers, connectionSignal),
       );
-      let result: ResultType<WebSocket, CapturedResponsesFailure>;
+      let result: ResultType<WebSocket, Error>;
       if (!connected.ok) {
         result = Result.err(connected.error);
       } else {
@@ -483,7 +437,7 @@ export function createOpenAIResponsesWebSocketFetch(
     const connectOutcome = captureResultOutcome(connected);
     if (!connectOutcome.ok) {
       if (useReusableConnection) reusableBusy = false;
-      const connectionError = responsesFailureError(connectOutcome.error);
+      const connectionError = connectOutcome.error;
       if (signal?.aborted) throw projectResponsesStreamError(signal.reason);
       if (options.mode === "auto") {
         reportAutoFallback({
@@ -742,26 +696,19 @@ export function createOpenAIResponsesWebSocketFetch(
                     controller.close();
                   }
                 },
-                catch: (cause) => ({ restoreCause: () => cause }),
+                catch: captureResponsesFailure,
               });
-              const handledOutcome = settleResponsesResult(handled);
-              if (handledOutcome.kind === "value") return;
-              const error = responsesFailureError(handledOutcome);
-              canPersistContinuation = false;
-              cleanup({ closeConnection: true });
-              if (useReusableConnection) {
-                storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-              }
-              const signalled = Result.try({
-                try: () => signalResponsesStreamError(controller, error),
-                catch: (cause) => ({ restoreCause: () => cause }),
-              });
-              const signalOutcome = settleResponsesResult(signalled);
-              if (signalOutcome.kind !== "value") {
-                return Promise.reject(responsesFailureError(signalOutcome));
-              }
-              return;
+              if (handled.isErr()) failFrame(handled.error);
             })();
+          };
+
+          const failFrame = (error: Error) => {
+            canPersistContinuation = false;
+            cleanup({ closeConnection: true });
+            if (useReusableConnection) {
+              storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
+            }
+            signalResponsesStreamError(controller, error);
           };
 
           const onError = (event: Event) => {
@@ -1564,21 +1511,15 @@ function maybeNormalizeResponsesSseResponse(input: {
   let sawTerminalEvent = false;
   let released = false;
 
-  const releaseReader = (): CapturedResponsesFailure | null => {
-    if (released) return null;
+  const releaseReader = () => {
+    if (released) return;
     released = true;
-    return captureResponsesSyncFailure(() => reader.releaseLock());
+    settleSyncResult(() => reader.releaseLock());
   };
 
-  const signalFailureAndRelease = (
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    primaryFailure: CapturedResponsesFailure,
-  ): CapturedResponsesFailure | null => {
-    const signalFailure = captureResponsesSyncFailure(() =>
-      signalResponsesStreamError(controller, responsesFailureError(primaryFailure)),
-    );
+  const failStream = (controller: ReadableStreamDefaultController<Uint8Array>, error: Error) => {
+    settleSyncResult(() => signalResponsesStreamError(controller, error));
     releaseReader();
-    return signalFailure;
   };
 
   const flushFrame = (controller: ReadableStreamDefaultController<Uint8Array>, frame: string) => {
@@ -1595,83 +1536,61 @@ function maybeNormalizeResponsesSseResponse(input: {
       while (true) {
         const read = await Result.tryPromise({
           try: () => reader.read(),
-          catch: (cause) => ({ restoreCause: () => cause }),
+          catch: captureResponsesFailure,
         });
-        const readOutcome = settleResponsesResult(read);
-        if (readOutcome.kind !== "value") {
-          signalFailureAndRelease(controller, readOutcome);
+        if (read.isErr()) {
+          failStream(controller, read.error);
           return;
         }
+        const { value, done } = read.value;
 
         let emittedFrame = false;
         const processed = Result.try({
           try: () => {
-            const { value, done } = readOutcome.value;
-            if (!done && value) {
-              for (const frame of splitter.push(decoder.decode(value, { stream: true }))) {
-                flushFrame(controller, frame);
-                emittedFrame = true;
-              }
+            if (done || !value) return;
+            for (const frame of splitter.push(decoder.decode(value, { stream: true }))) {
+              flushFrame(controller, frame);
+              emittedFrame = true;
             }
-            return done;
           },
-          catch: (cause) => ({ restoreCause: () => cause }),
+          catch: captureResponsesFailure,
         });
-        const processedOutcome = settleResponsesResult(processed);
-        if (processedOutcome.kind !== "value") {
-          signalFailureAndRelease(controller, processedOutcome);
+        if (processed.isErr()) {
+          failStream(controller, processed.error);
           return;
         }
-        if (processedOutcome.value) break;
+        if (done) break;
         if (emittedFrame) return;
       }
 
       const completed = Result.try({
-        try: () => {
-          flushFrame(controller, splitter.rest() + decoder.decode());
-        },
-        catch: (cause) => ({ restoreCause: () => cause }),
+        try: () => flushFrame(controller, splitter.rest() + decoder.decode()),
+        catch: captureResponsesFailure,
       });
-      const completedOutcome = settleResponsesResult(completed);
-      if (completedOutcome.kind !== "value") {
-        signalFailureAndRelease(controller, completedOutcome);
+      if (completed.isErr()) {
+        failStream(controller, completed.error);
         return;
       }
 
       if (!sawTerminalEvent) {
-        const primaryFailure = captureResponsesFailure(
-          () => new Error("Response stream ended before a terminal response event"),
-        );
-        signalFailureAndRelease(controller, primaryFailure);
+        failStream(controller, new Error("Response stream ended before a terminal response event"));
         return;
       }
 
-      const releaseFailure = releaseReader();
-      if (releaseFailure) {
-        const signalFailure = captureResponsesSyncFailure(() =>
-          signalResponsesStreamError(controller, responsesFailureError(releaseFailure)),
-        );
-        void signalFailure;
-        return;
-      }
-      const closeFailure = captureResponsesSyncFailure(() => controller.close());
-      if (closeFailure) {
-        const signalFailure = captureResponsesSyncFailure(() =>
-          signalResponsesStreamError(controller, responsesFailureError(closeFailure)),
-        );
-        void signalFailure;
-      }
+      const closed = Result.try({
+        try: () => {
+          released = true;
+          reader.releaseLock();
+          controller.close();
+        },
+        catch: captureResponsesFailure,
+      });
+      if (closed.isErr()) failStream(controller, closed.error);
     },
     cancel(reason) {
-      const cancelled = Result.try({
-        try: () => reader.cancel(reason),
-        catch: (cause) => ({ restoreCause: () => cause }),
-      });
-      const cancelledOutcome = settleResponsesResult(cancelled);
-      const releaseFailure = releaseReader();
-      if (cancelledOutcome.kind !== "value") return;
-      void releaseFailure;
-      return cancelledOutcome.value;
+      const cancelled = settleSyncResult(() => reader.cancel(reason));
+      releaseReader();
+      return cancelled.kind === "value" ? cancelled.value : undefined;
     },
   });
 
