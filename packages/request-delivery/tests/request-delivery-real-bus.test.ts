@@ -151,9 +151,7 @@ describe("durable request delivery through Redis and SQLite", () => {
           async (message) => {
             expect(message.type).toBe(lilacEventTypes.CmdRequestMessage);
             expect(message.data.requestDeliveryId).toBe(request.requestDeliveryId);
-            const accepted = requireBusOk(
-              await fixture.coordinator.handleDelivery(request.requestDeliveryId),
-            );
+            const accepted = await fixture.coordinator.handleDelivery(request.requestDeliveryId);
             expect(accepted.disposition).toBe("accepted");
             requireBusOk(
               await fixture.coordinator.terminalize({
@@ -210,8 +208,8 @@ describe("durable request delivery through Redis and SQLite", () => {
           "cmd.request",
           { mode: "work", subscriptionId: "accepted-recovery", startFrom: "beginning" },
           async (message) => {
-            const accepted = requireBusOk(
-              await fixture.coordinator.handleDelivery(message.data.requestDeliveryId),
+            const accepted = await fixture.coordinator.handleDelivery(
+              message.data.requestDeliveryId,
             );
             expect(accepted.disposition).toBe("accepted");
             return Result.ok(undefined);
@@ -241,9 +239,7 @@ describe("durable request delivery through Redis and SQLite", () => {
         );
         expect(recovery).toMatchObject({ resumed: 1, failures: [] });
         expect(resumed).toEqual([request.requestDeliveryId]);
-        expect(
-          requireBusOk(await restarted.coordinator.handleDelivery(request.requestDeliveryId)),
-        ).toEqual({
+        expect(await restarted.coordinator.handleDelivery(request.requestDeliveryId)).toEqual({
           disposition: "commit",
           reason: "already-accepted",
         });

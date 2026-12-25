@@ -405,11 +405,6 @@ async function persistProviderMessage(input: {
   const decoded = decodeProviderMessageForPersistence(input.message);
   if (decoded.isErr()) return Result.err(decoded.error);
   const providerMessage = decoded.value;
-  if (providerMessage === null) {
-    return Result.err(
-      new StoredMessageProjectionError({ message: "Provider message decoding returned no value" }),
-    );
-  }
   if (typeof providerMessage.content === "string") {
     return projectStoredMessagesV1([providerMessage]).map((messages) => messages[0]!);
   }
@@ -609,9 +604,6 @@ async function materializeBlobPart(input: {
     return Result.err(materializationFailure("open", opened.error.message));
   }
   const read = opened.value;
-  if (read === null) {
-    return Result.err(materializationFailure("open", "Blob storage returned no readable object"));
-  }
   return (await materializeBlobRead(read)).mapError((error) =>
     materializationFailure("read", error.message),
   );
@@ -808,20 +800,6 @@ function omittedMediaParts(part: StoredResourcePartV1): object[] {
   ];
 }
 
-function resourceAccessDecision<T>(
-  result: ResultType<T, ResourceAccessError>,
-):
-  | { readonly kind: "value"; readonly value: T }
-  | { readonly kind: "error"; readonly error: ResourceAccessError } {
-  return result.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "error"; readonly error: ResourceAccessError }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
-}
-
 function expectedResourceErrorParts(input: {
   readonly marker: object;
   readonly part: StoredResourcePartV1;
@@ -858,8 +836,8 @@ async function materializeStoredResource(input: {
     ];
   }
 
-  const described = resourceAccessDecision(input.resourceAccess.describe(input.part.uri));
-  if (described.kind === "error") {
+  const described = input.resourceAccess.describe(input.part.uri);
+  if (described.isErr()) {
     return expectedResourceErrorParts({
       marker,
       part: input.part,
@@ -887,17 +865,15 @@ async function materializeStoredResource(input: {
     return [marker, ...resourceInlineGuidance({ part: input.part, code: "unsupported_provider" })];
   }
 
-  const opened = resourceAccessDecision(
-    await input.resourceAccess.open(input.part.uri, {
-      maxBytes: isInlineMediaKind(detectedKind)
-        ? RESOURCE_MEDIA_INLINE_MAX_BYTES
-        : RESOURCE_MODEL_INLINE_MAX_BYTES,
-      modelImage: input.target.supportsImage,
-      supportsStaticGif: input.target.supportsStaticGif,
-      expected: "any",
-    }),
-  );
-  if (opened.kind === "error") {
+  const opened = await input.resourceAccess.open(input.part.uri, {
+    maxBytes: isInlineMediaKind(detectedKind)
+      ? RESOURCE_MEDIA_INLINE_MAX_BYTES
+      : RESOURCE_MODEL_INLINE_MAX_BYTES,
+    modelImage: input.target.supportsImage,
+    supportsStaticGif: input.target.supportsStaticGif,
+    expected: "any",
+  });
+  if (opened.isErr()) {
     if (knownKind === "image" && opened.error._tag === "ResourceTooLarge")
       return omittedImageParts(input.part);
     if (isInlineMediaKind(detectedKind) && opened.error._tag === "ResourceTooLarge")
@@ -938,8 +914,8 @@ async function materializeStoredResource(input: {
     return omittedMediaParts(input.part);
   }
 
-  const consumed = resourceAccessDecision(await consumeVerifiedResourceRead(read));
-  if (consumed.kind === "error") {
+  const consumed = await consumeVerifiedResourceRead(read);
+  if (consumed.isErr()) {
     return expectedResourceErrorParts({
       marker,
       part: input.part,
@@ -1086,18 +1062,8 @@ async function materializeStoredMessage(input: {
   const content: object[] = [];
   for (const part of input.message.content) {
     const materialized = await materializeStoredPart({ ...input, part });
-    const decision = materialized.match<
-      | { readonly kind: "value"; readonly value: object[] }
-      | {
-          readonly kind: "error";
-          readonly error: StoredMessageMaterializationError;
-        }
-    >({
-      ok: (value) => ({ kind: "value", value }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (decision.kind === "error") return Result.err(decision.error);
-    content.push(...decision.value);
+    if (materialized.isErr()) return Result.err(materialized.error);
+    content.push(...materialized.value);
   }
   const decoded = modelMessageSchema.safeParse({ ...input.message, content });
   if (decoded.success) return Result.ok(decoded.data);
@@ -1119,13 +1085,6 @@ export async function materializeStoredMessagesV1(input: {
   const projected = projectStoredMessagesV1(input.messages);
   if (projected.isErr()) return Result.err(projected.error);
   const messages = projected.value;
-  if (messages === null) {
-    return Result.err(
-      new StoredMessageProjectionError({
-        message: "Stored messages could not be projected",
-      }),
-    );
-  }
 
   const output: ModelMessage[] = [];
   const cache = new Map<

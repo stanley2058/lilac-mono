@@ -65,8 +65,9 @@ import {
   decodeResourceRecordRow as decodePersistedResourceRecordRow,
   decodeSurfaceMessageLinkRow as decodePersistedSurfaceMessageLinkRow,
   decodeTranscriptCompactionContext as decodePersistedTranscriptCompactionContext,
-  decodeTranscriptMessages as decodePersistedTranscriptMessages,
   decodeTranscriptRow as decodePersistedTranscriptRow,
+  CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  CORE_TRANSCRIPT_DIGEST_VERSION,
   defaultStoredBlobFilename,
   hashCanonicalStoredMessagesV2,
   normalizeResourceCacheV1,
@@ -77,6 +78,12 @@ import {
   StoredMessageValidationError,
   TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
   type CompactionCheckpointMeta as PersistedCompactionCheckpointMeta,
+  type CoreNamedClaudeAttemptRow,
+  type CoreNamedClaudeBindingRow,
+  type CoreOwnedBlobRow,
+  type CorePrimaryClaudeAttemptRow,
+  type CorePrimaryClaudeBindingRow,
+  type CoreProjectionSourceFact,
   type CoreStoredLineageManifestV2,
   type DecodedCoreNamedClaudeAttemptRow,
   type DecodedCoreNamedClaudeBindingRow,
@@ -87,7 +94,6 @@ import {
   type DecodedDiscoveryRecordRow,
   type DecodedRecentAgentWriteRow,
   type DecodedSurfaceMessageLinkRow,
-  type DecodedTranscriptBlobMetricsRow,
   type DecodedTranscriptCountRow,
   type DecodedTranscriptForeignKeyFailureRow,
   type DecodedTranscriptMigrationVersionRow,
@@ -111,7 +117,14 @@ const MAX_DEFERRED_TRANSCRIPT_EVENTS = 128;
 const TRANSCRIPT_OWNED_BLOB_RESERVATION_MS = 5 * 60 * 1_000;
 const CORE_OWNED_BLOB_DELETION_CLAIM_LEASE_MS = 30 * 60 * 1_000;
 
-export type { CoreStoredLineageManifestV2 } from "./transcript-persistence-codec";
+export {
+  COMPACTION_CHECKPOINT_FORMAT_VERSION,
+  CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  CORE_TRANSCRIPT_DIGEST_VERSION,
+  type CorePrimaryClaudeBindingRow,
+  type CoreProjectionSourceFact,
+  type CoreStoredLineageManifestV2,
+} from "./transcript-persistence-codec";
 
 function decodeTranscriptCompactionContext(
   input: Parameters<typeof decodePersistedTranscriptCompactionContext>[0],
@@ -141,7 +154,6 @@ type TranscriptStoreRowOutputMap = {
   readonly "migration-version": DecodedTranscriptMigrationVersionRow;
   readonly "foreign-key-failure": DecodedTranscriptForeignKeyFailureRow;
   readonly count: DecodedTranscriptCountRow;
-  readonly "blob-metrics": DecodedTranscriptBlobMetricsRow;
   readonly "owned-blob": DecodedCoreOwnedBlobRow;
   readonly "named-binding": DecodedCoreNamedClaudeBindingRow;
   readonly "named-attempt": DecodedCoreNamedClaudeAttemptRow;
@@ -232,15 +244,9 @@ function collectStoredResourceIds(
         }),
     );
   const addUri = (uri: string): ResourceStoreFailure | null => {
-    const parsed = parseUri(uri).match<
-      | { readonly kind: "resource"; readonly resourceId: ResourceId }
-      | { readonly kind: "error"; readonly error: ResourceStoreFailure }
-    >({
-      ok: (resourceId) => ({ kind: "resource", resourceId }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (parsed.kind === "error") return parsed.error;
-    resourceIds.add(parsed.resourceId);
+    const parsed = parseUri(uri);
+    if (parsed.isErr()) return parsed.error;
+    resourceIds.add(parsed.value);
     return null;
   };
   for (const message of messages) {
@@ -304,163 +310,6 @@ export function collectStoredBlobReferences(
   }
   return Result.ok([...references.values()]);
 }
-
-export const CORE_SURFACE_PROJECTION_FORMAT_VERSION = 1 as const;
-export const CORE_TRANSCRIPT_DIGEST_VERSION = 2 as const;
-export type CoreProjectionSourceFact =
-  | null
-  | boolean
-  | number
-  | string
-  | CoreProjectionSourceFact[]
-  | { [key: string]: CoreProjectionSourceFact };
-
-type TranscriptRow = {
-  request_id: string;
-  session_id: string;
-  request_client: string;
-  created_ts: number;
-  updated_ts: number;
-  model_label: string | null;
-  final_text: string | null;
-  messages_json: string;
-  context_meta_json: string | null;
-  provider_state_json: string | null;
-  stable_named_request_client: string | null;
-  transcript_digest: string | null;
-  loaded_catalog_ids_json: string | null;
-};
-
-type CoreOwnedBlobRow = {
-  owner_id: string;
-  blob_ref_json: string;
-  media_type: string;
-  filename: string;
-  byte_length: number;
-  created_ts: number;
-  deletion_claim_ts: number | null;
-};
-
-type CoreSurfaceProjectionRow = {
-  request_client: string;
-  surface_id: string;
-  session_id: string;
-  message_id: string;
-  projection_format_version: number;
-  canonical_messages_json: string;
-  source_facts_json: string;
-  created_ts: number;
-};
-
-type CoreNamedClaudeBindingRow = {
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  binding_protocol_version: number;
-  provider_family: string;
-  terminal_request_id: string;
-  canonical_hash_version: number;
-  canonical_head_hash: string;
-  canonical_message_count: number;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  claude_session_id: string;
-  native_cwd: string;
-  native_last_modified: number;
-  native_context_tokens: number;
-  native_context_max_tokens: number;
-  last_model_specifier: string;
-  last_reasoning: string;
-  revision: number;
-  updated_ts: number;
-};
-
-type CoreNamedClaudeAttemptRow = {
-  product: string;
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  source_terminal_request_id: string | null;
-  source_canonical_head_hash: string | null;
-  source_canonical_message_count: number | null;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  request_id: string;
-  attempt_index: number;
-  candidate_session_id: string;
-  source_session_id: string | null;
-  expected_binding_revision: number | null;
-  state: string;
-  terminal_request_id: string | null;
-  terminal_canonical_head_hash: string | null;
-  terminal_canonical_message_count: number | null;
-  native_cwd: string | null;
-  native_last_modified: number | null;
-  native_context_tokens: number | null;
-  native_context_max_tokens: number | null;
-  last_model_specifier: string | null;
-  last_reasoning: string | null;
-  created_ts: number;
-  updated_ts: number;
-};
-
-export type CorePrimaryClaudeBindingRow = {
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  binding_protocol_version: number;
-  provider_family: string;
-  terminal_request_id: string | null;
-  lineage_version: number;
-  atom_count: number;
-  prefix_digest: string;
-  canonical_message_count: number;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  claude_session_id: string;
-  native_cwd: string;
-  native_last_modified: number;
-  native_context_tokens: number;
-  native_context_max_tokens: number;
-  last_model_specifier: string;
-  last_reasoning: string;
-  revision: number;
-  updated_ts: number;
-};
-
-type CorePrimaryClaudeAttemptRow = {
-  product: string;
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  source_lineage_version: number | null;
-  source_atom_count: number | null;
-  source_prefix_digest: string | null;
-  source_canonical_message_count: number | null;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  request_id: string;
-  attempt_index: number;
-  candidate_session_id: string;
-  source_session_id: string | null;
-  expected_binding_revision: number | null;
-  state: string;
-  terminal_request_id: string | null;
-  terminal_lineage_version: number | null;
-  terminal_atom_count: number | null;
-  terminal_prefix_digest: string | null;
-  terminal_canonical_message_count: number | null;
-  native_cwd: string | null;
-  native_last_modified: number | null;
-  native_context_tokens: number | null;
-  native_context_max_tokens: number | null;
-  last_model_specifier: string | null;
-  last_reasoning: string | null;
-  created_ts: number;
-  updated_ts: number;
-};
-
-export const COMPACTION_CHECKPOINT_FORMAT_VERSION = 1 as const;
 
 export type CompactionCheckpointMeta = PersistedCompactionCheckpointMeta;
 
@@ -554,95 +403,10 @@ export class CoreOwnedBlobIntegrityError extends Error {
   }
 }
 
-export type CoreNamedClaudeSessionBinding = {
-  readonly bindingProtocolVersion: 1;
-  readonly providerId: string;
-  readonly providerFamily: "claude-code";
-  readonly requestClient: AdapterPlatform;
-  readonly lilacSessionId: string;
-  readonly terminalRequestId: string;
-  readonly canonicalHashVersion: 2;
-  readonly canonicalHeadHash: string;
-  readonly canonicalMessageCount: number;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly claudeSessionId: string;
-  readonly nativeCwd: string;
-  readonly nativeLastModified: number;
-  readonly nativeContextTokens: number;
-  readonly nativeContextMaxTokens: number;
-  readonly lastModelSpecifier: string;
-  readonly lastReasoning: string;
-  readonly revision: number;
-  readonly updatedAt: number;
-};
-
-export type CoreNamedClaudeSessionAttempt = {
-  readonly product: "core-named";
-  readonly providerId: string;
-  readonly requestClient: AdapterPlatform;
-  readonly lilacSessionId: string;
-  readonly sourceTerminalRequestId: string | null;
-  readonly sourceCanonicalHeadHash: string | null;
-  readonly sourceCanonicalMessageCount: number | null;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly requestId: string;
-  readonly attemptIndex: number;
-  readonly candidateSessionId: string;
-  readonly sourceSessionId: string | null;
-  readonly expectedBindingRevision: number | null;
-  readonly state: "active" | "succeeded" | "failed" | "cancelled" | "uncertain";
-  readonly terminalRequestId: string | null;
-  readonly terminalCanonicalHeadHash: string | null;
-  readonly terminalCanonicalMessageCount: number | null;
-  readonly nativeCwd: string | null;
-  readonly nativeLastModified: number | null;
-  readonly nativeContextTokens: number | null;
-  readonly nativeContextMaxTokens: number | null;
-  readonly lastModelSpecifier: string | null;
-  readonly lastReasoning: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-};
-
-export type CorePrimaryClaudeSessionBinding = {
-  readonly bindingProtocolVersion: 1;
-  readonly providerId: string;
-  readonly providerFamily: "claude-code";
-  readonly requestClient: "discord";
-  readonly lilacSessionId: string;
-  readonly terminalRequestId: string;
-  readonly lineageVersion: 2;
-  readonly atomCount: number;
-  readonly prefixDigest: string;
-  readonly canonicalMessageCount: number;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly claudeSessionId: string;
-  readonly nativeCwd: string;
-  readonly nativeLastModified: number;
-  readonly nativeContextTokens: number;
-  readonly nativeContextMaxTokens: number;
-  readonly lastModelSpecifier: string;
-  readonly lastReasoning: string;
-  readonly revision: number;
-  readonly updatedAt: number;
-};
-
-export type CoreRetentionDiagnostics = {
-  readonly namedBindingCount: number;
-  readonly primaryBindingCount: number;
-  readonly activeAttemptCount: number;
-  readonly terminalAttemptCount: number;
-  readonly unverifiablePrimaryBindingCount: number;
-  readonly orphanSucceededAttemptCount: number;
-  readonly orphanManifestCount: number;
-  readonly unreferencedProjectionCount: number;
-  readonly ownedBlobBytes: number;
-  readonly unreferencedOwnedBlobCount: number;
-  readonly unreferencedOwnedBlobBytes: number;
-};
+export type CoreNamedClaudeSessionBinding = DecodedCoreNamedClaudeBindingRow;
+export type CoreNamedClaudeSessionAttempt = DecodedCoreNamedClaudeAttemptRow;
+export type CorePrimaryClaudeSessionBinding = DecodedCorePrimaryClaudeBindingRow;
+export type CorePrimaryClaudeSessionAttempt = DecodedCorePrimaryClaudeAttemptRow;
 
 export type TranscriptStoreLifecycleDiagnostic = (
   level: "debug" | "info" | "warn",
@@ -691,7 +455,6 @@ export class TranscriptRetainedByLineage extends TaggedError("TranscriptRetained
 type TranscriptTransactionOperation =
   | "save-request-transcript"
   | "admit-core-surface-projection"
-  | "save-core-primary-lineage-manifest"
   | "publish-core-named-claude-success"
   | "publish-core-primary-claude-success";
 
@@ -835,38 +598,6 @@ function classifyResourceSqliteDriverFailure(
     message: "Core resource SQLite operation failed",
   });
 }
-
-export type CorePrimaryClaudeSessionAttempt = {
-  readonly product: "core-primary";
-  readonly providerId: string;
-  readonly requestClient: "discord";
-  readonly lilacSessionId: string;
-  readonly sourceLineageVersion: 2 | null;
-  readonly sourceAtomCount: number | null;
-  readonly sourcePrefixDigest: string | null;
-  readonly sourceCanonicalMessageCount: number | null;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly requestId: string;
-  readonly attemptIndex: number;
-  readonly candidateSessionId: string;
-  readonly sourceSessionId: string | null;
-  readonly expectedBindingRevision: number | null;
-  readonly state: "active" | "succeeded" | "failed" | "cancelled" | "uncertain";
-  readonly terminalRequestId: string | null;
-  readonly terminalLineageVersion: 2 | null;
-  readonly terminalAtomCount: number | null;
-  readonly terminalPrefixDigest: string | null;
-  readonly terminalCanonicalMessageCount: number | null;
-  readonly nativeCwd: string | null;
-  readonly nativeLastModified: number | null;
-  readonly nativeContextTokens: number | null;
-  readonly nativeContextMaxTokens: number | null;
-  readonly lastModelSpecifier: string | null;
-  readonly lastReasoning: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-};
 
 export type ReserveCorePrimaryClaudeSessionAttempt = {
   readonly providerId: string;
@@ -1065,10 +796,6 @@ export type TranscriptStore = {
     filename: string;
   }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError>;
 
-  getCoreOwnedBlob?(input: {
-    ownerId: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError>;
-
   deleteCoreOwnedBlobIfUnreferenced?(input: { ownerId: string }): BlobRefV1 | null;
 
   maintainCoreOwnedBlobs?(input: {
@@ -1120,14 +847,6 @@ export type TranscriptStore = {
   ): ResultType<
     Pick<CoreStoredSurfaceSegment, "requestId" | "segmentIndex"> | null,
     TranscriptStoreReadError
-  >;
-
-  saveCorePrimaryLineageManifest?(input: {
-    requestId: string;
-    manifest: CoreLineageManifestV2;
-  }): ResultType<
-    CoreStoredLineageManifestV2,
-    TranscriptStoreReadError | CoreOwnedBlobIntegrityError | TranscriptTransactionConflict
   >;
 
   getCorePrimaryLineageManifest?(input: {
@@ -1242,11 +961,6 @@ export type TranscriptStore = {
     requestId: string;
     attemptIndex: number;
   }): CorePrimaryClaudeSessionAttempt | null;
-
-  getCoreRetentionDiagnostics?(): ResultType<
-    CoreRetentionDiagnostics,
-    TranscriptTransactionConflict
-  >;
 
   reserveCorePrimaryClaudeSessionAttempt?(
     input: ReserveCorePrimaryClaudeSessionAttempt,
@@ -1467,11 +1181,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     if (preparedMessages.isErr()) return Result.err(preparedMessages.error);
     const preparation = preparedMessages.value;
-    if (preparation === null) {
-      return Result.err(
-        new StoredMessageValidationError({ message: "Stored messages could not be prepared" }),
-      );
-    }
     const normalizedMessages = preparation.messages;
     const transcriptDigest = preparation.digest.hash;
     const resourceIds = preparation.resourceIds;
@@ -1483,7 +1192,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       : undefined;
     const lineageResult: ResultType<CoreStoredLineageManifestV2 | null, TranscriptStoreWriteError> =
       input.corePrimaryLineage
-        ? this.decodeCompleteCorePrimaryLineage(input.corePrimaryLineage, "save-request-transcript")
+        ? this.decodeCompleteCorePrimaryLineage(input.corePrimaryLineage)
         : Result.ok(null);
     if (lineageResult.isErr()) return Result.err(lineageResult.error);
     const lineage = lineageResult.value;
@@ -1498,16 +1207,14 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             requestClient: input.requestClient,
             sessionId: input.sessionId,
             createdAt: now,
-            operation: "save-request-transcript",
           }),
         )
       : Result.ok(null);
     if (preparedLineageResult.isErr()) return Result.err(preparedLineageResult.error);
     const preparedLineage = preparedLineageResult.value;
 
-    // Repair provider-shaped stringified assistant tool inputs into canonical object form so
-    // resumed sessions remain executable. Do not prune/compact tool outputs here; do that (if
-    // needed) only in the model-facing view right before sending.
+    // Do not prune/compact tool outputs here; do that (if needed) only in the model-facing view
+    // right before sending.
     const finalJson = JSON.stringify(normalizedMessages);
     const contextMetaJson = input.contextMeta ? JSON.stringify(input.contextMeta) : null;
     const providerStateJson = providerState ? JSON.stringify(providerState) : null;
@@ -1578,39 +1285,15 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             );
           }
           const references = this.replaceTranscriptResourceReferences(input.requestId, resourceIds);
-          const referenceDecision = references.match<
-            | { readonly kind: "retained" }
-            | { readonly kind: "error"; readonly error: ResourceStoreFailure }
-          >({
-            ok: () => ({ kind: "retained" }),
-            err: (error) => ({ kind: "error", error }),
-          });
-          if (referenceDecision.kind === "error") return Result.err(referenceDecision.error);
+          if (references.isErr()) return Result.err(references.error);
           for (const reference of blobReferences) {
             const retained = this.ensureTranscriptOwnedBlob(reference);
             if (retained.isErr()) return Result.err(retained.error);
           }
           this.replaceTranscriptBlobReferences(input.requestId, blobReferences);
           if (preparedLineage) {
-            const lineage = this.saveCorePrimaryLineageManifestInTransaction(
-              preparedLineage,
-              "save-request-transcript",
-            );
-            const lineageDecision = lineage.match<
-              | { readonly kind: "saved" }
-              | {
-                  readonly kind: "error";
-                  readonly error:
-                    | TranscriptTransactionPersistenceFailure
-                    | TranscriptTransactionConflict
-                    | CoreOwnedBlobIntegrityError
-                    | TranscriptStoreReadError;
-                }
-            >({
-              ok: () => ({ kind: "saved" }),
-              err: (error) => ({ kind: "error", error }),
-            });
-            if (lineageDecision.kind === "error") return Result.err(lineageDecision.error);
+            const lineage = this.saveCorePrimaryLineageManifestInTransaction(preparedLineage);
+            if (lineage.isErr()) return Result.err(lineage.error);
           }
           return Result.ok([]);
         };
@@ -1629,7 +1312,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         // Only a lineage-retained transcript needs the stored row for comparison.
         if (!digestIsRetained && !requestMetadataIsRetained) return persist();
         const existing = this.db
-          .query<TranscriptRow, [string]>(
+          .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                     final_text, messages_json, context_meta_json, provider_state_json,
                     stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -1637,36 +1320,18 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           )
           .get(input.requestId);
         if (!existing) return persist();
-        const existingTranscriptDecision = decodeTranscriptRow({
+        const decodedExisting = decodeTranscriptRow({
           row: existing,
           schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-        })
-          .mapError(deferTranscriptPersistenceFailure)
-          .match<
-            | {
-                readonly kind: "error";
-                readonly error: TranscriptTransactionPersistenceFailure;
-              }
-            | {
-                readonly kind: "decoded";
-                readonly value: DecodedTranscriptRow;
-              }
-          >({
-            err: (error) => ({ kind: "error", error }),
-            ok: (decoded) => ({ kind: "decoded", value: decoded.value }),
-          });
-        if (existingTranscriptDecision.kind === "error") {
-          return Result.err(existingTranscriptDecision.error);
-        }
+        }).mapError(deferTranscriptPersistenceFailure);
+        if (decodedExisting.isErr()) return Result.err(decodedExisting.error);
+        const existingTranscript = decodedExisting.value.value;
         const retainedByLineage = Boolean(
           (digestIsRetained &&
             (existing.transcript_digest !== transcriptDigest ||
-              !isDeepStrictEqual(
-                existingTranscriptDecision.value.loadedCatalogIds,
-                loadedCatalogIds,
-              ))) ||
+              !isDeepStrictEqual(existingTranscript.loadedCatalogIds, loadedCatalogIds))) ||
           (requestMetadataIsRetained &&
-            !isDeepStrictEqual(existingTranscriptDecision.value.providerState, providerState)),
+            !isDeepStrictEqual(existingTranscript.providerState, providerState)),
         );
         if (retainedByLineage) {
           return Result.err(
@@ -1901,14 +1566,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         )
         .get(resourceId),
     );
-    const decision = read.match<
-      | { readonly kind: "row"; readonly row: PersistedResourceRecordRow | null }
-      | { readonly kind: "error" }
-    >({
-      ok: (row) => ({ kind: "row", row }),
-      err: () => ({ kind: "error" }),
-    });
-    if (decision.kind === "error") {
+    if (read.isErr()) {
       return Result.err(
         new ResourceStoreFailure({
           operation: "get-retained-resource",
@@ -1916,8 +1574,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         }),
       );
     }
-    if (decision.row === null) return Result.ok(null);
-    return this.decodeResourceRecord(decision.row, "get-retained-resource");
+    if (read.value === null) return Result.ok(null);
+    return this.decodeResourceRecord(read.value, "get-retained-resource");
   }
 
   compareAndSwapCache(inputValue: {
@@ -2152,14 +1810,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         )
         .all(input.limit),
     );
-    const decision = read.match<
-      | { readonly kind: "rows"; readonly rows: readonly PersistedResourceRecordRow[] }
-      | { readonly kind: "error" }
-    >({
-      ok: (rows) => ({ kind: "rows", rows }),
-      err: () => ({ kind: "error" }),
-    });
-    if (decision.kind === "error") {
+    if (read.isErr()) {
       return Result.err(
         new ResourceStoreFailure({
           operation: "list-unretained-resources",
@@ -2168,7 +1819,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       );
     }
     const decodedRows: ResultType<ResourceRecordV1, ResourceStoreFailure>[] = [];
-    for (const row of decision.rows) {
+    for (const row of read.value) {
       decodedRows.push(this.decodeResourceRecord(row, "list-unretained-resources"));
     }
     return Result.all(decodedRows);
@@ -2284,18 +1935,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     }, this);
   }
 
-  getCoreOwnedBlob(inputValue: {
-    ownerId: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError> {
-    return Result.gen(function* (this: SqliteTranscriptStore) {
-      const ownerId = inputValue.ownerId;
-      const blob = yield* this.readCoreOwnedBlob(ownerId);
-      return blob
-        ? Result.ok(blob)
-        : Result.err(new CoreOwnedBlobIntegrityError(`Owned blob '${ownerId}' is missing`));
-    }, this);
-  }
-
   deleteCoreOwnedBlobIfUnreferenced(inputValue: { ownerId: string }): BlobRefV1 | null {
     const ownerId = inputValue.ownerId;
     const row = this.db
@@ -2364,9 +2003,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const decoded = decodeCoreOwnedBlobRow(row);
       if (decoded.isErr()) return Result.err(decoded.error);
       const ownedBlob = decoded.value;
-      if (ownedBlob === null) {
-        return Result.err(new CoreOwnedBlobIntegrityError("Owned blob decoding returned no value"));
-      }
       const claim = this.db.run(
         `UPDATE core_owned_blobs
          SET deletion_claim_ts = ?
@@ -2695,7 +2331,10 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const input = inputValue;
       const read = this.readFromSqlite("get-core-surface-projection", () => {
         const row = this.db
-          .query<CoreSurfaceProjectionRow, [AdapterPlatform, string, string, string, number]>(
+          .query<
+            PersistedCoreSurfaceProjectionRow,
+            [AdapterPlatform, string, string, string, number]
+          >(
             `SELECT * FROM core_surface_projections
          WHERE request_client = ? AND surface_id = ? AND session_id = ?
            AND message_id = ? AND projection_format_version = ?`,
@@ -2856,7 +2495,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return Result.gen(function* (this: SqliteTranscriptStore) {
       const read = this.readFromSqlite("prepare-request-transcript-transaction", () =>
         this.db
-          .query<TranscriptRow, [string]>(
+          .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                   final_text, messages_json, context_meta_json, provider_state_json,
                   stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -2904,7 +2543,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     readonly requestClient: AdapterPlatform;
     readonly sessionId: string;
     readonly createdAt: number;
-    readonly operation: "save-request-transcript" | "save-core-primary-lineage-manifest";
   }): ResultType<
     PreparedCorePrimaryLineageManifest,
     | TranscriptStoreReadError
@@ -2929,7 +2567,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (!isDeepStrictEqual(decoded.value, input.manifest)) {
           return Result.err(
             transactionConflict(
-              input.operation,
+              "save-request-transcript",
               "lineage-immutable",
               `Core primary lineage manifest '${input.requestId}' is immutable`,
             ),
@@ -2955,7 +2593,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (invalidReason) {
         return Result.err(
           transactionConflict(
-            input.operation,
+            "save-request-transcript",
             "lineage-invalid",
             `Core primary lineage manifest '${input.requestId}' is invalid: ${invalidReason}`,
           ),
@@ -2971,56 +2609,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         existingManifestJson: null,
       });
     }, this);
-  }
-
-  saveCorePrimaryLineageManifest(input: {
-    requestId: string;
-    manifest: CoreLineageManifestV2;
-  }): ResultType<
-    CoreStoredLineageManifestV2,
-    TranscriptStoreReadError | CoreOwnedBlobIntegrityError | TranscriptTransactionConflict
-  > {
-    const result = Result.gen(function* (this: SqliteTranscriptStore) {
-      const requestId = input.requestId;
-      const manifest = yield* this.decodeCompleteCorePrimaryLineage(
-        input.manifest,
-        "save-core-primary-lineage-manifest",
-      );
-      const owner = yield* this.readRequestTranscriptForTransactionPreparation(requestId);
-      if (!owner) {
-        return Result.err(
-          transactionConflict(
-            "save-core-primary-lineage-manifest",
-            "transcript-not-found",
-            `Request transcript '${requestId}' was not found`,
-          ),
-        );
-      }
-      const prepared = yield* this.prepareCorePrimaryLineageManifest({
-        requestId,
-        manifest,
-        requestClient: owner.requestClient,
-        sessionId: owner.sessionId,
-        createdAt: Date.now(),
-        operation: "save-core-primary-lineage-manifest",
-      });
-      const save = runBunSqliteTransaction<
-        CoreStoredLineageManifestV2,
-        TranscriptTransactionConflict,
-        TranscriptStoreSqliteDriverFailure
-      >(
-        this.db,
-        () =>
-          this.saveCorePrimaryLineageManifestInTransaction(
-            prepared,
-            "save-core-primary-lineage-manifest",
-          ),
-        (cause) =>
-          classifyTranscriptSqliteDriverFailure("save-core-primary-lineage-manifest", cause),
-      );
-      return save;
-    }, this);
-    return this.finalizeTransactionPersistenceDiagnostics(result);
   }
 
   getCorePrimaryLineageManifest(input: {
@@ -3075,7 +2663,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   private saveCorePrimaryLineageManifestInTransaction(
     prepared: PreparedCorePrimaryLineageManifest,
-    operation: "save-request-transcript" | "save-core-primary-lineage-manifest",
   ): ResultType<CoreStoredLineageManifestV2, TranscriptTransactionConflict> {
     const owner = this.db
       .query<{ request_id: string }, [string, AdapterPlatform, string]>(
@@ -3086,7 +2673,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (!owner) {
       return Result.err(
         transactionConflict(
-          operation,
+          "save-request-transcript",
           "transcript-not-found",
           `Request transcript '${prepared.requestId}' was not found`,
         ),
@@ -3103,7 +2690,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (!existing) {
         return Result.err(
           transactionConflict(
-            operation,
+            "save-request-transcript",
             "lineage-immutable",
             `Core primary lineage manifest '${prepared.requestId}' is immutable`,
           ),
@@ -3127,7 +2714,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       }
       return Result.err(
         transactionConflict(
-          operation,
+          "save-request-transcript",
           "lineage-immutable",
           `Core primary lineage manifest '${prepared.requestId}' is immutable`,
         ),
@@ -3386,7 +2973,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   private decodeCompleteCorePrimaryLineage(
     value: CoreLineageManifestV2,
-    operation: TranscriptTransactionOperation,
   ): ResultType<CoreStoredLineageManifestV2, TranscriptTransactionConflict> {
     const decoded = Result.gen(function* () {
       const segments: CoreStoredLineageManifestV2["segments"] = [];
@@ -3402,7 +2988,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (lineage.state !== "complete") {
         return Result.err(
           transactionConflict(
-            operation,
+            "save-request-transcript",
             "lineage-invalid",
             "Only valid complete Core primary lineage manifests can be persisted",
           ),
@@ -3412,7 +2998,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     return decoded.mapError(() =>
       transactionConflict(
-        operation,
+        "save-request-transcript",
         "lineage-invalid",
         "Only valid complete Core primary lineage manifests can be persisted",
       ),
@@ -3526,21 +3112,16 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
       recordId: row.resource_id,
     });
-    const decision = decoded.match<
-      | { readonly kind: "record"; readonly record: ResourceRecordV1 }
-      | { readonly kind: "error"; readonly error: PersistedDataError }
-    >({
-      ok: (value) => ({ kind: "record", record: value.value }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (decision.kind === "record") return Result.ok(decision.record);
-    this.reportPersistenceError(decision.error);
-    return Result.err(
-      new ResourceStoreFailure({
-        operation,
-        message: "Core resource record is corrupt",
-      }),
-    );
+    if (decoded.isErr()) {
+      this.reportPersistenceError(decoded.error);
+      return Result.err(
+        new ResourceStoreFailure({
+          operation,
+          message: "Core resource record is corrupt",
+        }),
+      );
+    }
+    return Result.ok(decoded.value.value);
   }
 
   private readResourceById(
@@ -3827,7 +3408,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (!mapRow) return null;
 
       return this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
@@ -3877,7 +3458,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-latest-transcript-by-session", () =>
       this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
@@ -3921,7 +3502,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-request-transcript", () =>
       this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -3939,7 +3520,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     const ownerClient = input.requestClient;
     const read = this.readFromSqlite("get-latest-complete-named-transcript", () =>
       this.db
-        .query<TranscriptRow, [string, AdapterPlatform]>(
+        .query<PersistedTranscriptRow, [string, AdapterPlatform]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -4313,146 +3894,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         message: "Core primary Claude binding is corrupt or unverifiable",
       });
     });
-  }
-
-  getCoreRetentionDiagnostics(): ResultType<
-    CoreRetentionDiagnostics,
-    TranscriptTransactionConflict
-  > {
-    const count = (sql: string): ResultType<number, TranscriptTransactionConflict> => {
-      const decoded = decodeTranscriptRow({
-        storeKind: "count",
-        row: this.db.query<DecodedTranscriptCountRow, []>(sql).get(),
-        schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-        recordId: "retention-count",
-      });
-      return decoded
-        .map((value) => value.value.count)
-        .mapError((error) =>
-          transactionConflict(
-            "publish-core-primary-claude-success",
-            "publication-verification-failed",
-            error.message,
-          ),
-        );
-    };
-    const blobMetricsRow = decodeTranscriptRow({
-      storeKind: "blob-metrics",
-      row: this.db
-        .query<DecodedTranscriptBlobMetricsRow, []>(
-          `SELECT
-               COALESCE(SUM(blob.byte_length), 0) AS owned_bytes,
-               COALESCE(SUM(CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM core_surface_projection_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_transcript_blob_refs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_agent_run_checkpoint_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) THEN 1 ELSE 0 END), 0) AS unreferenced_count,
-               COALESCE(SUM(CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM core_surface_projection_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_transcript_blob_refs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_agent_run_checkpoint_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) THEN blob.byte_length ELSE 0 END), 0) AS unreferenced_bytes
-             FROM core_owned_blobs AS blob`,
-        )
-        .get(),
-      schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-      recordId: "retention-blob-metrics",
-    });
-    return blobMetricsRow
-      .mapError((error) =>
-        transactionConflict(
-          "publish-core-primary-claude-success",
-          "publication-verification-failed",
-          error.message,
-        ),
-      )
-      .andThen((decodedBlobMetrics) =>
-        Result.gen(function* () {
-          const blobMetrics = decodedBlobMetrics.value;
-          const namedBindingCount = yield* count(
-            "SELECT COUNT(*) AS count FROM core_named_claude_bindings",
-          );
-          const primaryBindingCount = yield* count(
-            "SELECT COUNT(*) AS count FROM core_primary_claude_bindings",
-          );
-          const activeAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts WHERE state = 'active') +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts WHERE state = 'active') AS count`,
-          );
-          const terminalAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts WHERE state <> 'active') +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts WHERE state <> 'active') AS count`,
-          );
-          const unverifiablePrimaryBindingCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_primary_claude_bindings AS binding
-         LEFT JOIN request_transcripts AS transcript
-           ON transcript.request_id = binding.terminal_request_id
-         LEFT JOIN core_primary_lineage_manifests AS manifest
-           ON manifest.request_id = binding.terminal_request_id
-          WHERE binding.terminal_request_id IS NULL OR transcript.request_id IS NULL
-            OR manifest.request_id IS NULL`,
-          );
-          const orphanSucceededAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts AS attempt
-            LEFT JOIN request_transcripts AS transcript
-              ON transcript.request_id = attempt.terminal_request_id
-            WHERE attempt.state = 'succeeded' AND transcript.request_id IS NULL) +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts AS attempt
-             LEFT JOIN request_transcripts AS transcript
-               ON transcript.request_id = attempt.terminal_request_id
-             WHERE attempt.state = 'succeeded' AND transcript.request_id IS NULL) AS count`,
-          );
-          const orphanManifestCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_primary_lineage_manifests AS manifest
-         LEFT JOIN request_transcripts AS transcript ON transcript.request_id = manifest.request_id
-         WHERE transcript.request_id IS NULL`,
-          );
-          const unreferencedProjectionCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_surface_projections AS projection
-         WHERE NOT EXISTS (
-           SELECT 1 FROM core_lineage_projection_refs AS reference
-           WHERE reference.request_client = projection.request_client
-             AND reference.surface_id = projection.surface_id
-             AND reference.session_id = projection.session_id
-             AND reference.message_id = projection.message_id
-             AND reference.projection_format_version = projection.projection_format_version
-         ) AND NOT EXISTS (
-           SELECT 1 FROM core_lineage_request_alias_refs AS alias
-           WHERE alias.request_client = projection.request_client
-             AND alias.surface_id = projection.surface_id
-             AND alias.session_id = projection.session_id
-              AND alias.message_id = projection.message_id
-              AND alias.projection_format_version = projection.projection_format_version
-          )`,
-          );
-          return Result.ok({
-            namedBindingCount,
-            primaryBindingCount,
-            activeAttemptCount,
-            terminalAttemptCount,
-            unverifiablePrimaryBindingCount,
-            orphanSucceededAttemptCount,
-            orphanManifestCount,
-            unreferencedProjectionCount,
-            ownedBlobBytes: blobMetrics.ownedBytes,
-            unreferencedOwnedBlobCount: blobMetrics.unreferencedCount,
-            unreferencedOwnedBlobBytes: blobMetrics.unreferencedBytes,
-          });
-        }),
-      );
   }
 
   getCorePrimaryClaudeSessionAttempt(inputValue: {
@@ -5746,7 +5187,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   private finalizeTranscriptRead(
-    read: ResultType<TranscriptRow | null, TranscriptStoreSqliteDriverFailure>,
+    read: ResultType<PersistedTranscriptRow | null, TranscriptStoreSqliteDriverFailure>,
   ): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     if (read.isErr()) return Result.err(read.error);
     const row = read.value;
@@ -5754,7 +5195,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   private rowToSnapshot(
-    row: TranscriptRow | null,
+    row: PersistedTranscriptRow | null,
   ): ResultType<TranscriptSnapshot | null, PersistedDataError> {
     if (!row) return Result.ok(null);
     const decoded = decodeTranscriptRow({

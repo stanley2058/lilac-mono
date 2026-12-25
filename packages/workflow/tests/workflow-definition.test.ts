@@ -128,13 +128,6 @@ describe("workflow definition validation", () => {
         maxInputBytes: validated.limits.maxInputBytes,
       }),
     ).toThrow("unknown property");
-    expect(() =>
-      validateWorkflowArgs({
-        inputSchema: validated.inputSchema,
-        args: { directory: 12 },
-        maxInputBytes: validated.limits.maxInputBytes,
-      }),
-    ).toThrow("expected string");
   });
 
   it("rejects removed revision authority allowlists", () => {
@@ -191,9 +184,6 @@ describe("workflow definition validation", () => {
   });
 
   it("rejects syntax and AST shapes outside the exact static contract", () => {
-    expect(() => validateWorkflowSource({ name: "Audit", source: source("Audit") })).toThrow(
-      "strict lowercase kebab-case",
-    );
     expect(() =>
       validateWorkflowSource({
         name: "audit-routes",

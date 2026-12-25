@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
@@ -244,11 +244,10 @@ describe("tool result output normalizer", () => {
         rootDir: baseDir,
         init: async () => Result.ok(undefined),
         create: async () => Result.err(storageFailure()),
-        createFromFile: async () => Result.err(storageFailure()),
         createFromStream: async () => Result.err(storageFailure()),
         read: async () => Result.err(storageFailure()),
         readWindow: async () => Result.err(storageFailure()),
-        maintain: async () => Result.ok({ removedInvalid: 0, removedExpired: 0 }),
+        maintain: async () => Result.ok({ removedExpired: 0 }),
       },
       owner: { requestId: "request-a", scopeId: "scope-a" },
       getOutputConfig: () => ({ ...outputConfig(), maxInlineBytes: 60 }),
@@ -447,8 +446,8 @@ describe("tool result output normalizer", () => {
       { type: "json", value: { content: "x".repeat(100) } },
       { toolCallId: "external", toolName: "read" },
     );
-    expect(normalized.type).toBe("text");
-    expect(await readdir(artifacts.rootDir)).toHaveLength(1);
+    if (normalized.type !== "text") throw new Error("expected an overflow reference");
+    expect(normalized.value).toContain("Complete captured output: tool-result://");
   });
 
   it("keeps execution success independent when artifact writes fail", async () => {
@@ -457,11 +456,10 @@ describe("tool result output normalizer", () => {
         rootDir: baseDir,
         init: async () => Result.ok(undefined),
         create: async () => Result.err(storageFailure()),
-        createFromFile: async () => Result.err(storageFailure()),
         createFromStream: async () => Result.err(storageFailure()),
         read: async () => Result.err(storageFailure()),
         readWindow: async () => Result.err(storageFailure()),
-        maintain: async () => Result.ok({ removedInvalid: 0, removedExpired: 0 }),
+        maintain: async () => Result.ok({ removedExpired: 0 }),
       },
       owner: { requestId: "request-a", sessionId: "session-a" },
       getOutputConfig: outputConfig,
@@ -474,31 +472,6 @@ describe("tool result output normalizer", () => {
     if (normalized.type === "text") {
       expect(normalized.value).toContain("could not be retained");
     }
-  });
-
-  it("returns a bounded failure reference when the captured output exceeds the hard limit", async () => {
-    const artifacts = createBlobBackedToolResultArtifactStore(
-      path.join(baseDir, "tool-results"),
-      blobs,
-    );
-    await artifacts.init();
-    const normalize = createOverflowReferenceNormalizer({
-      artifacts,
-      owner: { requestId: "request-a", scopeId: "scope-a" },
-      getOutputConfig: () => ({ ...outputConfig(), maxArtifactBytes: 5 }),
-    });
-
-    const normalized = await normalize(
-      { type: "text", value: "0123456789abcdefghij" },
-      { toolCallId: "hard-limit", toolName: "plugin" },
-    );
-
-    expect(normalized).toEqual({
-      type: "text",
-      value:
-        "[tool result overflow]\nThe tool completed, but its output exceeded the inline limit.\nThe complete output could not be retained. Narrow the request or re-run the tool.",
-    });
-    expect(await readdir(artifacts.rootDir)).toEqual([]);
   });
 
   it("preserves success, error, and denial semantics and provider options", async () => {

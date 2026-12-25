@@ -1084,24 +1084,18 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
         const heads: AgentRunRecoveryHead[] = [];
         const resets: AgentRunJournalResetNotice[] = [];
         for (const row of rows) {
-          const decoded = this.#decodeHead(row).match<
-            | { readonly kind: "head"; readonly head: AgentRunRecoveryHead }
-            | { readonly kind: "reset"; readonly error: AgentRunJournalCodecFailure }
-          >({
-            ok: (head) => ({ kind: "head", head }),
-            err: (error) => ({ kind: "reset", error }),
-          });
-          if (decoded.kind === "head") {
-            heads.push(decoded.head);
+          const decoded = this.#decodeHead(row);
+          if (decoded.isErr()) {
+            this.#deleteRun(row.request_delivery_id);
+            resets.push({
+              scope: "run",
+              runId: row.request_delivery_id,
+              reason: "corrupt-payload",
+              errorName: decoded.error.name,
+            });
             continue;
           }
-          this.#deleteRun(row.request_delivery_id);
-          resets.push({
-            scope: "run",
-            runId: row.request_delivery_id,
-            reason: "corrupt-payload",
-            errorName: decoded.error.name,
-          });
+          heads.push(decoded.value);
         }
         return Result.ok({ heads, resets });
       },

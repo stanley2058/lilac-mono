@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -278,7 +278,7 @@ describe("read tool-result resources", () => {
         maxBytesPerSession: 16 * 1024,
       }),
     );
-    const filesBefore = await readdir(store.rootDir);
+    const create = spyOn(store, "create");
     const tools = fsTool(baseDir, {
       experimentalHashlineEdit: true,
       maxOutputBytes: 512,
@@ -296,7 +296,7 @@ describe("read tool-result resources", () => {
       results: [{ file: created.uri, line: 2 }],
     });
     expect(Buffer.byteLength(JSON.stringify(output, null, 2), "utf8")).toBeLessThanOrEqual(512);
-    expect(await readdir(store.rootDir)).toEqual(filesBefore);
+    expect(create).not.toHaveBeenCalled();
 
     const legacyUri = legacyToolResultUri(created.uri);
     const legacy = await tools.grep.execute!(
@@ -327,6 +327,6 @@ describe("read tool-result resources", () => {
       { toolCallId: "grep-artifact-foreign", messages: [], context: {} },
     );
     expect(foreignHashline).toMatchObject({ error: TOOL_RESULT_UNAVAILABLE_MESSAGE });
-    expect(await readdir(store.rootDir)).toEqual(filesBefore);
+    expect(create).not.toHaveBeenCalled();
   });
 });

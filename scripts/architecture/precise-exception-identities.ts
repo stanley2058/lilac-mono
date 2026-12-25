@@ -665,11 +665,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
   ],
   "packages/tool-results": [
     ["src/tool-result-artifact-store.ts", "adaptToolResultArtifactReadToAvailability", "signal"],
-    [
-      "src/tool-result-artifact-store.ts",
-      "adaptToolResultArtifactReadToUnavailablePolicy",
-      "signal",
-    ],
     ["src/tool-result-artifact-store.ts", "adaptToolResultArtifactStoreInitToHost", "signal"],
     ["src/tool-result-output-normalizer.ts", "serializeOutput", "signal"],
   ],

@@ -194,7 +194,6 @@ function verifiedTextResource(
       uri: uri as ResourceDescriptor["uri"],
       filename,
       detectedMediaType: "text/plain",
-      cachedByteLength: content.byteLength,
     },
     classification: { kind: "text", mediaType: "text/plain", encoding: "utf-8" },
     blob: {

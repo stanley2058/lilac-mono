@@ -264,11 +264,6 @@ export interface RequestDeliveryPublisher<TEnvelope> {
   }): Promise<Result<RequestPublicationAbandonOutcome, Error>>;
 }
 
-export type RequestAdmissionDecision = {
-  readonly disposition: "park" | "terminal";
-  readonly code: string;
-};
-
 export interface RequestDeliveryAdmission<TEnvelope, TWork> {
   validateAndBuildWork(input: {
     readonly requestDeliveryId: string;
@@ -285,8 +280,6 @@ export type RequestDeliveryMaintenanceSummary = {
   readonly receiptsDeleted: number;
   readonly failures: readonly RequestDeliveryDeleteFailed[];
 };
-
-export type RequestDeliveryAdmissionError = RequestDeliveryAdmissionRejected;
 
 export interface RequestOutputLifecycleRegistrar<TMetadata> {
   registerOutputHandle(input: {

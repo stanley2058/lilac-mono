@@ -326,11 +326,6 @@ export type DecodedTranscriptForeignKeyFailureRow = {
   readonly fkid: number;
 };
 export type DecodedTranscriptCountRow = { readonly count: number };
-export type DecodedTranscriptBlobMetricsRow = {
-  readonly ownedBytes: number;
-  readonly unreferencedCount: number;
-  readonly unreferencedBytes: number;
-};
 
 export type PersistedSurfaceMessageLinkRow = {
   readonly request_id: string;
@@ -398,7 +393,6 @@ export type TranscriptStorePersistedRowKind =
   | "migration-version"
   | "foreign-key-failure"
   | "count"
-  | "blob-metrics"
   | "owned-blob"
   | "named-binding"
   | "named-attempt"
@@ -470,11 +464,6 @@ const transcriptForeignKeyFailureRowSchema = z.strictObject({
   fkid: z.number().int(),
 });
 const transcriptCountRowSchema = z.strictObject({ count: nonNegativeIntegerSchema });
-const transcriptBlobMetricsRowSchema = z.strictObject({
-  owned_bytes: nonNegativeIntegerSchema,
-  unreferenced_count: nonNegativeIntegerSchema,
-  unreferenced_bytes: nonNegativeIntegerSchema,
-});
 const coreOwnedBlobRowSchema = z.strictObject({
   owner_id: z.string().min(1),
   blob_ref_json: z.string(),
@@ -602,6 +591,15 @@ const corePrimaryClaudeAttemptRowSchema = z.strictObject({
   created_ts: nonNegativeIntegerSchema,
   updated_ts: nonNegativeIntegerSchema,
 });
+export type CoreOwnedBlobRow = z.input<typeof coreOwnedBlobRowSchema>;
+export type CoreNamedClaudeBindingRow = z.input<typeof coreNamedClaudeBindingRowSchema>;
+export type CoreNamedClaudeAttemptRow = z.input<typeof coreNamedClaudeAttemptRowSchema>;
+/** A row of an early schema has no terminal request. The migration finds the request. */
+export type CorePrimaryClaudeBindingRow = Omit<
+  z.input<typeof corePrimaryClaudeBindingRowSchema>,
+  "terminal_request_id"
+> & { terminal_request_id: string | null };
+export type CorePrimaryClaudeAttemptRow = z.input<typeof corePrimaryClaudeAttemptRowSchema>;
 const recentAgentWriteRowSchema = z.strictObject({
   request_id: z.string().min(1),
   platform: adapterPlatformSchema,
@@ -632,7 +630,6 @@ type DecodedTranscriptStoreRow =
   | DecodedTranscriptMigrationVersionRow
   | DecodedTranscriptForeignKeyFailureRow
   | DecodedTranscriptCountRow
-  | DecodedTranscriptBlobMetricsRow
   | DecodedCoreOwnedBlobRow
   | DecodedCoreNamedClaudeBindingRow
   | DecodedCoreNamedClaudeAttemptRow
@@ -1461,12 +1458,6 @@ export function decodeTranscriptRow(input: {
   readonly recordId: string;
 }): ResultType<DecodedPersistedValue<DecodedTranscriptCountRow>, PersistedDataError>;
 export function decodeTranscriptRow(input: {
-  readonly storeKind: "blob-metrics";
-  readonly row: unknown;
-  readonly schemaVersion: number;
-  readonly recordId: string;
-}): ResultType<DecodedPersistedValue<DecodedTranscriptBlobMetricsRow>, PersistedDataError>;
-export function decodeTranscriptRow(input: {
   readonly storeKind: "owned-blob";
   readonly row: unknown;
   readonly schemaVersion: number;
@@ -1549,19 +1540,6 @@ export function decodeTranscriptRow(
               const decoded = transcriptCountRowSchema.safeParse(input.row);
               return decoded.success
                 ? Result.ok({ value: decoded.data, provenance: version.provenance })
-                : invalidRow();
-            }
-            case "blob-metrics": {
-              const decoded = transcriptBlobMetricsRowSchema.safeParse(input.row);
-              return decoded.success
-                ? Result.ok({
-                    value: {
-                      ownedBytes: decoded.data.owned_bytes,
-                      unreferencedCount: decoded.data.unreferenced_count,
-                      unreferencedBytes: decoded.data.unreferenced_bytes,
-                    },
-                    provenance: version.provenance,
-                  })
                 : invalidRow();
             }
             case "owned-blob": {

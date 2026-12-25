@@ -848,16 +848,6 @@ describe("WorkflowEngine", () => {
           message.data.queue === "interrupt",
       ),
     );
-    expect(
-      raw.messages.some(
-        (message) =>
-          message.type === "cmd.request.message" &&
-          typeof message.data === "object" &&
-          message.data !== null &&
-          "queue" in message.data &&
-          message.data.queue === "interrupt",
-      ),
-    ).toBe(true);
   });
   it("awaits abort cancellation publication failure before request subscription cleanup", async () => {
     const raw = new DeferredInterruptFailureRawBus();

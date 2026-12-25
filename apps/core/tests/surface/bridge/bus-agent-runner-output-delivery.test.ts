@@ -39,7 +39,6 @@ import {
   FICTIONAL_OPENAI_MODELS,
   startBusAgentRunner,
   transcriptResultValue,
-  getRequestTranscript,
   level1TestToolset,
   level1TextStep,
   level1PhasedTextStep,
@@ -606,9 +605,11 @@ Alex, can you check?`,
         accepted ? reason : undefined,
       );
       if (mode === "invalid")
-        expect(getRequestTranscript(store, { requestId })?.finalText).toContain("Already visible.");
+        expect(store.getRequestTranscript({ requestId }).unwrap()?.finalText).toContain(
+          "Already visible.",
+        );
       if (concurrent || mode === "recovered-skip-follow-up")
-        expect(getRequestTranscript(store, { requestId })?.finalText).toBe("Normal reply.");
+        expect(store.getRequestTranscript({ requestId }).unwrap()?.finalText).toBe("Normal reply.");
       expect(discordSkippedReply(store, "channel", "102")?.reason).toBe(
         mode === "skip-follow-up" || mode === "recovered-control" ? reason : undefined,
       );
@@ -620,7 +621,7 @@ Alex, can you check?`,
         mode === "after-work" ||
         mode === "batched"
       ) {
-        const saved = getRequestTranscript(store, { requestId });
+        const saved = store.getRequestTranscript({ requestId }).unwrap();
         expect(saved?.finalText).toBe("");
         expect(discordSkippedReply(store, "channel", "101")?.messages).toEqual(saved?.messages);
       }
@@ -714,7 +715,7 @@ Alex, can you check?`,
     );
     expect(JSON.stringify(secondTurnAssistantMessages)).not.toContain("NO_REPLY");
     expect(JSON.stringify(secondTurnAssistantMessages)).toContain("call-silent");
-    const transcript = getRequestTranscript(store, { requestId });
+    const transcript = store.getRequestTranscript({ requestId }).unwrap();
     expect(transcript?.finalText).toBe("final answer");
     expect(JSON.stringify(transcript?.messages)).not.toContain("NO_REPLY");
     expect(JSON.stringify(transcript?.messages)).toContain("call-silent");
@@ -934,8 +935,8 @@ it.each([
           : [],
       );
       expect(
-        storedBlobs.map((part) => store.getCoreOwnedBlob({ ownerId: part.blob.objectId }).status),
-      ).toEqual(nonDurable ? [] : ["ok"]);
+        storedBlobs.map((part) => store.readCoreOwnedBlob(part.blob.objectId).unwrap() !== null),
+      ).toEqual(nonDurable ? [] : [true]);
       if (checkpointKind === "missing-discarded-attachment")
         for (const message of storedMessages) {
           if (message.role !== "assistant" || typeof message.content === "string") continue;
@@ -1036,7 +1037,7 @@ it.each([
         details: lifecycle.details,
       }).toMatchObject({ terminal: retryFails ? "failed" : "resolved", calls: expectedCalls });
       expect(calls).toBe(expectedCalls);
-      const saved = getRequestTranscript(store, { requestId });
+      const saved = store.getRequestTranscript({ requestId }).unwrap();
       if (postInputThinking) {
         expect(JSON.stringify(saved?.messages)).not.toContain("Heartbeat Context");
         expect(JSON.stringify(saved?.messages)).not.toContain("first answer");
@@ -1114,7 +1115,7 @@ it("keeps the custom command result in response-only transcripts with heartbeat 
 
   expect(await lifecycle.terminal).toBe("resolved");
   expect(JSON.stringify(prompts[0])).toContain(`sourceRequestId='${requestId}'`);
-  const saved = getRequestTranscript(store, { requestId });
+  const saved = store.getRequestTranscript({ requestId }).unwrap();
   expect(JSON.stringify(saved?.messages)).toContain("command result");
   expect(JSON.stringify(saved?.messages)).not.toContain("heartbeat_context");
 });

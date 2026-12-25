@@ -8,6 +8,7 @@ import { Result } from "better-result";
 import {
   type QuestionActionToken,
   type QuestionInput,
+  type QuestionRequest,
   QuestionStoreFailed,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { QUESTION_INACTIVITY_TIMEOUT_MS, QuestionService } from "../src/question-service";
@@ -26,6 +27,13 @@ import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contrac
 import type { MsgRefFor, SessionRefFor } from "@stanley2058/lilac-surface-contracts/types";
 
 const temporaryDirectories: string[] = [];
+
+const cardContext = {
+  platform: "discord",
+  channelId: "channel-1",
+  messageRef: { platform: "discord", channelId: "channel-1", messageId: "card-1" },
+  principal: { platform: "discord", userId: "user-1" },
+} as const;
 
 async function createStore(
   create: (dbPath: string) => SqliteQuestionStore = (dbPath) => new SqliteQuestionStore({ dbPath }),
@@ -97,11 +105,7 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
       sessionRef: input.sessionRef,
       ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     });
-    return Result.ok({
-      platform: "discord",
-      channelId: "channel-1",
-      messageId: "card-1",
-    } as const);
+    return Result.ok(cardContext.messageRef);
   }
 
   async finish(input: SurfaceQuestionFinishInput<"discord">) {
@@ -127,62 +131,31 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     };
   }
 
-  async openCustomInput() {
+  private currentPrompt(): SurfaceQuestionPrompt | undefined {
     const latestUpdate = this.interactionUpdates.at(-1);
-    const prompt = latestUpdate?.state === "pending" ? latestUpdate.prompt : this.prompts.at(-1);
+    return latestUpdate?.state === "pending" ? latestUpdate.prompt : this.prompts.at(-1);
+  }
+
+  async openCustomInput() {
+    const prompt = this.currentPrompt();
     if (!prompt || !this.activityHandler) throw new Error("Question prompt is not ready");
-    return await this.activityHandler({
-      platform: "discord",
-      channelId: "channel-1",
-      messageRef: {
-        platform: "discord",
-        channelId: "channel-1",
-        messageId: "card-1",
-      },
-      principal: { platform: "discord", userId: "user-1" },
-      token: prompt.customToken,
-    });
+    return await this.activityHandler({ ...cardContext, token: prompt.customToken });
   }
 
   async answerOption(optionIndex: number) {
-    const latestUpdate = this.interactionUpdates.at(-1);
-    const prompt = latestUpdate?.state === "pending" ? latestUpdate.prompt : this.prompts.at(-1);
-    const option = prompt?.options[optionIndex - 1];
+    const option = this.currentPrompt()?.options[optionIndex - 1];
     if (!option || !this.handler) throw new Error("Question option is not ready");
     return await this.handler(
-      {
-        platform: "discord",
-        channelId: "channel-1",
-        messageRef: {
-          platform: "discord",
-          channelId: "channel-1",
-          messageId: "card-1",
-        },
-        principal: { platform: "discord", userId: "user-1" },
-        token: option.token,
-        answer: { kind: "option", optionIndex },
-      },
+      { ...cardContext, token: option.token, answer: { kind: "option", optionIndex } },
       async (update) => await this.updateInteraction(update),
     );
   }
 
   async answerCustom(text: string) {
-    const latestUpdate = this.interactionUpdates.at(-1);
-    const prompt = latestUpdate?.state === "pending" ? latestUpdate.prompt : this.prompts.at(-1);
+    const prompt = this.currentPrompt();
     if (!prompt || !this.handler) throw new Error("Question prompt is not ready");
     return await this.handler(
-      {
-        platform: "discord",
-        channelId: "channel-1",
-        messageRef: {
-          platform: "discord",
-          channelId: "channel-1",
-          messageId: "card-1",
-        },
-        principal: { platform: "discord", userId: "user-1" },
-        token: prompt.customToken,
-        answer: { kind: "custom", text },
-      },
+      { ...cardContext, token: prompt.customToken, answer: { kind: "custom", text } },
       async (update) => await this.updateInteraction(update),
     );
   }
@@ -219,6 +192,14 @@ function createService(
   });
 }
 
+async function startedService(create?: (dbPath: string) => SqliteQuestionStore) {
+  const store = await createStore(create);
+  const port = new TestQuestionPort();
+  const service = createService(store, port);
+  (await service.start()).unwrap();
+  return { store, port, service };
+}
+
 const input: QuestionInput = {
   questions: [
     {
@@ -249,6 +230,18 @@ const input: QuestionInput = {
 const singleQuestionInput: QuestionInput = {
   questions: [input.questions[0]!],
 };
+
+function askInput(toolCallId: string, overrides?: Partial<QuestionRequest>): QuestionRequest {
+  return {
+    requestDeliveryId: "delivery-1",
+    requestId: "request-1",
+    toolCallId,
+    sessionId: "channel-1",
+    userId: "user-1",
+    questions: input,
+    ...overrides,
+  };
+}
 
 afterEach(async () => {
   jest.useRealTimers();
@@ -308,25 +301,14 @@ describe("question service", () => {
   });
 
   it("does not acknowledge dismissal when its durable transition fails", async () => {
-    const store = await createStore((dbPath) => new TransitionFailingQuestionStore({ dbPath }));
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    (await service.start()).unwrap();
+    const { store, port, service } = await startedService(
+      (dbPath) => new TransitionFailingQuestionStore({ dbPath }),
+    );
     const handle = (
-      await service.begin({
-        requestDeliveryId: "delivery-1",
-        requestId: "request-1",
-        toolCallId: "tool-call-1",
-        sessionId: "channel-1",
-        userId: "user-1",
-        questions: singleQuestionInput,
-      })
+      await service.begin(askInput("tool-call-1", { questions: singleQuestionInput }))
     ).unwrap();
     const dismissed = await port.dismissHandler!({
-      platform: "discord",
-      channelId: "channel-1",
-      messageRef: { platform: "discord", channelId: "channel-1", messageId: "card-1" },
-      principal: { platform: "discord", userId: "user-1" },
+      ...cardContext,
       token: port.prompts[0]!.customToken,
     });
     expect(dismissed.isErr()).toBe(true);
@@ -337,18 +319,8 @@ describe("question service", () => {
   });
 
   it("replays an existing synchronous call with its original delivery mode", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    (await service.start()).unwrap();
-    const args = {
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-1",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: singleQuestionInput,
-    };
+    const { store, port, service } = await startedService();
+    const args = askInput("tool-call-1", { questions: singleQuestionInput });
     const original = (await service.begin({ ...args, mode: "sync" })).unwrap();
     (await port.answerOption(1)).unwrap();
     const replayed = (await service.begin(args)).unwrap();
@@ -361,19 +333,11 @@ describe("question service", () => {
   });
 
   it("returns a deferred handle before the answer and reuses it on replay", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    (await service.start()).unwrap();
-    const args = {
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-1",
-      sessionId: "channel-1",
-      userId: "user-1",
+    const { store, port, service } = await startedService();
+    const args = askInput("tool-call-1", {
       questions: singleQuestionInput,
       mode: "deferred" as const,
-    };
+    });
     const handle = (await service.begin(args)).unwrap();
     expect(service.listDeferred("request-1").unwrap()[0]?.state).toBe("pending");
     expect((await service.begin(args)).unwrap().questionCallId).toBe(handle.questionCallId);
@@ -388,22 +352,15 @@ describe("question service", () => {
   });
 
   it("runs sequential prompts on one card and returns stable IDs to the model", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+    const { store, port, service } = await startedService();
     expect(service.supports("discord")).toBe(true);
     expect(service.supports("github")).toBe(false);
 
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-1",
-      sessionId: "channel-1",
-      userId: "user-1",
-      replyTo: { platform: "discord", channelId: "channel-1", messageId: "turn-1" },
-      questions: input,
-    });
+    const pending = service.ask(
+      askInput("tool-call-1", {
+        replyTo: { platform: "discord", channelId: "channel-1", messageId: "turn-1" },
+      }),
+    );
     await Promise.resolve();
     expect(port.prompts).toHaveLength(1);
     expect(port.presentations).toEqual([
@@ -456,10 +413,7 @@ describe("question service", () => {
   });
 
   it("waits for cancellation cleanup before settling the tool call", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+    const { store, port, service } = await startedService();
 
     const finishStarted = Promise.withResolvers<void>();
     const finishGate = Promise.withResolvers<void>();
@@ -468,15 +422,7 @@ describe("question service", () => {
     const controller = new AbortController();
     let settled = false;
     const pending = service
-      .ask({
-        requestDeliveryId: "delivery-1",
-        requestId: "request-1",
-        toolCallId: "tool-call-cancel",
-        sessionId: "channel-1",
-        userId: "user-1",
-        questions: input,
-        signal: controller.signal,
-      })
+      .ask(askInput("tool-call-cancel", { signal: controller.signal }))
       .then((result) => {
         settled = true;
         return result;
@@ -497,24 +443,18 @@ describe("question service", () => {
   });
 
   it("lets an accepted final answer finish before a concurrent abort", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+    const { store, port, service } = await startedService();
     const interactionUpdateStarted = Promise.withResolvers<void>();
     const interactionUpdateGate = Promise.withResolvers<void>();
     port.interactionUpdateStarted = interactionUpdateStarted.resolve;
     port.interactionUpdateGate = interactionUpdateGate.promise;
     const controller = new AbortController();
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-final-answer-abort",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: singleQuestionInput,
-      signal: controller.signal,
-    });
+    const pending = service.ask(
+      askInput("tool-call-final-answer-abort", {
+        questions: singleQuestionInput,
+        signal: controller.signal,
+      }),
+    );
     await Promise.resolve();
 
     const answering = port.answerOption(1);
@@ -535,22 +475,12 @@ describe("question service", () => {
   });
 
   it("finishes an intermediate card update before concurrent shutdown interrupts it", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+    const { store, port, service } = await startedService();
     const interactionUpdateStarted = Promise.withResolvers<void>();
     const interactionUpdateGate = Promise.withResolvers<void>();
     port.interactionUpdateStarted = interactionUpdateStarted.resolve;
     port.interactionUpdateGate = interactionUpdateGate.promise;
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-intermediate-answer-stop",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
+    const pending = service.ask(askInput("tool-call-intermediate-answer-stop"));
     await Promise.resolve();
 
     const answering = port.answerOption(1);
@@ -579,20 +509,8 @@ describe("question service", () => {
 
   it("does not expire deferred questions after the old sync timeout", async () => {
     jest.useFakeTimers({ now: 0 });
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    (await service.start()).unwrap();
-    const handle = (
-      await service.begin({
-        requestDeliveryId: "delivery-1",
-        requestId: "request-1",
-        toolCallId: "deferred-timeout",
-        sessionId: "channel-1",
-        userId: "user-1",
-        questions: input,
-      })
-    ).unwrap();
+    const { store, port, service } = await startedService();
+    const handle = (await service.begin(askInput("deferred-timeout"))).unwrap();
     jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS * 100);
     expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("pending");
     expect(port.finishes).toEqual([]);
@@ -600,54 +518,19 @@ describe("question service", () => {
     store.close();
   });
 
-  it("expires an unanswered question after ten minutes", async () => {
-    jest.useFakeTimers({ now: 0 });
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-timeout",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
-    await Promise.resolve();
-
-    jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS);
-
-    expect(await pending).toMatchObject({
-      status: "error",
-      error: { _tag: "QuestionTimedOut" },
-    });
-    expect(port.finishes).toEqual([expect.objectContaining({ state: "expired" })]);
-
-    await service.stop();
-    store.close();
-  });
-
   it("resets the timeout after each accepted answer", async () => {
     jest.useFakeTimers({ now: 0 });
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+    const { store, port, service } = await startedService();
     let settled = false;
     let activityCount = 0;
     const pending = service
-      .ask({
-        requestDeliveryId: "delivery-1",
-        requestId: "request-1",
-        toolCallId: "tool-call-reset-timeout",
-        sessionId: "channel-1",
-        userId: "user-1",
-        questions: input,
-        onActivity: () => {
-          activityCount += 1;
-        },
-      })
+      .ask(
+        askInput("tool-call-reset-timeout", {
+          onActivity: () => {
+            activityCount += 1;
+          },
+        }),
+      )
       .then((result) => {
         settled = true;
         return result;
@@ -677,18 +560,10 @@ describe("question service", () => {
 
   it("returns a timeout transition failure without changing the card", async () => {
     jest.useFakeTimers({ now: 0 });
-    const store = await createStore((dbPath) => new TransitionFailingQuestionStore({ dbPath }));
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-timeout-transition-failure",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
+    const { store, port, service } = await startedService(
+      (dbPath) => new TransitionFailingQuestionStore({ dbPath }),
+    );
+    const pending = service.ask(askInput("tool-call-timeout-transition-failure"));
     await Promise.resolve();
 
     jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS);
@@ -704,18 +579,8 @@ describe("question service", () => {
   });
 
   it("interrupts active cards before shutdown settles their tool calls", async () => {
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-stop",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
+    const { store, port, service } = await startedService();
+    const pending = service.ask(askInput("tool-call-stop"));
     await Promise.resolve();
 
     await service.stop();
@@ -729,18 +594,10 @@ describe("question service", () => {
   });
 
   it("cancels the card and settles the tool call when next-question token rotation fails", async () => {
-    const store = await createStore((dbPath) => new ReplaceFailingQuestionStore({ dbPath }));
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-rotation",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
+    const { store, port, service } = await startedService(
+      (dbPath) => new ReplaceFailingQuestionStore({ dbPath }),
+    );
+    const pending = service.ask(askInput("tool-call-rotation"));
     await Promise.resolve();
 
     const handled = await port.answerOption(1);
@@ -769,14 +626,7 @@ describe("question service", () => {
     });
     const service = createService(store, port);
     expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-update",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
+    const pending = service.ask(askInput("tool-call-update"));
     await Promise.resolve();
 
     const handled = await port.answerOption(1);

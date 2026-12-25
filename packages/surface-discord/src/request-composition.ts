@@ -143,7 +143,6 @@ type ProjectionCapableStore = TranscriptStore &
       | "admitCoreSurfaceProjection"
       | "getCoreSurfaceProjection"
       | "putCoreOwnedBlob"
-      | "getCoreOwnedBlob"
       | "deleteCoreOwnedBlobIfUnreferenced"
     >
   >;
@@ -155,7 +154,6 @@ function isProjectionCapableStore(
     store?.admitCoreSurfaceProjection &&
     store.getCoreSurfaceProjection &&
     store.putCoreOwnedBlob &&
-    store.getCoreOwnedBlob &&
     store.deleteCoreOwnedBlobIfUnreferenced,
   );
 }

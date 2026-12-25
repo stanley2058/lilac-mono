@@ -1,6 +1,9 @@
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { describe, expect, it } from "bun:test";
-import { decodeCorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
+import {
+  buildCoreLineageManifestV2,
+  decodeCorePrimaryLineageV2,
+} from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { type ModelMessage } from "ai";
 import { Result } from "better-result";
@@ -30,7 +33,6 @@ import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-me
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
   transcriptResultValue,
-  buildCoreLineageManifestV2,
   formatExpectedLocalThreadTimeRange,
   autoInjectPlanForQuery,
   readGeneratedPayload,
@@ -258,7 +260,7 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
         },
       ],
       { currentSegmentIndex: 1 },
-    );
+    ).unwrap();
     const injected = buildAutoInjectedThreadSearchMessages({
       toolCallId: "auto-thread-deterministic",
       entries: [{ surface: "discord" as const, threadId: "thread-1", title: "Relevant thread" }],
@@ -333,7 +335,7 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
         ],
         canonicalMessages,
       },
-    ]);
+    ]).unwrap();
     const cases: (RunCorePrimaryLineage | undefined)[] = [
       undefined,
       degradeCorePrimaryLineageForMutation("already-fresh", 0),

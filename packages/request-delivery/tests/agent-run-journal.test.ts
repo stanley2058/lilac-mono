@@ -203,62 +203,28 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("retains terminal state until reconciliation", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
     const checkpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "finish" }],
     });
-    const checkpointed = journal.writeCheckpoint(opened, checkpoint).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    journal
-      .markTerminal(checkpointed, {
+    const checkpointed = unwrap(journal.writeCheckpoint(opened, checkpoint));
+    unwrap(
+      journal.markTerminal(checkpointed, {
         outcome: { kind: "completed" },
         finalReplayDeadline: 5_000,
-      })
-      .match({
-        ok: () => undefined,
-        err: (error) => {
-          throw error;
-        },
-      });
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+      }),
+    );
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads[0]).toMatchObject({
       state: "terminal",
       checkpoint,
       terminalOutcome: { kind: "completed" },
       finalReplayDeadline: 5_000,
     });
-    journal.removeReconciled(accepted.requestDeliveryId).match({
-      ok: () => undefined,
-      err: (error) => {
-        throw error;
-      },
-    });
-    expect(
-      journal.loadRecoveryHeads().match({
-        ok: (value) => value.heads,
-        err: (error) => {
-          throw error;
-        },
-      }),
-    ).toEqual([]);
+    unwrap(journal.removeReconciled(accepted.requestDeliveryId));
+    expect(unwrap(journal.loadRecoveryHeads()).heads).toEqual([]);
     journal.close();
   });
 
@@ -298,16 +264,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("appends deltas that rebuild the latest checkpoint and its predecessor", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
-    const unwrap = <T, E>(result: ResultType<T, E>): T =>
-      result.match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
     let handle = unwrap(journal.openRun(accepted));
     const history: StoredMessageV1[] = [{ role: "user", content: "start" }];
@@ -389,16 +346,7 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("promotes a predecessor that the latest delta builds on", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
-    const unwrap = <T, E>(result: ResultType<T, E>): T =>
-      result.match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
     const opened = unwrap(journal.openRun(accepted));
     const base: StoredMessageV1 = { role: "user", content: "base" };
@@ -432,16 +380,9 @@ describe("SqliteAgentRunJournal", () => {
   });
 
   it("rolls back the checkpoint event when the head update fails", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
     const database = new Database(dbPath, { strict: true });
     database.run(`
       CREATE TRIGGER reject_agent_run_head_checkpoint
@@ -476,12 +417,7 @@ describe("SqliteAgentRunJournal", () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
     const opened = unwrap(journal.openRun(accepted));
-    journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })).match({
-      ok: () => undefined,
-      err: (error) => {
-        throw error;
-      },
-    });
+    unwrap(journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })));
     const stale = journal.writeCheckpoint(
       opened,
       createAgentRunCheckpoint({
@@ -589,12 +525,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets.map((reset) => reset.runId)).toEqual([
       first.requestDeliveryId,
@@ -614,25 +545,10 @@ describe("SqliteAgentRunJournal", () => {
     insertAccepted(dbPath, first);
     insertAccepted(dbPath, second);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const firstHandle = journal.openRun(first).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    const secondHandle = journal.openRun(second).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const firstHandle = unwrap(journal.openRun(first));
+    const secondHandle = unwrap(journal.openRun(second));
     for (const handle of [firstHandle, secondHandle]) {
-      journal.markTerminal(handle, { outcome: { kind: "completed" } }).match({
-        ok: () => undefined,
-        err: (error) => {
-          throw error;
-        },
-      });
+      unwrap(journal.markTerminal(handle, { outcome: { kind: "completed" } }));
     }
     const database = new Database(dbPath, { strict: true });
     database.run("UPDATE agent_run_wal_heads SET state = 'active' WHERE request_delivery_id = ?", [
@@ -644,12 +560,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toHaveLength(2);
     journal.close();
@@ -666,18 +577,8 @@ describe("SqliteAgentRunJournal", () => {
     insertAccepted(dbPath, first);
     insertAccepted(dbPath, second);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const firstHandle = journal.openRun(first).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    journal.writeCheckpoint(firstHandle, createAgentRunCheckpoint({ messages: [] })).match({
-      ok: () => undefined,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const firstHandle = unwrap(journal.openRun(first));
+    unwrap(journal.writeCheckpoint(firstHandle, createAgentRunCheckpoint({ messages: [] })));
     journal.openRun(second);
     const database = new Database(dbPath, { strict: true });
     database.run(
@@ -690,34 +591,17 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toHaveLength(2);
     journal.close();
   });
 
   it("resets a head whose retained event does not match its checkpoint", async () => {
-    const { dbPath } = await fixture();
-    const accepted = work();
-    insertAccepted(dbPath, accepted);
+    const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const opened = journal.openRun(accepted).match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
-    journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })).match({
-      ok: () => undefined,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const opened = unwrap(journal.openRun(accepted));
+    unwrap(journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })));
     const database = new Database(dbPath, { strict: true });
     database.run(
       `UPDATE agent_run_wal_events
@@ -727,12 +611,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = journal.loadRecoveryHeads().match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const recovery = unwrap(journal.loadRecoveryHeads());
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       {
@@ -767,12 +646,7 @@ describe("SqliteAgentRunJournal", () => {
     for (const accepted of acceptedRuns) insertAccepted(dbPath, accepted);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
     for (const accepted of acceptedRuns) {
-      journal.openRun(accepted).match({
-        ok: () => undefined,
-        err: (error) => {
-          throw error;
-        },
-      });
+      unwrap(journal.openRun(accepted));
     }
     const database = new Database(dbPath, { strict: true });
     const updateOpenedPayload = database.query<void, [string, string]>(

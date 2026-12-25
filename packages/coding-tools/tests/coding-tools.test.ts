@@ -5,14 +5,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { asSchema } from "ai";
 
+import { BufferedFileSink } from "../src/buffered-file-sink";
+import { createReadFileInstructionClaims, loadReadFileInstructions } from "../src/instructions";
 import {
   createEditFileInputSchema,
   createGrepInputSchema,
   createReadFileInputSchema,
-  loadReadFileInstructions,
-  createReadFileInstructionClaims,
-} from "../src";
-import { BufferedFileSink } from "../src/buffered-file-sink";
+} from "../src/schemas";
 
 describe("coding tools", () => {
   let cwd: string;

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -24,6 +24,7 @@ describe("Core read output normalization", () => {
       await getTestBlobStore(),
     );
     await artifacts.init();
+    const create = spyOn(artifacts, "create");
     const normalize = createToolResultOutputNormalizer({
       artifacts,
       owner: { requestId: "request-a", scopeId: "session-a" },
@@ -58,7 +59,7 @@ describe("Core read output normalization", () => {
         },
       ]),
     ).toEqual([readOutput, readOutput]);
-    expect(await readdir(artifacts.rootDir)).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("redacts plugin text without losing the line after an empty header", async () => {

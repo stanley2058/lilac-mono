@@ -23,8 +23,6 @@ function createArtifactStore(rootDir: string, blobs: BlobStore) {
     rootDir: store.rootDir,
     init: () => value(store.init()),
     create: (params: Parameters<typeof store.create>[0]) => value(store.create(params)),
-    createFromFile: (params: Parameters<typeof store.createFromFile>[0]) =>
-      value(store.createFromFile(params)),
     createFromStream: (params: Parameters<typeof store.createFromStream>[0]) =>
       value(store.createFromStream(params)),
     read: async (...params: Parameters<typeof store.read>) =>

@@ -417,15 +417,8 @@ export class SqliteQuestionStore {
         const row = this.#selectCall(token.question_call_id);
         if (!row) return Result.ok({ disposition: "not-found" });
         const decoded = decodeQuestionCallRow(row);
-        const decodedOutcome = decoded.match<
-          | { readonly kind: "call"; readonly call: QuestionCall }
-          | { readonly kind: "error"; readonly error: QuestionStoreCorrupt }
-        >({
-          ok: (call) => ({ kind: "call", call }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (decodedOutcome.kind === "error") return Result.err(decodedOutcome.error);
-        const call = decodedOutcome.call;
+        if (decoded.isErr()) return Result.err(decoded.error);
+        const call = decoded.value;
         if (call.state !== "pending" || token.question_index !== call.currentIndex) {
           return Result.ok({ disposition: "stale" });
         }

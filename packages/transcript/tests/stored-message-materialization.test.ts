@@ -40,7 +40,6 @@ function resourceAccess(input: {
   readonly openError?: ResourceOriginUnavailable | ResourceTooLarge;
   readonly onOpen?: (maxBytes: number) => void;
   readonly reportedByteLength?: number;
-  readonly cachedByteLength?: number;
   readonly onCancel?: () => void;
 }): Pick<ResourceAccess, "describe" | "open"> {
   const uri = "resource://r1_00000000000000000000000000000001" as const;
@@ -52,7 +51,6 @@ function resourceAccess(input: {
         ...(input.mediaType === undefined ? {} : { declaredMediaType: input.mediaType }),
         detectedMediaType: input.detectedMediaType,
         reportedByteLength: input.reportedByteLength,
-        cachedByteLength: input.cachedByteLength,
       }),
     open: async (_uri, options) => {
       input.onOpen?.(options.maxBytes);
@@ -224,172 +222,6 @@ describe("stored message materialization", () => {
     expect(resultValue(projectStoredMessagesV1(materialized))).not.toEqual(messages);
 
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
-  });
-
-  it("projects a resource read, grep, and materialize flow without persisting inline bytes", () => {
-    const imageUri = "resource://r1_00000000000000000000000000000001";
-    const textUri = "resource://r1_00000000000000000000000000000002";
-    const inlineImage = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64");
-    const messages = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "read-image",
-            toolName: "read",
-            input: { path: imageUri },
-          },
-          {
-            type: "tool-call",
-            toolCallId: "read-text",
-            toolName: "read",
-            input: { path: textUri },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "read-image",
-            toolName: "read",
-            output: {
-              type: "content",
-              value: [
-                {
-                  type: "text",
-                  text: "Attached file from read: image.png (image/png, 4 bytes).",
-                },
-                {
-                  type: "file",
-                  data: { type: "data", data: inlineImage },
-                  mediaType: "image/png",
-                  filename: "image.png",
-                },
-              ],
-            },
-          },
-          {
-            type: "tool-result",
-            toolCallId: "read-text",
-            toolName: "read",
-            output: {
-              type: "json",
-              value: {
-                success: true,
-                kind: "text",
-                resolvedPath: textUri,
-                content: "LILAC_RESOURCE_TEST_4821",
-              },
-            },
-          },
-        ],
-      },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "grep-text",
-            toolName: "grep",
-            input: { path: textUri, pattern: "LILAC_RESOURCE_TEST_4821" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "grep-text",
-            toolName: "grep",
-            output: {
-              type: "json",
-              value: { mode: "default", matches: [{ path: textUri, line: 1 }] },
-            },
-          },
-        ],
-      },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "materialize",
-            toolName: "bash",
-            input: {
-              command: `tools resource.materialize '${imageUri}' '${textUri}'`,
-            },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "materialize",
-            toolName: "bash",
-            output: {
-              type: "text",
-              value: "Materialized image.png and notes.txt",
-            },
-          },
-        ],
-      },
-      {
-        role: "assistant",
-        content: "Both resources passed read, grep, and materialize.",
-      },
-    ] satisfies ModelMessage[];
-
-    expect(projectStoredMessagesV1(messages).status).toBe("error");
-
-    const projected = resultValue(createStoredMessageIdentityProjectionV1().project(messages));
-    const serialized = JSON.stringify(projected);
-    expect(serialized).not.toContain(inlineImage);
-    expect(projected[1]).toEqual({
-      role: "tool",
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: "read-image",
-          toolName: "read",
-          output: {
-            type: "content",
-            value: [
-              {
-                type: "text",
-                text: "Attached file from read: image.png (image/png, 4 bytes).",
-              },
-              {
-                type: "resource",
-                uri: imageUri,
-                filename: "image.png",
-                mediaType: "image/png",
-              },
-            ],
-          },
-        },
-        {
-          type: "tool-result",
-          toolCallId: "read-text",
-          toolName: "read",
-          output: {
-            type: "json",
-            value: {
-              success: true,
-              kind: "text",
-              resolvedPath: textUri,
-              content: "LILAC_RESOURCE_TEST_4821",
-            },
-          },
-        },
-      ],
-    });
-    expect(projected).toHaveLength(messages.length);
   });
 
   it("stores a local read file as a durable blob and restores the provider file on replay", async () => {
@@ -737,6 +569,7 @@ describe("stored message materialization", () => {
             output: {
               type: "content",
               value: [
+                { type: "text", text: `Attached file from read: ${filename}` },
                 {
                   type: "file",
                   data: { type: "data", data: inlineImage },
@@ -766,10 +599,28 @@ describe("stored message materialization", () => {
     expect(serialized).toContain(firstUri);
     expect(serialized).toContain(secondUri);
     expect(projected[1]).toMatchObject({
-      content: [{ output: { value: [{ type: "resource", uri: firstUri }] } }],
+      content: [
+        {
+          output: {
+            value: [
+              { type: "text", text: "Attached file from read: first.png" },
+              { type: "resource", uri: firstUri },
+            ],
+          },
+        },
+      ],
     });
     expect(projected[3]).toMatchObject({
-      content: [{ output: { value: [{ type: "resource", uri: secondUri }] } }],
+      content: [
+        {
+          output: {
+            value: [
+              { type: "text", text: "Attached file from read: second.png" },
+              { type: "resource", uri: secondUri },
+            ],
+          },
+        },
+      ],
     });
   });
 
@@ -1293,7 +1144,7 @@ describe("stored message materialization", () => {
     resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
   });
 
-  for (const sizeSource of ["reportedByteLength", "cachedByteLength", "size"] as const) {
+  for (const sizeSource of ["reportedByteLength", "size"] as const) {
     it(`checks actual bytes when image metadata overstates size (${sizeSource})`, async () => {
       const blobStore = resultValue(await createMemoryBlobStore());
       const original = [

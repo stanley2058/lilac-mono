@@ -30,12 +30,7 @@ import {
   type QuestionRequest,
   type QuestionServiceError,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
-import {
-  SqliteQuestionStore,
-  type InterruptedQuestions,
-  type QuestionStoreError,
-  type ValidateQuestionActivityResult,
-} from "./question-store";
+import { SqliteQuestionStore, type QuestionStoreError } from "./question-store";
 
 type QuestionServiceLogger = {
   warn(message: string, context: Readonly<Record<string, unknown>>): void;
@@ -182,23 +177,16 @@ export class QuestionService {
     }
 
     const interrupted = this.input.store.interruptPending();
-    const interruptedOutcome = interrupted.match<
-      | { readonly kind: "interrupted"; readonly questions: InterruptedQuestions }
-      | { readonly kind: "error"; readonly error: QuestionStoreError }
-    >({
-      ok: (questions) => ({ kind: "interrupted", questions }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (interruptedOutcome.kind === "error") return Result.err(interruptedOutcome.error);
+    if (interrupted.isErr()) return Result.err(interrupted.error);
 
-    for (const error of interruptedOutcome.questions.unreadable) {
+    for (const error of interrupted.value.unreadable) {
       this.input.logger.warn("Skipped an unreadable question call at startup", {
         questionCallId: error.questionCallId,
         errorTag: error._tag,
         errorMessage: error.message,
       });
     }
-    this.#startupInterrupted.push(...interruptedOutcome.questions.calls);
+    this.#startupInterrupted.push(...interrupted.value.calls);
     return Result.ok(undefined);
   }
 
@@ -269,11 +257,8 @@ export class QuestionService {
 
   async ask(input: QuestionRequest): Promise<ResultType<QuestionAnswers, QuestionServiceError>> {
     const started = await this.begin({ ...input, mode: "sync" });
-    const outcome = started.match<
-      { handle: QuestionHandle; error: null } | { handle: null; error: QuestionServiceError }
-    >({ ok: (handle) => ({ handle, error: null }), err: (error) => ({ handle: null, error }) });
-    if (outcome.error) return Result.err(outcome.error);
-    return await outcome.handle!.completion;
+    if (started.isErr()) return Result.err(started.error);
+    return await started.value.completion;
   }
 
   async begin(input: QuestionRequest): Promise<ResultType<QuestionHandle, QuestionServiceError>> {
@@ -290,16 +275,9 @@ export class QuestionService {
     }
     if (resolved.question.begin) return resolved.question.begin(input);
     const existing = this.input.store.getByIdentity(input.requestDeliveryId, input.toolCallId);
-    const existingOutcome = existing.match<
-      | { readonly kind: "call"; readonly call: QuestionCall | null }
-      | { readonly kind: "error"; readonly error: QuestionStoreError }
-    >({
-      ok: (call) => ({ kind: "call", call }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (existingOutcome.kind === "error") return Result.err(existingOutcome.error);
-    if (existingOutcome.call) {
-      const call = existingOutcome.call;
+    if (existing.isErr()) return Result.err(existing.error);
+    const call = existing.value;
+    if (call) {
       if (!call.messageId)
         return Result.err(
           new QuestionInterrupted({ message: "The previous question was not presented" }),
@@ -348,14 +326,7 @@ export class QuestionService {
       mode: input.mode ?? "deferred",
       tokens: issued.tokens,
     });
-    const createdOutcome = created.match<
-      | { readonly kind: "call"; readonly call: QuestionCall }
-      | { readonly kind: "error"; readonly error: QuestionStoreError }
-    >({
-      ok: (call) => ({ kind: "call", call }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (createdOutcome.kind === "error") return Result.err(createdOutcome.error);
+    if (created.isErr()) return Result.err(created.error);
 
     const port = resolved.question as SurfaceQuestionPort<QuestionPlatform>;
     const presented = await port.present({
@@ -367,33 +338,23 @@ export class QuestionService {
       ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       prompt: issued.prompt,
     });
-    const presentedOutcome = presented.match<
-      | { readonly kind: "message"; readonly messageId: string }
-      | { readonly kind: "error"; readonly error: SurfaceOperationError }
-    >({
-      ok: (messageRef) => ({
-        kind: "message",
-        messageId: messageRef.messageId,
-      }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (presentedOutcome.kind === "error") {
+    if (presented.isErr()) {
       this.input.store.transitionPending(questionCallId, "cancelled");
-      return Result.err(presentationFailure("present", presentedOutcome.error));
+      return Result.err(presentationFailure("present", presented.error));
     }
-    const bound = this.input.store.bindMessage(questionCallId, presentedOutcome.messageId);
-    const boundError = bound.match({ ok: () => null, err: (error) => error });
-    if (boundError) {
+    const { messageId } = presented.value;
+    const bound = this.input.store.bindMessage(questionCallId, messageId);
+    if (bound.isErr()) {
       this.input.store.transitionPending(questionCallId, "cancelled");
       await port.finish({
         messageRef: {
           platform: input.platform ?? "discord",
           channelId: input.sessionId,
-          messageId: presentedOutcome.messageId,
+          messageId,
         },
         state: "cancelled",
       });
-      return Result.err(boundError);
+      return Result.err(bound.error);
     }
     const completion = this.waitForAnswer(
       questionCallId,
@@ -587,11 +548,7 @@ export class QuestionService {
     surfaceState: "cancelled" | "expired" | "interrupted",
   ): Promise<QuestionStoreFailed | null> {
     const transitioned = this.input.store.transitionPending(questionCallId, storeState);
-    const transitionError = transitioned.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (transitionError) return transitionError;
+    if (transitioned.isErr()) return transitioned.error;
     await this.finishCall(questionCallId, surfaceState);
     return null;
   }
@@ -613,22 +570,10 @@ export class QuestionService {
       userId: answer.principal.userId,
       answer: answer.answer,
     });
-    const outcome = applied.match<
-      | {
-          readonly kind: "result";
-          readonly result:
-            | { readonly disposition: "not-found" | "stale" | "unauthorized" }
-            | { readonly disposition: "accepted"; readonly call: QuestionCall };
-        }
-      | { readonly kind: "error"; readonly error: QuestionStoreError }
-    >({
-      ok: (result) => ({ kind: "result", result }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (outcome.kind === "error") return Result.err(answerHandlingFailure(outcome.error));
-    if (outcome.result.disposition !== "accepted") return Result.ok(outcome.result.disposition);
+    if (applied.isErr()) return Result.err(answerHandlingFailure(applied.error));
+    if (applied.value.disposition !== "accepted") return Result.ok(applied.value.disposition);
 
-    const call = outcome.result.call;
+    const { call } = applied.value;
     return await this.runQuestionInteraction(call.questionCallId, () =>
       this.finishAcceptedAnswer(call, updateInteraction),
     );
@@ -660,25 +605,21 @@ export class QuestionService {
     this.resetQuestionTimeout(call.questionCallId);
     const issued = issuePrompt(call);
     const replaced = this.input.store.replaceTokens(call.questionCallId, issued.tokens);
-    const replaceError = replaced.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (replaceError) return await this.cancelAcceptedAnswer(call, replaceError, replaceError);
+    if (replaced.isErr()) {
+      return await this.cancelAcceptedAnswer(call, replaced.error, replaced.error);
+    }
     const updated = await updateInteraction({
       state: "pending",
       prompt: issued.prompt,
     });
-    const updateError = updated.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (!updateError) return Result.ok("accepted");
-    return await this.cancelAcceptedAnswer(
-      call,
-      presentationFailure("update", updateError),
-      updateError,
-    );
+    if (updated.isErr()) {
+      return await this.cancelAcceptedAnswer(
+        call,
+        presentationFailure("update", updated.error),
+        updated.error,
+      );
+    }
+    return Result.ok("accepted");
   }
 
   private async cancelAcceptedAnswer(
@@ -702,13 +643,8 @@ export class QuestionService {
       messageId: activity.messageRef.messageId,
       userId: activity.principal.userId,
     });
-    const result = validated.mapError(answerHandlingFailure);
-    const outcome = result.match<
-      | { value: ValidateQuestionActivityResult; error: null }
-      | { value: null; error: SurfaceQuestionAnswerHandlingFailed }
-    >({ ok: (value) => ({ value, error: null }), err: (error) => ({ value: null, error }) });
-    if (outcome.error) return Result.err(outcome.error);
-    const value = outcome.value!;
+    if (validated.isErr()) return Result.err(answerHandlingFailure(validated.error));
+    const { value } = validated;
     if (value.disposition !== "accepted") return Result.ok(value.disposition);
     const waiter = this.#waiters.get(value.questionCallId);
     if (!waiter) return Result.ok("stale");
@@ -739,19 +675,12 @@ export class QuestionService {
       messageId: activity.messageRef.messageId,
       userId: activity.principal.userId,
     });
-    const outcome = validated.match<
-      | { readonly kind: "result"; readonly result: ValidateQuestionActivityResult }
-      | { readonly kind: "error"; readonly error: QuestionStoreError }
-    >({
-      ok: (result) => ({ kind: "result", result }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (outcome.kind === "error") return Result.err(answerHandlingFailure(outcome.error));
-    if (outcome.result.disposition === "accepted") {
-      this.#waiters.get(outcome.result.questionCallId)?.onActivity?.();
-      this.resetQuestionTimeout(outcome.result.questionCallId);
+    if (validated.isErr()) return Result.err(answerHandlingFailure(validated.error));
+    if (validated.value.disposition === "accepted") {
+      this.#waiters.get(validated.value.questionCallId)?.onActivity?.();
+      this.resetQuestionTimeout(validated.value.questionCallId);
     }
-    return Result.ok(outcome.result.disposition);
+    return Result.ok(validated.value.disposition);
   }
 
   private async finishCall(

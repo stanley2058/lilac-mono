@@ -5,7 +5,6 @@ import {
   type CreatedToolResultArtifact,
   type ToolResultArtifactSteps,
   type ToolResultArtifactStore,
-  type ToolResultArtifactStoreOptions,
 } from "./tool-result-artifact-store";
 
 export * from "./tool-result-artifact-store";
@@ -59,8 +58,6 @@ function adaptCoreToolResultArtifactStore(
     endSteps: (requestId) => store.endSteps(requestId),
     init: () => store.init(),
     create: async (params) => (await store.create(params)).map(projectCreatedArtifact),
-    createFromFile: async (params) =>
-      (await store.createFromFile(params)).map(projectCreatedArtifact),
     createFromStream: async (params) =>
       (await store.createFromStream(params)).map(projectCreatedArtifact),
     read: (uri, scopeId, options) => store.read(legacyToolResultUri(uri), scopeId, options),
@@ -73,9 +70,8 @@ function adaptCoreToolResultArtifactStore(
 export function createToolResultArtifactStore(
   rootDir: string,
   blobStore: BlobStore,
-  options: ToolResultArtifactStoreOptions = {},
 ): ToolResultArtifactStore & ToolResultArtifactSteps {
   return adaptCoreToolResultArtifactStore(
-    createBlobBackedToolResultArtifactStore(rootDir, blobStore, options),
+    createBlobBackedToolResultArtifactStore(rootDir, blobStore),
   );
 }

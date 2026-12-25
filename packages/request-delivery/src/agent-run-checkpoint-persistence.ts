@@ -242,14 +242,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     transcriptStore: input.transcriptStore,
     ...(input.shouldAbandon ? { shouldAbandon: input.shouldAbandon } : {}),
   });
-  const projectionDecision = projected.match<
-    | { readonly kind: "projected"; readonly messages: StoredMessageV1[] }
-    | { readonly kind: "error"; readonly error: AgentRunCheckpointPreparationFailed }
-  >({
-    ok: (messages) => ({ kind: "projected", messages }),
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (projectionDecision.kind === "error") return Result.err(projectionDecision.error);
+  if (projected.isErr()) return Result.err(projected.error);
   if (input.shouldAbandon?.()) {
     return Result.err(
       new AgentRunCheckpointPreparationFailed({
@@ -259,7 +252,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     );
   }
 
-  const messages = projectionDecision.messages;
+  const messages = projected.value;
   const prospectiveOwnedMessages = [
     ...messages,
     ...(input.previousCheckpoint?.storedMessages ?? []),
@@ -281,12 +274,11 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
       requestDeliveryId: input.handle.runId,
       messages: prospectiveOwnedMessages,
     });
-    const retentionError = retained.match({ ok: () => null, err: (error) => error });
-    if (retentionError) {
+    if (retained.isErr()) {
       return Result.err(
         new AgentRunCheckpointPreparationFailed({
           stage: "ownership",
-          message: `Agent run checkpoint blobs could not be pinned: ${retentionError.message}`,
+          message: `Agent run checkpoint blobs could not be pinned: ${retained.error.message}`,
         }),
       );
     }
@@ -305,14 +297,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     retainedRequestDeliveries: input.retainedRequestDeliveries,
   });
   const written = input.journal.writeCheckpoint(input.handle, checkpoint);
-  const writeDecision = written.match<
-    | { readonly kind: "written"; readonly handle: AgentRunJournalHandle }
-    | { readonly kind: "error"; readonly error: AgentRunJournalError }
-  >({
-    ok: (handle) => ({ kind: "written", handle }),
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (writeDecision.kind === "error") {
+  if (written.isErr()) {
     const ownershipRollbackError = hasBlobs
       ? input.transcriptStore?.replaceAgentRunCheckpointBlobs
           ?.call(input.transcriptStore, {
@@ -324,17 +309,17 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
           })
           .match({ ok: () => null, err: (error) => error })
       : null;
-    if (!ownershipRollbackError) return Result.err(writeDecision.error);
+    if (!ownershipRollbackError) return Result.err(written.error);
     return Result.err(
       new AgentRunCheckpointOwnershipRollbackFailed({
         message: "Agent run checkpoint blob ownership rollback failed",
-        journalError: writeDecision.error,
+        journalError: written.error,
         cleanupError: ownershipRollbackError,
       }),
     );
   }
 
-  const advanced = writeDecision.handle.sequence !== input.handle.sequence;
+  const advanced = written.value.sequence !== input.handle.sequence;
   const committedPredecessorMessages = advanced
     ? (input.previousCheckpoint?.storedMessages ?? [])
     : (input.retainedPredecessorMessages ?? []);
@@ -345,7 +330,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     })
     .match({ ok: () => undefined, err: (error) => error });
   return Result.ok({
-    handle: writeDecision.handle,
+    handle: written.value,
     messages,
     advanced,
     ...(cleanupError ? { cleanupError } : {}),

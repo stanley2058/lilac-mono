@@ -1,6 +1,6 @@
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 
-import { blobRefV1Schema, type BlobRefV1 } from "@stanley2058/lilac-blob-storage";
+import { blobRefV1Schema } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
@@ -14,16 +14,12 @@ export const RESOURCE_MATERIALIZE_MAX_COUNT = 32;
 export type ResourceLimits = {
   readonly maxBytes: number;
   readonly modelInlineMaxBytes: number;
-  readonly materializeCallMaxBytes: number;
-  readonly materializeMaxCount: number;
   readonly sniffBytes: number;
 };
 
 export const DEFAULT_RESOURCE_LIMITS: ResourceLimits = {
   maxBytes: RESOURCE_MAX_BYTES,
   modelInlineMaxBytes: RESOURCE_MODEL_INLINE_MAX_BYTES,
-  materializeCallMaxBytes: RESOURCE_MATERIALIZE_CALL_MAX_BYTES,
-  materializeMaxCount: RESOURCE_MATERIALIZE_MAX_COUNT,
   sniffBytes: 64 * 1024,
 };
 
@@ -60,7 +56,6 @@ export const nativeResourceOriginV1Schema = z.strictObject({
   uploadId: z.string().min(1),
   uploaderId: z.string().min(1),
 });
-export type NativeResourceOriginV1 = z.infer<typeof nativeResourceOriginV1Schema>;
 
 export const resourceOriginV1Schema = z.discriminatedUnion("kind", [
   discordResourceOriginV1Schema,
@@ -117,7 +112,6 @@ export type ResourceDescriptor = {
   readonly declaredMediaType?: string;
   readonly detectedMediaType?: string;
   readonly reportedByteLength?: number;
-  readonly cachedByteLength?: number;
 };
 
 export type MaterializedResource = {
@@ -164,7 +158,6 @@ export function resourceDescriptorFromRecord(record: ResourceRecordV1): Resource
     ...(record.reportedByteLength === undefined
       ? {}
       : { reportedByteLength: record.reportedByteLength }),
-    ...(record.cache === undefined ? {} : { cachedByteLength: record.cache.blob.byteLength }),
   };
 }
 
@@ -172,5 +165,3 @@ export type ResourceReadComplete = {
   readonly sha256: string;
   readonly byteLength: number;
 };
-
-export type ResourceBlobReference = BlobRefV1;

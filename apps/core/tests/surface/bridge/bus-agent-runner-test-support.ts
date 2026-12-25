@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  buildCoreLineageManifestV2 as buildCoreLineageManifestResultV2,
+  buildCoreLineageManifestV2,
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
@@ -23,14 +23,10 @@ import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { startBusAgentRunner as startBusAgentRunnerProduction } from "../../../src/surface/bridge/bus-agent-runner";
-import { createCorePrimaryClaudeRuntime as createCorePrimaryClaudeRuntimeResult } from "../../../src/agent/core-primary-continuation";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { type BuiltLevel1Toolset, type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  computeCorePrimaryClaudeTerminalHead as computeCorePrimaryClaudeTerminalHeadResult,
-  type CoreClaudeAttemptMutationError,
-  type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
@@ -69,14 +65,6 @@ import {
   type TestRawMessageHandler,
   type TestRawSubscriptionHost,
 } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
-
-export function createCorePrimaryClaudeRuntime(
-  input: Parameters<typeof createCorePrimaryClaudeRuntimeResult>[0],
-) {
-  const created = createCorePrimaryClaudeRuntimeResult(input);
-  if (created.status === "error") throw created.error;
-  return created.value;
-}
 
 export const TEST_SURFACE_PROTOCOL_RESOLVER: SurfaceProtocolResolver = {
   resolve: (platform) => {
@@ -195,79 +183,6 @@ export async function startScriptedRunner({
 export function transcriptResultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;
   return result.value;
-}
-
-export function computeCorePrimaryClaudeTerminalHead(
-  input: Parameters<typeof computeCorePrimaryClaudeTerminalHeadResult>[0],
-) {
-  return transcriptResultValue(computeCorePrimaryClaudeTerminalHeadResult(input));
-}
-
-export function attemptMutationValue<T>(result: ResultType<T, CoreClaudeAttemptMutationError>): T {
-  if (result.status === "ok") return result.value;
-  switch (result.error._tag) {
-    case "CoreClaudeBindingCorrupt":
-    case "TranscriptTransactionConflict":
-    case "TranscriptStoreSqliteDriverFailure":
-      throw result.error;
-  }
-}
-
-export function bindingValue<T>(result: ResultType<T, CoreClaudeBindingReadError>): T {
-  if (result.status === "ok") return result.value;
-  switch (result.error._tag) {
-    case "CoreClaudeBindingCorrupt":
-    case "TranscriptStoreSqliteDriverFailure":
-      throw result.error;
-  }
-}
-
-export function getPrimaryBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCorePrimaryClaudeSessionBinding"]>[0],
-) {
-  return bindingValue(store.getCorePrimaryClaudeSessionBinding(input));
-}
-
-export function promotePrimaryBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["promoteCorePrimaryClaudeSessionBinding"]>[0],
-) {
-  return attemptMutationValue(store.promoteCorePrimaryClaudeSessionBinding(input));
-}
-
-export function buildCoreLineageManifestV2(
-  ...args: Parameters<typeof buildCoreLineageManifestResultV2>
-) {
-  return transcriptResultValue(buildCoreLineageManifestResultV2(...args));
-}
-
-export function getRequestTranscript(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getRequestTranscript"]>[0],
-) {
-  return transcriptResultValue(store.getRequestTranscript(input));
-}
-
-export function getCorePrimaryLineageManifest(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCorePrimaryLineageManifest"]>[0],
-) {
-  return transcriptResultValue(store.getCorePrimaryLineageManifest(input));
-}
-
-export function getCoreRequestAtomMetadata(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreRequestAtomMetadata"]>[0],
-) {
-  return transcriptResultValue(store.getCoreRequestAtomMetadata(input));
-}
-
-export function getTranscriptBySurfaceMessage(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getTranscriptBySurfaceMessage"]>[0],
-) {
-  return transcriptResultValue(store.getTranscriptBySurfaceMessage(input));
 }
 
 export function level1TestTool(execute: () => unknown) {
@@ -1217,12 +1132,16 @@ export function extendPrimaryManifest(input: {
   currentMessageId: string;
   currentMessages: readonly ModelMessage[];
 }): CoreLineageManifestV2 {
-  const transcript = getRequestTranscript(input.store, {
-    requestId: input.completedRequestId,
-  });
-  const metadata = getCoreRequestAtomMetadata(input.store, {
-    requestId: input.completedRequestId,
-  });
+  const transcript = input.store
+    .getRequestTranscript({
+      requestId: input.completedRequestId,
+    })
+    .unwrap();
+  const metadata = input.store
+    .getCoreRequestAtomMetadata({
+      requestId: input.completedRequestId,
+    })
+    .unwrap();
   if (!transcript || !metadata) throw new Error("completed primary request metadata is missing");
   input.store.admitCoreSurfaceProjection({
     requestClient: "discord",
@@ -1279,7 +1198,7 @@ export function extendPrimaryManifest(input: {
       currentSegment,
     ],
     { currentSegmentIndex: input.previous.segments.length + 1 },
-  );
+  ).unwrap();
 }
 
 export function readGeneratedPayload(messages: readonly ModelMessage[]) {

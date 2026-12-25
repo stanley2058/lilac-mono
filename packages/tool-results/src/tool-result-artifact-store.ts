@@ -1,11 +1,6 @@
 import type { Readable } from "node:stream";
 import { TaggedError, type Result as ResultType } from "better-result";
 
-import type {
-  ToolResultArtifactMetadataCodecError,
-  ToolResultArtifactMetadataIssueCode,
-} from "./tool-result-artifact-metadata-codec";
-
 export const TOOL_RESULT_URI_PREFIX = "tool-result://";
 export const TOOL_RESULT_UNAVAILABLE_MESSAGE =
   "This transient tool result is no longer available because it expired or was evicted. Re-run the original tool call if the output is still needed.";
@@ -25,15 +20,10 @@ export type CreateToolResultArtifactBaseParams = ToolResultArtifactScope &
     toolCallId: string;
     toolName: string;
     ttlMs: number;
-    maxArtifactBytes?: number;
   };
 
 export type CreateToolResultArtifactParams = CreateToolResultArtifactBaseParams & {
   content: string;
-};
-
-export type CreateToolResultArtifactFileParams = CreateToolResultArtifactBaseParams & {
-  sourcePath: string;
 };
 
 export type CreateToolResultArtifactStreamParams = CreateToolResultArtifactBaseParams & {
@@ -50,13 +40,6 @@ export type CreatedToolResultArtifact = {
   evicted: number;
   oversized: boolean;
 };
-
-export class ToolResultArtifactTooLargeError extends TaggedError(
-  "ToolResultArtifactTooLargeError",
-)<{
-  readonly maxArtifactBytes: number;
-  readonly message: string;
-}> {}
 
 export class ToolResultArtifactNotRetained extends TaggedError("ToolResultArtifactNotRetained")<{
   readonly maxBytesPerScope: number;
@@ -78,7 +61,6 @@ export class ToolResultArtifactInvalidInput extends TaggedError("ToolResultArtif
 export class ToolResultArtifactDecryptAuthenticationFailed extends TaggedError(
   "ToolResultArtifactDecryptAuthenticationFailed",
 )<{
-  readonly target: "metadata" | "content";
   readonly issueCode: "decrypt-auth-failed";
   readonly message: string;
 }> {}
@@ -107,14 +89,6 @@ export class ToolResultArtifactReadCancelled extends TaggedError(
   readonly message: string;
 }> {}
 
-export class ToolResultArtifactMaintenanceAndCleanupFailure extends TaggedError(
-  "ToolResultArtifactMaintenanceAndCleanupFailure",
-)<{
-  readonly primaryError: ToolResultArtifactReadError;
-  readonly cleanupError: ToolResultArtifactStorageFailure;
-  readonly message: string;
-}> {}
-
 export class ToolResultArtifactWriteAndCleanupFailure extends TaggedError(
   "ToolResultArtifactWriteAndCleanupFailure",
 )<{
@@ -123,47 +97,20 @@ export class ToolResultArtifactWriteAndCleanupFailure extends TaggedError(
   readonly message: string;
 }> {}
 
-type ToolResultArtifactStorageOperation =
-  | "initialize"
-  | "list-metadata"
-  | "read-metadata"
-  | "read-content"
-  | "write-content"
-  | "write-metadata"
-  | "remove-artifact"
-  | "maintenance";
-
-export type ToolResultArtifactDiagnostic = {
-  readonly operation: "read-metadata" | "read-content";
-  readonly issueCode:
-    | ToolResultArtifactMetadataIssueCode
-    | "decrypt-auth-failed"
-    | "content-mismatch";
-  readonly version?: number;
-};
-
-export type ToolResultArtifactStoreOptions = {
-  readonly onDiagnostic?: (diagnostic: ToolResultArtifactDiagnostic) => void;
-};
-
-export type ToolResultArtifactMetadataReadError =
-  | ToolResultArtifactMetadataCodecError
-  | ToolResultArtifactDecryptAuthenticationFailed
-  | ToolResultArtifactStorageFailure;
+type ToolResultArtifactStorageOperation = "initialize" | "write-content" | "remove-artifact";
 
 export type ToolResultArtifactWriteOperationError =
-  | ToolResultArtifactMetadataReadError
+  | ToolResultArtifactStorageFailure
   | ToolResultArtifactContentMismatch
-  | ToolResultArtifactInvalidInput
-  | ToolResultArtifactNotRetained
-  | ToolResultArtifactTooLargeError;
+  | ToolResultArtifactNotRetained;
 
 export type ToolResultArtifactWriteError =
   | ToolResultArtifactWriteOperationError
   | ToolResultArtifactWriteAndCleanupFailure;
 
 export type ToolResultArtifactReadOperationError =
-  | ToolResultArtifactMetadataReadError
+  | ToolResultArtifactInvalidInput
+  | ToolResultArtifactDecryptAuthenticationFailed
   | ToolResultArtifactContentMismatch
   | ToolResultArtifactReadTooLarge
   | ToolResultArtifactReadCancelled
@@ -173,13 +120,7 @@ export type ToolResultArtifactReadError = ToolResultArtifactReadOperationError;
 
 export type ToolResultArtifactError = ToolResultArtifactWriteError | ToolResultArtifactReadError;
 
-export type ToolResultArtifactMaintenanceError =
-  | ToolResultArtifactReadError
-  | ToolResultArtifactStorageFailure
-  | ToolResultArtifactMaintenanceAndCleanupFailure;
-
 export type ToolResultArtifactMaintenanceResult = {
-  readonly removedInvalid: number;
   readonly removedExpired: number;
 };
 
@@ -208,21 +149,11 @@ export type ToolResultArtifactAvailability<T> =
   | ({ readonly ok: true } & T)
   | { readonly ok: false };
 
-export type ToolResultArtifactReadMaintenancePolicy =
-  | { readonly kind: "none" }
-  | {
-      readonly kind: "maintain-after-unavailable";
-      readonly onMaintenanceError: "reject" | "unavailable";
-    };
-
 export type ToolResultArtifactStore = {
   readonly rootDir: string;
   init(): Promise<ResultType<void, ToolResultArtifactError>>;
   create(
     params: CreateToolResultArtifactParams,
-  ): Promise<ResultType<CreatedToolResultArtifact, ToolResultArtifactError>>;
-  createFromFile(
-    params: CreateToolResultArtifactFileParams,
   ): Promise<ResultType<CreatedToolResultArtifact, ToolResultArtifactError>>;
   createFromStream(
     params: CreateToolResultArtifactStreamParams,
@@ -245,7 +176,7 @@ export type ToolResultArtifactStore = {
   ): Promise<ResultType<ToolResultArtifactReadWindow, ToolResultArtifactError>>;
   maintain(
     now?: number,
-  ): Promise<ResultType<ToolResultArtifactMaintenanceResult, ToolResultArtifactMaintenanceError>>;
+  ): Promise<ResultType<ToolResultArtifactMaintenanceResult, ToolResultArtifactStorageFailure>>;
 };
 
 /**
@@ -275,33 +206,6 @@ export function adaptToolResultArtifactReadToAvailability<T extends object>(
     throw new RangeError(outcome.error.message);
   }
   return outcome.type === "available" ? { ok: true, ...outcome.value } : { ok: false };
-}
-
-export async function adaptToolResultArtifactReadToUnavailablePolicy<T extends object>(
-  store: ToolResultArtifactStore,
-  result: ResultType<T, ToolResultArtifactError>,
-  policy: ToolResultArtifactReadMaintenancePolicy = {
-    kind: "maintain-after-unavailable",
-    onMaintenanceError: "unavailable",
-  },
-): Promise<ToolResultArtifactAvailability<T>> {
-  const unavailable = result.match({
-    ok: () => false,
-    err: (error) =>
-      !(
-        error instanceof ToolResultArtifactInvalidInput ||
-        error instanceof ToolResultArtifactReadTooLarge ||
-        error instanceof ToolResultArtifactReadCancelled
-      ),
-  });
-  if (unavailable && policy.kind === "maintain-after-unavailable") {
-    const maintained = await store.maintain();
-    const maintenanceError = maintained.match({ ok: () => null, err: (error) => error });
-    if (maintenanceError && policy.onMaintenanceError === "reject") {
-      throw maintenanceError;
-    }
-  }
-  return adaptToolResultArtifactReadToAvailability(result);
 }
 
 export function adaptToolResultArtifactStoreInitToHost(

@@ -6,6 +6,7 @@ import {
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { describe, expect, it, jest } from "bun:test";
 import {
+  buildCoreLineageManifestV2,
   createLilacBus,
   EventPublishTransportFailed,
   lilacEventTypes,
@@ -77,7 +78,6 @@ import {
   parseWorkflowRequestHintFromRaw,
 } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
-  buildCoreLineageManifestV2,
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
@@ -462,7 +462,7 @@ describe("subagent model selection", () => {
         ],
         canonicalMessages: messages,
       },
-    ]);
+    ]).unwrap();
     const staleStore = {
       saveRequestTranscript() {
         return Result.ok(undefined);
@@ -538,7 +538,7 @@ describe("subagent model selection", () => {
         atoms: manifest.segments[0]!.atoms,
         canonicalMessages: transformedMessages,
       },
-    ]);
+    ]).unwrap();
     expect(
       validateCorePrimaryLineageAtRunnerIntake({
         requestClient: "discord",
@@ -593,7 +593,7 @@ describe("subagent model selection", () => {
         ],
         canonicalMessages: [{ role: "user", content: "hello" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       shouldUsePersistentCoreClaudeRuntime({
         runProfile: "primary",
@@ -636,7 +636,7 @@ describe("subagent model selection", () => {
         },
         canonicalMessages: [{ role: "assistant", content: "request output" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       resolveCorePrimaryTranscriptProviderState({
         targetFamily: "claude-code",
@@ -649,7 +649,7 @@ describe("subagent model selection", () => {
         atoms: [{ kind: "synthetic", source: "test", messageDigest: "22".repeat(32) }],
         canonicalMessages: [{ role: "assistant", content: "unknown provider" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       resolveCorePrimaryTranscriptProviderState({
         targetFamily: "claude-code",
@@ -1439,7 +1439,7 @@ describe("selectPersistedTranscriptMessages", () => {
         ],
         canonicalMessages: messages,
       },
-    ]);
+    ]).unwrap();
 
     expect(corePrimaryLineageHasCompactionCheckpoint(lineage)).toBe(true);
     expect(
@@ -1527,7 +1527,7 @@ describe("bus agent runner delivery policy", () => {
           ? stored[0].content[0].output.value[0]
           : undefined;
     if (blobPart?.type !== "blob") throw new Error("expected stored provider file blob");
-    expect(transcriptStore.getCoreOwnedBlob({ ownerId: blobPart.blob.objectId }).status).toBe("ok");
+    expect(transcriptStore.readCoreOwnedBlob(blobPart.blob.objectId).unwrap()).not.toBeNull();
   });
 });
 

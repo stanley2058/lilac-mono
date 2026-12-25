@@ -1118,36 +1118,6 @@ describe("CoreResourceService", () => {
     await closeFixture(resources.service, resources.blobStore);
   });
 
-  test("streams a cache miss once and reuses the verified cache", async () => {
-    const resources = await fixture({
-      bytes: new TextEncoder().encode("hello resource"),
-      filename: "note.txt",
-      declaredMediaType: "text/plain",
-    });
-
-    const first = success(
-      await resources.service.open(resources.descriptor.uri, {
-        maxBytes: 100,
-        expected: "text",
-      }),
-    );
-    expect(new TextDecoder().decode(success(await consumeVerifiedResourceRead(first)))).toBe(
-      "hello resource",
-    );
-    const second = success(
-      await resources.service.open(resources.descriptor.uri, {
-        maxBytes: 100,
-        expected: "text",
-      }),
-    );
-    expect(new TextDecoder().decode(success(await consumeVerifiedResourceRead(second)))).toBe(
-      "hello resource",
-    );
-    expect(resources.fetchCount()).toBe(1);
-
-    await closeFixture(resources.service, resources.blobStore);
-  });
-
   test("enforces the actual streamed operation limit", async () => {
     const resources = await fixture({
       bytes: new TextEncoder().encode("0123456789"),
@@ -1199,6 +1169,38 @@ describe("CoreResourceService", () => {
     );
     expect(new Uint8Array(await readFile(materialized.path))).toEqual(bytes);
     await rm(directory, { recursive: true, force: true });
+    await closeFixture(resources.service, resources.blobStore);
+  });
+
+  test("reports a store failure while materializing as an unavailable lookup", async () => {
+    const resources = await fixture({
+      bytes: new TextEncoder().encode("new"),
+      filename: "note.txt",
+      declaredMediaType: "text/plain",
+      limits: { modelInlineMaxBytes: 1 },
+    });
+    const { store } = resources;
+    const loadRecord = store.getRetained.bind(store);
+    let lookups = 0;
+    store.getRetained = (resourceId) => {
+      lookups += 1;
+      if (lookups === 1) return loadRecord(resourceId);
+      return Result.err(
+        new ResourceStoreFailure({ operation: "get-retained-resource", message: "busy" }),
+      );
+    };
+
+    const error = failure(
+      await resources.service.materialize(resources.descriptor.uri, {
+        targetDirectory: tmpdir(),
+        maxBytes: 10,
+      }),
+    );
+    expect(error).toMatchObject({
+      _tag: "ResourceCacheUnavailable",
+      message: "Resource lookup is unavailable",
+    });
+
     await closeFixture(resources.service, resources.blobStore);
   });
 
