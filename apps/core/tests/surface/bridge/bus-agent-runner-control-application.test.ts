@@ -13,6 +13,7 @@ import {
   fictionalModelConfig,
   nativeRaw,
   originCapability,
+  originRaw,
   startScriptedRunner,
   temporaryDirectory,
   untilAborted,
@@ -515,17 +516,7 @@ describe("startBusAgentRunner production path", () => {
       }),
       issueControlCapability: (input) => {
         capabilityInputs.push(input);
-        return {
-          capability: "test-capability",
-          principal: input.authenticatedOrigin
-            ? {
-                platform: input.authenticatedOrigin.platform,
-                userId: input.authenticatedOrigin.userId,
-              }
-            : null,
-          authenticatedOrigin: input.authenticatedOrigin ?? null,
-          safetyMode: input.safetyMode,
-        };
+        return originCapability(input);
       },
       createAgent: (options: AiSdkPiAgentOptions<ToolSet>) => {
         const spec = options.modelSpecifier ?? "unknown";
@@ -556,17 +547,7 @@ describe("startBusAgentRunner production path", () => {
       sessionId: "session",
       text: "first",
       modelOverride: "active",
-      raw: {
-        authenticatedOrigin: {
-          platform: "github",
-          userId: "user-1",
-          messageRef: {
-            platform: "github",
-            channelId: "session",
-            messageId: "changed-message",
-          },
-        },
-      },
+      raw: originRaw("github", "user-1", "session", "changed-message"),
     });
     expect(
       await Promise.race([
@@ -586,17 +567,7 @@ describe("startBusAgentRunner production path", () => {
       queue: "followUp",
       text: "change model",
       modelOverride: "other",
-      raw: {
-        authenticatedOrigin: {
-          platform: "github",
-          userId: "user-1",
-          messageRef: {
-            platform: "github",
-            channelId: "session",
-            messageId: "changed-message",
-          },
-        },
-      },
+      raw: originRaw("github", "user-1", "session", "changed-message"),
     });
     expect(changedLifecycle.states).toContain("queued");
 
@@ -660,17 +631,7 @@ describe("startBusAgentRunner production path", () => {
     const { runner } = harness;
     const requestId = "github:rollback-session:source";
     const aliasRequestId = "github:rollback-session:changed-message";
-    const raw = {
-      authenticatedOrigin: {
-        platform: "github" as const,
-        userId: "user-1",
-        messageRef: {
-          platform: "github" as const,
-          channelId: "rollback-session",
-          messageId: "changed-message",
-        },
-      },
-    };
+    const raw = originRaw("github", "user-1", "rollback-session", "changed-message");
     try {
       await harness.publish({
         requestId,
@@ -735,31 +696,13 @@ describe("startBusAgentRunner production path", () => {
       const secondStarted = deferred<void>();
       const raw =
         testCase.platform === "discord"
-          ? {
-              authenticatedOrigin: {
-                platform: "discord" as const,
-                userId: "self-alias-user",
-                messageRef: {
-                  platform: "discord" as const,
-                  channelId: testCase.sessionId,
-                  messageId: "self-alias-message",
-                },
-              },
-            }
+          ? originRaw("discord", "self-alias-user", testCase.sessionId, "self-alias-message")
           : {
               authenticatedActor: {
                 platform: "github" as const,
                 userId: "self-alias-user",
               },
-              authenticatedOrigin: {
-                platform: "github" as const,
-                userId: "self-alias-user",
-                messageRef: {
-                  platform: "github" as const,
-                  channelId: testCase.sessionId,
-                  messageId: "42",
-                },
-              },
+              ...originRaw("github", "self-alias-user", testCase.sessionId, "42"),
               github: {
                 repoFullName: "owner/repo",
                 issueNumber: 1,

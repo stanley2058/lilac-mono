@@ -7,6 +7,7 @@ import {
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
+  type AdapterPlatform,
   type CoreLineageManifestV2,
   type CorePrimaryLineageV2,
   type EventDeliveryStopFailed,
@@ -462,6 +463,17 @@ export const originCapability: NonNullable<RunnerParams["issueControlCapability"
   authenticatedOrigin: input.authenticatedOrigin ?? null,
   safetyMode: input.safetyMode,
 });
+
+export function originRaw(
+  platform: AdapterPlatform,
+  userId: string,
+  channelId: string,
+  messageId: string,
+) {
+  return {
+    authenticatedOrigin: { platform, userId, messageRef: { platform, channelId, messageId } },
+  };
+}
 
 export function nativeRaw(requestId: string, requestDeliveryId: string, threadId: string) {
   return {

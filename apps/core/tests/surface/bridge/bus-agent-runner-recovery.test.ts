@@ -74,6 +74,8 @@ import {
   level1ToolCallStep,
   level1OfferedToolNames,
   createInMemoryRawBus,
+  originCapability,
+  originRaw,
   deferred,
   observeRequestLifecycle,
   publishRunnerRequest,
@@ -1330,17 +1332,7 @@ describe("durable accepted runner recovery", () => {
       queue: "prompt",
       messages: transcriptResultValue(projectStoredMessagesV1(recoveredMessages)),
       corePrimaryLineage: recoveredLineage,
-      raw: {
-        authenticatedOrigin: {
-          platform: "discord",
-          userId: "recovery-user",
-          messageRef: {
-            platform: "discord",
-            channelId: sessionId,
-            messageId: inputMessageId,
-          },
-        },
-      },
+      raw: originRaw("discord", "recovery-user", sessionId, inputMessageId),
     });
     const recoveryHead = activeRecoveryHead(accepted, 2, {
       checkpoint: {
@@ -1599,17 +1591,7 @@ describe("durable accepted runner recovery", () => {
         requestClient: "discord",
         queue: "prompt",
         messages: [{ role: "user", content: "accepted floor" }],
-        raw: {
-          authenticatedOrigin: {
-            platform: "discord",
-            userId: "accepted-user",
-            messageRef: {
-              platform: "discord",
-              channelId: sessionId,
-              messageId: originalMessageId,
-            },
-          },
-        },
+        raw: originRaw("discord", "accepted-user", sessionId, originalMessageId),
       });
       const head = activeRecoveryHead(accepted, 3, {
         checkpoint: {
@@ -1716,17 +1698,7 @@ describe("durable accepted runner recovery", () => {
       requestClient: "discord",
       queue: "prompt",
       messages: [{ role: "user", content: "accepted floor" }],
-      raw: {
-        authenticatedOrigin: {
-          platform: "discord",
-          userId: "accepted-user",
-          messageRef: {
-            platform: "discord",
-            channelId: sessionId,
-            messageId: originalMessageId,
-          },
-        },
-      },
+      raw: originRaw("discord", "accepted-user", sessionId, originalMessageId),
     });
     const missingMessage = {
       role: "assistant" as const,
@@ -1801,18 +1773,11 @@ describe("durable accepted runner recovery", () => {
       pluginManager,
       requestMessageCache,
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
-      issueControlCapability: ({ safetyMode, authenticatedOrigin }) => {
-        issuedSafetyMode = safetyMode;
-        issuedOrigin = authenticatedOrigin;
+      issueControlCapability: (issued) => {
+        issuedSafetyMode = issued.safetyMode;
+        issuedOrigin = issued.authenticatedOrigin;
         cachedOriginAtIssue = requestMessageCache.getOrigin(requestId);
-        return {
-          capability: "recovered-authority",
-          principal: authenticatedOrigin
-            ? { platform: authenticatedOrigin.platform, userId: authenticatedOrigin.userId }
-            : null,
-          authenticatedOrigin: authenticatedOrigin ?? null,
-          safetyMode,
-        };
+        return originCapability(issued);
       },
       createAgent: scriptedAgent("recovered-authority", async () => level1TextStep("recovered")),
     });
@@ -1823,17 +1788,7 @@ describe("durable accepted runner recovery", () => {
       requestClient: "discord",
       queue: "prompt",
       messages: [{ role: "user", content: "recover authority" }],
-      raw: {
-        authenticatedOrigin: {
-          platform: "discord",
-          userId: "recovered-authority-user",
-          messageRef: {
-            platform: "discord",
-            channelId: sessionId,
-            messageId: input.provenMessageId,
-          },
-        },
-      },
+      raw: originRaw("discord", "recovered-authority-user", sessionId, input.provenMessageId),
     });
     const activeHead = activeRecoveryHead(accepted, 2, {
       checkpoint: {
@@ -2117,11 +2072,7 @@ describe("native output runner durability", () => {
             text: "answer",
             raw: {
               authenticatedActor: { platform: "native", userId: "starter" },
-              authenticatedOrigin: {
-                platform: "native",
-                userId: "starter",
-                messageRef: { platform: "native", channelId: "output", messageId: "test" },
-              },
+              ...originRaw("native", "starter", "output", "test"),
               native: {
                 requestId: "native:output:test",
                 requestDeliveryId,
