@@ -112,19 +112,14 @@ export async function runImageScript(
       ),
     catch: captureError,
   });
-  const spawnOutcome = spawned.match<
-    { readonly child: Bun.Subprocess<Blob, "pipe", "pipe"> } | { readonly cause: Error }
-  >({
-    ok: (child) => ({ child }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("cause" in spawnOutcome) {
-    if (Panic.is(spawnOutcome.cause)) return preserveToolPanic(spawnOutcome.cause);
+  if (spawned.isErr()) {
+    const { cause } = spawned.error;
+    if (Panic.is(cause)) return preserveToolPanic(cause);
     return Result.err(
       scriptFailure("unavailable", "Could not start the image script in the requested cwd."),
     );
   }
-  const { child } = spawnOutcome;
+  const child = spawned.value;
   const terminationErrors: Error[] = [];
   const stopProcessGroup = () => {
     const stopped = Result.try({

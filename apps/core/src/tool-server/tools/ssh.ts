@@ -75,16 +75,8 @@ export function decodeSshProbeOutput(
     try: (): unknown => JSON.parse(text),
     catch: () => new SshProbeOutputInvalid({ message: "SSH probe returned invalid JSON" }),
   });
-  const parsedOutcome = parsedResult.match<
-    | { readonly kind: "success"; readonly parsed: unknown }
-    | { readonly kind: "failure"; readonly error: SshProbeOutputInvalid }
-  >({
-    ok: (parsed) => ({ kind: "success", parsed }),
-    err: (error) => ({ kind: "failure", error }),
-  });
-  if (parsedOutcome.kind === "failure") return Result.err(parsedOutcome.error);
-  const { parsed } = parsedOutcome;
-  const decoded = sshProbeOutputSchema.safeParse(parsed);
+  if (parsedResult.isErr()) return Result.err(parsedResult.error);
+  const decoded = sshProbeOutputSchema.safeParse(parsedResult.value);
   if (decoded.success) return Result.ok(decoded.data);
   return Result.err(
     new SshProbeOutputInvalid({ message: "SSH probe returned an invalid response contract" }),
@@ -194,8 +186,7 @@ export class SSH implements ServerTool {
     signal: AbortSignal | undefined,
   ): Promise<ServerToolResult> {
     const required = await requireSshHost(input.host);
-    const failure = required.match({ ok: () => undefined, err: (error) => error });
-    if (failure) return Result.err(failure);
+    if (required.isErr()) return Result.err(required.error);
     const script = (await loadProbeScript()).replace(
       'CWD=""',
       `CWD=$(printf '%s' '${Buffer.from(input.cwd ?? "").toString("base64")}' | base64 -d)`,

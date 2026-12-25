@@ -178,15 +178,9 @@ async function establishTargetDirectory(
         }).mapError((error) =>
           resourceToolFailure("denied", "resource_target_denied", error.message),
         );
-  const targetOutcome = targetResult.match<
-    { readonly targetDirectory: string } | { readonly failure: ServerToolFailure }
-  >({
-    ok: (targetDirectory) => ({ targetDirectory }),
-    err: (failure) => ({ failure }),
-  });
-  if ("failure" in targetOutcome) return Result.err(targetOutcome.failure);
+  if (targetResult.isErr()) return Result.err(targetResult.error);
 
-  const targetDirectory = targetOutcome.targetDirectory;
+  const targetDirectory = targetResult.value;
   const prepared = await Result.tryPromise({
     try: async () => {
       if (ctx.safetyMode === "restricted") {
@@ -199,19 +193,17 @@ async function establishTargetDirectory(
     },
     catch: (cause) => captureError(cause, "Resource target preparation failed"),
   });
-  const preparationFailure = prepared.match<Error | null>({
-    ok: () => null,
-    err: ({ cause }) => cause,
-  });
-  if (preparationFailure === null) return Result.ok(targetDirectory);
-  if (Panic.is(preparationFailure)) preserveToolPanic(preparationFailure);
-  return Result.err(
-    resourceToolFailure(
-      "denied",
-      "resource_target_unavailable",
-      "The request working directory is unavailable for resource materialization",
-    ),
-  );
+  if (prepared.isErr()) {
+    if (Panic.is(prepared.error.cause)) preserveToolPanic(prepared.error.cause);
+    return Result.err(
+      resourceToolFailure(
+        "denied",
+        "resource_target_unavailable",
+        "The request working directory is unavailable for resource materialization",
+      ),
+    );
+  }
+  return Result.ok(targetDirectory);
 }
 
 export class Resource implements ServerTool {
@@ -298,13 +290,7 @@ export class Resource implements ServerTool {
       );
 
     const targetResult = await establishTargetDirectory(ctx);
-    const targetOutcome = targetResult.match<
-      { readonly targetDirectory: string } | { readonly failure: ServerToolFailure }
-    >({
-      ok: (targetDirectory) => ({ targetDirectory }),
-      err: (failure) => ({ failure }),
-    });
-    if ("failure" in targetOutcome) return Result.err(targetOutcome.failure);
+    if (targetResult.isErr()) return Result.err(targetResult.error);
 
     const transientAccess =
       this.params.toolResultArtifacts && ctx?.sessionId
@@ -338,7 +324,7 @@ export class Resource implements ServerTool {
       }
 
       const materializeOptions = {
-        targetDirectory: targetOutcome.targetDirectory,
+        targetDirectory: targetResult.value,
         maxBytes: remainingBytes,
         signal,
       };
@@ -348,16 +334,10 @@ export class Resource implements ServerTool {
         retainedAccess,
         ...(transientAccess ? { transientAccess } : {}),
       });
-      const outcome = materialized.match<
-        { readonly materialized: MaterializedResource } | { readonly failure: ResourceAccessError }
-      >({
-        ok: (value) => ({ materialized: value }),
-        err: (failure) => ({ failure }),
-      });
-      if ("failure" in outcome) {
+      if (materialized.isErr()) {
         const failure = signal?.aborted
           ? cancelledItem(uri)
-          : { uri, status: "error" as const, error: resourceError(outcome.failure) };
+          : { uri, status: "error" as const, error: resourceError(materialized.error) };
         results.push(failure);
         if (signal?.aborted) {
           for (const remainingUri of input.uris.slice(index + 1)) {
@@ -368,11 +348,11 @@ export class Resource implements ServerTool {
         continue;
       }
 
-      materializedBytes += outcome.materialized.bytes;
+      materializedBytes += materialized.value.bytes;
       results.push({
-        ...outcome.materialized,
+        ...materialized.value,
         path: formatToolPathForRequestContext({
-          path: outcome.materialized.path,
+          path: materialized.value.path,
           context: ctx,
         }),
         status: "ok",
