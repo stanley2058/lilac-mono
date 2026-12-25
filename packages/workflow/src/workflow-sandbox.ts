@@ -9,10 +9,7 @@ import {
   captureRuntimeError,
   projectCapturedRuntimeError,
 } from "@stanley2058/lilac-utils/runtime-error-format";
-import {
-  adaptToolResultToHost,
-  preserveToolPanic,
-} from "@stanley2058/lilac-utils/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   boundWorkflowText,
   jsonValueSchema,
@@ -621,68 +618,46 @@ export function startWorkflowSandbox(input: {
   })();
 
   const result = (async (): Promise<ResultType<JsonValue, WorkflowSandboxError>> => {
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          const outcome = await Promise.race([
-            executionResult.then((execution) => ({ type: "execution" as const, execution })),
-            terminationResult,
-          ]);
-          while (hostCallsInFlight.size > 0) {
-            await Promise.allSettled(hostCallsInFlight);
-          }
-          if (hostPanic !== undefined) throw hostPanic;
-          if (terminationPanic) preserveToolPanic(terminationPanic);
-          if (hasHostDefect) throw firstHostDefect;
-          if (outcome.type === "execution")
-            return { status: "return", value: outcome.execution } as const;
-          if (outcome.error instanceof WorkflowSandboxTerminationSignal) {
-            return {
-              status: "return",
-              value: Result.err(
-                new WorkflowSandboxTerminationFailed({ message: outcome.error.message }),
-              ),
-            } as const;
-          }
-          if (outcome.error === cancellationError) {
-            return {
-              status: "return",
-              value: Result.err(new WorkflowSandboxCancelled({ message: outcome.error.message })),
-            } as const;
-          }
-          return {
-            status: "return",
-            value: Result.err(
-              new WorkflowSandboxExecutionFailed({ message: outcome.error.message }),
-            ),
-          } as const;
-        },
-        catch: captureError,
-      });
-      const cleanupAttempt = Result.try({
-        try: () => {
-          input.signal?.removeEventListener("abort", abort);
-        },
-        catch: captureError,
-      });
-      if (cleanupAttempt.isErr()) {
-        return adaptToolResultToHost(Result.err(cleanupAttempt.error.cause));
-      }
-      if (attempt.isErr()) {
-        const cause = attempt.error.cause;
-        preserveToolPanic(cause);
-        if (cause instanceof WorkflowSandboxTerminationSignal) {
-          return Result.err(new WorkflowSandboxTerminationFailed({ message: cause.message }));
+    const attempt = await Result.tryPromise({
+      try: async (): Promise<ResultType<JsonValue, WorkflowSandboxError>> => {
+        const outcome = await Promise.race([
+          executionResult.then((execution) => ({ type: "execution" as const, execution })),
+          terminationResult,
+        ]);
+        while (hostCallsInFlight.size > 0) {
+          await Promise.allSettled(hostCallsInFlight);
         }
-        if (cause === cancellationError) {
-          return Result.err(new WorkflowSandboxCancelled({ message: cause.message }));
+        if (hostPanic !== undefined) throw hostPanic;
+        if (terminationPanic) preserveToolPanic(terminationPanic);
+        if (hasHostDefect) throw firstHostDefect;
+        if (outcome.type === "execution") return outcome.execution;
+        if (outcome.error instanceof WorkflowSandboxTerminationSignal) {
+          return Result.err(
+            new WorkflowSandboxTerminationFailed({ message: outcome.error.message }),
+          );
         }
-        return Result.err(new WorkflowSandboxExecutionFailed({ message: cause.message }));
+        if (outcome.error === cancellationError) {
+          return Result.err(new WorkflowSandboxCancelled({ message: outcome.error.message }));
+        }
+        return Result.err(new WorkflowSandboxExecutionFailed({ message: outcome.error.message }));
+      },
+      catch: captureError,
+    });
+    if (attempt.isErr()) {
+      const cause = attempt.error.cause;
+      preserveToolPanic(cause);
+      if (cause instanceof WorkflowSandboxTerminationSignal) {
+        return Result.err(new WorkflowSandboxTerminationFailed({ message: cause.message }));
       }
-      if (attempt.value.status === "return") return attempt.value.value;
+      if (cause === cancellationError) {
+        return Result.err(new WorkflowSandboxCancelled({ message: cause.message }));
+      }
+      return Result.err(new WorkflowSandboxExecutionFailed({ message: cause.message }));
     }
-    return undefined as never;
-  })();
+    return attempt.value;
+  })().finally(() => {
+    input.signal?.removeEventListener("abort", abort);
+  });
 
   return { result, cancel };
 }

@@ -2389,174 +2389,151 @@ export class WorkflowEngine {
     let terminal: AgentRequestResult | null = null;
     let cleanupFailures: readonly string[] = [];
     let abortOutcome: PromiseSettledResult<AgentRequestResult> | null = null;
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          receiptUnsubscribe = this.input.store.subscribeChanges(() => {
-            receiptDirty = true;
-            wakeReceiptPoll?.();
+    await (async () => {
+      receiptUnsubscribe = this.input.store.subscribeChanges(() => {
+        receiptDirty = true;
+        wakeReceiptPoll?.();
+      });
+      armIdle();
+      await pollReceipt();
+      // A live owner can have published its start before the engine listened for it.
+      if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
+        await startOperation();
+      }
+      const receiptPollingDefect = pollReceipts();
+      if (input.reconcile || input.publishRequest) {
+        let outputCursor: string | undefined;
+        do {
+          const fetched = await this.input.bus.fetchTopic(outReqTopic(input.requestId), {
+            offset: outputCursor ? { type: "cursor", cursor: outputCursor } : { type: "begin" },
+            limit: 1_000,
           });
-          armIdle();
-          await pollReceipt();
-          // A live owner can have published its start before the engine listened for it.
-          if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
-            await startOperation();
-          }
-          const receiptPollingDefect = pollReceipts();
-          if (input.reconcile || input.publishRequest) {
-            let outputCursor: string | undefined;
-            do {
-              const fetched = await this.input.bus.fetchTopic(outReqTopic(input.requestId), {
-                offset: outputCursor ? { type: "cursor", cursor: outputCursor } : { type: "begin" },
-                limit: 1_000,
-              });
-              const fetchOutcome = fetched.match<
-                | {
-                    readonly kind: "ok";
-                    readonly messages: Array<{
-                      readonly msg: DecodedLilacMessageForTopic<ReturnType<typeof outReqTopic>>;
-                      readonly cursor: string;
-                    }>;
-                    readonly next?: string;
-                  }
-                | { readonly kind: "error"; readonly error: WorkflowReconciliationFetchFailed }
-              >({
-                ok: ({ messages, next }) => ({ kind: "ok", messages, next }),
-                err: (error) => ({
-                  kind: "error",
-                  error: toWorkflowReconciliationFetchFailed(error),
-                }),
-              });
-              if (fetchOutcome.kind === "error") {
-                const fetchFailure = fetchOutcome.error;
-                terminal = failedAgentRequest(fetchFailure.message);
-                finishResult(terminal);
-                break;
+          const fetchOutcome = fetched.match<
+            | {
+                readonly kind: "ok";
+                readonly messages: Array<{
+                  readonly msg: DecodedLilacMessageForTopic<ReturnType<typeof outReqTopic>>;
+                  readonly cursor: string;
+                }>;
+                readonly next?: string;
               }
-              for (const entry of fetchOutcome.messages) await handleOutputMessage(entry.msg);
-              const previous = outputCursor;
-              outputCursor = fetchOutcome.next;
-              if (
-                fetchOutcome.messages.length < 1_000 ||
-                !outputCursor ||
-                outputCursor === previous
-              ) {
-                break;
-              }
-            } while (!settled);
+            | { readonly kind: "error"; readonly error: WorkflowReconciliationFetchFailed }
+          >({
+            ok: ({ messages, next }) => ({ kind: "ok", messages, next }),
+            err: (error) => ({
+              kind: "error",
+              error: toWorkflowReconciliationFetchFailed(error),
+            }),
+          });
+          if (fetchOutcome.kind === "error") {
+            const fetchFailure = fetchOutcome.error;
+            terminal = failedAgentRequest(fetchFailure.message);
+            finishResult(terminal);
+            break;
           }
-          if (input.publishRequest && !settled) {
-            await this.input.beforePromptPublication?.({
-              requestId: input.requestId,
-              runId: input.run.runId,
-              operationId: input.operation.operationId,
-              dispatchEpoch: input.dispatchEpoch,
-              runOwnerId: this.workerId,
-            });
-            const publicationClaimed = this.input.store.claimWorkflowRequestPromptPublication({
-              requestId: input.requestId,
-              runId: input.run.runId,
-              operationId: input.operation.operationId,
-              runOwnerId: this.workerId,
-              now: this.now(),
-            });
-            if (!publicationClaimed) {
-              const fetchedReceipt = fetchWorkflowTerminalReceipt(
-                this.input.store,
-                input.requestId,
-              );
-              terminal = await fetchedReceipt.match<Promise<AgentRequestResult>>({
-                ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision),
-                err: (error) => {
-                  const failed = failedAgentRequest(error.message);
-                  finishResult(failed);
-                  return Promise.resolve(failed);
+          for (const entry of fetchOutcome.messages) await handleOutputMessage(entry.msg);
+          const previous = outputCursor;
+          outputCursor = fetchOutcome.next;
+          if (fetchOutcome.messages.length < 1_000 || !outputCursor || outputCursor === previous) {
+            break;
+          }
+        } while (!settled);
+      }
+      if (input.publishRequest && !settled) {
+        await this.input.beforePromptPublication?.({
+          requestId: input.requestId,
+          runId: input.run.runId,
+          operationId: input.operation.operationId,
+          dispatchEpoch: input.dispatchEpoch,
+          runOwnerId: this.workerId,
+        });
+        const publicationClaimed = this.input.store.claimWorkflowRequestPromptPublication({
+          requestId: input.requestId,
+          runId: input.run.runId,
+          operationId: input.operation.operationId,
+          runOwnerId: this.workerId,
+          now: this.now(),
+        });
+        if (!publicationClaimed) {
+          const fetchedReceipt = fetchWorkflowTerminalReceipt(this.input.store, input.requestId);
+          terminal = await fetchedReceipt.match<Promise<AgentRequestResult>>({
+            ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision),
+            err: (error) => {
+              const failed = failedAgentRequest(error.message);
+              finishResult(failed);
+              return Promise.resolve(failed);
+            },
+          });
+        } else {
+          const liveParent =
+            input.run.completionTarget.kind === "live_parent" ? input.run.completionTarget : null;
+          adaptEventPublishResultToHost(
+            await this.input.bus.publish(
+              lilacEventTypes.CmdRequestMessage,
+              {
+                requestDeliveryId: crypto.randomUUID(),
+                queue: "prompt",
+                messages: [{ role: "user", content: input.prompt }],
+                ...(input.model ? { modelOverride: input.model } : {}),
+                raw: {
+                  workflow: {
+                    runId: input.run.runId,
+                    operationId: input.operation.operationId,
+                    dispatchEpoch: input.dispatchEpoch,
+                  },
+                  subagent: {
+                    profile: input.profile,
+                    depth: liveParent?.depth ?? 1,
+                    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+                    ...(liveParent
+                      ? {
+                          parentRequestId: liveParent.parentRequestId,
+                          parentToolCallId: liveParent.parentToolCallId,
+                        }
+                      : {}),
+                  },
                 },
-              });
-            } else {
-              const liveParent =
-                input.run.completionTarget.kind === "live_parent"
-                  ? input.run.completionTarget
-                  : null;
-              adaptEventPublishResultToHost(
-                await this.input.bus.publish(
-                  lilacEventTypes.CmdRequestMessage,
-                  {
-                    requestDeliveryId: crypto.randomUUID(),
-                    queue: "prompt",
-                    messages: [{ role: "user", content: input.prompt }],
-                    ...(input.model ? { modelOverride: input.model } : {}),
-                    raw: {
-                      workflow: {
-                        runId: input.run.runId,
-                        operationId: input.operation.operationId,
-                        dispatchEpoch: input.dispatchEpoch,
-                      },
-                      subagent: {
-                        profile: input.profile,
-                        depth: liveParent?.depth ?? 1,
-                        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-                        ...(liveParent
-                          ? {
-                              parentRequestId: liveParent.parentRequestId,
-                              parentToolCallId: liveParent.parentToolCallId,
-                            }
-                          : {}),
-                      },
-                    },
-                  },
-                  {
-                    headers: {
-                      request_id: input.requestId,
-                      session_id: input.sessionId,
-                      request_client: "unknown",
-                      workflow_run_id: input.run.runId,
-                      workflow_operation_id: input.operation.operationId,
-                      workflow_dispatch_epoch: input.dispatchEpoch,
-                    },
-                  },
-                ),
-              );
-            }
-          }
-          terminal ??= await Promise.race([
-            result,
-            abortCancellation,
-            receiptPollingDefect,
-            idleCancellationDefect,
-            outSub.done.then((done) =>
-              done.match({
-                ok: () =>
-                  failedAgentRequest("Workflow output delivery ended before request completion"),
-                err: (error) =>
-                  failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
-              }),
+              },
+              {
+                headers: {
+                  request_id: input.requestId,
+                  session_id: input.sessionId,
+                  request_client: "unknown",
+                  workflow_run_id: input.run.runId,
+                  workflow_operation_id: input.operation.operationId,
+                  workflow_dispatch_epoch: input.dispatchEpoch,
+                },
+              },
             ),
-          ]);
-
-          return { status: "continue" } as const;
-        },
-        catch: captureError,
-      });
-      const cleanupAttempt = await Result.tryPromise({
-        try: async () => {
-          receiptUnsubscribe?.();
-          receiptUnsubscribe = null;
-          if (receiptTimer) clearTimeout(receiptTimer);
-          input.signal.removeEventListener("abort", abort);
-          if (abortStarted) [abortOutcome] = await Promise.allSettled([abortCancellation]);
-          // The run may have started this request again already.
-          if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
-            this.lifecycleListeners.delete(input.requestId);
-          }
-          cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
-          await lifecycleHandled;
-        },
-        catch: captureError,
-      });
-      if (cleanupAttempt.isErr()) throw cleanupAttempt.error.cause;
-      if (attempt.isErr()) throw attempt.error.cause;
-    }
+          );
+        }
+      }
+      terminal ??= await Promise.race([
+        result,
+        abortCancellation,
+        receiptPollingDefect,
+        idleCancellationDefect,
+        outSub.done.then((done) =>
+          done.match({
+            ok: () =>
+              failedAgentRequest("Workflow output delivery ended before request completion"),
+            err: (error) => failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
+          }),
+        ),
+      ]);
+    })().finally(async () => {
+      receiptUnsubscribe?.();
+      receiptUnsubscribe = null;
+      if (receiptTimer) clearTimeout(receiptTimer);
+      input.signal.removeEventListener("abort", abort);
+      if (abortStarted) [abortOutcome] = await Promise.allSettled([abortCancellation]);
+      // The run may have started this request again already.
+      if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
+        this.lifecycleListeners.delete(input.requestId);
+      }
+      cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
+      await lifecycleHandled;
+    });
     const completedAbort = abortOutcome as PromiseSettledResult<AgentRequestResult> | null;
     if (completedAbort?.status === "rejected") throw completedAbort.reason;
     if (completedAbort?.status === "fulfilled" && completedAbort.value.state === "failed") {
