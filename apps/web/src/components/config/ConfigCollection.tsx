@@ -9,7 +9,6 @@ import {
   type ConfigPath,
   type ConfigValue,
 } from "@stanley2058/lilac-utils/config-document";
-import { schemaAtPath } from "@stanley2058/lilac-utils/config-schema";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui";
@@ -21,8 +20,7 @@ import {
   useConfigDrafts,
   useConfigValue,
 } from "../../config-ui/draft-store";
-import { cleanDescription, formatConfigValue } from "../../config-ui/field-model";
-import { configSchema } from "../../config-ui/schemas";
+import { cleanDescription, formatConfigValue, keyProblem } from "../../config-ui/field-model";
 import { ConfigFieldRow } from "./ConfigFieldRow";
 import { ConfigText } from "./ConfigText";
 import { choiceLabel, useAliasLabel } from "./config-controls";
@@ -35,20 +33,6 @@ import {
 } from "./use-config-field";
 
 const EMPTY: readonly string[] = [];
-
-function keyProblem(
-  kind: ConfigScope["kind"],
-  path: ConfigPath,
-  key: string,
-  existing: readonly string[],
-) {
-  if (!key) return "Enter a name";
-  if (existing.includes(key)) return "That name is taken";
-  const { schema, root } = configSchema(kind);
-  const pattern = schemaAtPath(schema, root, path)?.propertyNames?.pattern;
-  if (pattern && !new RegExp(pattern, "u").test(key)) return "Use letters, digits, - or _";
-  return undefined;
-}
 
 export type ItemStatus = (key: string) => ReactNode;
 
@@ -93,7 +77,7 @@ export const ConfigCollection = memo(function ConfigCollection({
     });
   function add() {
     const key = adding?.trim() ?? "";
-    const problem = keyProblem(scope.kind, [...path, key], key, keys);
+    const problem = keyProblem(scope.kind, path, key, keys);
     if (problem) return setError(problem);
     const failed = store
       .getState()
@@ -251,7 +235,7 @@ function CollectionItem({
   function rename() {
     const next = renaming?.trim() ?? "";
     if (next === itemKey) return setRenaming(undefined);
-    const problem = keyProblem(parent.kind, [...path, next], next, keys);
+    const problem = keyProblem(parent.kind, path, next, keys);
     if (problem) return setError(problem);
     const failed = store.getState().apply(parent.kind, [
       { op: "set", path: [...path, next], value: item ?? {} },
