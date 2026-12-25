@@ -69,8 +69,6 @@ export type RequestDeliveryCodecs<TEnvelope, TWork, TOutputMetadata> = {
   readonly outputMetadata: RequestDeliveryValueCodec<TOutputMetadata>;
 };
 
-export type RequestDeliveryOutputLifecycle<TMetadata> = RequestOutputLifecycle<TMetadata>;
-
 export type AcceptedRecoveryRow<TWork> = {
   readonly requestDeliveryId: string;
   readonly acceptedAt: number;
@@ -889,50 +887,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           metadata: input.metadata,
           createdAt: input.createdAt,
         });
-      },
-    );
-  }
-
-  recordOutputReference(input: {
-    readonly requestDeliveryId: string;
-    readonly reference: BlobRefV1;
-  }): ResultType<RequestOutputLifecycle<TOutputMetadata>, RequestDeliveryStoreError> {
-    const target: RequestDeliveryInputTarget = {
-      kind: "reference",
-      blob: input.reference,
-    };
-    const targetJsonResult = encodeJson(target, inputTargetCodec, "outputTarget");
-    if (targetJsonResult.isErr()) return Result.err(targetJsonResult.error);
-    const targetJson = targetJsonResult.value;
-    return transaction(
-      this.#database,
-      "record-output-reference",
-      (): ResultType<RequestOutputLifecycle<TOutputMetadata>, RequestDeliveryStoreError> => {
-        const row = this.#selectOutput(input.reference.objectId);
-        if (!row) {
-          return Result.err(
-            new RequestDeliveryNotFound({
-              requestDeliveryId: input.requestDeliveryId,
-              message: "Output lifecycle handle was not registered before publication",
-            }),
-          );
-        }
-        if (row.request_delivery_id !== input.requestDeliveryId) {
-          return Result.err(
-            new RequestDeliveryConflict({
-              requestDeliveryId: row.request_delivery_id,
-              message: "Output reference belongs to a different request",
-            }),
-          );
-        }
-        this.#database.run(
-          "UPDATE request_delivery_outputs SET target_json = ? WHERE object_id = ?",
-          [targetJson, input.reference.objectId],
-        );
-        const updated = this.#selectOutput(input.reference.objectId);
-        return updated
-          ? this.#decodeOutput(updated)
-          : Result.err(this.#missing(row.request_delivery_id));
       },
     );
   }

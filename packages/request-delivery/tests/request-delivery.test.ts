@@ -1821,12 +1821,6 @@ describe("durable request delivery", () => {
       }),
     );
     const outputReference = await resultValue(outputUpload.completion);
-    value(
-      delivery.recordOutputReference({
-        requestDeliveryId,
-        reference: outputReference,
-      }),
-    );
     value(delivery.observeTransportCommit(requestDeliveryId, "transport:request-5"));
     value(
       await delivery.terminalize({

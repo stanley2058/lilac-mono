@@ -14,7 +14,6 @@ import {
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,
-  RequestDeliveryAdmissionRejected,
   type RequestDeliveryCodecFailure,
   RequestDeliveryDeleteFailed,
   RequestDeliveryPublicationFenceRejected,
@@ -74,7 +73,6 @@ export type RequestDeliveryCoordinatorOptions<TEnvelope, TWork, TOutputMetadata>
   readonly blobStore: Pick<BlobStore, "resolve" | "delete">;
   readonly admission: RequestDeliveryAdmission<TEnvelope, TWork>;
   readonly now?: () => number;
-  readonly isResolveTimeout?: (error: BlobResolveError) => boolean;
   readonly logger?: RequestDeliveryLogger;
   readonly activity?: RequestDeliveryActivity;
   readonly inputBlobRetained?: (objectId: string) => ResultType<boolean, Error>;
@@ -99,7 +97,7 @@ function isContendedClaim(error: Error | undefined): boolean {
   );
 }
 
-function defaultIsResolveTimeout(error: BlobResolveError): boolean {
+function isResolveTimeout(error: BlobResolveError): boolean {
   return taggedErrorName(error).toLowerCase().includes("timeout");
 }
 
@@ -112,7 +110,6 @@ export class RequestDeliveryCoordinator<
   readonly #blobStore: Pick<BlobStore, "resolve" | "delete">;
   readonly #admission: RequestDeliveryAdmission<TEnvelope, TWork>;
   readonly #now: () => number;
-  readonly #isResolveTimeout: (error: BlobResolveError) => boolean;
   readonly #logger?: RequestDeliveryLogger;
   readonly #activity?: RequestDeliveryActivity;
   readonly #inputBlobRetained?: (objectId: string) => ResultType<boolean, Error>;
@@ -122,7 +119,6 @@ export class RequestDeliveryCoordinator<
     this.#blobStore = options.blobStore;
     this.#admission = options.admission;
     this.#now = options.now ?? Date.now;
-    this.#isResolveTimeout = options.isResolveTimeout ?? defaultIsResolveTimeout;
     this.#logger = options.logger;
     this.#activity = options.activity;
     this.#inputBlobRetained = options.inputBlobRetained;
@@ -450,13 +446,6 @@ export class RequestDeliveryCoordinator<
     });
   }
 
-  recordOutputReference(input: {
-    readonly requestDeliveryId: string;
-    readonly reference: BlobRefV1;
-  }): ResultType<RequestOutputLifecycle<TOutputMetadata>, RequestDeliveryStoreError> {
-    return this.#store.recordOutputReference(input);
-  }
-
   replaceAcceptedWork(input: {
     readonly requestDeliveryId: string;
     readonly requestId: string;
@@ -762,9 +751,7 @@ export class RequestDeliveryCoordinator<
     const resolved = Result.all(resolutions);
     return resolved.match<() => Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>>({
       err: (error) => async () => {
-        const kind = this.#isResolveTimeout(error.resolutionError)
-          ? "upload-timeout"
-          : "upload-failed";
+        const kind = isResolveTimeout(error.resolutionError) ? "upload-timeout" : "upload-failed";
         this.#logger?.error("request canceled after input blob upload failed", {
           requestDeliveryId: record.requestDeliveryId,
           requestId: record.requestId,
@@ -926,26 +913,4 @@ export class RequestDeliveryCoordinator<
     }
     return failures;
   }
-}
-
-export function terminalAdmissionRejection(input: {
-  readonly requestDeliveryId: string;
-  readonly code: string;
-  readonly message: string;
-}): RequestDeliveryAdmissionRejected {
-  return new RequestDeliveryAdmissionRejected({
-    ...input,
-    disposition: "terminal",
-  });
-}
-
-export function parkedAdmissionRejection(input: {
-  readonly requestDeliveryId: string;
-  readonly code: string;
-  readonly message: string;
-}): RequestDeliveryAdmissionRejected {
-  return new RequestDeliveryAdmissionRejected({
-    ...input,
-    disposition: "park",
-  });
 }
