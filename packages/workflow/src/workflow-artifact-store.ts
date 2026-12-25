@@ -541,27 +541,3 @@ export async function readWorkflowSourceArtifact(input: {
     });
   });
 }
-
-export async function deleteWorkflowArtifactIfUnreferenced(input: {
-  readonly blobStore: BlobStore;
-  readonly workflowStore: DurableWorkflowStore;
-  readonly artifactId: string;
-}): Promise<ResultType<"deleted" | "retained" | "absent", WorkflowArtifactIoFailed>> {
-  const released = input.workflowStore
-    .releaseWorkflowArtifactIfUnreferenced(input.artifactId)
-    .mapError((error) => ioFailure(input.artifactId, "lookup-artifact", error));
-  const releaseOutcome = released.match<
-    | { readonly kind: "released"; readonly reference: WorkflowArtifactReference }
-    | { readonly kind: "retained" }
-    | { readonly kind: "error"; readonly error: WorkflowArtifactIoFailed }
-  >({
-    ok: (reference) =>
-      reference === null ? { kind: "retained" } : { kind: "released", reference },
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (releaseOutcome.kind === "error") return Result.err(releaseOutcome.error);
-  if (releaseOutcome.kind === "retained") return Result.ok("retained");
-  return (await input.blobStore.delete(releaseOutcome.reference.blobRef))
-    .map((status) => (status === "absent" ? "absent" : "deleted"))
-    .mapError((error) => ioFailure(input.artifactId, "delete-artifact", error));
-}

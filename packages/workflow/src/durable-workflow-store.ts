@@ -653,37 +653,6 @@ export class DurableWorkflowStore {
     );
   }
 
-  releaseWorkflowArtifactIfUnreferenced(
-    artifactId: string,
-  ): ResultType<
-    WorkflowArtifactReference | null,
-    DurableWorkflowReadError | DurableWorkflowInvariantViolation
-  > {
-    return runWorkflowTransaction(this.db, "release-workflow-artifact", () => {
-      const loaded = this.getWorkflowArtifact(artifactId);
-      return loaded.andThen((reference) => {
-        if (reference === null) return Result.ok(null);
-        const referenced = this.db
-          .query<{ count: number }, [string, string, string, string]>(
-            `SELECT (
-               (SELECT COUNT(*) FROM workflow_revisions
-                WHERE json_extract(snapshot_artifact_id, '$.artifactId') = ?) +
-               (SELECT COUNT(*) FROM workflow_runs
-                WHERE json_extract(result_artifact_id, '$.artifactId') = ?) +
-               (SELECT COUNT(*) FROM workflow_operations
-                WHERE json_extract(result_artifact_id, '$.artifactId') = ?) +
-               (SELECT COUNT(*) FROM workflow_request_terminal_receipts
-                WHERE json_extract(result_artifact_id, '$.artifactId') = ?)
-             ) AS count`,
-          )
-          .get(artifactId, artifactId, artifactId, artifactId)?.count;
-        if (referenced !== 0) return Result.ok(null);
-        this.db.run("DELETE FROM workflow_artifacts WHERE artifact_id = ?", [artifactId]);
-        return Result.ok(reference);
-      });
-    });
-  }
-
   private quarantineAndPauseLegacyResolvedReceipts(now: number): void {
     runWorkflowTransactionForStoreHost(this.db, "quarantine-legacy-receipts", () => {
       this.db.run(
