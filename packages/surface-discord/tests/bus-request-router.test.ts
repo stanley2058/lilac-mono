@@ -3134,6 +3134,36 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  it("starts a DM run without a mention and steers it only through a reply to its output", async () => {
+    const sessionId = "dm";
+    const { bus, router, received, reanchors, publishMessage, stop } = await startRouting({
+      messages: ["start", "mention", "steer"].map((messageId, index) =>
+        discordMessage(sessionId, messageId, { text: `<@bot> ${messageId}`, ts: 1_000 + index }),
+      ),
+    });
+    const requestId = `discord:${sessionId}:start`;
+
+    await publishMessage("start", { isDMBased: true });
+    expect(router.activeRequest(sessionId)?.requestId).toBe(requestId);
+    await publishOutputMessage(bus, requestId, sessionId, "output");
+    await publishMessage("mention", { isDMBased: true, mentionsBot: true });
+    expect(reanchors).toEqual([]);
+    await publishMessage("steer", {
+      isDMBased: true,
+      mentionsBot: true,
+      replyToBot: true,
+      replyToMessageId: "output",
+    });
+
+    expect(received.map((m) => [m.data.queue, m.headers?.request_id])).toEqual([
+      ["prompt", requestId],
+      ["followUp", requestId],
+      ["steer", requestId],
+    ]);
+    expect(reanchors[0].data).toMatchObject({ mode: "steer", replyTo: { messageId: "steer" } });
+    await stop();
+  });
+
   it("sends non-reply mention !int as interrupt while keeping buffered prompts queued", async () => {
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;

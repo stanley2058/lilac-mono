@@ -1744,28 +1744,6 @@ export async function startDiscordRequestRouter(
           }
 
           if (mode === "active") {
-            if (isDm) {
-              return handleActiveDmMode({
-                adapter,
-                bus,
-                cfg,
-                sessionId,
-                msgRef,
-                ingressMessage,
-                userId: msg.data.userId,
-                userText: msg.data.text,
-                mentionsBot: flags.mentionsBot === true,
-                replyToBot: flags.replyToBot === true,
-                replyToMessageId: flags.replyToMessageId,
-                active,
-                sessionMode: mode,
-                sessionConfigId,
-                modelOverride,
-                requestModelOverride,
-                continueCount,
-                botMentionNames,
-              });
-            }
             return handleActiveChannelMode({
               adapter,
               bus,
@@ -1783,6 +1761,7 @@ export async function startDiscordRequestRouter(
               botUserId: flags.botUserId,
               parentChannelId,
               guildId: flags.guildId,
+              isDm,
               active,
               sessionMode: mode,
               sessionConfigId,
@@ -2273,226 +2252,6 @@ export async function startDiscordRequestRouter(
     return published;
   }
 
-  async function handleActiveDmMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-    sessionId: string;
-    msgRef: MsgRef;
-    ingressMessage: SurfaceMessage;
-    userId: string;
-    userText: string;
-    mentionsBot: boolean;
-    replyToBot: boolean;
-    replyToMessageId?: string;
-    active: ActiveSessionState | undefined;
-    sessionMode: SessionMode;
-    sessionConfigId: string;
-    modelOverride?: string;
-    requestModelOverride?: string;
-    continueCount?: number;
-    botMentionNames: readonly string[];
-  }) {
-    const {
-      adapter,
-      bus,
-      cfg,
-      sessionId,
-      msgRef,
-      ingressMessage,
-      userText,
-      userId: _userId,
-      mentionsBot,
-      replyToBot,
-      active,
-      sessionMode,
-      sessionConfigId,
-      modelOverride,
-      requestModelOverride,
-      continueCount,
-      botMentionNames,
-    } = input;
-
-    const modelOverrideTransform = requestModelOverride
-      ? (text: string) =>
-          stripLeadingModelOverrideDirective({
-            text,
-            botNames: botMentionNames,
-          })
-      : undefined;
-    const continueDirectiveTransform = stripCurrentContinueDirective({
-      text: userText,
-      botNames: botMentionNames,
-      continueCount,
-    });
-
-    if (active && requestModelOverride) {
-      return publishActiveChannelPrompt({
-        adapter,
-        bus,
-        cfg,
-        requestId: formatDiscordMessageRequestId({
-          channelId: sessionId,
-          messageId: msgRef.messageId,
-        }),
-        sessionId,
-        triggerMsgRef: msgRef,
-        ingressMessages: [ingressMessage],
-        triggerType: resolveTriggerType({ replyToBot, mentionsBot }),
-        sessionMode,
-        sessionConfigId,
-        modelOverride: requestModelOverride,
-        botMentionNames,
-        transformTriggerUserText: combineTextTransforms(
-          modelOverrideTransform,
-          continueDirectiveTransform,
-        ),
-        transformUserTextForMessageId: msgRef.messageId,
-        markActive: false,
-      });
-    }
-
-    if (active) {
-      const isReplyToActiveOutput =
-        replyToBot &&
-        typeof input.replyToMessageId === "string" &&
-        active.activeOutputMessageIds.has(input.replyToMessageId);
-
-      if (isReplyToActiveOutput) {
-        if (mentionsBot) {
-          const steerMode = parseSteerDirectiveMode({
-            text: userText,
-            botNames: botMentionNames,
-          });
-
-          await publishSurfaceOutputReanchor({
-            bus,
-            requestId: active.requestId,
-            sessionId,
-            inheritReplyTo: false,
-            replyTo: msgRef,
-            mode: steerMode,
-          });
-          active.activeOutputMessageIds.clear();
-
-          return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
-            cfg,
-            requestId: active.requestId,
-            sessionId,
-            queue: steerMode,
-            msgRef,
-            ingressMessage,
-            sessionMode,
-            sessionConfigId,
-            modelOverride,
-            transformUserText: combineTextTransforms(
-              modelOverrideTransform,
-              continueDirectiveTransform,
-              steerMode === "interrupt"
-                ? (text) =>
-                    stripLeadingInterruptDirective({
-                      text,
-                      botNames: botMentionNames,
-                    })
-                : undefined,
-            ),
-          });
-        }
-
-        return publishSingleMessageToActiveRequest({
-          adapter,
-          bus,
-          cfg,
-          requestId: active.requestId,
-          sessionId,
-          queue: "followUp",
-          msgRef,
-          ingressMessage,
-          sessionMode,
-          sessionConfigId,
-          modelOverride,
-          transformUserText: combineTextTransforms(
-            modelOverrideTransform,
-            continueDirectiveTransform,
-          ),
-        });
-      }
-
-      if (replyToBot) {
-        const requestId = formatDiscordMessageRequestId({
-          channelId: sessionId,
-          messageId: msgRef.messageId,
-        });
-
-        return publishActiveChannelPrompt({
-          adapter,
-          bus,
-          cfg,
-          requestId,
-          sessionId,
-          triggerMsgRef: msgRef,
-          ingressMessages: [ingressMessage],
-          triggerType: "reply",
-          sessionMode,
-          sessionConfigId,
-          modelOverride,
-          botMentionNames,
-          transformTriggerUserText: combineTextTransforms(
-            modelOverrideTransform,
-            continueDirectiveTransform,
-          ),
-          transformUserTextForMessageId: msgRef.messageId,
-          markActive: false,
-        });
-      }
-
-      return publishSingleMessageToActiveRequest({
-        adapter,
-        bus,
-        cfg,
-        requestId: active.requestId,
-        sessionId,
-        queue: "followUp",
-        msgRef,
-        ingressMessage,
-        sessionMode,
-        sessionConfigId,
-        modelOverride,
-        transformUserText: continueDirectiveTransform,
-      });
-    }
-
-    const requestId = formatDiscordMessageRequestId({
-      channelId: sessionId,
-      messageId: msgRef.messageId,
-    });
-
-    const triggerType = resolveTriggerType({ replyToBot, mentionsBot });
-
-    return publishActiveChannelPrompt({
-      adapter,
-      bus,
-      cfg,
-      requestId,
-      sessionId,
-      triggerMsgRef: msgRef,
-      ingressMessages: [ingressMessage],
-      triggerType,
-      sessionMode,
-      sessionConfigId,
-      modelOverride,
-      botMentionNames,
-      transformTriggerUserText: combineTextTransforms(
-        modelOverrideTransform,
-        continueDirectiveTransform,
-      ),
-      transformUserTextForMessageId: msgRef.messageId,
-      markActive: true,
-    });
-  }
-
   async function handleActiveChannelMode(input: {
     adapter: SurfaceAdapter;
     bus: LilacBus;
@@ -2510,6 +2269,7 @@ export async function startDiscordRequestRouter(
     botUserId?: string;
     parentChannelId?: string;
     guildId?: string;
+    isDm: boolean;
     active: ActiveSessionState | undefined;
     sessionMode: SessionMode;
     sessionConfigId: string;
@@ -2534,6 +2294,7 @@ export async function startDiscordRequestRouter(
       botUserId,
       parentChannelId,
       guildId,
+      isDm,
       active,
       sessionMode,
       sessionConfigId,
@@ -2593,8 +2354,8 @@ export async function startDiscordRequestRouter(
         replyToMessageId: input.replyToMessageId,
         userText,
         botMentionNames,
-        allowMentionSteer: true,
-        plainMessageBehavior: "buffered_prompt",
+        allowMentionSteer: !isDm,
+        plainMessageBehavior: isDm ? "follow_up" : "buffered_prompt",
       });
 
       switch (routeDecision.kind) {
@@ -2710,18 +2471,24 @@ export async function startDiscordRequestRouter(
       }
     }
 
-    if (continueCount !== undefined && !mentionsBot && !replyToBot && !hasReplyTarget) {
+    if (isDm || mentionsBot || replyToBot) {
+      // Discard any pending buffer to avoid a second gated request for the same context.
       supersedeDebounceBuffer(sessionId);
+
+      const requestId = formatDiscordMessageRequestId({
+        channelId: sessionId,
+        messageId: msgRef.messageId,
+      });
 
       return publishActiveChannelPrompt({
         adapter,
         bus,
         cfg,
-        requestId: randomRequestId(),
+        requestId,
         sessionId,
         triggerMsgRef: msgRef,
         ingressMessages: [ingressMessage],
-        triggerType: undefined,
+        triggerType: resolveTriggerType({ replyToBot, mentionsBot }),
         sessionMode,
         sessionConfigId,
         parentChannelId,
@@ -2736,25 +2503,18 @@ export async function startDiscordRequestRouter(
       });
     }
 
-    if (mentionsBot || replyToBot) {
-      // Discard any pending buffer to avoid a second gated request for the same context.
+    if (continueCount !== undefined && !hasReplyTarget) {
       supersedeDebounceBuffer(sessionId);
-
-      const triggerType: "mention" | "reply" = replyToBot ? "reply" : "mention";
-      const requestId = formatDiscordMessageRequestId({
-        channelId: sessionId,
-        messageId: msgRef.messageId,
-      });
 
       return publishActiveChannelPrompt({
         adapter,
         bus,
         cfg,
-        requestId,
+        requestId: randomRequestId(),
         sessionId,
         triggerMsgRef: msgRef,
         ingressMessages: [ingressMessage],
-        triggerType,
+        triggerType: undefined,
         sessionMode,
         sessionConfigId,
         parentChannelId,
