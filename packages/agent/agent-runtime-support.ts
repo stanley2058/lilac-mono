@@ -49,35 +49,15 @@ export type FollowUpMode = "one-at-a-time" | "all";
 
 export type SteeringQueueId = string;
 
-export type SteeringDeliveryKind = "queued" | "interrupt";
-
 export type SteeringDeliveryEntry = {
   readonly id: SteeringQueueId;
   readonly message: ModelMessage;
 };
 
-export type BeforeSteeringDeliveryContext = {
-  readonly deliveryKind: SteeringDeliveryKind;
-  readonly batch: readonly SteeringDeliveryEntry[];
-  /**
-   * Every selected steering entry retains its own message boundary; selected follow-ups may precede
-   * or merge into the first steering message.
-   */
-  readonly canonicalMessages: readonly ModelMessage[];
-  /** Aborted when the active run is cancelled or interrupted while the hook is pending. */
-  readonly abortSignal?: AbortSignal;
-};
-
-/** Must finish before a selected steering batch is consumed or delivered. */
-export type BeforeSteeringDeliveryHandler = (
-  context: BeforeSteeringDeliveryContext,
-) => void | Promise<void>;
-
 export type AsyncInterruptQueuedSteeringResult =
   | { status: "interrupted"; steeringIds: SteeringQueueId[] }
   | { status: "empty" }
-  | { status: "inactive" }
-  | { status: "failed"; steeringIds: SteeringQueueId[]; error: string };
+  | { status: "inactive" };
 
 export type AgentAssistantMessageEvent<_TOOLS extends ToolSet = ToolSet> =
   | { type: "text_start"; id: string; providerMetadata?: ModelMessage["providerOptions"] }
@@ -132,13 +112,6 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
   | {
       type: "turn_warnings";
       warnings: CallWarning[];
-    }
-  /** A steering batch remained queued because its pre-delivery hook rejected. */
-  | {
-      type: "steering_delivery_failed";
-      deliveryKind: SteeringDeliveryKind;
-      steeringIds: SteeringQueueId[];
-      error: string;
     }
   /** A model request (turn) was aborted and will not emit `turn_end`. */
   | {
@@ -347,7 +320,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   decorateRequestPayload?: DecorateRequestPayload;
   turnErrorHandler?: TurnErrorHandler;
   turnBoundaryHandler?: TurnBoundaryHandler;
-  beforeSteeringDelivery?: BeforeSteeringDeliveryHandler;
   beforeStep?: BeforeStepHandler;
   /** Hand off replay-safe messages without requiring persistence to finish before later work. */
   recoveryCheckpointHandler?: RecoveryCheckpointHandler;
@@ -483,20 +455,9 @@ export type FollowUpQueueEntry = {
 };
 
 export type SteeringDeliverySelection = {
-  readonly deliveryKind: SteeringDeliveryKind;
   readonly steeringEntries: readonly SteeringDeliveryEntry[];
   readonly followUpEntries: readonly FollowUpQueueEntry[];
   readonly canonicalMessages: readonly ModelMessage[];
-};
-
-export type SteeringDeliveryHookResult =
-  | { readonly status: "prepared" }
-  | { readonly status: "failed"; readonly error: string };
-
-export type SteeringDeliveryPreparation = SteeringDeliverySelection & {
-  readonly settled: Promise<void>;
-  readonly settle: () => void;
-  hookStatus: "pending" | "prepared";
 };
 
 export type AwaitedSteeringInterruptRequest = {

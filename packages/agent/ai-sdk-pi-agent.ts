@@ -161,11 +161,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["setTurnBoundaryHandler"]> {
     return this.executor.setTurnBoundaryHandler(...args);
   }
-  setBeforeSteeringDeliveryHandler(
-    ...args: Parameters<AgentExecutor<TOOLS>["setBeforeSteeringDeliveryHandler"]>
-  ): ReturnType<AgentExecutor<TOOLS>["setBeforeSteeringDeliveryHandler"]> {
-    return this.executor.setBeforeSteeringDeliveryHandler(...args);
-  }
   replaceMessages(
     ...args: Parameters<AgentExecutor<TOOLS>["replaceMessages"]>
   ): ReturnType<AgentExecutor<TOOLS>["replaceMessages"]> {

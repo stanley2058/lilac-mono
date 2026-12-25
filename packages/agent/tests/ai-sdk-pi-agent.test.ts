@@ -1069,162 +1069,38 @@ describe("AiSdkPiAgent provider stream parts", () => {
 });
 
 describe("AiSdkPiAgent queued steering and cancellation", () => {
-  it("awaits ordinary steering preparation before queue removal or the next provider call", async () => {
+  it("delivers queued steering one message per provider call", async () => {
     const model = mockModel([
       textStream("first", "initial answer"),
       textStream("second", "first steer"),
       textStream("third", "second steer"),
     ]);
-    const hookGate = gate();
-    const preparedIds: string[][] = [];
-    const steeringMessageStarts: ModelMessage[] = [];
-    let hookCalls = 0;
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: async ({ deliveryKind, batch }) => {
-        expect(deliveryKind).toBe("queued");
-        preparedIds.push(batch.map(({ id }) => id));
-        hookCalls += 1;
-        if (hookCalls === 1) {
-          await hookGate.hold();
-        }
-      },
-    });
-    agent.subscribe((event) => {
-      if (
-        event.type === "message_start" &&
-        event.message.role === "user" &&
-        event.message.content !== "start"
-      ) {
-        steeringMessageStarts.push(event.message);
-      }
-    });
-    const firstId = agent.steer("first steering");
-    const secondId = agent.steer("second steering");
-
-    const run = agent.prompt("start");
-    await hookGate.entered;
-
-    expect(agent.getQueuedSteeringIds()).toEqual([firstId, secondId]);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(steeringMessageStarts).toEqual([]);
-
-    hookGate.release();
-    await run;
-
-    expect(preparedIds).toEqual([[firstId], [secondId]]);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(agent.getQueuedSteeringIds()).toEqual([]);
-  });
-
-  it("retains steering and emits no steering user message when preparation rejects", async () => {
-    const model = mockModel(textStream("first", "initial answer"));
-    const preparationError = new Error("history capture failed");
-    const userMessageStarts: ModelMessage[] = [];
-    const failures: Array<{
-      deliveryKind: string;
-      steeringIds: string[];
-      error: string;
-    }> = [];
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: () => {
-        throw preparationError;
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "message_start" && event.message.role === "user") {
-        userMessageStarts.push(event.message);
-      }
-      if (event.type === "steering_delivery_failed") {
-        failures.push({
-          deliveryKind: event.deliveryKind,
-          steeringIds: event.steeringIds,
-          error: event.error,
-        });
-      }
-    });
-    const steeringId = agent.steer("do not deliver");
+    const agent = createAgent({ model });
+    agent.steer("first steering");
+    agent.steer("second steering");
 
     await agent.prompt("start");
 
-    expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(agent.state.error).toBeUndefined();
-    expect(failures).toEqual([
-      {
-        deliveryKind: "queued",
-        steeringIds: [steeringId],
-        error: preparationError.message,
-      },
-    ]);
-    expect(userMessageStarts).toEqual([{ role: "user", content: "start" }]);
-    expect(
-      agent.state.messages.some(
-        (message) => message.role === "user" && message.content === "do not deliver",
-      ),
-    ).toBe(false);
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("first steering");
+    expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).not.toContain("second steering");
+    expect(JSON.stringify(model.doStreamCalls[2]?.prompt)).toContain("second steering");
+    expect(agent.getQueuedSteeringIds()).toEqual([]);
   });
 
-  it("exposes all-mode steering batches in FIFO order and preserves follow-up ordering", async () => {
+  it("delivers an all-mode steering batch in FIFO order after absorbing queued follow-ups", async () => {
     const model = mockModel([
       textStream("first", "initial answer"),
       textStream("second", "steered answer"),
-      textStream("third", "late steered answer"),
     ]);
-    const firstHookEntered = deferred();
-    const releaseFirstHook = deferred();
-    const deliveries: Array<{
-      batch: readonly { readonly id: string; readonly message: ModelMessage }[];
-      canonicalMessages: readonly ModelMessage[];
-    }> = [];
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: async ({ batch, canonicalMessages }) => {
-        expect(Object.isFrozen(batch)).toBe(true);
-        expect(batch.every((entry) => Object.isFrozen(entry))).toBe(true);
-        expect(Object.isFrozen(canonicalMessages)).toBe(true);
-        deliveries.push({ batch, canonicalMessages });
-        if (deliveries.length === 1) {
-          firstHookEntered.resolve();
-          await releaseFirstHook.promise;
-        }
-      },
-    });
+    const agent = createAgent({ model });
     agent.setSteeringMode("all");
     agent.followUp("queued follow-up");
-    const firstId = agent.steer("first steering");
-    const secondId = agent.steer("second steering");
+    agent.steer("first steering");
+    agent.steer("second steering");
 
-    const run = agent.prompt("start");
-    await firstHookEntered.promise;
+    await agent.prompt("start");
 
-    agent.followUp("late follow-up");
-    const lateId = agent.steer("late steering");
-    expect(agent.getQueuedSteeringIds()).toEqual([firstId, secondId, lateId]);
-
-    releaseFirstHook.resolve();
-    await run;
-
-    expect(deliveries).toEqual([
-      {
-        batch: [
-          { id: firstId, message: { role: "user", content: "first steering" } },
-          { id: secondId, message: { role: "user", content: "second steering" } },
-        ],
-        canonicalMessages: [
-          {
-            role: "user",
-            content: "queued follow-up\n\nfirst steering",
-          },
-          { role: "user", content: "second steering" },
-        ],
-      },
-      {
-        batch: [{ id: lateId, message: { role: "user", content: "late steering" } }],
-        canonicalMessages: [{ role: "user", content: "late follow-up\n\nlate steering" }],
-      },
-    ]);
     const firstCanonicalContent = "queued follow-up\n\nfirst steering";
     const firstCanonicalIndex = agent.state.messages.findIndex(
       (message) => message.role === "user" && message.content === firstCanonicalContent,
@@ -1237,23 +1113,16 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(providerPrefix?.map((message) => message.role)).toEqual(["user", "user"]);
     expect(providerPrefix?.[0]?.content).toEqual([{ type: "text", text: firstCanonicalContent }]);
     expect(providerPrefix?.[1]?.content).toEqual([{ type: "text", text: "second steering" }]);
-    expect(
-      agent.state.messages.some(
-        (message) =>
-          message.role === "user" && message.content === "late follow-up\n\nlate steering",
-      ),
-    ).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(3);
+    expect(model.doStreamCalls).toHaveLength(2);
   });
 
-  it("prepares steering only after local tool execution settles", async () => {
+  it("delivers steering only after local tool execution settles", async () => {
     const model = mockModel([
       toolCallStream("lookup-1", "lookup"),
       textStream("second", "steered answer"),
     ]);
     const toolEntered = deferred();
     const releaseTool = deferred();
-    const hookEntered = deferred();
     const order: string[] = [];
     const agent = createAgent({
       model,
@@ -1265,13 +1134,11 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
           return "result";
         }),
       },
-      beforeSteeringDelivery: () => {
-        order.push("hook");
-        hookEntered.resolve();
-      },
     });
     agent.subscribe((event) => {
       if (event.type === "tool_execution_end") order.push("tool-execution-end");
+      if (event.type === "message_start" && event.message.content === "after tools")
+        order.push("steering");
     });
     agent.steer("after tools");
 
@@ -1282,132 +1149,32 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(model.doStreamCalls).toHaveLength(1);
 
     releaseTool.resolve();
-    await hookEntered.promise;
     await run;
 
-    expect(order).toEqual(["tool-returned", "tool-execution-end", "hook"]);
+    expect(order).toEqual(["tool-returned", "tool-execution-end", "steering"]);
     expect(model.doStreamCalls).toHaveLength(2);
   });
 
-  it("does not prepare a successful steering batch again when the loop retries", async () => {
+  it("does not deliver a steering batch again when the loop retries", async () => {
     const retryError = new Error("retry second provider call");
     const model = mockModel([
       textStream("first", "initial answer"),
       streamOf({ type: "error", error: retryError }),
       textStream("retry", "steered answer"),
     ]);
-    const preparedIds: string[][] = [];
     const agent = createAgent({
       model,
-      beforeSteeringDelivery: ({ batch }) => {
-        preparedIds.push(batch.map(({ id }) => id));
-      },
       turnErrorHandler: (_error, { retrySafety }) => (retrySafety.canRetry ? "retry" : "fail"),
     });
-    const steeringId = agent.steer("prepare once");
+    agent.steer("deliver once");
 
     await agent.prompt("start");
 
-    expect(preparedIds).toEqual([[steeringId]]);
     expect(model.doStreamCalls).toHaveLength(3);
     expect(model.doStreamCalls[2]?.prompt).toEqual(model.doStreamCalls[1]?.prompt);
   });
 
-  it("retries failed queued preparation only after a naturally required tool continuation", async () => {
-    const model = mockModel([
-      toolCallStream("lookup-retry", "lookup"),
-      textStream("continued", "tool continuation"),
-      textStream("steered", "steered response"),
-    ]);
-    let hookCalls = 0;
-    const agent = createAgent({
-      model,
-      tools: {
-        lookup: noInputTool(() => "result"),
-      },
-      beforeSteeringDelivery: () => {
-        hookCalls += 1;
-        if (hookCalls === 1) throw new Error("first preparation failed");
-      },
-    });
-    agent.steer("retry later");
-
-    await agent.prompt("start");
-
-    expect(hookCalls).toBe(2);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).not.toContain("retry later");
-    expect(JSON.stringify(model.doStreamCalls[2]?.prompt)).toContain("retry later");
-  });
-
-  it("cooperatively aborts a blocked hook when cancellation happens before commit", async () => {
-    const model = mockModel(textStream("first", "initial answer"));
-    const hookEntered = deferred();
-    const failures: string[] = [];
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: async ({ abortSignal }) => {
-        hookEntered.resolve();
-        await new Promise<void>((_resolve, reject) => {
-          const rejectForAbort = () => reject(new Error("preparation aborted"));
-          if (abortSignal?.aborted) {
-            rejectForAbort();
-            return;
-          }
-          abortSignal?.addEventListener("abort", rejectForAbort, { once: true });
-        });
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "steering_delivery_failed") failures.push(event.error);
-    });
-    agent.steer("cancel before commit");
-
-    const run = agent.prompt("start");
-    await hookEntered.promise;
-    agent.cancel();
-    await run;
-
-    expect(failures).toEqual(["preparation aborted"]);
-    expect(agent.getQueuedSteeringIds()).toEqual([]);
-    expect(
-      agent.state.messages.some(
-        (message) => message.role === "user" && message.content === "cancel before commit",
-      ),
-    ).toBe(false);
-    expect(agent.state.error).toBeUndefined();
-  });
-
-  it("retains canonical steering when cancellation happens before a successful hook resolves", async () => {
-    const model = mockModel(textStream("first", "initial answer"));
-    const hookGate = gate();
-    let hookSignal: AbortSignal | undefined;
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: async ({ abortSignal }) => {
-        hookSignal = abortSignal;
-        await hookGate.hold();
-      },
-    });
-    agent.steer("committed before cancellation");
-
-    const run = agent.prompt("start");
-    await hookGate.entered;
-    agent.cancel();
-    expect(hookSignal?.aborted).toBe(true);
-    hookGate.release();
-    await run;
-
-    expect(agent.getQueuedSteeringIds()).toEqual([]);
-    expect(
-      agent.state.messages.some(
-        (message) => message.role === "user" && message.content === "committed before cancellation",
-      ),
-    ).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
-
-  it("deeply isolates queued messages from caller and hook mutations", async () => {
+  it("deeply isolates queued messages from caller mutations", async () => {
     const model = mockModel([
       textStream("first", "initial answer"),
       textStream("second", "steered"),
@@ -1422,21 +1189,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         },
       ],
     };
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: ({ batch, canonicalMessages }) => {
-        const batchMessage = batch[0]?.message;
-        if (batchMessage?.role === "user" && Array.isArray(batchMessage.content)) {
-          const textPart = batchMessage.content[0];
-          if (textPart?.type === "text") textPart.text = "hook-mutated batch";
-        }
-        const canonicalMessage = canonicalMessages[0];
-        if (canonicalMessage?.role === "user" && Array.isArray(canonicalMessage.content)) {
-          const textPart = canonicalMessage.content[0];
-          if (textPart?.type === "text") textPart.text = "hook-mutated canonical";
-        }
-      },
-    });
+    const agent = createAgent({ model });
     agent.steer(steeringMessage);
     const callerPart = steeringMessage.content[0];
     if (!callerPart) throw new Error("expected caller text part");
@@ -1460,7 +1213,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     });
   });
 
-  it("clones AI SDK URL file data without retaining caller or hook aliases", async () => {
+  it("clones AI SDK URL file data without retaining caller aliases", async () => {
     const model = mockModel([
       textStream("first", "initial answer"),
       textStream("second", "steered"),
@@ -1477,25 +1230,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         },
       ],
     };
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: ({ batch, canonicalMessages }) => {
-        for (const message of [batch[0]?.message, canonicalMessages[0]]) {
-          if (message?.role !== "user" || !Array.isArray(message.content)) continue;
-          const part = message.content[0];
-          if (
-            part?.type === "file" &&
-            typeof part.data === "object" &&
-            part.data !== null &&
-            "type" in part.data &&
-            part.data.type === "url"
-          ) {
-            expect(part.data.url).toBeInstanceOf(URL);
-            part.data.url.hash = "hook-mutated";
-          }
-        }
-      },
-    });
+    const agent = createAgent({ model });
     agent.steer(steeringMessage);
     originalUrl.hash = "caller-mutated";
 
@@ -1531,18 +1266,13 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(agent.getQueuedSteeringIds()).toEqual([]);
   });
 
-  it("prepares an awaited interrupt after local-tool settlement and delivers exactly once", async () => {
+  it("delivers an awaited interrupt exactly once after local-tool settlement", async () => {
     const model = mockModel([
       toolCallStream("interrupt-tool", "lookup"),
       textStream("interrupted", "after interrupt"),
     ]);
     const toolGate = gate();
-    const hookEntered = deferred();
     const order: string[] = [];
-    const interruptContexts: Array<{
-      ids: string[];
-      canonicalMessages: readonly ModelMessage[];
-    }> = [];
     const agent = createAgent({
       model,
       tools: {
@@ -1552,19 +1282,11 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
           return "result";
         }),
       },
-      beforeSteeringDelivery: ({ deliveryKind, batch, canonicalMessages, abortSignal }) => {
-        if (deliveryKind !== "interrupt") return;
-        expect(abortSignal?.aborted).toBe(false);
-        order.push("hook");
-        interruptContexts.push({
-          ids: batch.map((entry) => entry.id),
-          canonicalMessages,
-        });
-        hookEntered.resolve();
-      },
     });
     agent.subscribe((event) => {
       if (event.type === "tool_execution_end") order.push("tool-execution-end");
+      if (event.type === "message_start" && event.message.content === "second interrupt steering")
+        order.push("steering");
     });
 
     const run = agent.prompt("start");
@@ -1578,24 +1300,17 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(agent.getQueuedSteeringIds()).toEqual([firstId, secondId]);
 
     toolGate.release();
-    await hookEntered.promise;
     await expect(interrupt).resolves.toEqual({
       status: "interrupted",
       steeringIds: [firstId, secondId],
     });
     await run;
 
-    expect(order).toEqual(["tool-returned", "tool-execution-end", "hook"]);
+    expect(order).toEqual(["tool-returned", "tool-execution-end", "steering"]);
     const interruptMessages: ModelMessage[] = [
       { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
       { role: "user", content: "second interrupt steering" },
     ];
-    expect(interruptContexts).toEqual([
-      {
-        ids: [firstId, secondId],
-        canonicalMessages: interruptMessages,
-      },
-    ]);
     expect(agent.getQueuedSteeringIds()).toEqual([]);
     const interruptPrefixStart = agent.state.messages.findIndex(
       (message) =>
@@ -1615,70 +1330,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     ]);
   });
 
-  it("resumes without steering after stable-boundary interrupt preparation rejects", async () => {
-    const model = mockModel(toolCallStream("rejected-interrupt-tool", "lookup"));
-    const toolGate = gate();
-    const resumedTransformGate = gate();
-    const resumedInputs: ModelMessage[][] = [];
-    const failures: string[] = [];
-    let transformCalls = 0;
-    let interruptHookCalls = 0;
-    const agent = createAgent({
-      model,
-      tools: {
-        lookup: noInputTool(async () => {
-          await toolGate.hold();
-          return "result";
-        }),
-      },
-      canonicalModelCallPreflight: async (messages) => {
-        transformCalls += 1;
-        if (transformCalls === 2) {
-          resumedInputs.push([...messages]);
-          await resumedTransformGate.hold();
-        }
-      },
-      beforeSteeringDelivery: ({ deliveryKind }) => {
-        if (deliveryKind !== "interrupt") return;
-        interruptHookCalls += 1;
-        throw new Error("interrupt preparation failed");
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "steering_delivery_failed") failures.push(event.error);
-    });
-
-    const run = agent.prompt("start");
-    await toolGate.entered;
-    agent.followUp("retained follow-up");
-    const steeringId = agent.steer("retained steering");
-    const interrupt = agent.interruptQueuedSteeringAsync();
-    expect(interruptHookCalls).toBe(0);
-
-    toolGate.release();
-    await expect(interrupt).resolves.toEqual({
-      status: "failed",
-      steeringIds: [steeringId],
-      error: "interrupt preparation failed",
-    });
-    await resumedTransformGate.entered;
-
-    expect(interruptHookCalls).toBe(1);
-    expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
-    expect(failures).toEqual(["interrupt preparation failed"]);
-    expect(JSON.stringify(resumedInputs[0])).not.toContain("retained steering");
-    expect(JSON.stringify(resumedInputs[0])).not.toContain("retained follow-up");
-
-    agent.abort();
-    resumedTransformGate.release();
-    await run;
-    expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
-  });
-
   it("settles an awaited interrupt when cancellation wins during local-tool settlement", async () => {
     const model = mockModel(toolCallStream("cancelled-interrupt-tool", "lookup"));
     const toolGate = gate();
-    let hookCalls = 0;
     const agent = createAgent({
       model,
       tools: {
@@ -1686,9 +1340,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
           await toolGate.hold();
           return "result";
         }),
-      },
-      beforeSteeringDelivery: () => {
-        hookCalls += 1;
       },
     });
 
@@ -1701,21 +1352,16 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     await expect(interrupt).resolves.toEqual({ status: "inactive" });
     await run;
-    expect(hookCalls).toBe(0);
     expect(agent.getQueuedSteeringIds()).toEqual([]);
   });
 
   it("settles an awaited interrupt when manual abort wins before the stable boundary", async () => {
     const transformGate = gate();
-    let hookCalls = 0;
     const agent = createAgent({
       model: fakeModel(),
       prepareFullModelView: async (messages) => {
         await transformGate.hold();
         return [...messages];
-      },
-      beforeSteeringDelivery: () => {
-        hookCalls += 1;
       },
     });
 
@@ -1729,7 +1375,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     transformGate.release();
     await run;
 
-    expect(hookCalls).toBe(0);
     expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
   });
 
