@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ModelMessage } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkPiAgent } from "../ai-sdk-pi-agent";
+import { collectMetadata, done } from "../tests/test-support";
 import { prepareContextHandoff } from "../session-continuation";
 import { codexRequestCodec } from "./codex/adapter";
 import { openAIRequestCodec } from "./openai-responses/input";
@@ -94,45 +95,6 @@ const TARGETS = {
     kinds: [],
   },
 } as const;
-
-function collectMetadata(
-  value: unknown,
-  found = { keys: new Set<string>(), kinds: new Set<string>() },
-) {
-  if (Array.isArray(value)) {
-    for (const item of value) collectMetadata(item, found);
-    return found;
-  }
-  if (typeof value !== "object" || value === null) return found;
-  const record = value as Record<string, unknown>;
-  if (record.type === "custom" && typeof record.kind === "string") found.kinds.add(record.kind);
-  const options = record.providerOptions;
-  if (typeof options === "object" && options !== null)
-    for (const [name, namespace] of Object.entries(options))
-      for (const key of Object.keys(namespace ?? {})) found.keys.add(`${name}.${key}`);
-  for (const child of Object.values(record)) collectMetadata(child, found);
-  return found;
-}
-
-function done() {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: "done" },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "end_turn" },
-          usage: {
-            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-            outputTokens: { total: 1, text: 1, reasoning: 0 },
-          },
-        },
-      ],
-    }),
-  };
-}
 
 describe("redacted production history", () => {
   for (const [name, expected] of Object.entries(FIXTURES)) {

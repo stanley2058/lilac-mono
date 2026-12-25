@@ -176,7 +176,6 @@ export async function createCoreClaudeComposition(
       catalogMetadata: activeBinding.toolset.catalogMetadata,
       // Core admits no Claude built-ins; Lilac remains the only tool source.
       builtInTools: [],
-      reasoning: activeBinding.resolved.reasoning,
       ...(nativeSession ? { nativeSession } : {}),
       execute: async (request) => {
         const agent = input.getAgent();

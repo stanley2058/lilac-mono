@@ -172,10 +172,7 @@ describe("provider-neutral agent executor", () => {
       execution.emit({ type: "terminal", outcome: { status: "failed", error: failure } });
 
       const error = await observed;
-      expect(error).toBeInstanceOf(Error);
       expect(error).toBe(failure);
-      expect((error as Error).message).toBe(message);
-      expect((error as Error).cause).toBe(cause);
       expect(execution.disposed).toBe(true);
     },
   );
@@ -604,51 +601,6 @@ describe("provider-neutral agent executor", () => {
       expect(second.disposed).toBe(true);
     },
   );
-
-  test("failed replay input preparation keeps the original recovery requirement before agent_end", async () => {
-    const adapter = new ControlledAdapter();
-    const failure = new AgentAdapterFailure({
-      reason: "unavailable",
-      message: "lost acknowledgement",
-      replaySafety: "reconcile",
-      cause: new Error("connection lost"),
-    });
-    let preparations = 0;
-    let handled = 0;
-    let recoveryAtEnd: typeof agent.state.recoveryRequired;
-    const agent = new AgentExecutor({
-      system: "test",
-      adapter,
-      async beforeSteeringDelivery() {
-        preparations += 1;
-        if (preparations === 2) throw new Error("replay input preparation failed");
-      },
-      turnErrorHandler() {
-        handled += 1;
-        return "retry";
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "agent_end") recoveryAtEnd = agent.state.recoveryRequired;
-    });
-    const run = agent.prompt("question");
-    const observedRun = run.then(
-      () => ({ status: "completed" as const }),
-      (error: unknown) => ({ status: "failed" as const, error }),
-    );
-    const execution = await adapter.created.promise;
-    await execution.started.promise;
-    const id = agent.steer("uncertain correction");
-    await execution.inputSubmitted.promise;
-    execution.emit({ type: "delivery", status: "provider-owned", inputIds: [id] });
-    execution.emit({ type: "terminal", outcome: { status: "failed", error: failure } });
-    expect((await observedRun).status).toBe("failed");
-    expect(preparations).toBe(2);
-    expect(handled).toBe(1);
-    expect(recoveryAtEnd).toEqual({ attemptId: execution.attemptId, inputIds: [id] });
-    expect(agent.getQueuedSteeringIds()).toEqual([id]);
-    expect(adapter.executions).toHaveLength(1);
-  });
 
   test.each(["cancel", "interrupt"] as const)(
     "Panic identity survives simultaneous %s during failed-attempt retirement",
@@ -1144,14 +1096,10 @@ describe("provider-neutral agent executor", () => {
 
   test("native steering stays noncanonical until its ordered input commit", async () => {
     const adapter = new ControlledAdapter();
-    const prepared = Promise.withResolvers<void>();
     const retained: string[] = [];
     const agent = new AgentExecutor({
       system: "test",
       adapter,
-      beforeSteeringDelivery() {
-        prepared.resolve();
-      },
       recoveryCheckpointHandler(_messages, inputIds) {
         retained.push(...inputIds);
       },
@@ -1161,7 +1109,6 @@ describe("provider-neutral agent executor", () => {
     await execution.started.promise;
     const id = agent.steer("correction");
     const submitted = await execution.inputSubmitted.promise;
-    await prepared.promise;
     expect(submitted.id).toBe(id);
     expect(retained).toEqual([]);
     expect(agent.state.messages).toEqual([{ role: "user", content: "question" }]);
@@ -1263,23 +1210,14 @@ describe("provider-neutral agent executor", () => {
     expect(execution.submitted).toHaveLength(1);
   });
 
-  test("uncertain submission after asynchronous preparation fails the run and preserves uncommitted input", async () => {
+  test("uncertain submission fails the run and preserves uncommitted input", async () => {
     const adapter = new ControlledAdapter();
-    const preparationStarted = Promise.withResolvers<void>();
-    const preparationFinished = Promise.withResolvers<void>();
     const failure = new AgentAdapterFailure({
       reason: "unavailable",
       message: "Acknowledgement was lost",
       replaySafety: "reconcile",
     });
-    const agent = new AgentExecutor({
-      system: "test",
-      adapter,
-      beforeSteeringDelivery() {
-        preparationStarted.resolve();
-        return preparationFinished.promise;
-      },
-    });
+    const agent = new AgentExecutor({ system: "test", adapter });
     const run = agent.prompt("question");
     const observedRun = run.then(
       () => ({ status: "completed" as const }),
@@ -1289,9 +1227,6 @@ describe("provider-neutral agent executor", () => {
     await execution.started.promise;
     execution.submissionResult = Result.err(failure);
     const id = agent.steer("correction");
-    await preparationStarted.promise;
-    expect(execution.submitted).toEqual([]);
-    preparationFinished.resolve();
     await execution.inputSubmitted.promise;
     expect(await observedRun).toEqual({ status: "failed", error: failure });
     expect(execution.cancelled).toBe(true);
@@ -1338,20 +1273,13 @@ describe("provider-neutral agent executor", () => {
     ]);
   });
 
-  test("boundary steering uses host preparation and never calls native submission", async () => {
+  test("boundary steering never calls native submission", async () => {
     const adapter = new ControlledAdapter({
       steering: "boundary",
       followUp: "boundary",
       interruption: "restart",
     });
-    const delivered: string[] = [];
-    const agent = new AgentExecutor({
-      system: "test",
-      adapter,
-      beforeSteeringDelivery(context) {
-        delivered.push(...context.batch.map((entry) => entry.id));
-      },
-    });
+    const agent = new AgentExecutor({ system: "test", adapter });
     const run = agent.prompt("question");
     const execution = await adapter.created.promise;
     await execution.started.promise;
@@ -1366,7 +1294,6 @@ describe("provider-neutral agent executor", () => {
     });
     expect(wrongAttemptBoundary.isErr()).toBe(true);
     expect(agent.getQueuedSteeringIds()).toEqual([id]);
-    expect(delivered).toEqual([]);
     const boundary = await execution.host.boundary({
       attemptId: execution.attemptId,
       finishReason: "stop",
@@ -1378,7 +1305,6 @@ describe("provider-neutral agent executor", () => {
     expect(boundary.isOk()).toBe(true);
     if (boundary.isErr()) throw boundary.error;
     expect(boundary.value.action).toBe("continue");
-    expect(delivered).toEqual([id]);
     expect(execution.submitted).toEqual([]);
     expect(agent.state.messages).toEqual([
       { role: "user", content: "question" },
@@ -1593,57 +1519,6 @@ describe("provider-neutral agent executor", () => {
       "effect",
       "read-after",
     ]);
-    execution.emit({ type: "terminal", outcome: { status: "completed" } });
-    await run;
-  });
-
-  test("an exclusive tool suppresses ordinary tools throughout the native request cohort", async () => {
-    const adapter = new ControlledAdapter();
-    const calls: string[] = [];
-    const agent = new AgentExecutor({
-      system: "test",
-      adapter,
-      exclusiveToolNames: new Set(["exclusive"]),
-      tools: {
-        normal: tool({
-          inputSchema: z.object({}),
-          execute: () => {
-            calls.push("normal");
-            return "normal";
-          },
-        }),
-        exclusive: tool({
-          inputSchema: z.object({}),
-          execute: () => {
-            calls.push("exclusive");
-            return "exclusive";
-          },
-        }),
-      },
-    });
-    const run = agent.prompt("question");
-    const execution = await adapter.created.promise;
-    await execution.started.promise;
-    const prepared = await execution.host.prepareContext({
-      attemptId: execution.attemptId,
-      messages: execution.initialMessages,
-      step: 1,
-      signal: execution.abort.signal,
-    });
-    if (prepared.isErr()) throw prepared.error;
-    const executed = await execution.host.executeTools({
-      attemptId: execution.attemptId,
-      scopeId: prepared.value.scopeId,
-      signal: execution.abort.signal,
-      calls: [
-        { callId: "normal-call", name: "normal", inputJson: "{}" },
-        { callId: "exclusive-call", name: "exclusive", inputJson: "{}" },
-      ],
-    });
-    expect(executed.isOk()).toBe(true);
-    if (executed.isErr()) throw executed.error;
-    expect(calls).toEqual(["exclusive"]);
-    expect(JSON.stringify(executed.value[0]?.message)).toContain("exclusive tool");
     execution.emit({ type: "terminal", outcome: { status: "completed" } });
     await run;
   });

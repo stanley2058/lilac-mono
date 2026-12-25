@@ -22,8 +22,6 @@ import {
 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   createClaudeContinuationRuntime,
-  TEXT_REPLAY_TOOL_INPUT_CHARS,
-  TEXT_REPLAY_TOOL_RESULT_CHARS,
   type ClaudeContinuationInput,
   type ClaudeContinuationRuntime,
   type ClaudeContinuationTerminal,
@@ -183,7 +181,6 @@ export function prepareCorePrimaryHistoryView(input: {
   readonly replayHistoricalPrefix: boolean;
   readonly sourceProviderState?: HistoryProviderState;
   readonly targetFamily: "claude-code" | "ai-sdk";
-  readonly modelSpecifier: string;
   readonly canonicalStartIndex?: number;
 }): ModelMessage[] {
   if (!input.lineage) {
@@ -227,12 +224,7 @@ export function prepareCorePrimaryHistoryView(input: {
   // lineage boundary classifies the whole transcript as portable history.
   const historicalEnd = structuralToolExchangeStart ?? requestedHistoricalEnd;
   return [
-    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalEnd), {
-      providerFamily: input.targetFamily,
-      modelSpecifier: input.modelSpecifier,
-      maxToolInputChars: TEXT_REPLAY_TOOL_INPUT_CHARS,
-      maxToolResultChars: TEXT_REPLAY_TOOL_RESULT_CHARS,
-    }),
+    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalEnd)),
     ...input.canonicalMessages.slice(historicalEnd),
   ];
 }
@@ -405,7 +397,6 @@ export function createCorePrimaryClaudeRuntime(
         lineage: input.getLineage(),
         replayHistoricalPrefix: replaysHistory(),
         targetFamily: "claude-code",
-        modelSpecifier: input.modelSpecifier,
         canonicalStartIndex,
       }),
     prepareHistoryView: (canonicalMessages) => {
@@ -415,7 +406,6 @@ export function createCorePrimaryClaudeRuntime(
         lineage: input.getLineage(),
         replayHistoricalPrefix: selected?.mode === "full" && selected.fresh && replaysHistory(),
         targetFamily: "claude-code",
-        modelSpecifier: input.modelSpecifier,
       });
     },
   });

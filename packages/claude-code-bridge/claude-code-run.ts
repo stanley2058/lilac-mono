@@ -25,8 +25,6 @@ import {
 } from "./claude-code-tools";
 
 const MAX_CALLBACK_ERROR_CHARS = 2_000;
-const MAX_PROVIDER_WARNINGS = 32;
-const MAX_PROVIDER_WARNING_CHARS = 1_000;
 // Agent SDK cleanup waits 2s before SIGTERM and schedules SIGKILL 5s later.
 // This outer bound leaves 3s for the OS exit event; expiry fails promotion closed.
 const PROCESS_EXIT_PROOF_TIMEOUT_MS = 10_000;
@@ -183,13 +181,7 @@ export type ClaudeNativeAttemptObservation = {
   readonly resultSessionId: string | null;
   readonly contextTokens: number | null;
   readonly contextMaxTokens: number | null;
-  readonly requestedModel: string;
-  readonly initializedModel: string | null;
-  readonly requestedReasoning: string | null;
-  readonly providerWarnings: readonly string[];
-  readonly invoked: boolean;
   readonly requiredObservabilityError: string | null;
-  readonly callbackError: string | null;
 };
 
 export type ClaudeNativeSessionMetadata = Readonly<z.infer<typeof sessionInfoSchema>>;
@@ -227,8 +219,6 @@ export type ClaudeNativeSessionValidationIssue = {
 type ClaudeNativeSessionFinalizationBase = {
   readonly observations: ClaudeNativeAttemptObservation;
   readonly candidate: ClaudeNativeSessionMetadata | null;
-  readonly sourcePreflight: ClaudeNativeSessionMetadata | null;
-  readonly sourceFinal: ClaudeNativeSessionMetadata | null;
 };
 
 export type ClaudeNativeSessionFinalization =
@@ -255,19 +245,15 @@ export type ClaudeNativeSessionLifecycle = {
    * observed since the previous wait.
    */
   waitForObservation(): Promise<ClaudeNativeAttemptObservation>;
-  recordWarning(warning: string): void;
   finalizeResult(): Promise<
     ResultType<ClaudeNativeSessionFinalization, ClaudeCodeRunFinalizationError>
   >;
-  finalize(): Promise<ClaudeNativeSessionFinalization>;
 };
 
 export type ClaudeCodeRunControl = {
   inject(message: string, onResult?: (delivered: boolean) => void): boolean;
   interruptResult(): Promise<ResultType<boolean, ClaudeCodeRunExternalFailure>>;
-  interrupt(): Promise<boolean>;
   clearResult(): ResultType<void, ClaudeCodeRunCleanupFailed>;
-  clear(): void;
 };
 
 export type MaterializedClaudeCodeRun = {
@@ -275,7 +261,6 @@ export type MaterializedClaudeCodeRun = {
   agentModel: LanguageModel;
   continuationModel?: LanguageModel;
   createUtilityModelResult(): ResultType<LanguageModel, ClaudeCodeRunExternalFailure>;
-  createUtilityModel(): LanguageModel;
   control: ClaudeCodeRunControl;
   /** Present on bridge-created runs. */
   nativeSession?: ClaudeNativeSessionLifecycle;
@@ -303,7 +288,7 @@ type SessionReadResult =
   | { readonly status: "failed"; readonly error: string };
 
 export type ClaudeSdkMessageProjection =
-  | { readonly kind: "init"; readonly sessionId: string; readonly model: string }
+  | { readonly kind: "init"; readonly sessionId: string }
   | { readonly kind: "success-result"; readonly sessionId: string }
   | { readonly kind: "unsupported" }
   | { readonly kind: "invalid"; readonly message: string };
@@ -333,25 +318,10 @@ async function captureExternalOperation<T>(
   );
 }
 
-function captureExternalOperationSync(error: ClaudeCodeRunExternalFailure): never;
 function captureExternalOperationSync<T>(
   operation: string,
   effect: () => Awaited<T>,
-): ResultType<T, ClaudeCodeRunExternalFailure>;
-function captureExternalOperationSync<T>(
-  operation: string | ClaudeCodeRunExternalFailure,
-  effect?: () => Awaited<T>,
 ): ResultType<T, ClaudeCodeRunExternalFailure> {
-  if (operation instanceof ClaudeCodeRunExternalFailure) throw operation;
-  if (effect === undefined) {
-    return captureExternalOperationSync(
-      new ClaudeCodeRunExternalFailure({
-        operation,
-        cause: new Error(`${operation} failed`),
-        message: `${operation} failed`,
-      }),
-    );
-  }
   const captured = resultOutcome(captureClaudeOperation(effect));
   if (captured.ok) return Result.ok(captured.value);
   if (Panic.is(captured.error)) throw captured.error;
@@ -409,7 +379,7 @@ export function projectClaudeSdkMessage(message: unknown): ClaudeSdkMessageProje
       if (envelope.data["subtype"] !== "init") return { kind: "unsupported" };
       const parsed = sdkInitMessageSchema.safeParse(message);
       return parsed.success
-        ? { kind: "init", sessionId: parsed.data.session_id, model: parsed.data.model }
+        ? { kind: "init", sessionId: parsed.data.session_id }
         : {
             kind: "invalid",
             message: `Invalid SDK init message: ${z.prettifyError(parsed.error)}`,
@@ -659,7 +629,6 @@ export async function materializeClaudeCodeRunResult(options: {
    */
   builtInTools?: readonly ClaudeCodeBuiltInTool[];
   nativeSession?: ClaudeNativeSessionStart;
-  reasoning?: string;
   createModel?: CreateClaudeCodeModel;
   getSessionInfo?: ClaudeNativeSessionInfoReader;
   controller?: ClaudeNativeQueryController;
@@ -752,7 +721,6 @@ export async function materializeClaudeCodeRunResult(options: {
   const executable = claudeCodeExecutableSettings();
   const requestedSessionId = start.mode === "ephemeral" ? null : start.sessionId;
   const sourceSessionId = start.mode === "fork" ? start.baseSessionId : null;
-  const providerWarnings: string[] = [];
   const initSessionIds = new Set<string>();
   const resultSessionIds = new Set<string>();
   const pendingObservabilityCallbacks = new Set<Promise<void>>();
@@ -788,10 +756,8 @@ export async function materializeClaudeCodeRunResult(options: {
   let resultSessionId: string | null = null;
   let latestInitSessionId: string | null = null;
   let latestResultSessionId: string | null = null;
-  let initializedModel: string | null = null;
   let contextTokens: number | null = null;
   let contextMaxTokens: number | null = null;
-  let callbackError: string | null = null;
   let requiredObservabilityError: string | null = null;
   let contextCaptureSequence = 0;
   let successfulContextCaptureSequence = 0;
@@ -801,32 +767,19 @@ export async function materializeClaudeCodeRunResult(options: {
   let resultObservationSequence = 0;
   let deliveredResultObservationSequence = 0;
   let pendingContextCapture: Promise<void> | null = null;
-  let invoked = controller !== null;
   let disposed = false;
   let acceptingProcesses = true;
   let disposalPromise: Promise<void> | null = null;
   let finalizationResultPromise: Promise<
     ResultType<ClaudeNativeSessionFinalization, ClaudeCodeRunFinalizationError>
   > | null = null;
-  let finalizationPromise: Promise<ClaudeNativeSessionFinalization> | null = null;
 
-  const recordCallbackError = (message: string, required = false) => {
+  const recordRequiredObservabilityError = (message: string) => {
     const next = boundedText(message, MAX_CALLBACK_ERROR_CHARS);
-    if (required) {
-      requiredObservabilityError = boundedText(
-        requiredObservabilityError ? `${requiredObservabilityError}; ${next}` : next,
-        MAX_CALLBACK_ERROR_CHARS,
-      );
-    }
-    callbackError = boundedText(
-      callbackError ? `${callbackError}; ${next}` : next,
+    requiredObservabilityError = boundedText(
+      requiredObservabilityError ? `${requiredObservabilityError}; ${next}` : next,
       MAX_CALLBACK_ERROR_CHARS,
     );
-  };
-
-  const recordWarning = (warning: string) => {
-    if (providerWarnings.length >= MAX_PROVIDER_WARNINGS) return;
-    providerWarnings.push(boundedText(warning, MAX_PROVIDER_WARNING_CHARS));
   };
 
   const getObservation = (): ClaudeNativeAttemptObservation => ({
@@ -836,19 +789,13 @@ export async function materializeClaudeCodeRunResult(options: {
     resultSessionId,
     contextTokens,
     contextMaxTokens,
-    requestedModel: options.modelId,
-    initializedModel,
-    requestedReasoning: options.reasoning ?? null,
-    providerWarnings: [...providerWarnings],
-    invoked,
     requiredObservabilityError,
-    callbackError,
   });
 
   const beginContextCapture = () => {
     const liveController = controller;
     if (!liveController) {
-      recordCallbackError("Stop hook ran without a live query controller", true);
+      recordRequiredObservabilityError("Stop hook ran without a live query controller");
       return;
     }
 
@@ -860,7 +807,7 @@ export async function materializeClaudeCodeRunResult(options: {
           requestedUsage.error._tag === "ClaudeCodeRunExternalFailure"
             ? boundedExternalFailure(requestedUsage.error, MAX_CALLBACK_ERROR_CHARS)
             : requestedUsage.error.message;
-        recordCallbackError(message, true);
+        recordRequiredObservabilityError(message);
         return;
       }
       if (sequence >= successfulContextCaptureSequence) {
@@ -880,11 +827,9 @@ export async function materializeClaudeCodeRunResult(options: {
         initSessionId ??= projected.sessionId;
         latestInitSessionId = projected.sessionId;
         initObservationSequence += 1;
-        initializedModel ??= projected.model;
         if (initSessionIds.size > 1) {
-          recordCallbackError(
+          recordRequiredObservabilityError(
             `SDK init emitted conflicting session IDs: ${[...initSessionIds].join(", ")}`,
-            true,
           );
         }
         break;
@@ -894,14 +839,13 @@ export async function materializeClaudeCodeRunResult(options: {
         latestResultSessionId = projected.sessionId;
         resultObservationSequence += 1;
         if (resultSessionIds.size > 1) {
-          recordCallbackError(
+          recordRequiredObservabilityError(
             `SDK result emitted conflicting session IDs: ${[...resultSessionIds].join(", ")}`,
-            true,
           );
         }
         break;
       case "invalid":
-        recordCallbackError(projected.message, true);
+        recordRequiredObservabilityError(projected.message);
         break;
       case "unsupported":
         break;
@@ -909,14 +853,10 @@ export async function materializeClaudeCodeRunResult(options: {
 
     if (options.onSdkMessage) {
       const pending = (async () => {
-        const observed = await captureExternalOperation("Optional Claude SDK observer", () =>
+        // An optional observer's failure must not block promotion; only a Panic escapes the capture.
+        await captureExternalOperation("Optional Claude SDK observer", () =>
           options.onSdkMessage?.(message),
         );
-        observed.match({
-          ok: () => undefined,
-          err: (error) =>
-            recordCallbackError(boundedExternalFailure(error, MAX_CALLBACK_ERROR_CHARS)),
-        });
       })();
       pendingObservabilityCallbacks.add(pending);
     }
@@ -928,7 +868,7 @@ export async function materializeClaudeCodeRunResult(options: {
   ): Promise<import("@anthropic-ai/claude-agent-sdk").HookJSONOutput> => {
     const parsed = resultOutcome(decodeClaudeStopHookInput(args));
     if (!parsed.ok) {
-      recordCallbackError(parsed.error.message, true);
+      recordRequiredObservabilityError(parsed.error.message);
       return {};
     }
     beginContextCapture();
@@ -1074,15 +1014,7 @@ export async function materializeClaudeCodeRunResult(options: {
       return true;
     },
     interruptResult,
-    async interrupt() {
-      const interrupted = await interruptResult();
-      return interrupted.match({ ok: (value) => value, err: () => false });
-    },
     clearResult,
-    clear() {
-      const cleared = resultOutcome(clearResult());
-      if (!cleared.ok) throw cleanupFailureToAggregateError(cleared.error);
-    },
   };
 
   const settleExecutionResult = async (): Promise<ResultType<void, ClaudeCodeRunCleanupFailed>> => {
@@ -1351,8 +1283,6 @@ export async function materializeClaudeCodeRunResult(options: {
       const base = {
         observations: getObservation(),
         candidate,
-        sourcePreflight,
-        sourceFinal,
       } satisfies ClaudeNativeSessionFinalizationBase;
       return Result.ok(
         issues.length === 0
@@ -1361,22 +1291,6 @@ export async function materializeClaudeCodeRunResult(options: {
       );
     })();
     return finalizationResultPromise;
-  };
-
-  const finalizeToHost = async (): Promise<ClaudeNativeSessionFinalization> => {
-    const finalized = resultOutcome(await finalizeResult());
-    if (!finalized.ok) {
-      if (finalized.error._tag === "ClaudeCodeRunCleanupFailed") {
-        throw cleanupFailureToAggregateError(finalized.error);
-      }
-      throw finalized.error;
-    }
-    return finalized.value;
-  };
-
-  const finalize = (): Promise<ClaudeNativeSessionFinalization> => {
-    finalizationPromise ??= finalizeToHost();
-    return finalizationPromise;
   };
 
   const createUtilityModelResult = () =>
@@ -1389,11 +1303,6 @@ export async function materializeClaudeCodeRunResult(options: {
         persistSession: false,
       }),
     );
-  const createUtilityModel = () => {
-    const created = resultOutcome(createUtilityModelResult());
-    if (!created.ok) return captureExternalOperationSync(created.error);
-    return created.value;
-  };
 
   const construction = resultOutcome(
     await captureClaudePromise(async () => {
@@ -1423,23 +1332,16 @@ export async function materializeClaudeCodeRunResult(options: {
         },
         onSdkMessage: observeSdkMessage,
         onStreamStart: (nextInjector) => {
-          invoked = true;
           if (disposed) {
-            const closed = captureExternalOperationSync("Late Claude message injector close", () =>
+            captureExternalOperationSync("Late Claude message injector close", () =>
               nextInjector.close(),
             );
-            closed.match({
-              ok: () => undefined,
-              err: (error) =>
-                recordCallbackError(boundedExternalFailure(error, MAX_CALLBACK_ERROR_CHARS)),
-            });
             return;
           }
           injectors.add(nextInjector);
           injector = nextInjector;
         },
         onQueryControllerCreated: (nextController) => {
-          invoked = true;
           const process = unclaimedProcesses.shift();
           let settlement: Promise<ResultType<void, ClaudeCodeRunCleanupFailed>> | null = null;
           const trackedController: TrackedQueryController = {
@@ -1478,14 +1380,11 @@ export async function materializeClaudeCodeRunResult(options: {
         agentModel,
         ...(continuationModel ? { continuationModel } : {}),
         createUtilityModelResult,
-        createUtilityModel,
         control,
         nativeSession: {
           getObservation,
           waitForObservation,
-          recordWarning,
           finalizeResult,
-          finalize,
         },
         disposeResult,
         settleExecutionResult,

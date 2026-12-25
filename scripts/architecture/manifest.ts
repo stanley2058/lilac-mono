@@ -1350,22 +1350,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "projectFilePart",
         "projectCanonicalMessagesV1",
         "hashExecutionScopeV1",
-        "isRecognizedMediaRecord",
-        "safeReplayJsonStringify",
-        "renderActivityGroup",
-        "sanitizeReplayValue",
-        "toolInputText",
-        "toolOutputValueText",
-        "outputText",
-        "addToolResult",
-        "addOrphanResult",
-        "addMalformedToolActivity",
-        "takeMatchingActivity",
-        "applyToolResultPart",
-        "applyApprovalResponsePart",
-        "applyAdjacentToolPart",
-        "lowerAssistantExchange",
-        "preparePlainTextReplayForTarget",
         "prepareContextHandoff",
       ].map((exportName) => ({
         identity: { module: "session-continuation.ts", exportName },
@@ -2320,10 +2304,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         },
         reason:
           "Carries the model provider's idle failure opaquely to the configured retry policy.",
-      },
-      {
-        identity: { module: "ai-sdk-pi-agent.ts", exportName: "AiSdkPiAgent.requestIdleRecovery" },
-        reason: "Forwards the legacy caller's opaque idle failure to the shared executor.",
       },
       {
         identity: {
@@ -5301,7 +5281,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "842615c54b23567ad7bc8e1e1b3da87f293b433e7cbd7a1c0ec9131e62f38a99";
+  "703855bcaca2e09b93a59f7eecfe0a610ca74427666ee4c8474f208ff010f54c";
 
 export const architectureManifest = {
   version: 1,

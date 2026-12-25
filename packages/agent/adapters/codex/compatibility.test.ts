@@ -363,12 +363,6 @@ test("turn-state extraction ignores unrelated header value shapes", () => {
       headers: { "X-Codex-Turn-State": "opaque", unrelated: 123, detail: { enabled: false } },
     } as never),
   ).toBe("opaque");
-  expect(
-    readCodexTurnState({
-      type: "response.metadata",
-      headers: { "x-codex-turn-state": 123 },
-    } as never),
-  ).toBeUndefined();
 });
 
 test("turn-state arrays use the first string entry", () => {

@@ -135,14 +135,6 @@ export function isRetryableTransientModelError(error: unknown): boolean {
   return transientByStatus(error) ?? hasTransientModelErrorHint(error, new Set<unknown>(), 0);
 }
 
-export function computeTransientRetryDelayMs(params: {
-  attempt: number;
-  baseDelayMs: number;
-  maxDelayMs: number;
-}): number {
-  return computeRetryBackoffDelayMs(params);
-}
-
 function defaultErrorSummary(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -274,7 +266,7 @@ export function createTransientModelRetryController(params: {
       }
 
       attempts += 1;
-      const delayMs = computeTransientRetryDelayMs({
+      const delayMs = computeRetryBackoffDelayMs({
         attempt: attempts,
         baseDelayMs: params.retry.baseDelayMs,
         maxDelayMs: params.retry.maxDelayMs,

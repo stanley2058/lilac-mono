@@ -8,11 +8,7 @@ import { hashCanonicalMessagesV1 } from "@stanley2058/lilac-agent";
 import type { LanguageModel, ModelMessage } from "ai";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type {
-  ClaudeNativeAttemptObservation,
-  ClaudeNativeSessionLifecycle,
-  MaterializedClaudeCodeRun,
-} from "./claude-code-run";
+import type { ClaudeNativeSessionLifecycle, MaterializedClaudeCodeRun } from "./claude-code-run";
 
 export class ClaudeAttemptRuntimeInvalidInput extends TaggedError(
   "ClaudeAttemptRuntimeInvalidInput",
@@ -88,15 +84,12 @@ export type ClaudeAttemptRuntimeOwnerPhase =
 
 export type ClaudeAttemptRuntimeOwnerState = {
   readonly phase: ClaudeAttemptRuntimeOwnerPhase;
-  /** The active attempt index, or the index that the next factory call will receive. */
-  readonly attemptIndex: number;
   readonly cursor: ClaudeAttemptRuntimeCursor | null;
-  readonly nativeObservation: ClaudeNativeAttemptObservation | null;
   readonly unusableReason: string | null;
 };
 
 export type ClaudeAttemptRuntimeInputEstimate = {
-  readonly unsynchronizedSuffixAndOverlayEstimate: number;
+  readonly unsynchronizedSuffixEstimate: number;
   readonly storedNativeContextTokens?: number | null;
 };
 
@@ -201,7 +194,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   private cursor: ClaudeAttemptRuntimeCursor | null = null;
   private lastPreparedCanonicalCount: number | null = null;
   private lastPreparedCanonicalHash: string | null = null;
-  private lastObservation: ClaudeNativeAttemptObservation | null = null;
   private hasSuccessfulCall = false;
   private unusableReason: string | null = null;
   private ended = false;
@@ -217,7 +209,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   get state(): ClaudeAttemptRuntimeOwnerState {
-    const liveObservation = this.candidate?.nativeSession.getObservation() ?? null;
     let phase: ClaudeAttemptRuntimeOwnerState["phase"] = "idle";
     if (this.ended) phase = "retired";
     else if (this.unusableReason) phase = "unusable";
@@ -225,9 +216,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     else if (this.materialization) phase = "materializing";
     return {
       phase,
-      attemptIndex: this.attemptIndex,
       cursor: this.cursor ? { ...this.cursor } : null,
-      nativeObservation: liveObservation ?? this.lastObservation,
       unusableReason: this.unusableReason,
     };
   }
@@ -239,11 +228,11 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   getNativeInputEstimateFloorResult(
     input: ClaudeAttemptRuntimeInputEstimate,
   ): ResultType<number | null, ClaudeAttemptRuntimeInvalidInput> {
-    const suffixAndOverlayEstimate = input.unsynchronizedSuffixAndOverlayEstimate;
-    if (!Number.isFinite(suffixAndOverlayEstimate) || suffixAndOverlayEstimate < 0) {
+    const suffixEstimate = input.unsynchronizedSuffixEstimate;
+    if (!Number.isFinite(suffixEstimate) || suffixEstimate < 0) {
       return Result.err(
         new ClaudeAttemptRuntimeInvalidInput({
-          message: "Unsynchronized suffix and overlay estimate must be finite and non-negative",
+          message: "Unsynchronized suffix estimate must be finite and non-negative",
         }),
       );
     }
@@ -269,7 +258,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     }
     const nativeTokens = currentTokens ?? storedTokens ?? null;
     if (nativeTokens === null) return Result.ok(null);
-    const floor = suffixAndOverlayEstimate + nativeTokens;
+    const floor = suffixEstimate + nativeTokens;
     if (!Number.isFinite(floor)) {
       return Result.err(
         new ClaudeAttemptRuntimeInvalidInput({
@@ -335,7 +324,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     }
 
     const observation = await candidate.nativeSession.waitForObservation();
-    this.lastObservation = observation;
     const identityValid =
       observation.requestedSessionId !== null &&
       observation.initSessionId === observation.requestedSessionId &&
@@ -553,7 +541,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
       );
     }
 
-    this.lastObservation = observation;
     this.cursor = {
       canonicalMessageCount: initialStart,
       canonicalPrefixHash: hashCanonicalMessagesV1(
@@ -612,7 +599,6 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     const candidate = this.candidate;
     this.candidate = null;
     if (!candidate) return Result.ok();
-    this.lastObservation = candidate.nativeSession.getObservation();
     return disposeRun(candidate.run);
   }
 

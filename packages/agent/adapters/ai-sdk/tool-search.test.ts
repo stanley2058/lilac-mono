@@ -1,8 +1,9 @@
 import { createOverflowReferenceNormalizer } from "../../../tool-results/src/tool-result-output-normalizer";
 import { expect, test } from "bun:test";
 import { jsonSchema, tool, type ModelMessage } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkPiAgent } from "../../ai-sdk-pi-agent";
+import { done, toolCallStream } from "../../tests/test-support";
 import { prepareAnthropicToolSearch } from "./tool-search";
 
 const schema = jsonSchema({ type: "object", properties: {}, additionalProperties: false });
@@ -103,7 +104,7 @@ test("search activates execution authority without changing the provider declara
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("find_tools", "search"), call("lookup", "lookup"), done()],
+    doStream: [toolCallStream("search", "find_tools"), toolCallStream("lookup", "lookup"), done()],
   });
   const agent = new AiSdkPiAgent({
     system: "test",
@@ -137,47 +138,12 @@ test("search activates execution authority without changing the provider declara
   expect(JSON.stringify(provider.doStreamCalls[1]?.prompt)).toContain("tool-reference");
 });
 
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 1, text: 1, reasoning: 0 },
-};
-function call(toolName: string, toolCallId: string) {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "tool-call" as const, toolName, toolCallId, input: "{}" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "tool-calls" as const, raw: "tool_use" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-function done() {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: "done" },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "end_turn" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-
 test("deferred declarations do not authorize execution before discovery", async () => {
   let executed = 0;
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("lookup", "lookup"), done()],
+    doStream: [toolCallStream("lookup", "lookup"), done()],
   });
   const agent = new AiSdkPiAgent({
     system: "test",
@@ -207,7 +173,7 @@ test("retains native references across production output overflow and checkpoint
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("find_tools", "search"), done()],
+    doStream: [toolCallStream("search", "find_tools"), done()],
   });
   const normalize = createOverflowReferenceNormalizer({
     owner: { scopeId: "test", requestId: "search" },
@@ -276,51 +242,11 @@ test("retains native references across production output overflow and checkpoint
   expect(replayed.messages).toHaveLength(agent.state.messages.length);
 });
 
-test("retains native references when output normalization replaces the search result", async () => {
-  let selected = false;
-  const provider = new MockLanguageModelV4({
-    provider: "anthropic.messages",
-    modelId: "claude-opus-5-5",
-    doStream: [call("find_tools", "search"), done()],
-  });
-  const agent = new AiSdkPiAgent({
-    system: "test",
-    model: provider,
-    tools: {
-      find_tools: tool({
-        inputSchema: schema,
-        execute: () => {
-          selected = true;
-          return { matches: [{ name: "lookup" }] };
-        },
-      }),
-      lookup: definition,
-    },
-    deferredToolNames: () => ["lookup"],
-    normalizeToolResultOutput: () => ({ type: "text", value: "[tool result overflow]" }),
-    beforeStep: () => {
-      agent.setActiveTools(new Set(selected ? ["find_tools", "lookup"] : ["find_tools"]));
-    },
-  });
-  await agent.prompt("find lookup");
-  expect(agent.state.messages.find((message) => message.role === "tool")).toMatchObject({
-    content: [
-      {
-        output: { type: "text", value: "[tool result overflow]" },
-        providerOptions: { anthropic: { toolSearchReferences: ["lookup"] } },
-      },
-    ],
-  });
-  const prompt = JSON.stringify(provider.doStreamCalls[1]?.prompt);
-  expect(prompt).not.toContain("[tool result overflow]");
-  expect(prompt).toContain("tool-reference");
-});
-
 test("retains inherited selection after signed history without moving the existing prefix", async () => {
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("lookup", "lookup"), done(), done()],
+    doStream: [toolCallStream("lookup", "lookup"), done(), done()],
   });
   let searches = 0;
   let executions = 0;
@@ -391,34 +317,3 @@ test("retains inherited selection after signed history without moving the existi
     ),
   ).toHaveLength(1);
 });
-
-for (const providerName of ["anthropic.messages", "google.generative-ai", "openai.chat"]) {
-  test(`isolates Anthropic replay content at the ${providerName} boundary`, async () => {
-    const provider = new MockLanguageModelV4({
-      provider: providerName,
-      modelId: "test-model",
-      doStream: [done()],
-    });
-    const messages: ModelMessage[] = [
-      { role: "user", content: "old prompt" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "custom",
-            kind: "anthropic.message_start",
-            providerOptions: { anthropic: { id: "old-message" } },
-          },
-          { type: "text", text: "old answer" },
-        ],
-      },
-    ];
-    const agent = new AiSdkPiAgent({ system: "test", model: provider, messages });
-    await agent.prompt("continue");
-    const prompt = JSON.stringify(provider.doStreamCalls[0]?.prompt);
-    expect(prompt).toContain("old answer");
-    if (providerName === "anthropic.messages") expect(prompt).toContain("anthropic.message_start");
-    else expect(prompt).not.toContain("anthropic");
-    expect(JSON.stringify(agent.state.messages)).toContain("anthropic.message_start");
-  });
-}

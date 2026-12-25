@@ -6,7 +6,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type {
   AiSdkPiAgentEvent,
-  BuildEphemeralOverlay,
   CanonicalModelCallPreflight,
   DecorateRequestPayload,
   PrepareFullBudgetView,
@@ -400,14 +399,6 @@ function resolveThresholdInputTokens(params: {
     : params.usageInputTokens;
 }
 
-type RepairTranscriptResult = {
-  messages: ModelMessage[];
-  droppedDanglingToolCallParts: number;
-  droppedOrphanToolResultParts: number;
-  droppedEmptyAssistantMessages: number;
-  droppedEmptyToolMessages: number;
-};
-
 function matchedToolCallIdsForBlock(
   message: ModelMessage,
   toolMessages: readonly ModelMessage[],
@@ -429,12 +420,8 @@ function matchedToolCallIdsForBlock(
   return matched;
 }
 
-function repairTranscriptForCompaction(messages: readonly ModelMessage[]): RepairTranscriptResult {
+function repairTranscriptForCompaction(messages: readonly ModelMessage[]): ModelMessage[] {
   const repaired: ModelMessage[] = [];
-  let droppedDanglingToolCallParts = 0;
-  let droppedOrphanToolResultParts = 0;
-  let droppedEmptyAssistantMessages = 0;
-  let droppedEmptyToolMessages = 0;
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
     const message = messages[messageIndex]!;
@@ -462,7 +449,6 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
             retainedToolCallIds.add(part.toolCallId);
             return true;
           }
-          droppedDanglingToolCallParts += 1;
           return false;
         }
         if (part.type !== "tool-result") return true;
@@ -470,14 +456,11 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
           retainedResultIds.add(part.toolCallId);
           return true;
         }
-        droppedOrphanToolResultParts += 1;
         return false;
       });
 
       if (assistantContent.length > 0) {
         repaired.push({ ...message, content: assistantContent.map((part) => ({ ...part })) });
-      } else {
-        droppedEmptyAssistantMessages += 1;
       }
 
       for (let toolIndex = messageIndex + 1; toolIndex < toolBlockEnd; toolIndex++) {
@@ -497,14 +480,11 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
             retainedResults += 1;
             return true;
           }
-          droppedOrphanToolResultParts += 1;
           return false;
         });
 
         if (retainedResults > 0) {
           repaired.push({ ...toolMessage, content: toolContent.map((part) => ({ ...part })) });
-        } else {
-          droppedEmptyToolMessages += 1;
         }
       }
 
@@ -512,97 +492,39 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
       continue;
     }
 
-    if (message.role === "tool") {
-      for (const part of message.content) {
-        const candidate = part as { type?: unknown };
-        if (candidate.type === "tool-result") droppedOrphanToolResultParts += 1;
-      }
-      droppedEmptyToolMessages += 1;
-      continue;
-    }
+    if (message.role === "tool") continue;
 
     repaired.push(cloneMessage(message));
   }
 
-  return {
-    messages: repaired,
-    droppedDanglingToolCallParts,
-    droppedOrphanToolResultParts,
-    droppedEmptyAssistantMessages,
-    droppedEmptyToolMessages,
-  };
+  return repaired;
 }
 
-function shrinkCompactedMessagesToBudgetResult(params: {
-  messages: readonly ModelMessage[];
-  inputBudget: number;
-  summary: string;
-}): ResultType<{ messages: ModelMessage[]; summary: string }, AutoCompactionFailed> {
-  const budget = Math.max(1, params.inputBudget);
-  const working = repairTranscriptForCompaction(params.messages).messages;
-  const estimatedTokens = estimateMessagesTokens(working);
-  if (estimatedTokens <= budget) {
-    return Result.ok({ messages: working, summary: params.summary });
+// Truncate the summary itself and rebuild its wrapper rather than slicing the wrapped message: the
+// summary reported (and persisted) must be exactly the text the model will see, and the closing tag
+// must survive.
+function shrinkSummaryToBudget(
+  summary: string,
+  inputBudget: number,
+): ResultType<string, AutoCompactionFailed> {
+  const budget = Math.max(1, inputBudget);
+  if (estimateMessageTokens(buildCompactionSummaryMessage(summary)) <= budget) {
+    return Result.ok(summary);
   }
-
-  const summaryMessage = working[0];
-  const retainedSuffix = working.slice(1);
-  const retainedSuffixTokens = estimateMessagesTokens(retainedSuffix);
-  if (retainedSuffixTokens >= budget) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit retained bounded context within the input budget (${retainedSuffixTokens} >= ${budget} estimated tokens); no retained suffix messages were discarded.`,
-        ),
-      ),
-    );
-  }
-
-  if (
-    !summaryMessage ||
-    (summaryMessage.role !== "user" && summaryMessage.role !== "assistant") ||
-    typeof summaryMessage.content !== "string"
-  ) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit bounded context within the input budget (${estimatedTokens} > ${budget} estimated tokens).`,
-        ),
-      ),
-    );
-  }
-
-  const availableSummaryTokens = budget - retainedSuffixTokens;
-  // Truncate the summary itself and rebuild its wrapper rather than slicing
-  // the wrapped message: the summary reported (and persisted) must be exactly
-  // the text the model will see, and the closing tag must survive.
   const wrapperOverhead = buildCompactionSummaryMessage("").content.length;
-  const shrunkSummary = truncateText(
-    params.summary,
-    Math.max(1, availableSummaryTokens * ASCII_CHARS_PER_TOKEN - wrapperOverhead),
+  const shrunk = truncateText(
+    summary,
+    Math.max(1, budget * ASCII_CHARS_PER_TOKEN - wrapperOverhead),
   );
-  const compacted = [buildCompactionSummaryMessage(shrunkSummary), ...retainedSuffix];
-  const compactedTokens = estimateMessagesTokens(compacted);
-  if (compactedTokens > budget) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit bounded context within the input budget (${compactedTokens} > ${budget} estimated tokens).`,
-        ),
+  const shrunkTokens = estimateMessageTokens(buildCompactionSummaryMessage(shrunk));
+  if (shrunkTokens <= budget) return Result.ok(shrunk);
+  return Result.err(
+    autoCompactionFailure(
+      new Error(
+        `Compaction could not fit bounded context within the input budget (${shrunkTokens} > ${budget} estimated tokens).`,
       ),
-    );
-  }
-  return Result.ok({ messages: compacted, summary: shrunkSummary });
-}
-
-function shrinkCompactedMessagesToBudget(params: {
-  messages: readonly ModelMessage[];
-  inputBudget: number;
-  summary: string;
-}): { messages: ModelMessage[]; summary: string } {
-  const result = resultOutcome(shrinkCompactedMessagesToBudgetResult(params));
-  if (!result.ok) return signalAutoCompactionHost(result.error);
-  return result.value;
+    ),
+  );
 }
 
 function hasCompletedAssistantToolTurn(messages: readonly ModelMessage[], start: number): boolean {
@@ -768,7 +690,7 @@ async function summarizePrompt(options: {
   prompt: string;
   providerOptions?: { [x: string]: JSONObject };
   abortSignal?: AbortSignal;
-  onDelta?: (delta: string) => void;
+  onActivity?: () => void;
 }): Promise<ResultType<string, AutoCompactionFailed>> {
   const streamFailures: AutoCompactionFailed[] = [];
   const res = streamText({
@@ -783,11 +705,11 @@ async function summarizePrompt(options: {
   });
 
   const text = await captureAgentPromise(async () => {
-    // Without a delta consumer, awaiting `res.text` is the cheaper path: it never
+    // Without an activity consumer, awaiting `res.text` is the cheaper path: it never
     // materializes the stream in this scope.
-    if (!options.onDelta) return await res.text;
+    if (!options.onActivity) return await res.text;
 
-    for await (const delta of res.textStream) options.onDelta(delta);
+    for await (const _delta of res.textStream) options.onActivity();
     return await res.text;
   });
   // The SDK replaces the provider's error with a generic one, or resolves with the text that came
@@ -824,25 +746,6 @@ function chunkMessagesByEstimatedTokens(
   return chunks;
 }
 
-export type CompactionProgress = {
-  readonly stage: "history";
-  /** 1-based. */
-  readonly step: number;
-  /** Requests planned for this pass, known once chunking has run. */
-  readonly stepCount: number;
-  /** 1-based reduction pass; anything above 1 means the provider rejected a larger attempt. */
-  readonly pass: number;
-};
-
-export type CompactionStreamHooks = {
-  onProgress?: (progress: CompactionProgress) => void;
-  /**
-   * Each step rewrites the whole summary rather than appending, so consumers should reset their
-   * buffer on every `onProgress` and accumulate deltas until the next one.
-   */
-  onSummaryDelta?: (delta: string, progress: CompactionProgress) => void;
-};
-
 export type ServerCompactionFn = (params: {
   readonly messages: readonly ModelMessage[];
   readonly portableSummary: string;
@@ -860,14 +763,12 @@ type SummarizeMessagesHierarchicalOptions = {
   maxReductionPasses: number;
   initialMaxCharsPerMessage: number;
   initialMaxCharsTotal: number;
-  stage: CompactionProgress["stage"];
   summarizeChunk: (
     transcriptText: string,
     previousSummary: string | null,
     abortSignal: AbortSignal | undefined,
-    progress: CompactionProgress,
   ) => Promise<string>;
-  onProgress?: (progress: CompactionProgress) => void;
+  onActivity?: () => void;
   abortSignal?: AbortSignal;
 };
 
@@ -893,23 +794,12 @@ async function summarizeMessagesHierarchicalResult(
           .filter((segment) => segment.trim().length > 0);
         let summary: string | null = null;
 
-        for (const [index, transcriptText] of segments.entries()) {
+        for (const transcriptText of segments) {
           // A cancel partway through a refine chain should stop at the next
           // boundary instead of running the remaining requests to completion.
           options.abortSignal?.throwIfAborted();
-          const progress: CompactionProgress = {
-            stage: options.stage,
-            step: index + 1,
-            stepCount: segments.length,
-            pass: pass + 1,
-          };
-          options.onProgress?.(progress);
-          summary = await options.summarizeChunk(
-            transcriptText,
-            summary,
-            options.abortSignal,
-            progress,
-          );
+          options.onActivity?.();
+          summary = await options.summarizeChunk(transcriptText, summary, options.abortSignal);
         }
 
         return (summary ?? "").trim();
@@ -952,7 +842,7 @@ const DEFAULT_KEEP_RECENT_TOKEN_FRACTION = 0.25;
 // Try one summary request first; overflow retries split it as needed.
 const DEFAULT_SUMMARY_CHUNK_FRACTION = 1;
 const DEFAULT_SUMMARY_REDUCTION_PASSES = 6;
-const DEFAULT_OVERFLOW_RECOVERY_MAX_ATTEMPTS = 2;
+const OVERFLOW_RECOVERY_MAX_ATTEMPTS = 2;
 const DEFAULT_RESERVED_OUTPUT_FRACTION = 0.2;
 const DEFAULT_RESERVED_OUTPUT_MIN_TOKENS = 1_024;
 const DEFAULT_COMPACTION_MAX_PASSES = 4;
@@ -1043,8 +933,6 @@ type AutoCompactionEndEvent = AutoCompactionStartEvent & {
   /** The summary the engine actually persisted after the refinement chain. */
   summary?: string;
   canonicalReplacement?: {
-    mode: "local" | "server";
-    originalMessageCount: number;
     originalSuffixStart: number;
     replacementMessageCount: number;
     replacementSuffixStart: number;
@@ -1119,7 +1007,7 @@ function computeUnknownOverflowCompactionBudget(params: {
   };
 }
 
-const DEFAULT_SUMMARY_SYSTEM =
+const SUMMARY_SYSTEM =
   "You are an anchored context summarization assistant for coding sessions. Summarize only the conversation history you are given. The newest turns may be kept verbatim outside your summary. Output only the requested summary in markdown, do not answer the conversation, and do not mention compaction or summarization.";
 
 const SUMMARY_TEMPLATE = [
@@ -1155,7 +1043,7 @@ const SUMMARY_TEMPLATE = [
   "- Preserve still-relevant details from an existing context-compaction summary.",
 ].join("\n");
 
-const DEFAULT_SUMMARY_PROMPT = (prefix: string) =>
+const buildSummaryPrompt = (prefix: string) =>
   [
     "Create a new anchored summary from the conversation history below.",
     "Recent messages may be retained verbatim after the summary, so focus on older context needed to continue.",
@@ -1167,7 +1055,7 @@ const DEFAULT_SUMMARY_PROMPT = (prefix: string) =>
     "</conversation-history>",
   ].join("\n");
 
-const DEFAULT_SUMMARY_UPDATE_PROMPT = (previousSummary: string, nextTranscript: string) =>
+const buildSummaryUpdatePrompt = (previousSummary: string, nextTranscript: string) =>
   [
     "Update the anchored summary with the new conversation history.",
     "Preserve still-true details, remove stale details, and merge in new facts.",
@@ -1203,30 +1091,6 @@ function isCompactionSummaryMessage(message: ModelMessage): boolean {
     typeof message.content === "string" &&
     message.content.startsWith("<context-compaction>\n")
   );
-}
-
-function retainServerCompactionUserMessages(
-  messages: readonly ModelMessage[],
-  tokenBudget: number,
-): ModelMessage[] {
-  let remaining = Math.max(0, Math.floor(tokenBudget));
-  const retained: ModelMessage[] = [];
-  for (let index = messages.length - 1; index >= 0 && remaining > 0; index -= 1) {
-    const message = messages[index];
-    if (
-      message?.role !== "user" ||
-      isAutoContinueMessage(message) ||
-      isCompactionSummaryMessage(message)
-    ) {
-      continue;
-    }
-    const tokens = Math.max(1, messageTokens(message));
-    if (tokens > remaining) break;
-    retained.push(cloneMessage(message));
-    remaining -= tokens;
-  }
-  retained.reverse();
-  return retained;
 }
 
 function isAutoContinueMessage(message: ModelMessage): boolean {
@@ -1284,7 +1148,6 @@ function computeOverflowRecoveryDecision(params: {
 export type AutoCompactionInputEstimateFloor = (input: {
   readonly canonicalMessages: readonly ModelMessage[];
   readonly preparedFullView: readonly ModelMessage[];
-  readonly overlay: readonly ModelMessage[];
   readonly context: TransformMessagesContext;
   readonly ordinaryModelInputEstimate: number;
   readonly estimateMessagesTokens: (messages: readonly ModelMessage[]) => number;
@@ -1314,16 +1177,6 @@ export type AutoCompactionOptions = {
   /** A factory creates an isolated model for every summary request. */
   summaryModel?: CompactionSummaryModel;
 
-  summarySystem?: string;
-
-  buildSummaryPrompt?: (prefix: string) => string;
-
-  buildSummaryUpdatePrompt?: (previousSummary: string, nextTranscript: string) => string;
-
-  resolveSummaryContextLimit?: (params: {
-    abortSignal?: AbortSignal;
-  }) => Promise<number | undefined> | number | undefined;
-
   /** For mid-run model switches. */
   resolveCurrentModelSpecifier?: () =>
     | ModelSpecifier
@@ -1345,9 +1198,6 @@ export type AutoCompactionOptions = {
   /** Target-protocol-safe view used only for estimates and compaction. */
   prepareFullBudgetView?: PrepareFullBudgetView;
 
-  /** Builds request-only messages included in estimates and regenerated for payloads. */
-  buildEphemeralOverlay?: BuildEphemeralOverlay;
-
   inputEstimateFloor?: AutoCompactionInputEstimateFloor;
 
   /** Applied only to the final selected request payload. */
@@ -1364,9 +1214,6 @@ export type AutoCompactionOptions = {
 
   /** Chained before overflow recovery logic. */
   baseTurnErrorHandler?: TurnErrorHandler;
-
-  /** Per active run (default: 2). */
-  overflowRecoveryMaxAttempts?: number;
 
   /** Default: true. */
   enabled?: boolean;
@@ -1393,7 +1240,10 @@ export type AutoCompactionOptions = {
   onCompactionStart?: (params: AutoCompactionStartEvent) => void;
 
   onCompactionEnd?: (params: AutoCompactionEndEvent) => void;
-} & CompactionStreamHooks;
+
+  /** Called before each summary request and for each part of its answer. */
+  onActivity?: () => void;
+};
 
 function splitThresholdContinueTrailer(messages: readonly ModelMessage[]): {
   messages: readonly ModelMessage[];
@@ -1420,19 +1270,15 @@ type CompactRepairedMessagesOptions = {
   summaryContextLimit: number;
   resolveModel: () => LanguageModel;
   providerOptions?: { [x: string]: JSONObject };
-  keepRecentTokens: number;
-  summarySystem: string;
-  buildSummaryPrompt: (prefix: string) => string;
-  buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
   serverCompaction?: ServerCompactionFn;
   serverCompactionEnabled?: () => boolean;
   serverCompactionContext?: TransformMessagesContext;
   onServerCompactionError?: ServerCompactionErrorHandler;
   abortSignal?: AbortSignal;
-} & CompactionStreamHooks;
+  onActivity?: () => void;
+};
 
 type CompactRepairedMessagesResult = {
-  messages: ModelMessage[];
   summary: string;
   serverMessages?: ModelMessage[];
 };
@@ -1463,27 +1309,24 @@ async function compactRepairedMessages(
     maxReductionPasses: DEFAULT_SUMMARY_REDUCTION_PASSES,
     initialMaxCharsPerMessage: Math.max(2_000, chunkTokenBudget * 4),
     initialMaxCharsTotal: Math.max(4_000, chunkTokenBudget * 6),
-    stage: "history",
-    summarizeChunk: async (transcriptText, previousSummary, abortSignal, progress) => {
+    summarizeChunk: async (transcriptText, previousSummary, abortSignal) => {
       const prompt = previousSummary
-        ? options.buildSummaryUpdatePrompt(previousSummary, transcriptText)
-        : options.buildSummaryPrompt(transcriptText);
+        ? buildSummaryUpdatePrompt(previousSummary, transcriptText)
+        : buildSummaryPrompt(transcriptText);
       const summarized = resultOutcome(
         await summarizePrompt({
           model: options.resolveModel(),
-          system: options.summarySystem,
+          system: SUMMARY_SYSTEM,
           prompt,
           providerOptions: options.providerOptions,
           abortSignal,
-          onDelta: options.onSummaryDelta
-            ? (delta) => options.onSummaryDelta?.(delta, progress)
-            : undefined,
+          onActivity: options.onActivity,
         }),
       );
       if (!summarized.ok) return signalAutoCompactionHost(summarized.error);
       return summarized.value;
     },
-    onProgress: options.onProgress,
+    onActivity: options.onActivity,
     abortSignal: options.abortSignal,
   });
   const summarizedOutcome = summarizedResult.match<
@@ -1493,7 +1336,7 @@ async function compactRepairedMessages(
     err: (error) => ({ type: "error" as const, error }),
   });
   if (summarizedOutcome.type === "error") return Result.err(summarizedOutcome.error);
-  let finalSummary = summarizedOutcome.value.trim();
+  const finalSummary = summarizedOutcome.value.trim();
   if (!finalSummary) {
     return Result.err(
       autoCompactionFailure(
@@ -1502,40 +1345,21 @@ async function compactRepairedMessages(
     );
   }
 
-  finalSummary = truncateText(finalSummary, summaryMaxWeight);
-  const compactedCandidate = [buildCompactionSummaryMessage(finalSummary)];
-  const serverCompactionMessages = historyMessages;
+  const shrunk = resultOutcome(
+    shrinkSummaryToBudget(truncateText(finalSummary, summaryMaxWeight), options.budget.inputBudget),
+  );
+  if (!shrunk.ok) return Result.err(shrunk.error);
+  const summary = shrunk.value;
 
-  // Final shrinking can truncate the summary; report the post-shrink text so
-  // the persisted summary never diverges from the committed model context.
-  const localCompactionResult = shrinkCompactedMessagesToBudgetResult({
-    messages: compactedCandidate,
-    inputBudget: options.budget.inputBudget,
-    summary: finalSummary,
-  });
-  const localCompactionOutcome = localCompactionResult.match<
-    | { type: "ok"; value: { messages: ModelMessage[]; summary: string } }
-    | { type: "error"; error: AutoCompactionFailed }
-  >({
-    ok: (value) => ({ type: "ok" as const, value }),
-    err: (error) => ({ type: "error" as const, error }),
-  });
-  if (localCompactionOutcome.type === "error") return Result.err(localCompactionOutcome.error);
-  const localCompaction = localCompactionOutcome.value;
-
-  if (
-    !options.serverCompaction ||
-    !serverCompactionMessages ||
-    options.serverCompactionEnabled?.() === false
-  ) {
-    return Result.ok(localCompaction);
+  if (!options.serverCompaction || options.serverCompactionEnabled?.() === false) {
+    return Result.ok({ summary });
   }
 
   const serverCompacted = resultOutcome(
     await captureAgentPromise(() =>
       options.serverCompaction!({
-        messages: serverCompactionMessages,
-        portableSummary: localCompaction.summary,
+        messages: historyMessages,
+        portableSummary: summary,
         context: options.serverCompactionContext,
         abortSignal: options.abortSignal,
       }),
@@ -1543,35 +1367,11 @@ async function compactRepairedMessages(
   );
   if (serverCompacted.ok) {
     const artifact = serverCompacted.value;
-    const retainedUserBudget = resolveRetainedTailTokenCap(
-      options.budget.inputBudget,
-      options.keepRecentTokens,
-    );
-    const retainedUsers = retainServerCompactionUserMessages(
-      serverCompactionMessages,
-      retainedUserBudget,
-    );
-    const suffix = localCompaction.messages.slice(1);
-    let nativeMessages: ModelMessage[] = [
-      ...retainedUsers,
-      { role: "assistant", content: [artifact.part] },
-      ...suffix,
-    ];
-    while (
-      retainedUsers.length > 0 &&
-      estimateMessagesTokens(nativeMessages) > options.budget.inputBudget
-    ) {
-      retainedUsers.shift();
-      nativeMessages = [
-        ...retainedUsers,
-        { role: "assistant", content: [artifact.part] },
-        ...suffix,
-      ];
-    }
+    const serverMessages: ModelMessage[] = [{ role: "assistant", content: [artifact.part] }];
     return Result.ok(
-      estimateMessagesTokens(nativeMessages) <= options.budget.inputBudget
-        ? { ...localCompaction, serverMessages: nativeMessages }
-        : localCompaction,
+      estimateMessagesTokens(serverMessages) <= options.budget.inputBudget
+        ? { summary, serverMessages }
+        : { summary },
     );
   }
   const error = serverCompacted.error;
@@ -1580,7 +1380,7 @@ async function compactRepairedMessages(
     return Result.err(autoCompactionFailure(error));
   }
   options.onServerCompactionError?.(error);
-  return Result.ok(localCompaction);
+  return Result.ok({ summary });
 }
 
 /**
@@ -1598,17 +1398,6 @@ export function buildSummaryProviderOptions(
     return [provider, rest] as const;
   });
   return Object.fromEntries(entries);
-}
-
-function pickSummaryContextLimit(params: {
-  summaryContextLimit: number | undefined;
-  fallbackContextLimit: number;
-}): number {
-  const summaryLimit = params.summaryContextLimit;
-  if (typeof summaryLimit === "number" && Number.isFinite(summaryLimit) && summaryLimit > 0) {
-    return Math.max(1, Math.floor(summaryLimit));
-  }
-  return Math.max(1, Math.floor(params.fallbackContextLimit));
 }
 
 async function resolveContextLimit(params: {
@@ -1695,7 +1484,6 @@ async function chooseCanonicalRetainedTailStart(params: {
   keepRecentTokens: number;
   keepRecentTurns: number;
   minimumStart?: number;
-  canonicalStartIndex?: number;
 }): Promise<number> {
   const tokenCap = Math.max(0, Math.floor(params.keepRecentTokens));
   const turnCap = Math.max(0, Math.floor(params.keepRecentTurns));
@@ -1716,7 +1504,7 @@ async function chooseCanonicalRetainedTailStart(params: {
       params.canonicalMessages.slice(start),
       {
         ...params.context,
-        canonicalStartIndex: (params.canonicalStartIndex ?? 0) + start,
+        canonicalStartIndex: start,
       },
     );
     if (estimateMessagesTokens(preparedSuffix) <= tokenCap) return start;
@@ -1849,7 +1637,6 @@ type CompactCanonicalMessagesResult = {
 async function compactCanonicalMessages(options: {
   canonicalMessages: readonly ModelMessage[];
   prepareFullModelView: PrepareFullModelView;
-  overlay: readonly ModelMessage[];
   context: TransformMessagesContext;
   budget: InputCompactionBudget;
   summaryContextLimit: number;
@@ -1858,23 +1645,20 @@ async function compactCanonicalMessages(options: {
   keepRecentTurns: number;
   keepRecentTokens: number;
   verbatimInput: VerbatimInput;
-  summarySystem: string;
-  buildSummaryPrompt: (prefix: string) => string;
-  buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
   forceCompaction: boolean;
   serverCompaction?: ServerCompactionFn;
   serverCompactionEnabled?: () => boolean;
   onServerCompactionError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
-  onProgress?: CompactionStreamHooks["onProgress"];
-  onSummaryDelta?: CompactionStreamHooks["onSummaryDelta"];
+  onActivity?: () => void;
 }): Promise<ResultType<CompactCanonicalMessagesResult | null, AutoCompactionFailed>> {
   const fixedTokens = await estimateModelInputTokens({ messages: [], context: options.context });
   const availableBudget = options.budget.inputBudget - fixedTokens;
-  const overlayTokens = estimateMessagesTokens(options.overlay);
-  if (overlayTokens >= availableBudget) {
+  if (availableBudget <= 0) {
     return Result.err(
-      autoCompactionFailure(new Error("Ephemeral overlay exceeds the compaction input budget.")),
+      autoCompactionFailure(
+        new Error("System prompt and tools exceed the compaction input budget."),
+      ),
     );
   }
 
@@ -1883,7 +1667,7 @@ async function compactCanonicalMessages(options: {
     0,
     Math.min(
       resolveRetainedTailTokenCap(availableBudget, options.keepRecentTokens),
-      availableBudget - overlayTokens - options.verbatimInput.tokens - summaryRoom,
+      availableBudget - options.verbatimInput.tokens - summaryRoom,
     ),
   );
 
@@ -1913,7 +1697,7 @@ async function compactCanonicalMessages(options: {
         ...options.context,
         canonicalStartIndex: 0,
       }),
-    ).messages;
+    );
     if (transformedPrefix.length === 0) return Result.ok(null);
     const transformedSuffix: ModelMessage[] = [];
     for (const index of inputBeforeSuffix) {
@@ -1931,7 +1715,7 @@ async function compactCanonicalMessages(options: {
       })),
     );
     const keptTokens = await estimateModelInputTokens({
-      messages: [...transformedSuffix, ...options.overlay],
+      messages: transformedSuffix,
       context: options.context,
     });
     if (retainedTokenCap > 0 && keptTokens + summaryRoom > options.budget.inputBudget) {
@@ -1951,17 +1735,12 @@ async function compactCanonicalMessages(options: {
         summaryContextLimit: options.summaryContextLimit,
         resolveModel: options.resolveModel,
         providerOptions: options.providerOptions,
-        keepRecentTokens: 0,
-        summarySystem: options.summarySystem,
-        buildSummaryPrompt: options.buildSummaryPrompt,
-        buildSummaryUpdatePrompt: options.buildSummaryUpdatePrompt,
         serverCompaction: options.serverCompaction,
         serverCompactionEnabled: options.serverCompactionEnabled,
         serverCompactionContext: options.context,
         onServerCompactionError: options.onServerCompactionError,
         abortSignal: options.abortSignal,
-        onProgress: options.onProgress,
-        onSummaryDelta: options.onSummaryDelta,
+        onActivity: options.onActivity,
       }),
     );
     if (!compactedPrefixOutcome.ok) return Result.err(compactedPrefixOutcome.error);
@@ -1975,14 +1754,14 @@ async function compactCanonicalMessages(options: {
       : [summaryMessage, ...transformedSuffix];
     let usesServerCompaction = compactedPrefix.serverMessages !== undefined;
     let estimate = await estimateModelInputTokens({
-      messages: [...preparedMessages, ...options.overlay],
+      messages: preparedMessages,
       context: options.context,
     });
     if (estimate > options.budget.inputBudget && usesServerCompaction) {
       usesServerCompaction = false;
       preparedMessages = [summaryMessage, ...transformedSuffix];
       estimate = await estimateModelInputTokens({
-        messages: [...preparedMessages, ...options.overlay],
+        messages: preparedMessages,
         context: options.context,
       });
     }
@@ -1997,7 +1776,7 @@ async function compactCanonicalMessages(options: {
       summaryMessage = buildCompactionSummaryMessage(summary);
       preparedMessages = [summaryMessage, ...transformedSuffix];
       estimate = await estimateModelInputTokens({
-        messages: [...preparedMessages, ...options.overlay],
+        messages: preparedMessages,
         context: options.context,
       });
     }
@@ -2032,12 +1811,6 @@ export async function attachAutoCompaction(
   const keepRecentTurns = options.keepRecentTurns ?? DEFAULT_KEEP_RECENT_TURNS;
   const keepRecentTokens = options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS;
   const summaryModel = options.summaryModel ?? "current";
-  const summarySystem = options.summarySystem ?? DEFAULT_SUMMARY_SYSTEM;
-  const buildSummaryPrompt = options.buildSummaryPrompt ?? DEFAULT_SUMMARY_PROMPT;
-  const buildSummaryUpdatePrompt =
-    options.buildSummaryUpdatePrompt ?? DEFAULT_SUMMARY_UPDATE_PROMPT;
-  const overflowRecoveryMaxAttempts =
-    options.overflowRecoveryMaxAttempts ?? DEFAULT_OVERFLOW_RECOVERY_MAX_ATTEMPTS;
 
   let pendingCompactionReason: PendingCompactionReason | null = options.compactOnStart
     ? "manual"
@@ -2160,7 +1933,7 @@ export async function attachAutoCompaction(
     const decision = computeOverflowRecoveryDecision({
       error,
       attempts: overflowRecoveryAttempts,
-      maxAttempts: overflowRecoveryMaxAttempts,
+      maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
       aborted: context.abortSignal?.aborted === true,
     });
 
@@ -2169,7 +1942,7 @@ export async function attachAutoCompaction(
         options.onOverflowRecoveryExhausted?.({
           spec: currentCapability.spec,
           attempts: overflowRecoveryAttempts,
-          maxAttempts: overflowRecoveryMaxAttempts,
+          maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
         });
         return signalAutoCompactionHost(autoCompactionFailure(decision.terminalError));
       }
@@ -2181,7 +1954,7 @@ export async function attachAutoCompaction(
     options.onOverflowRecoveryAttempt?.({
       spec: currentCapability.spec,
       attempt: overflowRecoveryAttempts,
-      maxAttempts: overflowRecoveryMaxAttempts,
+      maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
     });
     scheduleCompaction("overflow");
     return "retry";
@@ -2278,7 +2051,6 @@ export async function attachAutoCompaction(
   const resolveInputEstimate = async (input: {
     readonly canonicalMessages: readonly ModelMessage[];
     readonly preparedFullView: readonly ModelMessage[];
-    readonly overlay: readonly ModelMessage[];
     readonly context: TransformMessagesContext;
   }): Promise<
     ResultType<
@@ -2291,7 +2063,7 @@ export async function attachAutoCompaction(
     >
   > => {
     const ordinary = await estimateModelInputTokens({
-      messages: [...input.preparedFullView, ...input.overlay],
+      messages: input.preparedFullView,
       context: input.context,
     });
     if (!options.inputEstimateFloor) {
@@ -2333,17 +2105,12 @@ export async function attachAutoCompaction(
     // Provider rejection recovery may intentionally repair canonical server-compaction artifacts.
     // Let the agent refresh from that repaired canonical state before making further decisions.
     if (agent.state.messages !== canonicalReference) return;
-    const overlay = options.buildEphemeralOverlay
-      ? await options.buildEphemeralOverlay(context)
-      : [];
-    const fullBudgetView = [...maybeTransformed, ...overlay];
     // Model-view transforms may omit media for transport safety. That is not
     // evidence of token pressure: only provider usage, text fallback estimates,
     // or an actual context overflow may schedule transcript compaction.
     const inputEstimateResult = await resolveInputEstimate({
       canonicalMessages,
       preparedFullView: maybeTransformed,
-      overlay,
       context,
     });
     const inputEstimateOutcome = resultOutcome(inputEstimateResult);
@@ -2411,7 +2178,7 @@ export async function attachAutoCompaction(
     if (compactableMessages.length === 0) return;
 
     const pendingReason = pendingCompactionReason;
-    const estimatedFullViewTokens = estimateMessagesTokens(fullBudgetView);
+    const estimatedFullViewTokens = estimateMessagesTokens(maybeTransformed);
     const floorAwareFullViewTokens =
       inputEstimate.floor === null ? estimatedFullViewTokens : inputEstimate.effective;
     const activeBudget = resolveActiveCompactionBudget({
@@ -2429,7 +2196,7 @@ export async function attachAutoCompaction(
     const newestInput = await selectNewestInput({
       canonicalMessages: compactableMessages,
       prepareFullModelView: prepareBudgetBase,
-      requestOnlyMessages: [...overlay, ...preparedTrailer],
+      requestOnlyMessages: preparedTrailer,
       context,
       inputBudget: activeBudget.inputBudget,
       keepRecentTokens,
@@ -2522,18 +2289,12 @@ export async function attachAutoCompaction(
           inputBudget: budget.inputBudget - trailerTokens,
         };
 
-        const summaryContextLimit = pickSummaryContextLimit({
-          summaryContextLimit: await options.resolveSummaryContextLimit?.({
-            abortSignal: context.abortSignal,
-          }),
-          fallbackContextLimit: latestCapability.known
-            ? latestCapability.contextLimit
-            : Math.max(2_048, Math.floor(budget.inputBudget * 1.5)),
-        });
+        const summaryContextLimit = latestCapability.known
+          ? Math.max(1, Math.floor(latestCapability.contextLimit))
+          : Math.max(2_048, Math.floor(budget.inputBudget * 1.5));
         const compactionResult = await compactCanonicalMessages({
           canonicalMessages: compactableMessages,
           prepareFullModelView: prepareBudgetBase,
-          overlay,
           context,
           budget: contentBudget,
           summaryContextLimit,
@@ -2545,12 +2306,8 @@ export async function attachAutoCompaction(
           keepRecentTurns: turnsToKeep,
           keepRecentTokens,
           verbatimInput: newestInput,
-          summarySystem,
-          buildSummaryPrompt,
-          buildSummaryUpdatePrompt,
           forceCompaction: pendingReason !== "threshold",
-          onProgress: options.onProgress,
-          onSummaryDelta: options.onSummaryDelta,
+          onActivity: options.onActivity,
           abortSignal: context.abortSignal,
         });
         const compactionResultOutcome = resultOutcome(compactionResult);
@@ -2579,14 +2336,9 @@ export async function attachAutoCompaction(
         if (!replaced.ok) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
         lastTurnInputTokens = null;
 
-        const refreshedOverlay = options.buildEphemeralOverlay
-          ? await options.buildEphemeralOverlay(context)
-          : [];
-        const refreshedFullView = [...preparedCompacted, ...refreshedOverlay];
         const refreshedInputEstimateResult = await resolveInputEstimate({
           canonicalMessages: compacted,
           preparedFullView: preparedCompacted,
-          overlay: refreshedOverlay,
           context,
         });
         const refreshedInputEstimateOutcome = resultOutcome(refreshedInputEstimateResult);
@@ -2602,7 +2354,7 @@ export async function attachAutoCompaction(
           pendingCompactionReason = null;
         }
 
-        const refreshedMessageEstimate = estimateMessagesTokens(refreshedFullView);
+        const refreshedMessageEstimate = estimateMessagesTokens(preparedCompacted);
         const refreshedEventEstimate =
           refreshedInputEstimate.floor === null
             ? refreshedMessageEstimate
@@ -2615,8 +2367,6 @@ export async function attachAutoCompaction(
           status: "completed",
           summary: compactionOutcome.summary,
           canonicalReplacement: {
-            mode: compactionOutcome.usesServerCompaction ? "server" : "local",
-            originalMessageCount: canonicalMessages.length,
             originalSuffixStart: compactionOutcome.originalCanonicalSuffixStart,
             replacementMessageCount: compacted.length,
             replacementSuffixStart: compactionOutcome.replacementSuffixStart,
@@ -2654,7 +2404,6 @@ export async function attachAutoCompaction(
   agent.setPrepareFullModelView(preparePayloadModelView);
   agent.setPrepareFullBudgetView(preparePreparedModelView);
   agent.setCanonicalModelCallPreflight(canonicalModelCallPreflight);
-  agent.setBuildEphemeralOverlay(options.buildEphemeralOverlay);
   agent.setDecorateRequestPayload(options.decorateRequestPayload);
   agent.setTurnErrorHandler(turnErrorHandler);
 
@@ -2663,7 +2412,6 @@ export async function attachAutoCompaction(
     agent.setPrepareFullModelView(options.prepareFullModelView);
     agent.setPrepareFullBudgetView(options.prepareFullBudgetView);
     agent.setCanonicalModelCallPreflight(undefined);
-    agent.setBuildEphemeralOverlay(options.buildEphemeralOverlay);
     agent.setDecorateRequestPayload(options.decorateRequestPayload);
     agent.setTurnErrorHandler(options.baseTurnErrorHandler);
   };
@@ -2684,10 +2432,9 @@ export const __autoCompactionInternals = {
   normalizeThresholdFraction,
   repairTranscriptForCompaction,
   renderMessagesForSummarySegments,
-  retainServerCompactionUserMessages,
   resolveThresholdInputTokens,
   resolveContextLimit,
   resolveRetainedTailTokenCap,
-  shrinkCompactedMessagesToBudget,
+  shrinkSummaryToBudget,
   summarizeMessagesHierarchical,
 };

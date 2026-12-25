@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 
 import {
-  computeTransientRetryDelayMs,
+  computeRetryBackoffDelayMs,
   createAgentRunIdleWatchdog,
   createIdleTimer,
   createRetryBackoffBudget,
@@ -118,12 +118,12 @@ describe("transient model retry", () => {
   });
 
   it("computes capped exponential backoff", () => {
-    expect(
-      computeTransientRetryDelayMs({ attempt: 1, baseDelayMs: 2_000, maxDelayMs: 30_000 }),
-    ).toBe(2_000);
-    expect(
-      computeTransientRetryDelayMs({ attempt: 5, baseDelayMs: 2_000, maxDelayMs: 30_000 }),
-    ).toBe(30_000);
+    expect(computeRetryBackoffDelayMs({ attempt: 1, baseDelayMs: 2_000, maxDelayMs: 30_000 })).toBe(
+      2_000,
+    );
+    expect(computeRetryBackoffDelayMs({ attempt: 5, baseDelayMs: 2_000, maxDelayMs: 30_000 })).toBe(
+      30_000,
+    );
   });
 
   it("enforces the retry limit and can reset it", async () => {
@@ -142,22 +142,6 @@ describe("transient model retry", () => {
     await expect(controller.handler(error, context)).resolves.toBe("fail");
     controller.reset();
     await expect(controller.handler(error, context)).resolves.toBe("retry");
-  });
-
-  it("does not retry an unsafe transcript boundary", async () => {
-    const controller = createTransientModelRetryController({
-      retry: { enabled: true, maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 },
-      logger: createLogger({ module: "agent-runtime-controls-test" }),
-      requestId: "request-1",
-      sessionId: "session-1",
-      modelSpec: "codex/test",
-    });
-
-    await expect(
-      controller.handler(new Error("WebSocket closed before a terminal response event"), {
-        retrySafety: { canRetry: false, reason: "provider-executed-tool" },
-      }),
-    ).resolves.toBe("fail");
   });
 });
 

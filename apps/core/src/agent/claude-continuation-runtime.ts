@@ -20,9 +20,6 @@ import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adap
 import type { ModelMessage } from "ai";
 import { Result, type AnyTaggedError, type Result as ResultType } from "better-result";
 
-export const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
-export const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;
-
 /** What both Claude continuations take from the run that they serve. */
 export type ClaudeContinuationInput = {
   readonly sessionId: string;
@@ -100,7 +97,6 @@ export type ClaudeContinuationRuntime<
   readonly prepareModelCall: PrepareModelCall;
   inputEstimateFloor(input: {
     readonly canonicalMessages: readonly ModelMessage[];
-    readonly overlay: readonly ModelMessage[];
     readonly estimateMessagesTokens: (messages: readonly ModelMessage[]) => number;
   }): number | null;
   recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void>;
@@ -295,7 +291,7 @@ export function createClaudeContinuationRuntime<
       selectedPayload = null;
       return selected;
     },
-    inputEstimateFloor: ({ canonicalMessages, overlay, estimateMessagesTokens }) => {
+    inputEstimateFloor: ({ canonicalMessages, estimateMessagesTokens }) => {
       const cursor = owner.state.cursor;
       const synchronizedCursor =
         cursor !== null &&
@@ -312,10 +308,9 @@ export function createClaudeContinuationRuntime<
           binding?.canonicalMessageCount === synchronizedMessageCount
             ? binding.nativeContextTokens
             : undefined,
-        unsynchronizedSuffixAndOverlayEstimate: estimateMessagesTokens([
-          ...canonicalMessages.slice(synchronizedMessageCount),
-          ...overlay,
-        ]),
+        unsynchronizedSuffixEstimate: estimateMessagesTokens(
+          canonicalMessages.slice(synchronizedMessageCount),
+        ),
       });
     },
     recordSuccessfulModelCall: async (canonicalMessages) => {

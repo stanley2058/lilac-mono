@@ -49,13 +49,7 @@ function nativeObservation(
     resultSessionId: sessionId,
     contextTokens: usage?.tokens ?? null,
     contextMaxTokens: usage?.maxTokens ?? null,
-    requestedModel: "sonnet",
-    initializedModel: null,
-    requestedReasoning: null,
-    providerWarnings: [],
-    invoked: false,
     requiredObservabilityError: null,
-    callbackError: null,
   };
 }
 
@@ -77,13 +71,10 @@ function fakeRun(options: {
     agentModel: createClaudeCode()("sonnet"),
     continuationModel: createClaudeCode()("sonnet"),
     createUtilityModelResult: () => Result.ok(createClaudeCode()("sonnet")),
-    createUtilityModel: () => createClaudeCode()("sonnet"),
     control: {
       inject: () => false,
       interruptResult: async () => Result.ok(false),
-      interrupt: async () => false,
       clearResult: () => Result.ok(),
-      clear: () => undefined,
     },
     ...(options.withNativeLifecycle === false
       ? {}
@@ -95,16 +86,12 @@ function fakeRun(options: {
               nextWaitObservation = null;
               return next;
             },
-            recordWarning: () => undefined,
             finalizeResult: async () =>
               Result.err(
                 new ClaudeCodeRunInvalidConfiguration({
                   message: "not finalized by the process-local owner",
                 }),
               ),
-            finalize: async () => {
-              throw new Error("not finalized by the process-local owner");
-            },
           },
         }),
     dispose: async () => {
@@ -309,12 +296,10 @@ describe("ClaudeAttemptRuntimeOwner", () => {
       factoryInputs: null,
       createCandidate: async () => candidate(fake.run),
     });
-    expect(
-      owner.getNativeInputEstimateFloor({ unsynchronizedSuffixAndOverlayEstimate: 300 }),
-    ).toBeNull();
+    expect(owner.getNativeInputEstimateFloor({ unsynchronizedSuffixEstimate: 300 })).toBeNull();
     expect(
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 300,
+        unsynchronizedSuffixEstimate: 300,
         storedNativeContextTokens: 900,
       }),
     ).toBe(1_200);
@@ -327,7 +312,7 @@ describe("ClaudeAttemptRuntimeOwner", () => {
 
     expect(
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 300,
+        unsynchronizedSuffixEstimate: 300,
         storedNativeContextTokens: 900,
       }),
     ).toBe(550);
@@ -342,35 +327,15 @@ describe("ClaudeAttemptRuntimeOwner", () => {
 
     expect(() =>
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: Number.NaN,
+        unsynchronizedSuffixEstimate: Number.NaN,
       }),
-    ).toThrow("Unsynchronized suffix and overlay estimate must be finite and non-negative");
+    ).toThrow("Unsynchronized suffix estimate must be finite and non-negative");
     expect(() =>
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 10,
+        unsynchronizedSuffixEstimate: 10,
         storedNativeContextTokens: -1,
       }),
     ).toThrow("Stored native context tokens must be finite and non-negative");
-  });
-
-  it("keeps optional callback failures eligible for continuation", async () => {
-    const fake = fakeRun({});
-    fake.setObservation({
-      ...nativeObservation("candidate-session", { tokens: 100, maxTokens: 1_000 }),
-      callbackError: "optional observer failed",
-    });
-    const owner = new ClaudeAttemptRuntimeOwner({
-      factoryInputs: null,
-      createCandidate: async () => candidate(fake.run),
-    });
-    const canonical = [userMessage("one")];
-    await owner.prepare(prepareContext(canonical));
-
-    await owner.recordSuccessfulModelCall(canonical);
-
-    expect(owner.state.phase).toBe("active");
-    expect(owner.state.cursor?.nativeContextTokens).toBe(100);
-    expect(fake.disposeCalls).toBe(0);
   });
 
   it("blocks continuation after a required observability failure", async () => {
@@ -378,7 +343,6 @@ describe("ClaudeAttemptRuntimeOwner", () => {
     fake.setObservation({
       ...nativeObservation("candidate-session", { tokens: 100, maxTokens: 1_000 }),
       requiredObservabilityError: "required observer failed",
-      callbackError: "required observer failed",
     });
     const owner = new ClaudeAttemptRuntimeOwner({
       factoryInputs: null,
@@ -457,7 +421,6 @@ describe("ClaudeAttemptRuntimeOwner", () => {
     const replacement = prepareContext([userMessage("compacted")]);
     expect((await owner.prepare(replacement)).payload).toEqual({ mode: "full" });
     expect(factoryContexts).toEqual([original, replacement]);
-    expect(owner.state.attemptIndex).toBe(1);
   });
 
   it("rejects canonical replacement between preparation and successful-call recording", async () => {

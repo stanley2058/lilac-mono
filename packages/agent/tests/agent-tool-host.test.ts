@@ -38,9 +38,6 @@ test("keeps projected results in batch slots when duplicate IDs finish out of or
     readLastStepSnapshot: () => snapshot,
     readToolExchangeBaseLength: () => 0,
     emit: () => {},
-    appendMessage: (message) => {
-      messages.push(message);
-    },
     checkpointMessages: (candidate) => {
       if (
         candidate?.some(

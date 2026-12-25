@@ -444,23 +444,14 @@ export async function executeClaudeSdkCall(
       blockId = `${message.uuid}:${event.index}`;
       if (block.type === "text") {
         blocks.set(event.index, { id: blockId, kind: "text" });
-        update({ type: "text_start", id: blockId, raw: { type: "text-start", id: blockId } });
+        update({ type: "text_start", id: blockId });
       } else if (block.type === "thinking") {
         blocks.set(event.index, { id: blockId, kind: "thinking" });
-        update({
-          type: "thinking_start",
-          id: blockId,
-          raw: { type: "reasoning-start", id: blockId },
-        });
+        update({ type: "thinking_start", id: blockId });
       } else if (block.type === "tool_use") {
         const name = block.name.replace(/^mcp__lilac__/u, "");
         blocks.set(event.index, { id: block.id, kind: "tool", name });
-        update({
-          type: "toolcall_start",
-          toolCallId: block.id,
-          toolName: name,
-          raw: { type: "tool-input-start", id: block.id, toolName: name, providerExecuted: true },
-        });
+        update({ type: "toolcall_start", toolCallId: block.id, toolName: name });
       }
       return;
     }
@@ -469,40 +460,23 @@ export async function executeClaudeSdkCall(
     if (!block) return;
     const id = block.id;
     if (event.type === "content_block_stop") {
-      if (block.kind === "text") update({ type: "text_end", id, raw: { type: "text-end", id } });
-      if (block.kind === "thinking")
-        update({ type: "thinking_end", id, raw: { type: "reasoning-end", id } });
-      if (block.kind === "tool")
-        update({ type: "toolcall_end", toolCallId: id, raw: { type: "tool-input-end", id } });
+      if (block.kind === "text") update({ type: "text_end", id });
+      if (block.kind === "thinking") update({ type: "thinking_end", id });
+      if (block.kind === "tool") update({ type: "toolcall_end", toolCallId: id });
       input.host.checkpointDraft(draft);
       return;
     }
     const delta = event.delta;
     if (delta.type === "text_delta") {
       upsertTextPart(draft.content, "text", delta.text);
-      update({
-        type: "text_delta",
-        id,
-        delta: delta.text,
-        raw: { type: "text-delta", id, text: delta.text },
-      });
+      update({ type: "text_delta", id, delta: delta.text });
     }
     if (delta.type === "thinking_delta") {
       upsertTextPart(draft.content, "reasoning", delta.thinking);
-      update({
-        type: "thinking_delta",
-        id,
-        delta: delta.thinking,
-        raw: { type: "reasoning-delta", id, text: delta.thinking },
-      });
+      update({ type: "thinking_delta", id, delta: delta.thinking });
     }
     if (delta.type === "input_json_delta")
-      update({
-        type: "toolcall_delta",
-        toolCallId: id,
-        delta: delta.partial_json,
-        raw: { type: "tool-input-delta", id, delta: delta.partial_json },
-      });
+      update({ type: "toolcall_delta", toolCallId: id, delta: delta.partial_json });
   };
   const modelOptions = claudeCodeOptions(input.providerOptions);
   const result = await Result.tryPromise({

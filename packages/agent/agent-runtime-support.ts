@@ -49,143 +49,35 @@ export type FollowUpMode = "one-at-a-time" | "all";
 
 export type SteeringQueueId = string;
 
-export type SteeringDeliveryKind = "queued" | "interrupt";
-
 export type SteeringDeliveryEntry = {
   readonly id: SteeringQueueId;
   readonly message: ModelMessage;
 };
 
-export type BeforeSteeringDeliveryContext = {
-  readonly deliveryKind: SteeringDeliveryKind;
-  readonly batch: readonly SteeringDeliveryEntry[];
-  /**
-   * Every selected steering entry retains its own message boundary; selected follow-ups may precede
-   * or merge into the first steering message.
-   */
-  readonly canonicalMessages: readonly ModelMessage[];
-  /** Aborted when the active run is cancelled or interrupted while the hook is pending. */
-  readonly abortSignal?: AbortSignal;
-};
-
-/** Must finish before a selected steering batch is consumed or delivered. */
-export type BeforeSteeringDeliveryHandler = (
-  context: BeforeSteeringDeliveryContext,
-) => void | Promise<void>;
-
 export type AsyncInterruptQueuedSteeringResult =
   | { status: "interrupted"; steeringIds: SteeringQueueId[] }
   | { status: "empty" }
-  | { status: "inactive" }
-  | { status: "failed"; steeringIds: SteeringQueueId[]; error: string };
-
-export type AgentStreamMetadata = { providerMetadata?: ModelMessage["providerOptions"] };
-
-export type AgentGeneratedFile = {
-  readonly base64: string;
-  readonly uint8Array: Uint8Array;
-  readonly mediaType: string;
-};
-
-export type AgentStreamData = AgentStreamMetadata &
-  (
-    | { type: "text-start"; id: string }
-    | { type: "text-end"; id: string }
-    | { type: "text-delta"; id: string; text: string }
-    | { type: "reasoning-start"; id: string }
-    | { type: "reasoning-end"; id: string }
-    | { type: "reasoning-delta"; id: string; text: string }
-    | {
-        type: "tool-input-start";
-        id: string;
-        toolName: string;
-        toolMetadata?: JSONObject;
-        providerExecuted?: boolean;
-        dynamic?: boolean;
-        title?: string;
-      }
-    | { type: "tool-input-end"; id: string }
-    | { type: "tool-input-delta"; id: string; delta: string }
-    | { type: "custom"; kind: `${string}.${string}` }
-    | { type: "source"; sourceType: "url"; id: string; url: string; title?: string }
-    | {
-        type: "source";
-        sourceType: "document";
-        id: string;
-        mediaType: string;
-        title: string;
-        filename?: string;
-      }
-    | { type: "file"; file: AgentGeneratedFile }
-    | { type: "reasoning-file"; file: AgentGeneratedFile }
-  );
+  | { status: "inactive" };
 
 export type AgentAssistantMessageEvent<_TOOLS extends ToolSet = ToolSet> =
-  | {
-      type: "text_start";
-      id: string;
-      raw: Extract<AgentStreamData, { type: "text-start" }>;
-    }
+  | { type: "text_start"; id: string; providerMetadata?: ModelMessage["providerOptions"] }
   | {
       type: "text_delta";
       id: string;
       delta: string;
-      raw: Extract<AgentStreamData, { type: "text-delta" }>;
+      providerMetadata?: ModelMessage["providerOptions"];
     }
-  | {
-      type: "text_end";
-      id: string;
-      raw: Extract<AgentStreamData, { type: "text-end" }>;
-    }
-  | {
-      type: "thinking_start";
-      id: string;
-      raw: Extract<AgentStreamData, { type: "reasoning-start" }>;
-    }
-  | {
-      type: "thinking_delta";
-      id: string;
-      delta: string;
-      raw: Extract<AgentStreamData, { type: "reasoning-delta" }>;
-    }
-  | {
-      type: "thinking_end";
-      id: string;
-      raw: Extract<AgentStreamData, { type: "reasoning-end" }>;
-    }
-  | {
-      type: "toolcall_start";
-      toolCallId: string;
-      toolName: string;
-      raw: Extract<AgentStreamData, { type: "tool-input-start" }>;
-    }
-  | {
-      type: "toolcall_delta";
-      toolCallId: string;
-      delta: string;
-      raw: Extract<AgentStreamData, { type: "tool-input-delta" }>;
-    }
-  | {
-      type: "toolcall_end";
-      toolCallId: string;
-      raw: Extract<AgentStreamData, { type: "tool-input-end" }>;
-    }
-  | {
-      type: "custom";
-      raw: Extract<AgentStreamData, { type: "custom" }>;
-    }
-  | {
-      type: "source";
-      raw: Extract<AgentStreamData, { type: "source" }>;
-    }
-  | {
-      type: "file";
-      raw: Extract<AgentStreamData, { type: "file" }>;
-    }
-  | {
-      type: "reasoning_file";
-      raw: Extract<AgentStreamData, { type: "reasoning-file" }>;
-    };
+  | { type: "text_end"; id: string }
+  | { type: "thinking_start"; id: string }
+  | { type: "thinking_delta"; id: string; delta: string }
+  | { type: "thinking_end"; id: string }
+  | { type: "toolcall_start"; toolCallId: string; toolName: string }
+  | { type: "toolcall_delta"; toolCallId: string; delta: string }
+  | { type: "toolcall_end"; toolCallId: string }
+  | { type: "custom" }
+  | { type: "source" }
+  | { type: "file" }
+  | { type: "reasoning_file" };
 
 export type TurnAbortReason = "cancel" | "interrupt" | "manual" | "recovery";
 
@@ -220,13 +112,6 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
   | {
       type: "turn_warnings";
       warnings: CallWarning[];
-    }
-  /** A steering batch remained queued because its pre-delivery hook rejected. */
-  | {
-      type: "steering_delivery_failed";
-      deliveryKind: SteeringDeliveryKind;
-      steeringIds: SteeringQueueId[];
-      error: string;
     }
   /** A model request (turn) was aborted and will not emit `turn_end`. */
   | {
@@ -340,10 +225,6 @@ export type CanonicalModelCallPreflight = (
   context: TransformMessagesContext,
 ) => void | Promise<void>;
 
-export type BuildEphemeralOverlay = (
-  context: TransformMessagesContext,
-) => readonly ModelMessage[] | Promise<readonly ModelMessage[]>;
-
 export type DecorateRequestPayload = (
   payload: readonly ModelMessage[],
   context: TransformMessagesContext,
@@ -431,11 +312,9 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   prepareFullModelView?: PrepareFullModelView;
   prepareFullBudgetView?: PrepareFullBudgetView;
   canonicalModelCallPreflight?: CanonicalModelCallPreflight;
-  buildEphemeralOverlay?: BuildEphemeralOverlay;
   decorateRequestPayload?: DecorateRequestPayload;
   turnErrorHandler?: TurnErrorHandler;
   turnBoundaryHandler?: TurnBoundaryHandler;
-  beforeSteeringDelivery?: BeforeSteeringDeliveryHandler;
   beforeStep?: BeforeStepHandler;
   /** Hand off replay-safe messages without requiring persistence to finish before later work. */
   recoveryCheckpointHandler?: RecoveryCheckpointHandler;
@@ -444,8 +323,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   genericOutputNormalizerBypassTools?: ReadonlySet<string>;
   /** Trusted tool names excluded from the settled cohort's aggregate output budget. */
   aggregateOutputBudgetExemptTools?: ReadonlySet<string>;
-  /** When any of these tools are called, other tools in the same model turn are rejected. */
-  exclusiveToolNames?: ReadonlySet<string>;
   providerOptions?: {
     [x: string]: JSONObject;
   };
@@ -573,20 +450,9 @@ export type FollowUpQueueEntry = {
 };
 
 export type SteeringDeliverySelection = {
-  readonly deliveryKind: SteeringDeliveryKind;
   readonly steeringEntries: readonly SteeringDeliveryEntry[];
   readonly followUpEntries: readonly FollowUpQueueEntry[];
   readonly canonicalMessages: readonly ModelMessage[];
-};
-
-export type SteeringDeliveryHookResult =
-  | { readonly status: "prepared" }
-  | { readonly status: "failed"; readonly error: string };
-
-export type SteeringDeliveryPreparation = SteeringDeliverySelection & {
-  readonly settled: Promise<void>;
-  readonly settle: () => void;
-  hookStatus: "pending" | "prepared";
 };
 
 export type AwaitedSteeringInterruptRequest = {
@@ -600,13 +466,6 @@ export type IdleRecoveryRequest = {
   readonly resolve: (result: IdleRecoveryResult) => void;
   settled: boolean;
 };
-
-export function takeAll<T>(queue: T[]): T[] {
-  if (queue.length === 0) return [];
-  const out = queue.slice();
-  queue.length = 0;
-  return out;
-}
 
 export function makeUserMessage(input: string | ModelMessage): ModelMessage {
   if (typeof input === "string") {

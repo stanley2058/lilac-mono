@@ -319,31 +319,9 @@ export async function consumeAtomicToolResultStream(
 
 async function validateInput(
   options: ExecuteAtomicToolCallOptions,
+  tool: ToolSet[string],
 ): Promise<ResultType<unknown, InvalidToolInputError>> {
   if (options.inputValidation.type === "prevalidated") return Result.ok(options.call.input);
-  if (options.inputValidation.type === "invalid") {
-    return Result.err(
-      new InvalidToolInputError({
-        toolName: options.call.toolName,
-        toolInput: stringifyToolInput(options.call.input),
-        cause: options.inputValidation.error,
-        message: invalidInputMessage(options.inputValidation.error),
-      }),
-    );
-  }
-
-  const tool = options.tools[options.call.toolName];
-  if (!tool) {
-    return Result.err(
-      new InvalidToolInputError({
-        toolName: options.call.toolName,
-        toolInput: stringifyToolInput(options.call.input),
-        cause: undefined,
-        message: `Tool not found: ${options.call.toolName}`,
-      }),
-    );
-  }
-
   const schema = asSchema(tool.inputSchema);
   if (!schema.validate) return Result.ok(options.call.input);
 
@@ -438,7 +416,7 @@ async function settleAtomicToolCallImpl(
         toolOutput = { type: "error-text", value: message };
       } else {
         assertNotAborted();
-        const validatedInput = await validateInput(options);
+        const validatedInput = await validateInput(options, tool);
         if (validatedInput.isErr()) {
           isError = true;
           outcome = "invalid-input";
@@ -455,7 +433,6 @@ async function settleAtomicToolCallImpl(
             result = message;
             toolOutput = { type: "error-text", value: message };
           } else {
-            assertNotAborted();
             const raw = tool.execute(input, {
               toolCallId: call.toolCallId,
               messages: options.messages,

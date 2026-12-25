@@ -1,46 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { jsonSchema, tool } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 
 import { AiSdkPiAgent } from "../ai-sdk-pi-agent";
-
-function zeroUsage() {
-  return {
-    inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 0, text: 0, reasoning: 0 },
-  };
-}
-
-function textStep(text: string) {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: text },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: zeroUsage(),
-        },
-      ],
-    }),
-  };
-}
+import { finish, streamOf, textStream, toolCallPart } from "./test-support";
 
 function toolCallStep(calls: readonly { toolCallId: string; toolName: string }[]) {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        ...calls.map((call) => ({ type: "tool-call" as const, ...call, input: "{}" })),
-        {
-          type: "finish" as const,
-          finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-          usage: zeroUsage(),
-        },
-      ],
-    }),
-  };
+  return streamOf(
+    ...calls.map((call) => toolCallPart(call.toolCallId, call.toolName)),
+    finish("tool-calls"),
+  );
 }
 
 function emptyTool(execute: () => unknown) {
@@ -73,7 +42,7 @@ describe("AiSdkPiAgent step tool authority", () => {
               { toolCallId: "search", toolName: "find_tools" },
               { toolCallId: "hidden", toolName: "catalog_tool" },
             ])
-          : textStep("done");
+          : textStream("text", "done");
       },
     });
 
@@ -121,7 +90,7 @@ describe("AiSdkPiAgent step tool authority", () => {
     const model = new MockLanguageModelV4({
       doStream: async () => {
         modelCalls += 1;
-        if (modelCalls > 1) return textStep("done");
+        if (modelCalls > 1) return textStream("text", "done");
         agent.setTools({ exact_tool: recordingTool("replacement") });
         original.execute = () => executions.push("mutated");
         return toolCallStep([{ toolCallId: "exact", toolName: "exact_tool" }]);
@@ -154,7 +123,7 @@ describe("AiSdkPiAgent step tool authority", () => {
           toolName: "external_tool",
           input: {},
         });
-        return textStep("done");
+        return textStream("text", "done");
       },
     });
     const agent = new AiSdkPiAgent({
@@ -171,7 +140,7 @@ describe("AiSdkPiAgent step tool authority", () => {
 
   it("rejects external calls outside the most recent step mapping", async () => {
     let hiddenExecutions = 0;
-    const model = new MockLanguageModelV4({ doStream: async () => textStep("done") });
+    const model = new MockLanguageModelV4({ doStream: async () => textStream("text", "done") });
     const agent = new AiSdkPiAgent({
       system: "test",
       model,

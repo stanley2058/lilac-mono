@@ -11,7 +11,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
@@ -32,6 +32,7 @@ import {
   type OpenAIServerCompactionArtifact,
 } from "../openai-server-compaction";
 import { createTransientModelRetryController } from "../transient-model-retry";
+import { finish, streamOf, textParts, toolCallPart, usage } from "./test-support";
 
 function legacyAutoContinueMessage(): ModelMessage {
   return {
@@ -80,37 +81,14 @@ function fakeModel(): LanguageModel {
   return {} as LanguageModel;
 }
 
-function zeroUsage() {
-  return {
-    inputTokens: {
-      total: 0,
-      noCache: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    outputTokens: {
-      total: 0,
-      text: 0,
-      reasoning: 0,
-    },
-  };
-}
-
-function summaryResponse(summary = "Condensed prior work.") {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "summary" },
-        { type: "text-delta" as const, id: "summary", delta: summary },
-        { type: "text-end" as const, id: "summary" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: zeroUsage(),
-        },
-      ],
-    }),
-  };
+function summaryResponse(
+  summary = "Condensed prior work.",
+  options: { finishReason?: "stop" | "length"; usage?: ReturnType<typeof usage> } = {},
+) {
+  return streamOf(
+    ...textParts("summary", summary),
+    finish(options.finishReason ?? "stop", options.usage),
+  );
 }
 
 function serverCompactionArtifact(
@@ -158,39 +136,20 @@ describe("auto-compaction internals", () => {
         doStream: async () => {
           calls += 1;
           if (reason === "overflow" && (calls === 3 || calls === 6)) {
-            return {
-              stream: simulateReadableStream({
-                chunks: [{ type: "error", error: new Error("maximum context length exceeded") }],
-              }),
-            };
+            return streamOf({ type: "error", error: new Error("maximum context length exceeded") });
           }
           if (completedRounds === 4) return summaryResponse("task complete");
           completedRounds += 1;
-          return {
-            stream: simulateReadableStream({
-              chunks: [
-                ...["a", "b"].map((suffix) => ({
-                  type: "tool-call" as const,
-                  toolCallId: `round-${completedRounds}-${suffix}`,
-                  toolName: "read",
-                  input: JSON.stringify({ id: `round-${completedRounds}-${suffix}` }),
-                })),
-                {
-                  type: "finish",
-                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
-                  usage: {
-                    ...zeroUsage(),
-                    inputTokens: {
-                      total: reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100,
-                      noCache: reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100,
-                      cacheRead: 0,
-                      cacheWrite: 0,
-                    },
-                  },
-                },
-              ],
+          return streamOf(
+            ...["a", "b"].map((suffix) => {
+              const id = `round-${completedRounds}-${suffix}`;
+              return toolCallPart(id, "read", JSON.stringify({ id }));
             }),
-          };
+            finish(
+              "tool-calls",
+              usage(reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100),
+            ),
+          );
         },
       });
       const tools = {
@@ -346,15 +305,7 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.hasCompletedAssistantToolTurn(messages, 4)).toBe(true);
     expect(__autoCompactionInternals.hasCompletedAssistantToolTurn(messages, 3)).toBe(false);
-    expect(
-      await chooseTail({
-        messages,
-        keepRecentTokens: 10_000,
-        keepRecentTurns: 2,
-      }),
-    ).toBe(4);
     expect(boundary).toEqual({ suffixStart: 4 });
-    expect(messages.slice(boundary.suffixStart)).toEqual(messages.slice(4));
   });
 
   it("summarizes an oversized newest atomic tool turn instead of exceeding the cap", async () => {
@@ -393,17 +344,6 @@ describe("auto-compaction internals", () => {
     ).toEqual({ suffixStart: messages.length });
   });
 
-  it("does not retain older server-compaction users past a newer oversized user", () => {
-    const messages: ModelMessage[] = [
-      { role: "user", content: "small older request" },
-      { role: "assistant", content: "older answer" },
-      { role: "user", content: "x".repeat(400) },
-      { role: "assistant", content: "newer answer" },
-    ];
-
-    expect(__autoCompactionInternals.retainServerCompactionUserMessages(messages, 20)).toEqual([]);
-  });
-
   it("leaves an oversized newest user turn out of the recent tail", async () => {
     const messages: ModelMessage[] = [
       { role: "user", content: "older request" },
@@ -437,7 +377,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 6,
       initialMaxCharsPerMessage: contextLimit * 4,
       initialMaxCharsTotal: contextLimit * 6,
-      stage: "history",
       summarizeChunk: async () => {
         calls += 1;
         return "summary";
@@ -549,7 +488,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 6,
       initialMaxCharsPerMessage: 8_000,
       initialMaxCharsTotal: 8_000,
-      stage: "history",
       summarizeChunk: async (transcript, previousSummary) => {
         calls += 1;
         if (transcript.length > 1600) {
@@ -577,7 +515,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 1,
       initialMaxCharsPerMessage: 200,
       initialMaxCharsTotal: 500,
-      stage: "history",
       summarizeChunk: async (transcript, previousSummary) => {
         transcripts.push(transcript);
         previousSummaries.push(previousSummary);
@@ -799,47 +736,13 @@ describe("auto-compaction internals", () => {
 
   it("does not compact or auto-continue a terminal stop turn", async () => {
     const mainModel = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "final answer" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: {
-                  total: 900_000,
-                  noCache: 100_000,
-                  cacheRead: 800_000,
-                  cacheWrite: 0,
-                },
-              },
-            },
-          ],
-        }),
-      }),
+      doStream: async () => summaryResponse("final answer", { usage: usage(900_000, 800_000) }),
     });
     let summaryCalls = 0;
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
         summaryCalls += 1;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start" as const, id: "summary" },
-              { type: "text-delta" as const, id: "summary", delta: "## Objective\n- Continue." },
-              { type: "text-end" as const, id: "summary" },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "stop" as const, raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return summaryResponse("## Objective\n- Continue.");
       },
     });
     const agent = new AiSdkPiAgent({
@@ -868,7 +771,6 @@ describe("auto-compaction internals", () => {
         "user",
         "assistant",
       ]);
-      expect(JSON.stringify(agent.state.messages)).not.toContain("Continue if you have next steps");
 
       await agent.prompt("next request");
     } finally {
@@ -886,24 +788,11 @@ describe("auto-compaction internals", () => {
     ]);
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
     expect(agent.state.messages.at(-2)?.content).toBe("next request");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("Continue if you have next steps");
   });
 
   it("compacts and resumes an ordinary length-truncated turn once", async () => {
-    const response = (text: string, finishReason: "length" | "stop") => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: text },
-          { type: "text-delta" as const, id: text, delta: text },
-          { type: "text-end" as const, id: text },
-          {
-            type: "finish" as const,
-            finishReason: { unified: finishReason, raw: finishReason },
-            usage: zeroUsage(),
-          },
-        ],
-      }),
-    });
+    const response = (text: string, finishReason: "length" | "stop") =>
+      summaryResponse(text, { finishReason });
     const mainModel = new MockLanguageModelV4({
       doStream: [response("truncated answer", "length"), response("finished answer", "stop")],
     });
@@ -945,23 +834,10 @@ describe("auto-compaction internals", () => {
   it("does not execute a length-truncated tool call and closes it before recovery", async () => {
     const mainModel = new MockLanguageModelV4({
       doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "truncated-call",
-                toolName: "write_file",
-                input: '{"path":"partial.txt"}',
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "length", raw: "length" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
+        streamOf(
+          toolCallPart("truncated-call", "write_file", '{"path":"partial.txt"}'),
+          finish("length"),
+        ),
         summaryResponse("recovered without running the truncated call"),
       ],
     });
@@ -1045,23 +921,7 @@ describe("auto-compaction internals", () => {
   });
 
   it("does not let the estimate override known usage for usage-source providers", async () => {
-    const response = (text: string) => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: "text" },
-          { type: "text-delta" as const, id: "text", delta: text },
-          { type: "text-end" as const, id: "text" },
-          {
-            type: "finish" as const,
-            finishReason: { unified: "stop" as const, raw: "stop" },
-            usage: {
-              ...zeroUsage(),
-              inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
-            },
-          },
-        ],
-      }),
-    });
+    const response = (text: string) => summaryResponse(text, { usage: usage(100) });
     let mainCalls = 0;
     const mainModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -1203,37 +1063,11 @@ describe("auto-compaction internals", () => {
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
         summaryCalls += 1;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start" as const, id: "summary" },
-              { type: "text-delta" as const, id: "summary", delta: "## Objective\n- Continue." },
-              { type: "text-end" as const, id: "summary" },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "stop" as const, raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return summaryResponse("## Objective\n- Continue.");
       },
     });
     const mainModel = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "new answer" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      }),
+      doStream: async () => summaryResponse("new answer"),
     });
     const agent = new AiSdkPiAgent({
       system: `large system ${"s".repeat(20_000)}`,
@@ -1268,28 +1102,8 @@ describe("auto-compaction internals", () => {
   });
 
   it("restores a final threshold trailer and preserves it across a failed compaction retry", async () => {
-    const response = (text: string, inputTokens: number) => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: "text" },
-          { type: "text-delta" as const, id: "text", delta: text },
-          { type: "text-end" as const, id: "text" },
-          {
-            type: "finish" as const,
-            finishReason: { unified: "stop" as const, raw: "stop" },
-            usage: {
-              ...zeroUsage(),
-              inputTokens: {
-                total: inputTokens,
-                noCache: inputTokens,
-                cacheRead: 0,
-                cacheWrite: 0,
-              },
-            },
-          },
-        ],
-      }),
-    });
+    const response = (text: string, inputTokens: number) =>
+      summaryResponse(text, { usage: usage(inputTokens) });
     let mainCalls = 0;
     const mainModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -1359,55 +1173,6 @@ describe("auto-compaction internals", () => {
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
     expect(agent.state.messages.at(-2)?.content).toBe("later request");
     expect(agent.state.messages.at(-1)?.role).toBe("assistant");
-  });
-
-  it("compacts an over-budget restored transcript containing a legacy continuation", async () => {
-    let summaryCalls = 0;
-    const summaryModel = new MockLanguageModelV4({
-      doStream: async () => {
-        summaryCalls += 1;
-        return summaryResponse("Restored transcript summary.");
-      },
-    });
-    let providerInvokedBeforeCompaction = false;
-    const mainModel = new MockLanguageModelV4({
-      doStream: async () => {
-        providerInvokedBeforeCompaction = summaryCalls === 0;
-        return summaryResponse("new response");
-      },
-    });
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: mainModel,
-      modelSpecifier: "test/main",
-      messages: [
-        { role: "user", content: `old request ${"a".repeat(20_000)}` },
-        { role: "assistant", content: `old response ${"b".repeat(20_000)}` },
-        legacyAutoContinueMessage(),
-      ],
-    });
-    const detach = await attachAutoCompaction(agent, {
-      model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
-      summaryModel,
-      thresholdInputSource: "transcript-estimate",
-      keepRecentTurns: 1,
-      keepRecentTokens: 500,
-      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
-    });
-
-    try {
-      await agent.prompt("new actual request");
-    } finally {
-      detach();
-    }
-
-    expect(summaryCalls).toBeGreaterThan(0);
-    expect(providerInvokedBeforeCompaction).toBe(false);
-    expect(mainModel.doStreamCalls).toHaveLength(1);
-    expect(agent.state.messages[0]?.content).toContain("Restored transcript summary.");
-    expect(agent.state.messages.at(-2)?.content).toBe("new actual request");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("autoCompactionContinue");
   });
 
   it("uses explicit context and output limits without fetching model capabilities", async () => {
@@ -1518,10 +1283,9 @@ describe("auto-compaction internals", () => {
 
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
 
-    expect(repaired.droppedOrphanToolResultParts).toBe(2);
-    expect(repaired.droppedEmptyToolMessages).toBe(1);
-    expect(repaired.messages).toHaveLength(3);
-    expect(repaired.messages[1]?.role).toBe("tool");
+    expect(repaired).toHaveLength(3);
+    expect(repaired[1]?.role).toBe("tool");
+    expect(JSON.stringify(repaired)).not.toContain("orphan");
   });
 
   it("preserves the complete subset of a partial multi-call group", () => {
@@ -1559,13 +1323,12 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
-    expect(repaired.droppedDanglingToolCallParts).toBe(1);
     expect(rendered).toContain("complete-call");
     expect(rendered).toContain("complete result");
     expect(rendered).not.toContain("dangling-call");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("preserves a complete inline provider tool exchange", () => {
@@ -1593,13 +1356,7 @@ describe("auto-compaction internals", () => {
     ];
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(true);
-    expect(__autoCompactionInternals.repairTranscriptForCompaction(messages)).toEqual({
-      messages,
-      droppedDanglingToolCallParts: 0,
-      droppedOrphanToolResultParts: 0,
-      droppedEmptyAssistantMessages: 0,
-      droppedEmptyToolMessages: 0,
-    });
+    expect(__autoCompactionInternals.repairTranscriptForCompaction(messages)).toEqual(messages);
   });
 
   it("removes a dangling assistant tool call", () => {
@@ -1621,10 +1378,8 @@ describe("auto-compaction internals", () => {
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
 
-    expect(repaired.droppedDanglingToolCallParts).toBe(1);
-    expect(repaired.droppedEmptyAssistantMessages).toBe(1);
-    expect(repaired.messages).toEqual([{ role: "user", content: "latest" }]);
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(repaired).toEqual([{ role: "user", content: "latest" }]);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("does not connect a tool call and result across an intervening message", () => {
@@ -1657,13 +1412,13 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
     expect(rendered).toContain("progress before tool");
     expect(rendered).toContain("intervening user");
     expect(rendered).not.toContain("separated-call");
     expect(rendered).not.toContain("must not reconnect");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("drops a result that appears before its call without losing the later complete group", () => {
@@ -1706,143 +1461,19 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
-    expect(repaired.droppedOrphanToolResultParts).toBe(1);
     expect(rendered).not.toContain("misordered result");
     expect(rendered).toContain("ordered result");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
-  it("shrinks only the summary and preserves retained tool call-result context", () => {
-    const summary = `<summary>\n${"s".repeat(8_000)}\n</summary>`;
-    const retainedOutputMarker = `UNSUMMARIZED_SUFFIX_OUTPUT_${"x".repeat(10_000)}`;
-    const messages: ModelMessage[] = [
-      { role: "user", content: summary },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "bash",
-            input: { command: "ls" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "bash",
-            output: { type: "text", value: retainedOutputMarker },
-          },
-        ],
-      },
-      { role: "user", content: "latest" },
-    ];
-
-    const budget = 3_000;
-    const shrunk = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages,
-      inputBudget: budget,
-      summary,
-    });
-
-    expect(__autoCompactionInternals.estimateMessagesTokens(shrunk.messages)).toBeLessThanOrEqual(
-      budget,
+  it("fails when even a truncated summary cannot fit the input budget", () => {
+    const shrunk = __autoCompactionInternals.shrinkSummaryToBudget("s".repeat(1_000), 1);
+    if (shrunk.isOk()) throw new Error("Expected the summary to be rejected");
+    expect(String(shrunk.error.cause)).toContain(
+      "Compaction could not fit bounded context within the input budget",
     );
-    expect(shrunk.messages.length).toBeGreaterThan(0);
-    expect(shrunk.messages[shrunk.messages.length - 1]?.role).not.toBe("assistant");
-    expect(JSON.stringify(shrunk.messages)).toContain(retainedOutputMarker);
-    expect(JSON.stringify(shrunk.messages)).not.toContain(
-      "tool output omitted by emergency compaction",
-    );
-    expect(shrunk.summary.length).toBeLessThan(summary.length);
-    const first = shrunk.messages[0];
-    expect(typeof first?.content === "string" && first.content.includes(shrunk.summary)).toBe(true);
-  });
-
-  it("preserves the latest user request while shrinking the summary", () => {
-    const messages: ModelMessage[] = [
-      { role: "user", content: `<summary>\n${"s".repeat(3_000)}\n</summary>` },
-      { role: "user", content: "Please continue from here and make sure tests pass." },
-    ];
-
-    const { messages: shrunk } = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages,
-      inputBudget: 300,
-      summary: "s".repeat(3_000),
-    });
-
-    expect(shrunk.length).toBeGreaterThan(0);
-    expect(shrunk[shrunk.length - 1]?.role).toBe("user");
-    const content = shrunk[shrunk.length - 1]?.content;
-    expect(typeof content === "string" && content.includes("Please continue from here")).toBe(true);
-  });
-
-  it("throws instead of dropping an unsummarized suffix that cannot fit", () => {
-    const retainedOutputMarker = `IRREDUCIBLE_SUFFIX_${"x".repeat(4_000)}`;
-    const messages: ModelMessage[] = [
-      { role: "user", content: "<summary>summary</summary>" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-retained",
-            toolName: "bash",
-            input: { command: "generate output" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-retained",
-            toolName: "bash",
-            output: { type: "text", value: retainedOutputMarker },
-          },
-        ],
-      },
-      { role: "user", content: "latest request" },
-    ];
-
-    expect(() =>
-      __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-        messages,
-        inputBudget: 100,
-        summary: "summary",
-      }),
-    ).toThrow("no retained suffix messages were discarded");
-    expect(JSON.stringify(messages)).toContain(retainedOutputMarker);
-  });
-
-  it("surfaces a clear failure when an irreducible bounded message cannot fit", () => {
-    const messages: ModelMessage[] = [
-      {
-        role: "user",
-        content: [
-          {
-            type: "file",
-            mediaType: "application/octet-stream",
-            data: "x".repeat(1_000),
-          },
-        ],
-      },
-    ];
-
-    expect(() =>
-      __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-        messages,
-        inputBudget: 1,
-        summary: "",
-      }),
-    ).toThrow("Compaction could not fit bounded context within the input budget");
   });
 
   it("activates a generated server-compaction view so rejection retries its portable summary", async () => {
@@ -1855,11 +1486,7 @@ describe("auto-compaction internals", () => {
         mainCalls += 1;
         prompts.push(JSON.stringify(prompt));
         if (mainCalls === 1) {
-          return {
-            stream: simulateReadableStream({
-              chunks: [{ type: "error" as const, error: nativeReplayError }],
-            }),
-          };
+          return streamOf({ type: "error", error: nativeReplayError });
         }
         return summaryResponse("portable retry succeeded");
       },
@@ -1922,6 +1549,48 @@ describe("auto-compaction internals", () => {
     expect(JSON.stringify(agent.state.messages)).not.toContain("generated encrypted context");
   });
 
+  it("sends a server compaction without the short user messages that it covers", async () => {
+    const mainModel = new MockLanguageModelV4({
+      provider: "openai.responses",
+      doStream: async () => summaryResponse("done"),
+    });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: mainModel,
+      modelSpecifier: "test/main",
+      messages: [
+        { role: "user", content: `old request ${"a".repeat(8_000)}` },
+        { role: "assistant", content: `old question ${"b".repeat(8_000)}` },
+        { role: "user", content: "yes" },
+        { role: "assistant", content: `old response ${"c".repeat(8_000)}` },
+      ],
+    });
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      summaryModel: new MockLanguageModelV4({ doStream: summaryResponse() }),
+      thresholdInputSource: "transcript-estimate",
+      thresholdFraction: 0.25,
+      keepRecentTurns: 1,
+      keepRecentTokens: 100,
+      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+      prepareFullModelView: (messages) => materializeOpenAIServerCompaction(messages, "test/model"),
+      serverCompaction: async () => serverCompactionArtifact(),
+    });
+
+    try {
+      await agent.prompt("latest request");
+    } finally {
+      detach();
+    }
+
+    expect(mainModel.doStreamCalls[0]?.prompt).toMatchObject([
+      { role: "system" },
+      { role: "assistant", content: [{ type: "custom", kind: "openai.compaction" }] },
+      { role: "user", content: [{ type: "text", text: "latest request" }] },
+    ]);
+  });
+
   it("materializes a cached server-compaction view when the replay key changes", async () => {
     const firstModelError = new Error("advance to another replay key");
     const prompts: string[] = [];
@@ -1932,11 +1601,7 @@ describe("auto-compaction internals", () => {
         mainCalls += 1;
         prompts.push(JSON.stringify(prompt));
         if (mainCalls === 1) {
-          return {
-            stream: simulateReadableStream({
-              chunks: [{ type: "error" as const, error: firstModelError }],
-            }),
-          };
+          return streamOf({ type: "error", error: firstModelError });
         }
         return summaryResponse("replacement model response");
       },
@@ -2032,7 +1697,7 @@ describe("auto-compaction internals", () => {
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
   });
 
-  it("summarizes an expanding prepared prefix while preserving the canonical suffix and excluding overlays and decoration", async () => {
+  it("summarizes an expanding prepared prefix while preserving the canonical suffix and excluding decoration", async () => {
     let summaryPrompt = "";
     const summaryModel = new MockLanguageModelV4({
       doStream: async ({ prompt }) => {
@@ -2049,9 +1714,7 @@ describe("auto-compaction internals", () => {
       content: "latest canonical request",
       providerOptions: { test: { canonical: true } },
     };
-    let overlayRevision = 0;
     let seamCanonical: readonly ModelMessage[] = [];
-    let seamFullBudgetView: readonly ModelMessage[] = [];
     const agent = new AiSdkPiAgent({
       system: "test",
       model: mainModel,
@@ -2060,9 +1723,8 @@ describe("auto-compaction internals", () => {
         { role: "user", content: `old request ${"a".repeat(50_000)}` },
         { role: "assistant", content: `CANONICAL_UNPRUNED_${"b".repeat(8_000)}` },
       ],
-      prepareModelCall: ({ canonicalMessages, fullBudgetView, runtime, payload }) => {
+      prepareModelCall: ({ canonicalMessages, runtime, payload }) => {
         seamCanonical = canonicalMessages;
-        seamFullBudgetView = fullBudgetView;
         return { runtime, payload };
       },
     });
@@ -2084,10 +1746,6 @@ describe("auto-compaction internals", () => {
             { role: "assistant", content: "PREPARED_PRUNED_PART_TWO" },
           ];
         }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [{ role: "user", content: `EPHEMERAL_OVERLAY_${overlayRevision}` }];
-      },
       decorateRequestPayload: (payload) => {
         const last = payload.at(-1);
         if (last?.role !== "user") return [...payload];
@@ -2107,74 +1765,16 @@ describe("auto-compaction internals", () => {
     expect(summaryPrompt).toContain("PREPARED_PRUNED_PART_ONE");
     expect(summaryPrompt).toContain("PREPARED_PRUNED_PART_TWO");
     expect(summaryPrompt).not.toContain("CANONICAL_UNPRUNED");
-    expect(summaryPrompt).not.toContain("EPHEMERAL_OVERLAY");
     expect(JSON.stringify(seamCanonical[0])).toContain("Prepared prefix summary.");
     expect(seamCanonical[1]).toEqual(latest);
-    expect(JSON.stringify(seamFullBudgetView)).toContain("EPHEMERAL_OVERLAY");
     expect(agent.state.messages[1]).toEqual(latest);
     expect(JSON.stringify(agent.state.messages)).not.toContain("PREPARED_PRUNED");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("EPHEMERAL_OVERLAY");
     expect(JSON.stringify(agent.state.messages)).not.toContain("finalDecoration");
     const payload = JSON.stringify(mainModel.doStreamCalls[0]?.prompt);
-    expect(payload).toContain(`EPHEMERAL_OVERLAY_${overlayRevision}`);
     expect(payload).toContain("finalDecoration");
   });
 
-  it("includes the current overlay in preflight estimates without summarizing or persisting it", async () => {
-    let summaryCalls = 0;
-    const summaryModel = new MockLanguageModelV4({
-      doStream: async ({ prompt }) => {
-        summaryCalls += 1;
-        expect(JSON.stringify(prompt)).not.toContain("OVERLAY_BUDGET_PRESSURE");
-        return summaryResponse("Overlay-aware summary.");
-      },
-    });
-    const mainModel = new MockLanguageModelV4({
-      doStream: async () => summaryResponse("done"),
-    });
-    let overlayRevision = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: mainModel,
-      modelSpecifier: "test/main",
-      messages: [
-        { role: "user", content: `older ${"a".repeat(3_000)}` },
-        { role: "assistant", content: `answer ${"b".repeat(2_000)}` },
-      ],
-    });
-    const detach = await attachAutoCompaction(agent, {
-      model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
-      summaryModel,
-      thresholdInputSource: "transcript-estimate",
-      keepRecentTurns: 1,
-      keepRecentTokens: 100,
-      resolveContextLimit: async () => ({ context: 6_000, output: 2_000 }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [
-          {
-            role: "user",
-            content: `OVERLAY_BUDGET_PRESSURE_${overlayRevision}_${"x".repeat(12_000)}`,
-          },
-        ];
-      },
-    });
-
-    try {
-      await agent.prompt("latest");
-    } finally {
-      detach();
-    }
-
-    expect(summaryCalls).toBe(1);
-    expect(JSON.stringify(agent.state.messages)).not.toContain("OVERLAY_BUDGET_PRESSURE");
-    expect(JSON.stringify(mainModel.doStreamCalls[0]?.prompt)).toContain(
-      `OVERLAY_BUDGET_PRESSURE_${overlayRevision}`,
-    );
-  });
-
-  it("uses an input estimate floor to trigger compaction and re-evaluates it with a fresh overlay", async () => {
+  it("uses an input estimate floor to trigger compaction and re-evaluates it afterwards", async () => {
     let summaryCalls = 0;
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -2194,13 +1794,11 @@ describe("auto-compaction internals", () => {
         { role: "assistant", content: `older answer ${"b".repeat(6_000)}` },
       ],
     });
-    let overlayRevision = 0;
     const floorCalls: Array<{
       readonly canonicalCount: number;
       readonly preparedCount: number;
-      readonly overlay: string;
       readonly ordinaryEstimate: number;
-      readonly suffixAndOverlayEstimate: number;
+      readonly suffixEstimate: number;
     }> = [];
     let startEstimate = 0;
     let endEstimate = 0;
@@ -2212,14 +1810,9 @@ describe("auto-compaction internals", () => {
       keepRecentTurns: 1,
       keepRecentTokens: 100,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [{ role: "user", content: `FLOOR_OVERLAY_${overlayRevision}` }];
-      },
       inputEstimateFloor: ({
         canonicalMessages,
         preparedFullView,
-        overlay,
         context,
         ordinaryModelInputEstimate,
         estimateMessagesTokens,
@@ -2228,12 +1821,8 @@ describe("auto-compaction internals", () => {
         floorCalls.push({
           canonicalCount: canonicalMessages.length,
           preparedCount: preparedFullView.length,
-          overlay: JSON.stringify(overlay),
           ordinaryEstimate: ordinaryModelInputEstimate,
-          suffixAndOverlayEstimate: estimateMessagesTokens([
-            ...canonicalMessages.slice(-1),
-            ...overlay,
-          ]),
+          suffixEstimate: estimateMessagesTokens(canonicalMessages.slice(-1)),
         });
         return floorCalls.length === 1 ? 9_000 : 7_000;
       },
@@ -2255,11 +1844,7 @@ describe("auto-compaction internals", () => {
     expect(floorCalls).toHaveLength(2);
     expect(floorCalls[0]).toMatchObject({ canonicalCount: 3, preparedCount: 3 });
     expect(floorCalls[0]?.ordinaryEstimate).toBeLessThan(8_000);
-    expect(floorCalls[0]?.suffixAndOverlayEstimate).toBeLessThan(
-      floorCalls[0]?.ordinaryEstimate ?? 0,
-    );
-    expect(floorCalls[0]?.overlay).toContain("FLOOR_OVERLAY_1");
-    expect(floorCalls[1]?.overlay).toContain("FLOOR_OVERLAY_2");
+    expect(floorCalls[0]?.suffixEstimate).toBeLessThan(floorCalls[0]?.ordinaryEstimate ?? 0);
     expect(floorCalls[1]?.ordinaryEstimate).toBeLessThan(7_000);
     expect(startEstimate).toBe(9_000);
     expect(endEstimate).toBe(7_000);
@@ -2305,12 +1890,10 @@ describe("text estimate", () => {
 
   it("shortens a Chinese summary to what fits and no further", () => {
     const summary = CHINESE.repeat(200);
-    const shrunk = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages: [__autoCompactionInternals.buildCompactionSummaryMessage(summary)],
-      inputBudget: 1_000,
-      summary,
-    });
-    const tokens = __autoCompactionInternals.estimateMessagesTokens(shrunk.messages);
+    const shrunk = __autoCompactionInternals.shrinkSummaryToBudget(summary, 1_000).unwrap();
+    const tokens = __autoCompactionInternals.estimateMessageTokens(
+      __autoCompactionInternals.buildCompactionSummaryMessage(shrunk),
+    );
     expect(tokens).toBeLessThanOrEqual(1_000);
     expect(tokens).toBeGreaterThan(980);
   });
@@ -2354,21 +1937,7 @@ it("counts tool results that came after the last known usage", async () => {
     doStream: async ({ prompt }) => {
       requests.push(JSON.stringify(prompt).length);
       if (requests.length > 1) return summaryResponse("done");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: { total: 1_000, noCache: 1_000, cacheRead: 0, cacheWrite: 0 },
-              },
-            },
-          ],
-        }),
-      };
+      return streamOf(toolCallPart("call", "read"), finish("tool-calls", usage(1_000)));
     },
   });
   const agent = new AiSdkPiAgent({
@@ -2408,28 +1977,10 @@ it("does not compact again when the call after a compaction is retried", async (
     doStream: async () => {
       calls += 1;
       if (calls === 2) {
-        return {
-          stream: simulateReadableStream({
-            chunks: [{ type: "error" as const, error: new Error("server overloaded") }],
-          }),
-        };
+        return streamOf({ type: "error", error: new Error("server overloaded") });
       }
       if (calls > 2) return summaryResponse("done");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: { total: 9_000, noCache: 9_000, cacheRead: 0, cacheWrite: 0 },
-              },
-            },
-          ],
-        }),
-      };
+      return streamOf(toolCallPart("call", "read"), finish("tool-calls", usage(9_000)));
     },
   });
   const summaryModel = new MockLanguageModelV4({ doStream: async () => summaryResponse() });
@@ -2558,7 +2109,7 @@ describe("summary request errors", () => {
 
   async function compactWith(
     doStream: NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"],
-    hooks: Pick<Parameters<typeof attachAutoCompaction>[1], "onSummaryDelta"> = {},
+    hooks: Pick<Parameters<typeof attachAutoCompaction>[1], "onActivity"> = {},
   ) {
     const summaryModel = new MockLanguageModelV4({ doStream });
     const retry = createTransientModelRetryController({
@@ -2613,25 +2164,21 @@ describe("summary request errors", () => {
   });
 
   it.each([
-    ["without a delta consumer", {}],
-    ["with a delta consumer", { onSummaryDelta: () => {} }],
+    ["without an activity consumer", {}],
+    ["with an activity consumer", { onActivity: () => {} }],
   ])("retries a summary that ends in a temporary stream error %s", async (_name, hooks) => {
     let calls = 0;
     const { agent, statuses } = await compactWith(async () => {
       calls += 1;
       if (calls > 1) return summaryResponse("Complete summary.");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "summary" },
-            { type: "text-delta" as const, id: "summary", delta: "Partial sum" },
-            {
-              type: "error" as const,
-              error: { code: "server_is_overloaded", message: "Our servers are overloaded." },
-            },
-          ],
-        }),
-      };
+      return streamOf(
+        { type: "text-start", id: "summary" },
+        { type: "text-delta", id: "summary", delta: "Partial sum" },
+        {
+          type: "error",
+          error: { code: "server_is_overloaded", message: "Our servers are overloaded." },
+        },
+      );
     }, hooks);
 
     expect(calls).toBe(2);
@@ -2692,8 +2239,8 @@ it("compaction reserves system and tool tokens and summarizes an oversized answe
     model: new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") }),
     modelSpecifier: "test/main",
     messages: [
-      { role: "user", content: "old ".repeat(4_000) },
-      { role: "assistant", content: "response ".repeat(3_000) },
+      { role: "user", content: "old ".repeat(2_000) },
+      { role: "assistant", content: "response ".repeat(2_000) },
     ],
   });
   const detach = await attachAutoCompaction(agent, {
@@ -2702,7 +2249,6 @@ it("compaction reserves system and tool tokens and summarizes an oversized answe
     enabled: false,
     compactOnStart: true,
     resolveContextLimit: async () => ({ context: 8_000, output: 1_000 }),
-    resolveSummaryContextLimit: async () => 100_000,
     summaryModel: new MockLanguageModelV4({
       doStream: async () => {
         summaries++;
@@ -2806,20 +2352,7 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
   const model = new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
       modelInput = JSON.stringify(prompt);
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "new response" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      };
+      return summaryResponse("new response");
     },
   });
   let summaryCalls = 0;
@@ -2853,7 +2386,6 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
   }
 
   expect(modelInput).not.toContain("autoCompactionContinue");
-  expect(modelInput).not.toContain("Continue if you have next steps");
   expect(summaryCalls).toBe(0);
   expect(agent.state.messages.map((message) => message.role)).toEqual([
     "user",
@@ -2945,23 +2477,7 @@ describe("newest user message", () => {
         calls += 1;
         input.onMainCall?.(calls);
         if (calls > (input.toolRounds ?? 0)) return summaryResponse("answer");
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call" as const,
-                toolCallId: `call-${calls}`,
-                toolName: "read",
-                input: "{}",
-              },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return streamOf(toolCallPart(`call-${calls}`, "read"), finish("tool-calls"));
       },
     });
     const summaryModel = new MockLanguageModelV4({
@@ -3020,8 +2536,6 @@ describe("newest user message", () => {
     expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
     expect(replacements).toEqual([
       {
-        mode: "local",
-        originalMessageCount: 3,
         originalSuffixStart: 2,
         replacementMessageCount: 2,
         replacementSuffixStart: 1,

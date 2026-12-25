@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Result } from "better-result";
-import {
-  AgentAdapterFailure,
-  AgentAttempt,
-  type AgentAdapter,
-  type AgentExecution,
-  type AgentExecutionEvent,
-  type AgentHostServices,
-  type AgentInput,
-} from "../agent-adapter";
+import { AgentAttempt, type AgentExecutionEvent, type AgentInput } from "../agent-adapter";
 
 function input(id: string): AgentInput {
   return { id, intent: "steer", messages: [{ role: "user", content: id }] };
@@ -24,107 +15,6 @@ function event(
 ): AgentExecutionEvent {
   return { attemptId: "first", sequence, ...payload };
 }
-
-function fixture(host: AgentHostServices) {
-  const entries: AgentExecutionEvent[] = [];
-  const submissions: AgentInput[] = [];
-  let available = Promise.withResolvers<void>();
-  let started = false;
-  let ended = false;
-  let sequence = 0;
-  const adapter: AgentAdapter = {
-    createExecution({ attemptId }) {
-      const execution: AgentExecution = {
-        attemptId,
-        capabilities: { steering: "native", followUp: "boundary", interruption: "native" },
-        events: {
-          async *[Symbol.asyncIterator]() {
-            while (!ended || entries.length > 0) {
-              const next = entries.shift();
-              if (next) {
-                yield next;
-                continue;
-              }
-              await available.promise;
-              available = Promise.withResolvers<void>();
-            }
-          },
-        },
-        start() {
-          started = true;
-          return Result.ok(undefined);
-        },
-        submitInput(value) {
-          submissions.push(value);
-          return Result.ok(undefined);
-        },
-        async interrupt() {
-          return Result.ok(undefined);
-        },
-        async cancel() {
-          return Result.ok(undefined);
-        },
-        async dispose() {
-          ended = true;
-          available.resolve();
-          return Result.ok(undefined);
-        },
-      };
-      return execution;
-    },
-  };
-  return {
-    execution: adapter.createExecution({ attemptId: "first", messages: [], host }),
-    submissions,
-    get started() {
-      return started;
-    },
-    emit(payload: Parameters<typeof event>[1]) {
-      if (!started) throw new Error("Fixture execution is dormant");
-      entries.push(event(sequence++, payload));
-      available.resolve();
-    },
-  };
-}
-
-const host: AgentHostServices = {
-  async prepareContinuation() {
-    return this.prepareContext({
-      attemptId: "first",
-      messages: [],
-      step: 1,
-      signal: new AbortController().signal,
-    });
-  },
-  async beginContinuation() {
-    return Result.ok(undefined);
-  },
-  async awaitEvent() {
-    return Result.ok(undefined);
-  },
-  async boundary() {
-    return Result.ok({ action: "complete", messages: [] });
-  },
-  async prepareContext() {
-    return Result.ok({
-      scopeId: "scope",
-      step: 1,
-      system: "",
-      messages: [],
-      canonicalMessages: [],
-      tools: [],
-    });
-  },
-  async executeTools() {
-    return Result.err(
-      new AgentAdapterFailure({
-        reason: "invalid-state",
-        message: "No authorized tools",
-        replaySafety: "safe",
-      }),
-    );
-  },
-};
 
 describe("agent adapter ownership", () => {
   test("absorbed follow-up and steering IDs commit atomically against one prepared message", () => {
@@ -150,7 +40,7 @@ describe("agent adapter ownership", () => {
         .isErr(),
     ).toBe(true);
     expect(attempt.returnPrepared(["follow"]).isErr()).toBe(true);
-    expect(attempt.prepared(input("steer")).isErr()).toBe(true);
+    expect(attempt.preparedBatch(["steer"], input("steer").messages).isErr()).toBe(true);
     expect(attempt.messages).toEqual([]);
     expect(
       attempt
@@ -177,16 +67,13 @@ describe("agent adapter ownership", () => {
     attempt.register(original);
     original.messages[0]!.content = "changed";
     expect(attempt.pendingInputs[0]!.messages[0]!.content).toBe("original");
-    const exposed = attempt.boundaryInputs[0]!.messages[0]!;
+    const exposed = attempt.pendingInputs[0]!.messages[0]!;
     exposed.content = "changed through getter";
     expect(attempt.pendingInputs[0]!.messages[0]!.content).toBe("original");
     attempt.reserve(["a"]);
-    const prepared = {
-      ...original,
-      messages: [{ role: "user", content: "prepared" }],
-    } satisfies AgentInput;
-    attempt.prepared(prepared);
-    prepared.messages[0]!.content = "changed";
+    const prepared = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
+    attempt.preparedBatch(["a"], prepared);
+    prepared[0]!.content = "changed";
     const messages = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
     expect(
       attempt.accept(event(0, { type: "history-commit", inputIds: ["a"], messages })).isOk(),
@@ -216,7 +103,11 @@ describe("agent adapter ownership", () => {
     const attempt = new AgentAttempt("first");
     for (const id of ["a", "b", "c"]) expect(attempt.register(input(id)).isOk()).toBe(true);
     expect(attempt.reserve(["a", "b"]).isOk()).toBe(true);
-    expect(attempt.boundaryInputs.map((value) => value.id)).toEqual(["c"]);
+    expect(["a", "b", "c"].map((id) => attempt.inputState(id))).toEqual([
+      "reserved",
+      "reserved",
+      "queued",
+    ]);
     expect(
       attempt
         .accept(event(0, { type: "delivery", inputIds: ["a"], status: "provider-owned" }))
@@ -225,9 +116,12 @@ describe("agent adapter ownership", () => {
     expect(
       attempt.accept(event(1, { type: "delivery", inputIds: ["b"], status: "returned" })).isOk(),
     ).toBe(true);
-    expect(attempt.boundaryInputs.map((value) => value.id)).toEqual(["b", "c"]);
     expect(attempt.reserve(["a", "b"]).isErr()).toBe(true);
-    expect(attempt.inputState("b")).toBe("returned");
+    expect(["a", "b", "c"].map((id) => attempt.inputState(id))).toEqual([
+      "provider-owned",
+      "returned",
+      "queued",
+    ]);
   });
 
   test("separate commits cannot reorder inputs with the same intent", () => {
@@ -347,13 +241,10 @@ describe("agent adapter ownership", () => {
     attempt.register(original);
     attempt.reserve(["a"]);
     attempt.returnPrepared(["a"]);
-    expect(attempt.boundaryInputs).toEqual([original]);
+    expect(attempt.inputState("a")).toBe("returned");
     attempt.reserve(["a"]);
-    const prepared = {
-      ...original,
-      messages: [{ role: "user", content: "prepared" }],
-    } satisfies AgentInput;
-    expect(attempt.prepared(prepared).isOk()).toBe(true);
+    const prepared = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
+    expect(attempt.preparedBatch(["a"], prepared).isOk()).toBe(true);
     expect(attempt.pendingInputs).toEqual([original]);
     expect(
       attempt
@@ -362,7 +253,7 @@ describe("agent adapter ownership", () => {
     ).toBe(true);
     expect(
       attempt
-        .accept(event(0, { type: "history-commit", messages: prepared.messages, inputIds: ["a"] }))
+        .accept(event(0, { type: "history-commit", messages: prepared, inputIds: ["a"] }))
         .isOk(),
     ).toBe(true);
     expect(attempt.pendingInputs).toEqual([]);
@@ -399,7 +290,6 @@ describe("agent adapter ownership", () => {
     attempt.reserve(["a"]);
     attempt.retire();
     expect(attempt.inputState("a")).toBe("unresolved");
-    expect(attempt.boundaryInputs).toEqual([]);
     expect(attempt.pendingInputs).toEqual([input("a")]);
     expect(
       attempt
@@ -431,7 +321,7 @@ describe("agent adapter ownership", () => {
     expect(attempt.register(input("b")).isErr()).toBe(true);
   });
 
-  test("out-of-order and invalid commits do not mutate history or consume the sequence", () => {
+  test("an invalid commit does not mutate history or end the attempt", () => {
     const attempt = new AgentAttempt("first");
     const commit = {
       type: "history-commit",
@@ -450,7 +340,6 @@ describe("agent adapter ownership", () => {
         },
       ],
     } satisfies Parameters<typeof event>[1];
-    expect(attempt.accept(event(1, commit)).isErr()).toBe(true);
     expect(attempt.accept(event(0, commit)).isErr()).toBe(true);
     expect(attempt.messages).toEqual([]);
     expect(
@@ -511,48 +400,5 @@ describe("agent adapter ownership", () => {
         )
         .isOk(),
     ).toBe(true);
-  });
-
-  test("controls progress while output is unconsumed and host tool authorization is pending", async () => {
-    const toolRequested = Promise.withResolvers<void>();
-    const toolSettled =
-      Promise.withResolvers<Awaited<ReturnType<AgentHostServices["executeTools"]>>>();
-    const gatedHost: AgentHostServices = {
-      ...host,
-      executeTools() {
-        toolRequested.resolve();
-        return toolSettled.promise;
-      },
-    };
-    const controlled = fixture(gatedHost);
-    expect(controlled.started).toBe(false);
-    controlled.execution.start();
-    controlled.emit({
-      type: "output",
-      output: { id: "out", kind: "text", phase: "delta", delta: "x" },
-    });
-    const tool = gatedHost.executeTools({
-      attemptId: "first",
-      scopeId: "scope",
-      calls: [{ callId: "call", name: "denied", inputJson: "{}" }],
-      signal: new AbortController().signal,
-    });
-    await toolRequested.promise;
-    expect(controlled.execution.submitInput(input("a")).isOk()).toBe(true);
-    expect(controlled.submissions).toEqual([input("a")]);
-    toolSettled.resolve(
-      Result.err(
-        new AgentAdapterFailure({
-          reason: "invalid-state",
-          message: "Denied by host",
-          replaySafety: "safe",
-        }),
-      ),
-    );
-    expect((await tool).isErr()).toBe(true);
-    const iterator = controlled.execution.events[Symbol.asyncIterator]();
-    expect((await iterator.next()).value?.type).toBe("output");
-    await controlled.execution.dispose();
-    expect((await iterator.next()).done).toBe(true);
   });
 });

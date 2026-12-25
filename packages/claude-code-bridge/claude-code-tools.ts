@@ -52,10 +52,8 @@ export type ClaudeCodeToolExecutionRequest = {
 export type ClaudeCodeToolBridge = {
   mcpServers: McpServers;
   canUseTool: CanUseTool;
-  exposedToolNames: readonly string[];
   clear(): void;
   closeResult(): Promise<ResultType<void, ClaudeCodeToolBridgeCleanupFailed>>;
-  close(): Promise<void>;
 };
 
 export class ClaudeCodeBuiltInToolUnsupported extends TaggedError(
@@ -170,14 +168,6 @@ export function validateClaudeCodeBuiltInToolsResult(
   return Result.ok(
     names.filter((name): name is ClaudeCodeBuiltInTool => SUPPORTED_BUILT_IN_TOOLS.has(name)),
   );
-}
-
-export function validateClaudeCodeBuiltInTools(
-  names: readonly string[] = [],
-): ClaudeCodeBuiltInTool[] {
-  const validated = resultOutcome(validateClaudeCodeBuiltInToolsResult(names));
-  if (!validated.ok) throw validated.error;
-  return validated.value;
 }
 
 function toolError(message: string): CallToolResult {
@@ -369,15 +359,6 @@ export function mapToolResultOutputToMcpResult(
       return _exhaustive;
     }
   }
-}
-
-export function mapToolResultOutputToMcp(
-  output: ToolResultOutput,
-  isError: boolean,
-): CallToolResult {
-  const mapped = resultOutcome(mapToolResultOutputToMcpResult(output, isError));
-  if (!mapped.ok) throw mapped.error;
-  return mapped.value;
 }
 
 function pruneCorrelations(pending: Map<string, PendingCorrelation>, now: number): void {
@@ -605,20 +586,7 @@ export async function createClaudeCodeToolBridgeResult(options: {
       [SERVER_NAME]: { type: "sdk", name: SERVER_NAME, instance: server },
     },
     canUseTool,
-    exposedToolNames: [...exposedNames],
     clear: () => pending.clear(),
     closeResult,
-    close: async () => {
-      const closed = resultOutcome(await closeResult());
-      if (!closed.ok) throw closed.error;
-    },
   });
-}
-
-export async function createClaudeCodeToolBridge(
-  options: Parameters<typeof createClaudeCodeToolBridgeResult>[0],
-): Promise<ClaudeCodeToolBridge> {
-  const created = resultOutcome(await createClaudeCodeToolBridgeResult(options));
-  if (!created.ok) throw created.error;
-  return created.value;
 }
