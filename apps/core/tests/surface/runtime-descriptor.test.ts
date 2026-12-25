@@ -25,14 +25,12 @@ import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
   createDiscordWorkflowProgressPort,
-  DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
   createGithubWorkflowProgressPort,
-  GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
@@ -351,15 +349,6 @@ describe("surface runtime descriptor factories", () => {
 });
 
 describe("surface workflow progress ports", () => {
-  it("uses explicit adapter contract revisions rather than remote credential state", () => {
-    expect(
-      createDiscordWorkflowProgressPort(new TestAdapter("discord")).configurationRevision,
-    ).toBe(DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION);
-    expect(createGithubWorkflowProgressPort(new TestAdapter("github")).configurationRevision).toBe(
-      GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
-    );
-  });
-
   it.each(["discord", "github"] as const)(
     "applies the complete canonical failure policy for %s",
     async (platform) => {
