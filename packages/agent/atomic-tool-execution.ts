@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   asSchema,
   InvalidToolInputError,
@@ -70,18 +71,10 @@ export class AtomicToolStreamCleanupFailed extends TaggedError("AtomicToolStream
   readonly message: string;
 }> {}
 
-export class AtomicToolStreamAndCleanupFailed extends TaggedError(
-  "AtomicToolStreamAndCleanupFailed",
-)<{
-  readonly streamError: AtomicToolStreamFailed;
-  readonly cleanupError: AtomicToolStreamCleanupFailed;
-  readonly message: string;
-}> {}
-
 export type AtomicToolStreamError =
   | AtomicToolStreamFailed
   | AtomicToolStreamCleanupFailed
-  | AtomicToolStreamAndCleanupFailed;
+  | OperationAndCleanupFailed;
 
 export class AtomicToolTerminalCleanupFailed extends TaggedError(
   "AtomicToolTerminalCleanupFailed",
@@ -305,9 +298,7 @@ export async function consumeAtomicToolResultStream(
   if (streamPanic) rethrowAgentPanic(streamPanic);
   if (streamError && cleanupError) {
     return Result.err(
-      new AtomicToolStreamAndCleanupFailed({
-        streamError,
-        cleanupError,
+      new OperationAndCleanupFailed({
         message: `${streamError.message}; ${cleanupError.message}`,
       }),
     );

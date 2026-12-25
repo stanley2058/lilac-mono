@@ -1,3 +1,4 @@
+import type { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import type { BlobHandleV1, BlobRefV1, BlobResolveError } from "@stanley2058/lilac-blob-storage";
 import { TaggedError, type Result } from "better-result";
 
@@ -157,22 +158,13 @@ export class RequestDeliveryDeleteFailed extends TaggedError("RequestDeliveryDel
   readonly message: string;
 }> {}
 
-export class RequestDeliveryPreparationCleanupFailed extends TaggedError(
-  "RequestDeliveryPreparationCleanupFailed",
-)<{
-  readonly requestDeliveryId: string;
-  readonly prepareError: RequestDeliveryStoreError;
-  readonly cleanupFailures: readonly RequestDeliveryDeleteFailed[];
-  readonly message: string;
-}> {}
-
 export type RequestDeliveryStoreError =
   | RequestDeliverySqliteFailure
   | RequestDeliveryCodecFailure
   | RequestDeliveryConflict
   | RequestDeliveryNotFound
   | RequestDeliveryInvalidTransition
-  | RequestDeliveryPreparationCleanupFailed;
+  | OperationAndCleanupFailed;
 
 export type RequestDeliveryPrepareResult<TEnvelope> = {
   readonly status: "created" | "existing";

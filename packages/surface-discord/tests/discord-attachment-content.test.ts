@@ -435,11 +435,7 @@ describe("Discord request attachment blob composition", () => {
 
     expect(prepared.status).toBe("error");
     if (prepared.status === "error") {
-      expect(prepared.error._tag).toBe("DiscordStoredBlobPreparationAndCleanupFailed");
-      if (prepared.error._tag === "DiscordStoredBlobPreparationAndCleanupFailed") {
-        expect(prepared.error.primary._tag).toBe("DiscordStoredBlobPreparationFailed");
-        expect(prepared.error.cleanup.failures).toEqual([cleanupFailure]);
-      }
+      expect(prepared.error._tag).toBe("OperationAndCleanupFailed");
     }
     expect(blobs.deleted).toEqual([blobs.uploads[0]!]);
   });

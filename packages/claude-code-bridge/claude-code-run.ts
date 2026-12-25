@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import type { ExternalToolExecutionOutcome } from "@stanley2058/lilac-agent";
 import { claudeCodeExecutableSettings } from "@stanley2058/lilac-utils/claude-code-executable";
 import { opaqueErrorMessage } from "@stanley2058/lilac-utils/runtime-utils";
@@ -122,14 +123,6 @@ export class ClaudeCodeRunExternalFailure extends TaggedError("ClaudeCodeRunExte
 
 export class ClaudeCodeRunCleanupFailed extends TaggedError("ClaudeCodeRunCleanupFailed")<{
   readonly failures: readonly ClaudeCodeRunExternalFailure[];
-  readonly message: string;
-}> {}
-
-export class ClaudeCodeRunOperationAndCleanupFailed extends TaggedError(
-  "ClaudeCodeRunOperationAndCleanupFailed",
-)<{
-  readonly operationError: ClaudeCodeRunMaterializationError;
-  readonly cleanupError: ClaudeCodeRunCleanupFailed;
   readonly message: string;
 }> {}
 
@@ -638,7 +631,7 @@ export async function materializeClaudeCodeRunResult(options: {
 }): Promise<
   ResultType<
     MaterializedClaudeCodeRun,
-    ClaudeCodeRunMaterializationError | ClaudeCodeRunOperationAndCleanupFailed
+    ClaudeCodeRunMaterializationError | OperationAndCleanupFailed
   >
 > {
   const decodedStart = resultOutcome(decodeClaudeNativeSessionStart(options.nativeSession));
@@ -1396,53 +1389,31 @@ export async function materializeClaudeCodeRunResult(options: {
   disposed = true;
   acceptingProcesses = false;
   const operationPanic = Panic.is(cause) ? cause : undefined;
-  const cleanupFailures: ClaudeCodeRunExternalFailure[] = [];
+  let cleanupFailed = false;
   let cleanupPanic: Panic | undefined;
   const controlsCleared = captureCleanupOperationSync("Claude run control cleanup", clearResult);
   if (controlsCleared.status === "panic") cleanupPanic = controlsCleared.panic;
   else {
     const controlsOutcome = resultOutcome(controlsCleared.result);
-    if (!controlsOutcome.ok) cleanupFailures.push(controlsOutcome.error);
-    else {
-      controlsOutcome.value.match({
-        ok: () => undefined,
-        err: (error) => cleanupFailures.push(...error.failures),
-      });
-    }
+    cleanupFailed = !controlsOutcome.ok || !resultOutcome(controlsOutcome.value).ok;
   }
   const [bridgeCleanup] = await Promise.allSettled([bridge.closeResult()]);
   const bridgePanic = deferredCleanupPanic(bridgeCleanup);
-  if (bridgeCleanup.status === "fulfilled") {
-    const bridgeClosed = bridgeCleanup.value;
-    bridgeClosed.match({
-      ok: () => undefined,
-      err: (error) =>
-        cleanupFailures.push(
-          new ClaudeCodeRunExternalFailure({
-            operation: "Claude MCP bridge cleanup",
-            cause: error,
-            message: error.message,
-          }),
-        ),
-    });
-  }
+  if (bridgeCleanup.status === "fulfilled" && !resultOutcome(bridgeCleanup.value).ok)
+    cleanupFailed = true;
   if (bridgePanic) cleanupPanic ??= bridgePanic;
   if (operationPanic) throw operationPanic;
   if (cleanupPanic) throw cleanupPanic;
-  const operationError = new ClaudeCodeRunExternalFailure({
-    operation: "Claude model construction",
-    cause: capturedClaudeError(cause, "Claude model construction failed"),
-    message: "Claude model construction failed",
-  });
-  if (cleanupFailures.length === 0) return Result.err(operationError);
+  if (cleanupFailed) {
+    return Result.err(
+      new OperationAndCleanupFailed({ message: "Claude model construction and cleanup failed" }),
+    );
+  }
   return Result.err(
-    new ClaudeCodeRunOperationAndCleanupFailed({
-      operationError,
-      cleanupError: new ClaudeCodeRunCleanupFailed({
-        failures: cleanupFailures,
-        message: "Claude run cleanup after model construction failure failed",
-      }),
-      message: "Claude model construction and cleanup failed",
+    new ClaudeCodeRunExternalFailure({
+      operation: "Claude model construction",
+      cause: capturedClaudeError(cause, "Claude model construction failed"),
+      message: "Claude model construction failed",
     }),
   );
 }

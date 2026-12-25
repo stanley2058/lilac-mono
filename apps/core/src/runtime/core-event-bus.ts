@@ -1,4 +1,4 @@
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { captureError, OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import Redis from "ioredis";
 import { isPanic } from "@stanley2058/lilac-utils";
 import fs from "node:fs/promises";
@@ -134,15 +134,7 @@ export class CoreEventBusCleanupFailed extends TaggedError("CoreEventBusCleanupF
   readonly message: string;
 }> {}
 
-export class CoreEventBusSetupAndCleanupFailed extends TaggedError(
-  "CoreEventBusSetupAndCleanupFailed",
-)<{
-  readonly setup: CoreEventBusSetupFailed;
-  readonly cleanup: CoreEventBusCleanupFailed;
-  readonly message: string;
-}> {}
-
-export type CoreEventBusSetupError = CoreEventBusSetupFailed | CoreEventBusSetupAndCleanupFailed;
+export type CoreEventBusSetupError = CoreEventBusSetupFailed | OperationAndCleanupFailed;
 
 export type CoreEventBusSetupOutcome =
   | {
@@ -370,13 +362,9 @@ async function coreEventBusSetupFailureWithCleanup(
   const cleanup = await captureCoreEventBusCleanup(ownership);
   return cleanup.match<ResultType<never, CoreEventBusSetupError>>({
     ok: () => Result.err(setup),
-    err: (cleanupError) =>
+    err: () =>
       Result.err(
-        new CoreEventBusSetupAndCleanupFailed({
-          setup,
-          cleanup: cleanupError,
-          message: `${setup.message}; cleanup also failed`,
-        }),
+        new OperationAndCleanupFailed({ message: `${setup.message}; cleanup also failed` }),
       ),
   });
 }

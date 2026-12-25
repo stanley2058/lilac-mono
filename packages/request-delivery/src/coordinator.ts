@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import type {
   BlobHandleV1,
   BlobRefV1,
@@ -14,7 +15,6 @@ import {
   RequestDeliveryDeleteFailed,
   RequestDeliveryPublicationFenceRejected,
   RequestDeliveryResolutionFailed,
-  RequestDeliveryPreparationCleanupFailed,
   type AcceptedRequestDelivery,
   type PreparedRequestDelivery,
   type PrepareAndPublishOutcome,
@@ -151,10 +151,7 @@ export class RequestDeliveryCoordinator<
       });
       if (cleanupFailures.length === 0) return Result.err(prepareError);
       return Result.err(
-        new RequestDeliveryPreparationCleanupFailed({
-          requestDeliveryId: input.requestDeliveryId,
-          prepareError,
-          cleanupFailures,
+        new OperationAndCleanupFailed({
           message: "Request preparation failed and one or more input handles could not be deleted",
         }),
       );

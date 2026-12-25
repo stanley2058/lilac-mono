@@ -1,7 +1,5 @@
-import {
-  deleteRequestBlobHandles,
-  type DiscordRequestBlobCleanupFailed,
-} from "./request-blob-handles";
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
+import { deleteRequestBlobHandles } from "./request-blob-handles";
 import {
   BlobObjectAbsent,
   BlobObjectExpired,
@@ -26,17 +24,9 @@ export class DiscordStoredBlobPreparationFailed extends TaggedError(
   readonly message: string;
 }> {}
 
-export class DiscordStoredBlobPreparationAndCleanupFailed extends TaggedError(
-  "DiscordStoredBlobPreparationAndCleanupFailed",
-)<{
-  readonly primary: DiscordStoredBlobPreparationFailed;
-  readonly cleanup: DiscordRequestBlobCleanupFailed;
-  readonly message: string;
-}> {}
-
 export type DiscordStoredBlobPreparationError =
   | DiscordStoredBlobPreparationFailed
-  | DiscordStoredBlobPreparationAndCleanupFailed;
+  | OperationAndCleanupFailed;
 
 type MessageForRole<TMessage, TRole> = Extract<TMessage, { role: TRole }>;
 type MessageContent<TMessage> = TMessage extends { content: infer TContent } ? TContent : never;
@@ -333,11 +323,9 @@ export async function prepareStoredMessagesForBus(input: {
         const cleanup = await deleteRequestBlobHandles(blobStore, handles);
         return cleanup.match<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>>({
           ok: () => Result.err(error),
-          err: (cleanupError) =>
+          err: () =>
             Result.err(
-              new DiscordStoredBlobPreparationAndCleanupFailed({
-                primary: error,
-                cleanup: cleanupError,
+              new OperationAndCleanupFailed({
                 message: "Discord stored blob preparation and input handle cleanup failed",
               }),
             ),

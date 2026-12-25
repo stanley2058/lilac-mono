@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "./error-capture";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -60,13 +61,6 @@ export class SkillFilesystemError extends TaggedError("SkillFilesystemError")<{
   readonly message: string;
 }> {}
 
-export class SkillReadAndCleanupFailed extends TaggedError("SkillReadAndCleanupFailed")<{
-  readonly path: string;
-  readonly readError: SkillFilesystemError;
-  readonly cleanupError: SkillFilesystemError;
-  readonly message: string;
-}> {}
-
 async function pathExists(p: string): Promise<boolean> {
   const settlement = await settlePromiseResult(() => fs.access(p));
   if (settlement.kind === "panic") throw settlement.panic;
@@ -76,7 +70,7 @@ async function pathExists(p: string): Promise<boolean> {
 export async function readTextPrefixResult(
   filePath: string,
   maxBytes: number,
-): Promise<ResultType<string, SkillFilesystemError | SkillReadAndCleanupFailed>> {
+): Promise<ResultType<string, SkillFilesystemError | OperationAndCleanupFailed>> {
   const opened = await settlePromiseResult(() => fs.open(filePath, "r"));
   if (opened.kind === "panic") throw opened.panic;
   if (opened.kind === "failure") {
@@ -122,10 +116,7 @@ export async function readTextPrefixResult(
 
   if (readError && cleanupError) {
     return Result.err(
-      new SkillReadAndCleanupFailed({
-        path: filePath,
-        readError,
-        cleanupError,
+      new OperationAndCleanupFailed({
         message: `Failed to read and close skill file '${filePath}'`,
       }),
     );

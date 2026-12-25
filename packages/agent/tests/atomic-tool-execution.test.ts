@@ -147,9 +147,9 @@ describe("executeAtomicToolCall", () => {
     expect(result).toMatchObject({
       status: "error",
       error: {
-        _tag: "AtomicToolStreamAndCleanupFailed",
-        streamError: { _tag: "AtomicToolStreamFailed" },
-        cleanupError: { _tag: "AtomicToolStreamCleanupFailed" },
+        _tag: "OperationAndCleanupFailed",
+        message:
+          "Tool result stream failed: stream failed; Tool result stream cleanup failed: cleanup failed",
       },
     });
   });

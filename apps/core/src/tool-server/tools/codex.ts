@@ -246,9 +246,7 @@ export class Codex extends DefinedServerTool {
               configured: false,
               storagePath: this.dependencies.storagePath(),
             });
-          case "CodexTokensMalformed":
-          case "CodexTokensCorrupt":
-          case "CodexTokensUnsupportedVersion":
+          case "CodexTokensInvalid":
             return Result.ok({
               configured: false,
               storagePath: this.dependencies.storagePath(),

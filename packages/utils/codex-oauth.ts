@@ -67,20 +67,7 @@ export class CodexTokensReadFailed extends TaggedError("CodexTokensReadFailed")<
   readonly message: string;
 }> {}
 
-export class CodexTokensMalformed extends TaggedError("CodexTokensMalformed")<{
-  readonly storagePath: string;
-  readonly message: string;
-}> {}
-
-export class CodexTokensCorrupt extends TaggedError("CodexTokensCorrupt")<{
-  readonly storagePath: string;
-  readonly issues: readonly string[];
-  readonly message: string;
-}> {}
-
-export class CodexTokensUnsupportedVersion extends TaggedError("CodexTokensUnsupportedVersion")<{
-  readonly storagePath: string;
-  readonly version: string;
+export class CodexTokensInvalid extends TaggedError("CodexTokensInvalid")<{
   readonly message: string;
 }> {}
 
@@ -145,10 +132,7 @@ export const OAUTH_DUMMY_KEY = "lilac-codex-oauth-dummy-key";
 export function decodeCodexTokens(input: {
   readonly serialized: string | null;
   readonly storagePath: string;
-}): ResultType<
-  DecodedPersistedValue<CodexOAuthTokens | null>,
-  CodexTokensMalformed | CodexTokensCorrupt | CodexTokensUnsupportedVersion
-> {
+}): ResultType<DecodedPersistedValue<CodexOAuthTokens | null>, CodexTokensInvalid> {
   if (input.serialized === null) {
     return Result.ok({ value: null, provenance: "missing-defaulted" });
   }
@@ -158,8 +142,7 @@ export function decodeCodexTokens(input: {
   if (parsedJson.kind === "panic") throw parsedJson.panic;
   if (parsedJson.kind === "failure") {
     return Result.err(
-      new CodexTokensMalformed({
-        storagePath: input.storagePath,
+      new CodexTokensInvalid({
         message: `Codex OAuth tokens at '${input.storagePath}' contain malformed JSON`,
       }),
     );
@@ -183,18 +166,14 @@ export function decodeCodexTokens(input: {
   const typed = codexOAuthTokenTypeSchema.safeParse(decoded);
   if (typed.success && typed.data.type !== "oauth") {
     return Result.err(
-      new CodexTokensUnsupportedVersion({
-        storagePath: input.storagePath,
-        version: typed.data.type,
+      new CodexTokensInvalid({
         message: `Codex OAuth tokens at '${input.storagePath}' use unsupported type '${typed.data.type}'`,
       }),
     );
   }
 
   return Result.err(
-    new CodexTokensCorrupt({
-      storagePath: input.storagePath,
-      issues: current.error.issues.map((issue) => issue.message),
+    new CodexTokensInvalid({
       message: `Codex OAuth tokens at '${input.storagePath}' have invalid fields`,
     }),
   );
@@ -431,10 +410,7 @@ export async function readCodexTokensResult(
 ): Promise<
   ResultType<
     DecodedPersistedValue<CodexOAuthTokens | null>,
-    | CodexTokensReadFailed
-    | CodexTokensMalformed
-    | CodexTokensCorrupt
-    | CodexTokensUnsupportedVersion
+    CodexTokensReadFailed | CodexTokensInvalid
   >
 > {
   const file = Bun.file(storagePath);

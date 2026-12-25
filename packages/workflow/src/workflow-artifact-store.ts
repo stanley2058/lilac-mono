@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   materializeBlobRead,
   BlobObjectAbsent,
@@ -23,7 +24,7 @@ import {
   encodeWorkflowArtifactReference,
   encodeWorkflowValueArtifact,
   workflowValueArtifactFileByteLimit,
-  type WorkflowArtifactCodecError,
+  type WorkflowArtifactInvalid,
 } from "./workflow-artifact-persistence-codec";
 import { sha256 } from "./workflow-definition";
 import type { JsonValue, WorkflowArtifactReference } from "./workflow-domain";
@@ -75,21 +76,12 @@ export class WorkflowArtifactValueTooLarge extends TaggedError("WorkflowArtifact
   readonly message: string;
 }> {}
 
-export class WorkflowArtifactWriteAndCleanupFailed extends TaggedError(
-  "WorkflowArtifactWriteAndCleanupFailed",
-)<{
-  readonly artifactId: string;
-  readonly primary: WorkflowArtifactIoFailed;
-  readonly cleanup: WorkflowArtifactIoFailed;
-  readonly message: string;
-}> {}
-
 export type WorkflowArtifactReadError =
   | WorkflowArtifactInvalidId
   | WorkflowArtifactAbsent
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
-  | WorkflowArtifactCodecError;
+  | WorkflowArtifactInvalid;
 
 export type WorkflowArtifactWriteError =
   | WorkflowArtifactInvalidId
@@ -97,8 +89,8 @@ export type WorkflowArtifactWriteError =
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactValueTooLarge
-  | WorkflowArtifactWriteAndCleanupFailed
-  | WorkflowArtifactCodecError;
+  | OperationAndCleanupFailed
+  | WorkflowArtifactInvalid;
 
 export function adaptWorkflowArtifactResultToException<
   T,
@@ -177,12 +169,9 @@ async function deleteUploadedAfterFailure(input: {
   const deleted = await input.blobStore.delete(input.reference.blobRef);
   return deleted.match<ResultType<never, WorkflowArtifactWriteError>>({
     ok: () => Result.err(input.primary),
-    err: (error) =>
+    err: () =>
       Result.err(
-        new WorkflowArtifactWriteAndCleanupFailed({
-          artifactId: input.reference.artifactId,
-          primary: input.primary,
-          cleanup: ioFailure(input.reference.artifactId, "delete-artifact", error),
+        new OperationAndCleanupFailed({
           message: "Workflow artifact write and cleanup both failed",
         }),
       ),
@@ -455,7 +444,6 @@ export async function readWorkflowValueArtifact(input: {
         encoded: new TextDecoder().decode(content),
         expectedHash: hash,
         maxValueBytes: input.maxBytes,
-        artifactId: input.reference.artifactId,
       }).map((decoded) => decoded.value),
     );
   });

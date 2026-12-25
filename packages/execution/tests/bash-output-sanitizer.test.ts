@@ -6,7 +6,6 @@ import { Panic } from "better-result";
 
 import {
   BashOutputCleanupError,
-  BashOutputStreamAndCleanupError,
   createBashOutputSanitizer,
   getPreOverflowRawByteLimit,
   MAX_PRE_OVERFLOW_RAW_BYTES,
@@ -727,7 +726,7 @@ describe("bash output sanitizer stream", () => {
           }),
           remove: async () => undefined,
         },
-        onSpillFailure: (error) => failures.push(error._tag),
+        onSpillFailure: (error) => failures.push(error.message),
       },
     );
 
@@ -736,10 +735,12 @@ describe("bash output sanitizer stream", () => {
     expect(result.value.text).toBe("outp");
     expect(result.value.capped).toBe(true);
     expect(result.value.overflowFilePath).toBeUndefined();
-    expect(failures).toEqual(["BashOutputStreamAndCleanupError"]);
+    expect(failures).toEqual([
+      "Bash output failed while writing overflow output; cleanup also failed: Bash output temporary spill cleanup failed",
+    ]);
   });
 
-  it("preserves spill operation and every cleanup failure", async () => {
+  it("reports a failed spill and its failed cleanup without their raw text", async () => {
     const calls: string[] = [];
     const result = await readSanitizedStreamTextCappedResult(
       streamFromStrings(["output beyond cap"]),
@@ -773,22 +774,9 @@ describe("bash output sanitizer stream", () => {
 
     expect(result.status).toBe("error");
     if (result.status === "error") {
-      expect(BashOutputStreamAndCleanupError.is(result.error)).toBe(true);
-      if (BashOutputStreamAndCleanupError.is(result.error)) {
-        expect(result.error.primary.operation).toBe("writing overflow output");
-        expect(result.error.cleanup.failures.map((failure) => failure.operation)).toEqual([
-          "aborting overflow output",
-          "removing incomplete overflow output",
-        ]);
-        const safeMessages = [
-          result.error.message,
-          result.error.primary.message,
-          result.error.cleanup.message,
-          ...result.error.cleanup.failures.map((failure) => failure.message),
-        ].join("\n");
-        expect(safeMessages).not.toContain("secret");
-        expect(safeMessages).not.toContain("/private/raw-spill");
-      }
+      expect(result.error.message).toBe(
+        "Bash output failed while writing overflow output; cleanup also failed: Bash output temporary spill cleanup failed",
+      );
     }
     expect(calls).toEqual(["open", "write", "abort", "remove"]);
   });

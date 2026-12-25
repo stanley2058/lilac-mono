@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   collectSkipReplyKeys,
   completedSkipReply,
@@ -174,7 +175,7 @@ export function discordRequestCompositionFailurePolicy(
   }
   if (
     error._tag === "DiscordRequestCompositionAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationAndCleanupFailed" ||
+    error._tag === "OperationAndCleanupFailed" ||
     error._tag === "DiscordStoredBlobPreparationFailed" ||
     error._tag === "StoredMessageValidationError"
   ) {
@@ -408,17 +409,9 @@ export type ResidualDiscordRequestRouterStopOutcome =
       readonly residualRouter: ResidualDiscordRequestRouter;
     };
 
-export class DiscordRequestRouterStartupAndCleanupFailed extends TaggedError(
-  "DiscordRequestRouterStartupAndCleanupFailed",
-)<{
-  readonly startup: DiscordRequestRouterStartupFailure;
-  readonly cleanup: readonly DiscordRequestRouterCleanupFailure[];
-  readonly message: string;
-}> {}
-
 type DiscordRequestRouterStartError =
   | DiscordRequestRouterStartupFailure
-  | DiscordRequestRouterStartupAndCleanupFailed;
+  | OperationAndCleanupFailed;
 
 export type DiscordRequestRouterStartOutcome =
   | {
@@ -737,9 +730,7 @@ async function finishRouterSubscriptionStartFailure(
   return {
     kind: "result",
     result: Result.err(
-      new DiscordRequestRouterStartupAndCleanupFailed({
-        startup,
-        cleanup: rollback.failures,
+      new OperationAndCleanupFailed({
         message: `${startup.message}; startup rollback also failed`,
       }),
     ),

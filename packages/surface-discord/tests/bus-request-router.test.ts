@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
 import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
@@ -32,8 +33,6 @@ import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surfac
 import {
   adaptDiscordRequestRouterStartOutcomeToHost,
   DiscordRequestRouterAdapterSelfLookupRejected,
-  DiscordRequestRouterStartupAndCleanupFailed,
-  DiscordRequestRouterSubscriptionStopRejected,
   discordRequestCompositionFailurePolicy,
   startDiscordRequestRouter as startDiscordRequestRouterImpl,
   type StartDiscordRequestRouterInput,
@@ -1833,12 +1832,7 @@ describe("startBusRequestRouter", () => {
 
     expect(raw.stoppedTopics).toEqual(["evt.surface", "evt.request"]);
     expect(retainedRouter).toBe(outcome.residualRouter);
-    expect(thrown).toBeInstanceOf(DiscordRequestRouterStartupAndCleanupFailed);
-    if (DiscordRequestRouterStartupAndCleanupFailed.is(thrown)) {
-      expect(thrown.cleanup).toHaveLength(2);
-      expect(thrown.cleanup[0]).toBeInstanceOf(DiscordRequestRouterSubscriptionStopRejected);
-      expect(thrown.cleanup[1]).toBeInstanceOf(EventDeliveryStopFailed);
-    }
+    expect(thrown).toBeInstanceOf(OperationAndCleanupFailed);
 
     const residualRouter = outcome.residualRouter;
     if (!residualRouter) throw new Error("expected Core to retain a residual router");

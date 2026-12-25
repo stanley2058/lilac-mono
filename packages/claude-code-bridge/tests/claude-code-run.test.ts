@@ -147,6 +147,7 @@ describe("materializeClaudeCodeRunResult", () => {
   });
 
   it("combines ordinary model construction and cleanup failures", async () => {
+    const events: string[] = [];
     let restoreBridgeClose: () => void = () => undefined;
     let closeBridge: () => Promise<void> = async () => undefined;
 
@@ -162,6 +163,7 @@ describe("materializeClaudeCodeRunResult", () => {
           settings.onStreamStart?.({
             inject: () => undefined,
             close: () => {
+              events.push("injector-close");
               throw new Error("injector cleanup failed");
             },
           });
@@ -169,6 +171,7 @@ describe("materializeClaudeCodeRunResult", () => {
           if (mcp?.type !== "sdk") throw new Error("Lilac SDK MCP server was not installed");
           closeBridge = mcp.instance.close.bind(mcp.instance);
           const closeSpy = spyOn(mcp.instance, "close").mockImplementation(async () => {
+            events.push("bridge-close");
             throw new Error("bridge cleanup failed");
           });
           restoreBridgeClose = () => closeSpy.mockRestore();
@@ -178,17 +181,10 @@ describe("materializeClaudeCodeRunResult", () => {
 
       expect(materialized.status).toBe("error");
       if (materialized.status === "error") {
-        expect(materialized.error._tag).toBe("ClaudeCodeRunOperationAndCleanupFailed");
-        if (materialized.error._tag === "ClaudeCodeRunOperationAndCleanupFailed") {
-          expect(materialized.error.operationError._tag).toBe("ClaudeCodeRunExternalFailure");
-          if (materialized.error.operationError._tag === "ClaudeCodeRunExternalFailure") {
-            expect(materialized.error.operationError.operation).toBe("Claude model construction");
-          }
-          expect(
-            materialized.error.cleanupError.failures.map(({ operation }) => operation),
-          ).toEqual(["Claude message injector close", "Claude MCP bridge cleanup"]);
-        }
+        expect(materialized.error._tag).toBe("OperationAndCleanupFailed");
+        expect(materialized.error.message).toBe("Claude model construction and cleanup failed");
       }
+      expect(events).toEqual(["injector-close", "bridge-close"]);
     } finally {
       restoreBridgeClose();
       await closeBridge();

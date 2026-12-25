@@ -69,10 +69,7 @@ export function readStreamTextCapped(
 }
 
 function describeReadFailure(error: BashOutputReadError): string {
-  const failure = error._tag === "BashOutputStreamAndCleanupError" ? error.primary : error;
-  return failure._tag === "BashOutputStreamError"
-    ? (failure.detail ?? failure.message)
-    : failure.message;
+  return error._tag === "BashOutputStreamError" ? (error.detail ?? error.message) : error.message;
 }
 
 function inferTransportError(

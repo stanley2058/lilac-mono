@@ -103,16 +103,17 @@ describe("Codex OAuth login", () => {
     const unsupported = decodeCodexTokens(codexTokensCodecCases["unsupported-version"].input);
     expect(unsupported.status).toBe("error");
     if (unsupported.status === "error") {
-      expect(unsupported.error._tag).toBe("CodexTokensUnsupportedVersion");
+      expect(unsupported.error.message).toContain("use unsupported type 'future'");
     }
 
     const malformed = decodeCodexTokens(codexTokensCodecCases["malformed-serialization"].input);
     expect(malformed.status).toBe("error");
-    if (malformed.status === "error") expect(malformed.error._tag).toBe("CodexTokensMalformed");
+    if (malformed.status === "error")
+      expect(malformed.error.message).toContain("contain malformed JSON");
 
     const corrupt = decodeCodexTokens(codexTokensCodecCases["corrupt-fields"].input);
     expect(corrupt.status).toBe("error");
-    if (corrupt.status === "error") expect(corrupt.error._tag).toBe("CodexTokensCorrupt");
+    if (corrupt.status === "error") expect(corrupt.error.message).toContain("have invalid fields");
 
     const loggedOut = decodeCodexTokens({ serialized: "{}", storagePath: "/tmp/codex.json" });
     expect(loggedOut.status).toBe("ok");
@@ -353,7 +354,7 @@ describe("Codex OAuth login", () => {
       await Bun.write(storagePath, "not-json");
       const read = await readCodexTokensResult(storagePath);
       expect(read.status).toBe("error");
-      if (read.status === "error") expect(read.error._tag).toBe("CodexTokensMalformed");
+      if (read.status === "error") expect(read.error._tag).toBe("CodexTokensInvalid");
 
       await Bun.write(
         storagePath,
