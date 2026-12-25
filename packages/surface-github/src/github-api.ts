@@ -15,11 +15,12 @@ import {
 import {
   getGithubUserLoginOrNull as getGithubUserLoginFromAuth,
   getGithubViewerLoginOrNull as getGithubViewerLoginByTokenOrNull,
-  getGithubUserAuthOrNull,
+  getGithubAppAuthResult,
+  getGithubUserAuthResult,
   getPreferredGithubAuthOrNull,
   getPreferredGithubAuthResult,
-  getGithubAppAuthOrNull,
   type GithubAuthFailed,
+  type GithubResolvedAuth,
 } from "./github-auth";
 import { githubWebBaseUrl } from "@stanley2058/lilac-surface-contracts/github/github-ids";
 import { readGithubUserTokenSecretResult } from "./github-user-token";
@@ -676,14 +677,24 @@ async function captureGithubAppResponse(
   );
 }
 
+async function getCollaboratorLookupAuthResult(): Promise<
+  ResultType<GithubResolvedAuth | null, GithubAuthFailed>
+> {
+  const app = await getGithubAppAuthResult({ dataDir: env.dataDir });
+  if (app.isErr()) {
+    const fallback = await getGithubUserAuthResult({ dataDir: env.dataDir });
+    return fallback.andThen((user) => (user ? Result.ok(user) : Result.err(app.error)));
+  }
+  return app.value ? Result.ok(app.value) : getGithubUserAuthResult({ dataDir: env.dataDir });
+}
+
 export async function hasGithubCollaboratorPermission(input: {
   owner: string;
   repo: string;
   login: string;
 }): Promise<boolean> {
-  const auth =
-    (await getGithubAppAuthOrNull({ dataDir: env.dataDir })) ??
-    (await getGithubUserAuthOrNull({ dataDir: env.dataDir }));
+  // Failing to get a token says nothing about this person either.
+  const auth = adaptGithubApiResultToHost(await getCollaboratorLookupAuthResult());
   if (!auth) return false;
   const permission = await retryGithubRequest("read", () =>
     githubFetchJsonResult({

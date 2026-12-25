@@ -223,13 +223,6 @@ export async function getGithubUserAuthResult(params: {
     );
 }
 
-export async function getGithubAppAuthOrNull(params: {
-  dataDir: string;
-}): Promise<GithubResolvedAuth | null> {
-  const resolved = await getGithubAppAuthResult(params);
-  return resolved.match({ ok: (value) => value, err: () => null });
-}
-
 export async function getGithubAppAuthResult(params: {
   dataDir: string;
 }): Promise<ResultType<GithubResolvedAuth | null, GithubAuthFailed>> {
