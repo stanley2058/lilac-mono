@@ -4736,7 +4736,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeStore.listUsers",
           "NativeStore.listParticipants",
           "NativeStore.listQueuedInputs",
-          "NativeStore.removeQueuedInput",
           "NativeStore.beginOutputAttempt",
           "NativeStore.ensureAgentStream",
           "NativeStore.findAgentStream",

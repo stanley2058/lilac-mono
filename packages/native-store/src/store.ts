@@ -3430,10 +3430,6 @@ export class NativeStore {
     );
   }
 
-  removeQueuedInput(actorId: string, inputId: string): NativeStoreResult<void> {
-    return this.removeInput(actorId, inputId);
-  }
-
   beginOutputAttempt(requestId: string): NativeStoreResult<{
     threadId: string;
     turnId: string;
