@@ -1,7 +1,8 @@
+import { compareMessagePosition, compareSnowflakes } from "./discord-message-position";
+import { mapWithConcurrency } from "./map-with-concurrency";
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "@stanley2058/lilac-transcript/surface-projection-messages";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";
@@ -546,7 +547,7 @@ async function registerDiscordResourceParts(input: {
 }
 
 function formatLeftOutNotice(messageIds: readonly string[]): string {
-  const sorted = messageIds.toSorted(compareDiscordSnowflakeLike);
+  const sorted = messageIds.toSorted(compareSnowflakes);
   const which =
     sorted.length === 1
       ? `1 new message was left out of this request: message_id ${sorted[0]}.`
@@ -1183,7 +1184,7 @@ async function listRecentMessagesEndingAt(params: {
     collected
       .slice()
       .sort((a, b) =>
-        compareDiscordMsgPosition(
+        compareMessagePosition(
           { ts: a.ts, messageId: a.ref.messageId },
           { ts: b.ts, messageId: b.ref.messageId },
         ),
@@ -1217,7 +1218,7 @@ async function listRecentMessagesEndingAt(params: {
 
         if (
           !oldestInPage ||
-          compareDiscordMsgPosition(
+          compareMessagePosition(
             { ts: message.ts, messageId: message.ref.messageId },
             { ts: oldestInPage.ts, messageId: oldestInPage.ref.messageId },
           ) < 0
@@ -1258,32 +1259,6 @@ async function listRecentMessagesEndingAt(params: {
   return Result.ok(getSortedCollected());
 }
 
-function compareDiscordSnowflakeLike(a: string, b: string): number {
-  const attempt = Result.try({
-    try: () => {
-      const ai = BigInt(a);
-      const bi = BigInt(b);
-      if (ai < bi) return -1;
-      if (ai > bi) return 1;
-      return 0;
-    },
-    catch: captureError,
-  });
-
-  if (attempt.isErr()) {
-    return a.localeCompare(b);
-  }
-  return attempt.value;
-}
-
-function compareDiscordMsgPosition(
-  a: { ts: number; messageId: string },
-  b: { ts: number; messageId: string },
-): number {
-  if (a.ts !== b.ts) return a.ts - b.ts;
-  return compareDiscordSnowflakeLike(a.messageId, b.messageId);
-}
-
 const ACTIVE_BURST_HISTORY_CAP = 200;
 const ACTIVE_BURST_HISTORY_TARGETS = [16, 48, 112, ACTIVE_BURST_HISTORY_CAP] as const;
 const ACTIVE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
@@ -1312,7 +1287,7 @@ function filterMessagesUpToAnchor(input: {
   return input.list.filter((message) => {
     if (message.ts < anchorTs) return true;
     if (message.ts > anchorTs) return false;
-    return compareDiscordSnowflakeLike(message.ref.messageId, anchorId) <= 0;
+    return compareSnowflakes(message.ref.messageId, anchorId) <= 0;
   });
 }
 
@@ -1502,8 +1477,8 @@ async function findLastDiscordSessionDividerBefore(params: {
           continue;
         }
         const position = { ts: message.ts, messageId: message.ref.messageId };
-        if (params.stopAt && compareDiscordMsgPosition(position, params.stopAt) <= 0) continue;
-        if (!newestDivider || compareDiscordMsgPosition(newestDivider, position) < 0) {
+        if (params.stopAt && compareMessagePosition(position, params.stopAt) <= 0) continue;
+        if (!newestDivider || compareMessagePosition(newestDivider, position) < 0) {
           newestDivider = position;
         }
       }
@@ -1511,7 +1486,7 @@ async function findLastDiscordSessionDividerBefore(params: {
 
       const oldest = page[0]!;
       before = { ts: oldest.ts, messageId: oldest.ref.messageId };
-      if (params.stopAt && compareDiscordMsgPosition(before, params.stopAt) <= 0) {
+      if (params.stopAt && compareMessagePosition(before, params.stopAt) <= 0) {
         return Result.ok(null);
       }
     }
@@ -1541,7 +1516,7 @@ async function findLastDiscordSessionDividerBefore(params: {
     for (const message of pageValues) {
       if (!isDiscordSessionDividerSurfaceMessage(message, params.botUserId)) continue;
       const position = { ts: message.ts, messageId: message.ref.messageId };
-      if (!newestDivider || compareDiscordMsgPosition(newestDivider, position) < 0) {
+      if (!newestDivider || compareMessagePosition(newestDivider, position) < 0) {
         newestDivider = position;
       }
     }
@@ -1556,7 +1531,7 @@ async function findLastDiscordSessionDividerBefore(params: {
     let oldest = pageValues[0]!;
     for (const message of pageValues) {
       if (
-        compareDiscordMsgPosition(
+        compareMessagePosition(
           { ts: message.ts, messageId: message.ref.messageId },
           { ts: oldest.ts, messageId: oldest.ref.messageId },
         ) < 0
@@ -1571,42 +1546,16 @@ async function findLastDiscordSessionDividerBefore(params: {
   return Result.ok(null);
 }
 
-async function mapWithConcurrency<T, R>(input: {
-  items: readonly T[];
-  concurrency: number;
-  run: (item: T, index: number) => Promise<R>;
-}): Promise<R[]> {
-  const { items, run } = input;
-  const concurrency = Math.max(1, Math.floor(input.concurrency));
-
-  const out = Array.from({ length: items.length }) as R[];
-  let nextIndex = 0;
-
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (true) {
-      const i = nextIndex;
-      nextIndex += 1;
-      if (i >= items.length) return;
-
-      out[i] = await run(items[i]!, i);
-    }
-  });
-
-  await Promise.all(workers);
-  return out;
-}
-
 async function getReactionsByMessageId(input: {
   adapter: SurfaceAdapter;
   refs: readonly MsgRef[];
-  concurrency?: number;
 }): Promise<SurfaceOperationResult<Map<string, readonly string[]>>> {
   const out = new Map<string, readonly string[]>();
   if (input.refs.length === 0) return Result.ok(out);
 
   const rows = await mapWithConcurrency({
     items: input.refs,
-    concurrency: input.concurrency ?? 8,
+    concurrency: 8,
     run: async (ref) => {
       const reactions = await input.adapter.listReactions(ref);
       return { messageId: ref.messageId, reactions };
@@ -1843,10 +1792,8 @@ export async function composeRecentChannelMessages(
         const anchoredAfterDivider = divider
           ? anchored.filter(
               (message) =>
-                compareDiscordMsgPosition(
-                  { ts: message.ts, messageId: message.messageId },
-                  divider,
-                ) > 0,
+                compareMessagePosition({ ts: message.ts, messageId: message.messageId }, divider) >
+                0,
             )
           : anchored;
         const anchoredNoDivider = applyDiscordSessionDividerCutoffToReplyChain({
@@ -1980,7 +1927,7 @@ export async function composeRecentChannelMessages(
 
     orderedList.sort((a, b) => {
       if (a.ts !== b.ts) return a.ts - b.ts;
-      return compareDiscordSnowflakeLike(a.ref.messageId, b.ref.messageId);
+      return compareSnowflakes(a.ref.messageId, b.ref.messageId);
     });
   }
 

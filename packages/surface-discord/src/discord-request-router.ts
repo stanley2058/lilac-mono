@@ -90,7 +90,6 @@ import {
   resolveSessionModelOverride,
   buildDiscordUserAliasById,
   getDiscordFlags,
-  compareMessagePosition,
 } from "./discord-request-router/common";
 
 import {
@@ -119,6 +118,7 @@ import {
   publishSingleMessageToActiveRequest as publishSingleMessageToActiveRequestImpl,
   publishSurfaceOutputReanchor as publishSurfaceOutputReanchorImpl,
   resolveCorrelatedOriginMessage,
+  uniqueNonEmptyStrings,
 } from "./discord-request-router/publish";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
@@ -147,6 +147,7 @@ import {
   type DiscordRelayRaw,
 } from "@stanley2058/lilac-discord-store/discord-relay";
 import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
+import { compareMessagePosition } from "./discord-message-position";
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
@@ -822,20 +823,6 @@ function surfaceMessageFromIngress(input: {
         }
       : {},
   };
-}
-
-function uniqueParticipantUserIds(input: {
-  values: readonly (string | undefined)[];
-  exclude: string;
-}): string[] {
-  const exclude = input.exclude.trim();
-  return [
-    ...new Set(
-      input.values
-        .map((value) => value?.trim())
-        .filter((value): value is string => !!value && value !== exclude),
-    ),
-  ];
 }
 
 type DebounceBuffer = {
@@ -2272,13 +2259,10 @@ export async function startDiscordRequestRouter(
         triggerType: "reply",
         chainMessageIds: [...chainMessageIds],
         mergedGroups: composition.mergedGroups,
-        participantUserIds: uniqueParticipantUserIds({
-          values: [
-            ...composition.mergedGroups.map((group) => group.authorId),
-            ...batchParticipantUserIds,
-          ],
-          exclude: self.userId,
-        }),
+        participantUserIds: uniqueNonEmptyStrings(
+          [...composition.mergedGroups.map((group) => group.authorId), ...batchParticipantUserIds],
+          { exclude: self.userId },
+        ),
         pendingMentionReplyBatch: {
           sourceRequestId: batch.sourceRequestId,
           size: batch.items.length,

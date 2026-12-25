@@ -94,6 +94,7 @@ import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-s
 import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
+import { compareSnowflakes } from "./discord-message-position";
 import {
   callOr,
   callSyncOr,
@@ -633,17 +634,6 @@ function getDiscordCacheSnapshot(client: Client | null): DiscordAdapterCacheSnap
     perManagerLimits: { ...DISCORD_CACHE_LIMITS },
     aggregateSizes,
   };
-}
-
-function compareDiscordSnowflake(a: string, b: string): number {
-  if (/^\d+$/u.test(a) && /^\d+$/u.test(b)) {
-    const ai = BigInt(a);
-    const bi = BigInt(b);
-    if (ai < bi) return -1;
-    if (ai > bi) return 1;
-    return 0;
-  }
-  return a.localeCompare(b);
 }
 
 const CONTEXT_MENU_CANCEL_REQUEST_NAME = "Cancel Request";
@@ -1869,7 +1859,7 @@ export class DiscordAdapter
     return Result.ok(
       projected.sort((a, b) => {
         if (a.ts !== b.ts) return a.ts - b.ts;
-        return compareDiscordSnowflake(a.ref.messageId, b.ref.messageId);
+        return compareSnowflakes(a.ref.messageId, b.ref.messageId);
       }),
     );
   }

@@ -73,14 +73,6 @@ export function resolveBotMentionNames(input: { cfg: CoreConfig; botUserId?: str
   return out;
 }
 
-export function compareMessagePosition(
-  a: { ts: number; messageId: string },
-  b: { ts: number; messageId: string },
-): number {
-  if (a.ts !== b.ts) return a.ts - b.ts;
-  return a.messageId.localeCompare(b.messageId);
-}
-
 export function normalizeGateText(text: string | undefined, max = 280): string | undefined {
   if (!text) return undefined;
   const normalized = text.trim().replace(/\s+/gu, " ");

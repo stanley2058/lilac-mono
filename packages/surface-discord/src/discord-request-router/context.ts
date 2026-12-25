@@ -4,7 +4,8 @@ import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-s
 import { buildAssistantOnlyMessageFromTranscript } from "../request-composition/normalization";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 
-import { compareMessagePosition, normalizeGateText } from "./common";
+import { compareMessagePosition } from "../discord-message-position";
+import { normalizeGateText } from "./common";
 import type { BufferedMessage } from "./gate";
 import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 

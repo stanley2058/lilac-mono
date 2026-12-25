@@ -111,7 +111,7 @@ function getLastUserPreview(messages: readonly BusMessageV2[]): string | undefin
   return undefined;
 }
 
-function uniqueNonEmptyStrings(
+export function uniqueNonEmptyStrings(
   values: readonly (string | undefined)[],
   options: { exclude?: string } = {},
 ): string[] {

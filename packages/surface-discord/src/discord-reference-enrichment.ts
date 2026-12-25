@@ -8,6 +8,7 @@ import {
   DISCORD_REFERENCE_TYPE_DEFAULT,
   DISCORD_REFERENCE_TYPE_FORWARD,
 } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
+import { mapWithConcurrency } from "./map-with-concurrency";
 
 export function surfaceMessageKey(msg: SurfaceMessage): string {
   return `${msg.ref.channelId}:${msg.ref.messageId}`;
@@ -80,28 +81,6 @@ export async function resolveDiscordReferencedMessage<E>(input: {
     });
     return Result.ok(referencedAllowed ? referenced : null);
   });
-}
-
-async function mapWithConcurrency<T, R>(input: {
-  items: readonly T[];
-  concurrency: number;
-  run: (item: T, index: number) => Promise<R>;
-}): Promise<R[]> {
-  const concurrency = Math.max(1, Math.floor(input.concurrency));
-  const out = Array.from({ length: input.items.length }) as R[];
-  let nextIndex = 0;
-
-  const workers = Array.from({ length: Math.min(concurrency, input.items.length) }, async () => {
-    while (true) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= input.items.length) return;
-      out[index] = await input.run(input.items[index]!, index);
-    }
-  });
-
-  await Promise.all(workers);
-  return out;
 }
 
 export async function resolveDiscordReferencedMessages<E>(input: {

@@ -1,4 +1,4 @@
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 
@@ -11,6 +11,8 @@ export { getForwardSnapshotTextFromRaw } from "@stanley2058/lilac-discord-store/
 
 import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
 
+import { compareMessagePosition } from "../discord-message-position";
+import { mapWithConcurrency } from "../map-with-concurrency";
 import type { MergedChunk, ReplyChainMessage } from "./types";
 
 const DEFAULT_MENTION_BLOCK_LIMIT = 50;
@@ -18,30 +20,6 @@ const DEFAULT_MENTION_BLOCK_LIMIT = 50;
 export type ResolveDiscordMessagesByRefs = (
   refs: readonly MsgRef[],
 ) => Promise<SurfaceOperationResult<SurfaceMessage[]>>;
-
-function continueResult<T, E, ROk, RErr>(
-  result: ResultType<T, E>,
-  branches: { ok: (value: T) => ROk; err: (error: E) => RErr },
-): ROk | RErr {
-  const continuation = result.match<() => ROk | RErr>({
-    ok: (value) => () => branches.ok(value),
-    err: (error) => () => branches.err(error),
-  });
-  return continuation();
-}
-
-function compareDiscordSnowflakeLike(a: string, b: string): number {
-  return Result.try({
-    try: () => {
-      const ai = BigInt(a);
-      const bi = BigInt(b);
-      if (ai < bi) return -1;
-      if (ai > bi) return 1;
-      return 0;
-    },
-    catch: () => null,
-  }).match({ ok: (order) => order, err: () => a.localeCompare(b) });
-}
 
 export function toReplyChainMessage(
   msg: SurfaceMessage,
@@ -81,35 +59,9 @@ function dedupeByMessageId(list: readonly ReplyChainMessage[]): ReplyChainMessag
   return out;
 }
 
-async function mapWithConcurrency<T, R>(input: {
-  items: readonly T[];
-  concurrency: number;
-  run: (item: T, index: number) => Promise<R>;
-}): Promise<R[]> {
-  const { items, run } = input;
-  const concurrency = Math.max(1, Math.floor(input.concurrency));
-
-  const out: R[] = [];
-  let nextIndex = 0;
-
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (true) {
-      const i = nextIndex;
-      nextIndex += 1;
-      if (i >= items.length) return;
-
-      out[i] = await run(items[i]!, i);
-    }
-  });
-
-  await Promise.all(workers);
-  return out;
-}
-
 async function readMessagesByRefs(input: {
   adapter: SurfaceAdapter;
   refs: readonly MsgRef[];
-  concurrency?: number;
   resolveMessagesByRefs?: ResolveDiscordMessagesByRefs;
 }): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
   const { adapter, refs } = input;
@@ -118,7 +70,7 @@ async function readMessagesByRefs(input: {
 
   const pairs = await mapWithConcurrency({
     items: refs,
-    concurrency: input.concurrency ?? 8,
+    concurrency: 8,
     run: async (ref) => {
       return { ref, msg: await adapter.readMsg(ref) };
     },
@@ -153,18 +105,17 @@ export async function resolveMergeBlockEndingAt(
   const limit = opts?.limit ?? DEFAULT_MENTION_BLOCK_LIMIT;
 
   const planned = await adapter.planMergeBlockEndingAt(triggerMsg.ref, { lookbackLimit: limit });
-  const plannedRefs = continueResult(planned, { ok: (value) => value, err: () => [] });
+  const plannedRefs = planned.unwrapOr([]);
   if (plannedRefs.length > 0) {
     const refs = plannedRefs.filter((r) => r.channelId === triggerMsg.ref.channelId);
     if (refs.length > 0) {
       const listed = await readMessagesByRefs({
         adapter,
         refs,
-        concurrency: 8,
         resolveMessagesByRefs: opts?.resolveMessagesByRefs,
       });
-      const list = continueResult(listed, { ok: (value) => value, err: () => null });
-      if (list === null) return listed;
+      if (listed.isErr()) return listed;
+      const list = listed.value;
 
       const plannedRefKeys = new Set(refs.map((r) => `${r.channelId}:${r.messageId}`));
       const resolvedRefKeys = new Set(list.map((m) => `${m.ref.channelId}:${m.ref.messageId}`));
@@ -176,10 +127,12 @@ export async function resolveMergeBlockEndingAt(
         list.push(triggerMsg);
       }
 
-      list.sort((a, b) => {
-        if (a.ts !== b.ts) return a.ts - b.ts;
-        return compareDiscordSnowflakeLike(a.ref.messageId, b.ref.messageId);
-      });
+      list.sort((a, b) =>
+        compareMessagePosition(
+          { ts: a.ts, messageId: a.ref.messageId },
+          { ts: b.ts, messageId: b.ref.messageId },
+        ),
+      );
 
       if (allResolved && list.length > 0) {
         return Result.ok(list);
@@ -188,7 +141,7 @@ export async function resolveMergeBlockEndingAt(
   }
 
   const context = await adapter.getReplyContext(triggerMsg.ref, { limit });
-  const ctx = continueResult(context, { ok: (value) => value, err: () => [triggerMsg] });
+  const ctx = context.unwrapOr([triggerMsg]);
 
   const list = ctx.length > 0 ? ctx.slice() : [triggerMsg];
 
@@ -246,7 +199,7 @@ export async function findEarliestEffectiveReplyAnchor(
     concurrency: 8,
     run: async (message) => {
       const result = await adapter.planReplyChain(message.ref);
-      return continueResult(result, { ok: (refs) => refs.length > 1, err: () => false });
+      return result.map((refs) => refs.length > 1).unwrapOr(false);
     },
   });
   return block.find((_, index) => planned[index]) ?? null;
@@ -268,7 +221,7 @@ export async function fetchReplyChainFrom(
   const maxGroupCount = opts.maxDepth ?? 20;
 
   const planned = await adapter.planReplyChain(opts.startMsgRef, { maxDepth: maxGroupCount });
-  const plannedRefs = continueResult(planned, { ok: (value) => value, err: () => [] });
+  const plannedRefs = planned.unwrapOr([]);
   if (plannedRefs.length > 0) {
     const inSessionRefs: MsgRef[] = [];
     for (const ref of plannedRefs) {
@@ -284,10 +237,7 @@ export async function fetchReplyChainFrom(
           const plannedBlock = await adapter.planMergeBlockEndingAt(cursorRef, {
             lookbackLimit: DEFAULT_MENTION_BLOCK_LIMIT,
           });
-          const blockRefs = continueResult(plannedBlock, {
-            ok: (value) => value,
-            err: () => [cursorRef],
-          });
+          const blockRefs = plannedBlock.unwrapOr([cursorRef]);
 
           const inChannelBlockRefs = blockRefs.filter(
             (ref) => ref.channelId === opts.trigger.msgRef.channelId,
@@ -298,54 +248,39 @@ export async function fetchReplyChainFrom(
           const messages = await readMessagesByRefs({
             adapter,
             refs: refsToRead,
-            concurrency: 8,
             resolveMessagesByRefs: opts.resolveMessagesByRefs,
           });
-          return continueResult(messages, {
-            err: (error) => Promise.resolve(Result.err(error)),
-            ok: async (messageValues) => {
-              const plannedRefKeys = new Set(
-                refsToRead.map((r) => `${r.channelId}:${r.messageId}`),
-              );
-              const resolvedRefKeys = new Set(
-                messageValues.map((m) => `${m.ref.channelId}:${m.ref.messageId}`),
-              );
-              const allResolved =
-                plannedRefKeys.size === resolvedRefKeys.size &&
-                [...plannedRefKeys].every((key) => resolvedRefKeys.has(key));
+          if (messages.isErr()) return messages;
+          const messageValues = messages.value;
+          const plannedRefKeys = new Set(refsToRead.map((r) => `${r.channelId}:${r.messageId}`));
+          const resolvedRefKeys = new Set(
+            messageValues.map((m) => `${m.ref.channelId}:${m.ref.messageId}`),
+          );
+          const allResolved =
+            plannedRefKeys.size === resolvedRefKeys.size &&
+            [...plannedRefKeys].every((key) => resolvedRefKeys.has(key));
 
-              if (allResolved && messageValues.length > 0) return Result.ok(messageValues);
-              const cursorResult = opts.resolveMessagesByRefs
-                ? await opts
-                    .resolveMessagesByRefs([cursorRef])
-                    .then((resolved) => resolved.map((messages) => messages[0] ?? null))
-                : await adapter.readMsg(cursorRef);
-              const continueCursor = cursorResult.match<
-                () => Promise<SurfaceOperationResult<SurfaceMessage[]>>
-              >({
-                err: (error) => async () => Result.err(error),
-                ok: (cursor) => () =>
-                  cursor
-                    ? resolveMergeBlockEndingAt(adapter, cursor, {
-                        resolveMessagesByRefs: opts.resolveMessagesByRefs,
-                      })
-                    : Promise.resolve(Result.ok([])),
-              });
-              return continueCursor();
-            },
+          if (allResolved && messageValues.length > 0) return messages;
+          const cursorResult = opts.resolveMessagesByRefs
+            ? await opts
+                .resolveMessagesByRefs([cursorRef])
+                .then((resolved) => resolved.map((messages) => messages[0] ?? null))
+            : await adapter.readMsg(cursorRef);
+          if (cursorResult.isErr()) return Result.err(cursorResult.error);
+          const cursor = cursorResult.value;
+          if (!cursor) return Result.ok([]);
+          return resolveMergeBlockEndingAt(adapter, cursor, {
+            resolveMessagesByRefs: opts.resolveMessagesByRefs,
           });
         },
       });
 
-      const plannedOutcome = continueResult(Result.all(groups), {
-        err: (error) => Result.err(error),
-        ok: (resolvedGroups) => {
-          const flattened = resolvedGroups.flat();
-          if (flattened.length === 0) return null;
-          return Result.ok(dedupeByMessageId(flattened.map((m) => toReplyChainMessage(m))));
-        },
-      });
-      if (plannedOutcome) return plannedOutcome;
+      const resolvedGroups = Result.all(groups);
+      if (resolvedGroups.isErr()) return Result.err(resolvedGroups.error);
+      const flattened = resolvedGroups.value.flat();
+      if (flattened.length > 0) {
+        return Result.ok(dedupeByMessageId(flattened.map((m) => toReplyChainMessage(m))));
+      }
     }
   }
 
@@ -428,18 +363,10 @@ export async function fetchMentionThreadContext(
     maxDepth: params.maxDepth,
     resolveMessagesByRefs: params.resolveMessagesByRefs,
   });
-  return continueResult(chainResult, {
-    err: (error) => Result.err(error),
-    ok: (chain) => {
-      const blockMessages = block.map((message) => toReplyChainMessage(message));
-      const combined = dedupeByMessageId([...chain, ...blockMessages]);
-      combined.sort((a, b) => {
-        if (a.ts !== b.ts) return a.ts - b.ts;
-        return a.messageId.localeCompare(b.messageId);
-      });
-      return Result.ok(combined);
-    },
-  });
+  if (chainResult.isErr()) return Result.err(chainResult.error);
+  const blockMessages = block.map((message) => toReplyChainMessage(message));
+  const combined = dedupeByMessageId([...chainResult.value, ...blockMessages]);
+  return Result.ok(combined.sort(compareMessagePosition));
 }
 
 export function mergeChainByDiscordWindow(
