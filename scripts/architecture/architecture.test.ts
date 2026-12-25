@@ -1206,24 +1206,6 @@ describe.concurrent("Stage 4 event architecture rules", () => {
     expect(complete).toEqual([]);
   });
 
-  test("rejects event catalog entries with missing metadata", async () => {
-    const findings = await codecRegistryFindings(
-      "missingMetadataFixtureEventCodecs",
-      "missingMetadataFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "nonempty literal family");
-  });
-
-  test("rejects duplicate event wire types", async () => {
-    const findings = await codecRegistryFindings(
-      "duplicateWireTypeFixtureEventCodecs",
-      "duplicateWireTypeFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "duplicate wire type fixture.duplicate");
-  });
-
   test("rejects spread, computed, and nonliteral event catalog input", async () => {
     await Promise.all(
       (
@@ -1240,52 +1222,22 @@ describe.concurrent("Stage 4 event architecture rules", () => {
     );
   });
 
-  test("rejects the reserved __proto__ catalog entry name", async () => {
+  test.each([
+    ["missingMetadata", "missingMetadata", "nonempty literal family"],
+    ["duplicateWireType", "duplicateWireType", "duplicate wire type fixture.duplicate"],
+    ["reservedName", "reservedName", "catalog entry name __proto__ is reserved"],
+    ["wrongHelper", "wrongHelper", "defineLilacEvents symbol"],
+    ["sameNameImpostor", "sameNameImpostor", "registered defineLilacEvents symbol"],
+    ["mismatched", "valid", "registered catalog symbol"],
+    ["wrongProjectionHelper", "valid", "createLilacEventCodecRegistry symbol"],
+    ["sameNameImpostorProjection", "valid", "registered createLilacEventCodecRegistry symbol"],
+  ])("rejects the %s codec registry of the %s catalog", async (registry, catalog, expected) => {
     const findings = await codecRegistryFindings(
-      "reservedNameFixtureEventCodecs",
-      "reservedNameFixtureEvents",
+      `${registry}FixtureEventCodecs`,
+      `${catalog}FixtureEvents`,
     );
 
-    expectOnlyFinding(findings, "catalog entry name __proto__ is reserved");
-  });
-
-  test("rejects a catalog built by the wrong helper symbol", async () => {
-    const findings = await codecRegistryFindings(
-      "wrongHelperFixtureEventCodecs",
-      "wrongHelperFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "defineLilacEvents symbol");
-  });
-
-  test("rejects a catalog built by a same-named unregistered helper", async () => {
-    const findings = await codecRegistryFindings(
-      "sameNameImpostorFixtureEventCodecs",
-      "sameNameImpostorFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "registered defineLilacEvents symbol");
-  });
-
-  test("rejects a registry projected from a different catalog symbol", async () => {
-    const findings = await codecRegistryFindings(
-      "mismatchedFixtureEventCodecs",
-      "validFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "registered catalog symbol");
-  });
-
-  test("rejects a registry built by the wrong projection helper symbol", async () => {
-    const findings = await codecRegistryFindings("wrongProjectionHelperFixtureEventCodecs");
-
-    expectOnlyFinding(findings, "createLilacEventCodecRegistry symbol");
-  });
-
-  test("rejects a registry built by a same-named unregistered projection helper", async () => {
-    const findings = await codecRegistryFindings("sameNameImpostorProjectionFixtureEventCodecs");
-
-    expectOnlyFinding(findings, "registered createLilacEventCodecRegistry symbol");
+    expectOnlyFinding(findings, expected);
   });
 
   test("requires raw receive handlers to expose Message<unknown> without specialization assertions", async () => {
