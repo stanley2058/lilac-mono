@@ -19,10 +19,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./workflow-domain";
-import {
-  parseWorkflowCallSiteManifestUnchecked,
-  type WorkflowCallSiteManifestEntry,
-} from "./workflow-source-compiler";
+import type { WorkflowCallSite } from "./workflow-source-compiler";
 
 // One line. A workflow value may have 16 MiB, and the rest is for the message around it.
 const MAX_PROTOCOL_BYTES = 16 * 1024 * 1024 + 64 * 1024;
@@ -219,6 +216,7 @@ async function captureSandboxTerminationPromise<T>(
 
 export function startWorkflowSandbox(input: {
   source: string;
+  callSites: readonly WorkflowCallSite[];
   args: JsonObject;
   signal?: AbortSignal;
   onCall(call: WorkflowSandboxCall): Promise<ResultType<JsonValue, Error>>;
@@ -233,27 +231,7 @@ export function startWorkflowSandbox(input: {
       Promise.resolve(Result.ok(undefined));
     return { result, cancel: () => cancelPromise };
   }
-  const manifest = parseWorkflowCallSiteManifestUnchecked(input.source);
-  const manifestOutcome = manifest.match<
-    | { readonly kind: "ok"; readonly entries: readonly WorkflowCallSiteManifestEntry[] }
-    | { readonly kind: "error"; readonly message: string }
-  >({
-    ok: (entries) => ({ kind: "ok", entries }),
-    err: (error) => ({ kind: "error", message: error.message }),
-  });
-  if (manifestOutcome.kind === "error") {
-    const result = Promise.resolve(
-      Result.err<JsonValue, WorkflowSandboxError>(
-        new WorkflowSandboxExecutionFailed({ message: manifestOutcome.message }),
-      ),
-    );
-    const cancelPromise: Promise<ResultType<void, WorkflowSandboxTerminationFailed>> =
-      Promise.resolve(Result.ok(undefined));
-    return { result, cancel: () => cancelPromise };
-  }
-  const allowedCallSites = new Map(
-    manifestOutcome.entries.map((entry) => [entry.callSiteId, entry.kind]),
-  );
+  const allowedCallSites = new Map(input.callSites.map((entry) => [entry.callSiteId, entry.kind]));
   const runtime = input.runtimeProbes ?? defaultRuntimeProbes;
   const helperPath = path.join(import.meta.dir, "workflow-sandbox-child.js");
   const command = [process.execPath, "--smol", helperPath] as const;
@@ -467,7 +445,12 @@ export function startWorkflowSandbox(input: {
       return Result.ok(text + decoder.decode());
     })();
 
-    const startLine = boundedJsonLine({ type: "start", source: input.source, args: input.args });
+    const startLine = boundedJsonLine({
+      type: "start",
+      source: input.source,
+      callSites: [...input.callSites],
+      args: input.args,
+    });
     const startOutcome = startLine.match<
       | { readonly kind: "ok"; readonly line: string }
       | { readonly kind: "error"; readonly error: WorkflowSandboxExecutionFailed }

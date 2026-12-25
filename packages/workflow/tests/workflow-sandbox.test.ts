@@ -11,34 +11,23 @@ import {
   type WorkflowSandboxRun,
   type WorkflowSandboxRuntimeProbes,
 } from "../src/workflow-sandbox";
-import {
-  compileWorkflowSourceResult,
-  parseWorkflowCallSiteManifestUnchecked,
-} from "../src/workflow-source-compiler";
+import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 import type { JsonValue } from "../src/workflow-domain";
 
-const parseWorkflowCallSiteManifestResult = parseWorkflowCallSiteManifestUnchecked;
-
-function compileWorkflowSource(sourceText: string, sourceSha256: string): string {
-  const result = compileWorkflowSourceResult(sourceText, sourceSha256);
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
-function parseWorkflowCallSiteManifest(sourceText: string) {
-  const result = parseWorkflowCallSiteManifestUnchecked(sourceText);
-  if (result.status === "error") throw result.error;
-  return result.value;
+function compileWorkflow(sourceText: string) {
+  return compileWorkflowSourceResult(sourceText, sha256(sourceText)).unwrap();
 }
 
 function startWorkflowSandbox(
-  input: Omit<Parameters<typeof startWorkflowSandboxResult>[0], "onCall"> & {
+  input: Omit<Parameters<typeof startWorkflowSandboxResult>[0], "onCall" | "callSites"> & {
+    callSites?: Parameters<typeof startWorkflowSandboxResult>[0]["callSites"];
     onCall(
       call: Parameters<Parameters<typeof startWorkflowSandboxResult>[0]["onCall"]>[0],
     ): Promise<JsonValue>;
   },
 ) {
   return startWorkflowSandboxResult({
+    callSites: [],
     ...input,
     onCall: async (call) => Result.ok(await input.onCall(call)),
   });
@@ -61,16 +50,8 @@ async function sandboxResult(sandbox: WorkflowSandboxRun): Promise<JsonValue> {
   return result.value;
 }
 
-describe("workflow compiler and sandbox wire boundaries", () => {
-  it("reports a malformed manifest and malformed child output", async () => {
-    const malformedManifest = parseWorkflowCallSiteManifestResult(
-      "/*lilac-workflow-call-sites:not-base64*/\nglobalThis.__lilacWorkflow = {};",
-    );
-    expect(malformedManifest.status).toBe("error");
-    if (malformedManifest.status === "error") {
-      expect(malformedManifest.error._tag).toBe("WorkflowCallSiteManifestInvalid");
-    }
-
+describe("workflow sandbox wire boundary", () => {
+  it("reports malformed child output", async () => {
     const malformedOutput = await decodeWorkflowSandboxOutputLine('{"type":"result"');
     expect(malformedOutput.status).toBe("error");
     if (malformedOutput.status === "error") {
@@ -98,7 +79,7 @@ async function execute(runBody: string) {
   const workflowSource = source(runBody);
   const calls: Array<{ kind: string; phase: string | null; path: string; input: unknown }> = [];
   const sandbox = startWorkflowSandbox({
-    source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+    ...compileWorkflow(workflowSource),
     args: {},
     onCall: async (call) => {
       calls.push(call);
@@ -236,6 +217,7 @@ describe("workflow sandbox process protocol", () => {
     expect(JSON.parse(fake.writes[0] ?? "")).toEqual({
       type: "start",
       source: "compiled source",
+      callSites: [],
       args: { value: 7 },
     });
 
@@ -248,11 +230,11 @@ describe("workflow sandbox process protocol", () => {
   it("rejects forged call kinds at the parent manifest boundary", async () => {
     const fake = controlledRuntime({ exitOnSigterm: true });
     const workflowSource = source('return await agent("approved");');
-    const compiled = compileWorkflowSource(workflowSource, sha256(workflowSource));
-    const approved = parseWorkflowCallSiteManifest(compiled)[0];
+    const compiled = compileWorkflow(workflowSource);
+    const approved = compiled.callSites[0];
     if (!approved) throw new Error("Expected compiled call site");
     const sandbox = startWorkflowSandbox({
-      source: compiled,
+      ...compiled,
       args: {},
       onCall: async () => {
         throw new Error("forged call reached the host");
@@ -279,12 +261,12 @@ describe("workflow sandbox process protocol", () => {
   it("awaits host-defect termination before preserving Panic identity", async () => {
     const fake = controlledRuntime({ refuseSigkill: true, controlledSleep: true });
     const workflowSource = source('return await agent("approved");');
-    const compiled = compileWorkflowSource(workflowSource, sha256(workflowSource));
-    const approved = parseWorkflowCallSiteManifest(compiled)[0];
+    const compiled = compileWorkflow(workflowSource);
+    const approved = compiled.callSites[0];
     if (!approved) throw new Error("Expected compiled call site");
     const panic = new Panic({ message: "workflow host callback defect" });
     const sandbox = startWorkflowSandbox({
-      source: compiled,
+      ...compiled,
       args: {},
       onCall: async () => {
         throw panic;
@@ -332,7 +314,7 @@ describe("workflow sandbox process protocol", () => {
     );
     const prompts: JsonValue[] = [];
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       onCall: async (call) => {
         if (call.kind === "agent") prompts.push(call.input);
@@ -358,7 +340,7 @@ describe("workflow sandbox process protocol", () => {
       )).length;`,
     );
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       onCall: async () => null,
     });
@@ -379,7 +361,7 @@ describe("workflow sandbox process protocol", () => {
     const value = "x".repeat(16 * 1024 * 1024 - 2);
     const workflowSource = source(`return await agent("go", { profile: "general" });`);
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       onCall: async () => value,
     });
@@ -395,7 +377,7 @@ describe("workflow sandbox process protocol", () => {
         return value;`,
       );
       return startWorkflowSandbox({
-        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        ...compileWorkflow(workflowSource),
         args: {},
         onCall: async () => null,
       }).result;
@@ -423,7 +405,7 @@ describe("workflow sandbox process protocol", () => {
       const workflowSource = source(body);
       const depths: number[] = [];
       const sandbox = startWorkflowSandbox({
-        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        ...compileWorkflow(workflowSource),
         args: {},
         onCall: async (call) => {
           depths.push(call.depth);
@@ -554,7 +536,7 @@ describe("workflow sandbox cancellation", () => {
     const workflowSource = source("while (true) {} ");
     const controller = new AbortController();
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       signal: controller.signal,
       onCall: async () => null,
@@ -579,7 +561,7 @@ export default defineWorkflow({
   async run({ agent }) { return await Promise.all([invoke(agent, "a"), invoke(agent, "b")]); },
 });`;
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       onCall: async () => {
         // test-wait-justification: keeps the first host call active so concurrent call-site reuse is observable
@@ -593,12 +575,13 @@ export default defineWorkflow({
 
   it("rejects a forged call-site ID inside the child boundary", async () => {
     const workflowSource = source('return await agent("approved");');
-    const compiled = compileWorkflowSource(workflowSource, sha256(workflowSource));
-    const approved = parseWorkflowCallSiteManifest(compiled)[0];
+    const compiled = compileWorkflow(workflowSource);
+    const approved = compiled.callSites[0];
     if (!approved) throw new Error("Expected compiled call site");
-    const forged = compiled.replace(approved.callSiteId, `wfcs:${"0".repeat(32)}`);
+    const forged = compiled.source.replace(approved.callSiteId, `wfcs:${"0".repeat(32)}`);
     const sandbox = startWorkflowSandbox({
       source: forged,
+      callSites: compiled.callSites,
       args: {},
       onCall: async () => {
         throw new Error("forged call escaped child boundary");
@@ -645,7 +628,7 @@ export default defineWorkflow({
     const executeHelper = async () => {
       const calls: Array<{ callSiteId: string; path: string; prompt: string }> = [];
       const sandbox = startWorkflowSandbox({
-        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        ...compileWorkflow(workflowSource),
         args: {},
         onCall: async (call) => {
           const input = call.input;
@@ -770,7 +753,7 @@ export default defineWorkflow({
     `);
     const calls: string[] = [];
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       onCall: async (call): Promise<JsonValue> => {
         calls.push(call.kind);
@@ -790,7 +773,7 @@ export default defineWorkflow({
     const run = (body: string) => {
       const workflowSource = source(body);
       return startWorkflowSandboxResult({
-        source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+        ...compileWorkflow(workflowSource),
         args: {},
         onCall: async () => Result.err(new Error(failure)),
       });
@@ -841,7 +824,7 @@ export default defineWorkflow({
     const workflowSource = source("while (true) {} ");
     const controller = new AbortController();
     const sandbox = startWorkflowSandbox({
-      source: compileWorkflowSource(workflowSource, sha256(workflowSource)),
+      ...compileWorkflow(workflowSource),
       args: {},
       signal: controller.signal,
       onCall: async () => null,

@@ -24,7 +24,6 @@ import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
 import { readWorkflowValueArtifact } from "../src/workflow-artifact-store";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 import {
-  parseWorkflowCallSiteManifest,
   blobStore,
   HandoffInterceptStore,
   HeartbeatTrackingWorkflowStore,
@@ -961,7 +960,7 @@ describe("WorkflowEngine", () => {
       {
         runId: "run-1",
         operationId: firstOperationId(source),
-        callSiteId: parseWorkflowCallSiteManifest(compileTestWorkflow(source))[0]!.callSiteId,
+        callSiteId: compileTestWorkflow(source).callSites[0]!.callSiteId,
         parentOperationId: null,
         phase: null,
         label: null,

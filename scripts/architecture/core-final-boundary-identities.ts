@@ -373,7 +373,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   ["apps/core/src/surface/bridge/bus-agent-runner.ts", "modelChangingRequestId"],
   ["apps/core/src/surface/bridge/bus-agent-runner/controls.ts", "applyToRunningAgent"],
-  ["packages/workflow/src/workflow-source-compiler.ts", "parseWorkflowCallSiteManifestUnchecked"],
   ["packages/workflow/src/workflow-sandbox.ts", "decodeWorkflowSandboxOutputLine"],
   ["packages/workflow/src/workflow-sandbox.ts", "startWorkflowSandbox.executionResult.<callback>"],
   ["packages/workflow/src/workflow-sandbox.ts", "startWorkflowSandbox.result.<callback>"],

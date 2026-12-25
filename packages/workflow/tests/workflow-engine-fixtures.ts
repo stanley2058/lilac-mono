@@ -18,22 +18,8 @@ import {
 } from "./workflow-test-blob-store";
 import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
 import { type WorkflowCompletionTarget } from "../src/workflow-domain";
-import {
-  compileWorkflowSourceResult,
-  parseWorkflowCallSiteManifestUnchecked,
-} from "../src/workflow-source-compiler";
+import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
-export function compileWorkflowSource(source: string, sourceSha256: string): string {
-  const result = compileWorkflowSourceResult(source, sourceSha256);
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
-export function parseWorkflowCallSiteManifest(source: string) {
-  const result = parseWorkflowCallSiteManifestUnchecked(source);
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 export const HASH_A = "a".repeat(64);
 export const blobStore = await createWorkflowTestBlobStore();
 export class HandoffInterceptStore extends DurableWorkflowStore {
@@ -324,8 +310,8 @@ export default defineWorkflow({
 });
 `;
 }
-export function compileTestWorkflow(source: string): string {
-  return compileWorkflowSource(source, sha256(source));
+export function compileTestWorkflow(source: string) {
+  return compileWorkflowSourceResult(source, sha256(source)).unwrap();
 }
 export function agentWorkflowSource(
   prompt = "inspect",
@@ -334,7 +320,7 @@ export function agentWorkflowSource(
   return workflowSource("agent", `return await agent(${JSON.stringify(prompt)}, ${options});`);
 }
 export function firstOperationId(source: string): string {
-  const callSite = parseWorkflowCallSiteManifest(compileTestWorkflow(source))[0];
+  const callSite = compileTestWorkflow(source).callSites[0];
   if (!callSite) throw new Error("Test workflow has no host call");
   return `wfop:${sha256(`root:${callSite.callSiteId}:0`).slice(0, 40)}`;
 }

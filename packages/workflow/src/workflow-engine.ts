@@ -61,7 +61,10 @@ import {
   type WorkflowSandboxRun,
   type WorkflowSandboxTerminationFailed,
 } from "./workflow-sandbox";
-import { compileWorkflowSourceResult } from "./workflow-source-compiler";
+import {
+  compileWorkflowSourceResult,
+  type CompiledWorkflowSource,
+} from "./workflow-source-compiler";
 import {
   adaptWorkflowArtifactResultToException,
   readWorkflowSourceArtifact,
@@ -451,7 +454,7 @@ export class WorkflowEngine {
       runClaimHeartbeatMs?: number;
       receiptPollMs?: number;
       loadSnapshot?: (revision: WorkflowRevision) => Promise<string>;
-      compileSource?: (source: string, sourceSha256: string) => string;
+      compileSource?: (source: string, sourceSha256: string) => CompiledWorkflowSource;
       beforePromptPublication?: (input: {
         requestId: string;
         runId: string;
@@ -893,7 +896,8 @@ export class WorkflowEngine {
     return await captureWorkflowExternal(() =>
       Promise.resolve(
         startWorkflowSandbox({
-          source: compiled,
+          source: compiled.source,
+          callSites: compiled.callSites,
           args: run.args,
           signal,
           reportFatalPanic: this.input.reportFatalError,

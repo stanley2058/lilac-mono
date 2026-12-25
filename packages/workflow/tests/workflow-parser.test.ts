@@ -3,10 +3,7 @@ import path from "node:path";
 
 import { sha256, validateWorkflowSourceUnchecked } from "../src/workflow-definition";
 import { loadWorkflowParser, locateWorkflowCallSites } from "../src/workflow-parser";
-import {
-  compileWorkflowSourceResult,
-  parseWorkflowCallSiteManifestUnchecked,
-} from "../src/workflow-source-compiler";
+import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
 function workflow(input: { before?: string; description?: string; body?: string } = {}) {
   return `import { defineWorkflow } from "@lilac/workflow";
@@ -96,10 +93,8 @@ describe("workflow parser", () => {
     const start = source.indexOf("agent(title");
     const callSiteId = `wfcs:${sha256(`${sourceSha256}:agent:${start}`).slice(0, 32)}`;
 
-    expect(parseWorkflowCallSiteManifestUnchecked(compiled).unwrap()).toEqual([
-      { kind: "agent", callSiteId },
-    ]);
-    expect(compiled).toContain(
+    expect(compiled.callSites).toEqual([{ kind: "agent", callSiteId }]);
+    expect(compiled.source).toContain(
       `const title = "é🌸"; return agent("${callSiteId}", title, { profile: "explore" });`,
     );
   });
