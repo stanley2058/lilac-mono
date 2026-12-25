@@ -652,7 +652,6 @@ describe.concurrent("preview reanchor behavior", () => {
     await out.abort("reanchor");
 
     expect(createdMessageIds.length).toBeGreaterThan(0);
-    expect(out.getFinalTextMode()).toBe("full");
     expect(deletedMessageIds).toEqual([]);
   });
 
@@ -698,21 +697,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const finalEdit = operations.filter((operation) => operation.kind === "edit").at(-1);
     expect(contentFromOptions(finalEdit?.options)).toBe(placeholder);
     expect(contentFromOptions(finalEdit?.options)).not.toBe("*Replying...*");
-  });
-
-  it("reports continuation final text mode for inline streams", () => {
-    const { client } = createFakeDiscordClient();
-
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
-
-    expect(out.getFinalTextMode()).toBe("continuation");
   });
 });
 

@@ -229,12 +229,6 @@ function guardOutputStream(
       return aborted;
     },
   };
-  if (stream.getFinalTextMode) {
-    const getFinalTextMode = stream.getFinalTextMode.bind(stream);
-    Object.defineProperty(guarded, "getFinalTextMode", {
-      value: getFinalTextMode,
-    });
-  }
   return guarded;
 }
 

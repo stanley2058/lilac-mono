@@ -2131,10 +2131,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       // lineage remains intact for follow-up steering turns.
     }
   }
-
-  getFinalTextMode(): "continuation" | "full" {
-    return this.isPreviewMode() ? "full" : "continuation";
-  }
 }
 
 export async function sendDiscordStyledMessage(params: {

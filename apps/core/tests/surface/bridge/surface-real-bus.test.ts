@@ -139,7 +139,6 @@ class RecordingAdapter extends SurfaceAdapterTestBase {
         this.aborted.resolve(reason);
         return Result.ok(undefined);
       },
-      getFinalTextMode: () => "full",
     };
     this.outputStarted.resolve();
     return Result.ok(stream);

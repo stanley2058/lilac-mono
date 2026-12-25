@@ -277,7 +277,7 @@ describe("descriptor-bound produced ref guard", () => {
     },
   );
 
-  it("forwards optional capabilities and output final-text mode through the facade", async () => {
+  it("forwards optional capabilities through the facade", async () => {
     const burstInputs: Array<Parameters<SurfaceCacheBurstProvider["burstCache"]>[0]> = [];
     let scopeRuns = 0;
     const raw = {
@@ -293,11 +293,6 @@ describe("descriptor-bound produced ref guard", () => {
         guildId: `guild:${channelId}`,
         parentChannelId: null,
       }),
-      startOutput: async () =>
-        Result.ok({
-          ...outputStream(),
-          getFinalTextMode: () => "full" as const,
-        }),
     } satisfies SurfaceAdapter &
       SurfaceCacheBurstProvider &
       SurfaceRequestReadScopeProvider &
@@ -321,10 +316,6 @@ describe("descriptor-bound produced ref guard", () => {
       guildId: "guild:channel",
       parentChannelId: null,
     });
-
-    const started = await guarded.startOutput(DISCORD_SESSION);
-    if (started.status === "error") throw started.error;
-    expect(started.value.getFinalTextMode?.()).toBe("full");
   });
 
   it("rejects every ref-bearing event variant before invoking an ingress consumer", async () => {

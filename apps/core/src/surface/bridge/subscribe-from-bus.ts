@@ -15,7 +15,6 @@ import { createLogger, env, formatTaggedErrorForLog } from "@stanley2058/lilac-u
 import type { Logger } from "@stanley2058/simple-module-logger";
 
 import type {
-  SurfaceFinalTextMode,
   SurfaceAdapter,
   SurfaceOutputPart,
   SurfaceOutputPartDisposition,
@@ -1136,7 +1135,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       ),
     );
     startupResources.output = out;
-    let finalTextMode: SurfaceFinalTextMode = out.getFinalTextMode?.() ?? "continuation";
     const recordOutputPartDisposition = (disposition: SurfaceOutputPartDisposition): void => {
       if (disposition === "visible" || disposition === "terminal") {
         streamShouldFinish = true;
@@ -1184,7 +1182,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         "start-output",
         await adapter.startOutput(sessionRef, buildStartOpts(nextReplyTo, streamToken)),
       );
-      finalTextMode = out.getFinalTextMode?.() ?? "continuation";
 
       if (!lane.replayStatus) return;
       if (typeof relayStream.reasoningStartedAtMs === "number") {
@@ -1360,7 +1357,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         "start-output",
         await adapter.startOutput(sessionRef, buildStartOpts(currentReplyTo, ++streamToken)),
       );
-      finalTextMode = out.getFinalTextMode?.() ?? "continuation";
     };
 
     const unlinkDiscardedFinishedOutputRefs = async (
@@ -1751,10 +1747,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   Math.min(relayStream.streamTextPrefixChars, finalText.length),
                 );
                 const isContinuationOnlyFinal = finalText.length < relayStream.totalTextChars;
-                const hasPriorLanePrefix = clampedStreamPrefixChars > 0;
-                const shouldUseFullLaneFinal = finalTextMode === "full" && !hasPriorLanePrefix;
                 let streamFinalText = finalText;
-                if (!shouldUseFullLaneFinal && !isContinuationOnlyFinal) {
+                if (!isContinuationOnlyFinal) {
                   streamFinalText = finalText.slice(clampedStreamPrefixChars);
                 }
 
