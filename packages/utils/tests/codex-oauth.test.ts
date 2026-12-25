@@ -8,6 +8,7 @@ import { Panic } from "better-result";
 
 import {
   clearCodexTokensResult,
+  CodexTokensWriteAndCleanupFailed,
   codexTokensCodecCases,
   decodeCodexTokens,
   exchangeCodeForTokensResult,
@@ -273,7 +274,7 @@ describe("Codex OAuth login", () => {
     expect(laterCleanupAttempts).toEqual(["unlink"]);
   });
 
-  it("preserves legacy write AggregateError ordering and external rejection identity", async () => {
+  it("keeps every write, cleanup and request failure cause", async () => {
     const writeFailure = new Error("write failed");
     const closeFailure = new Error("close failed");
     const unlinkFailure = new Error("unlink failed");
@@ -300,10 +301,9 @@ describe("Codex OAuth login", () => {
     } catch (cause) {
       caught = cause;
     }
-    expect(caught).toBeInstanceOf(AggregateError);
-    if (caught instanceof AggregateError) {
-      expect(caught.errors).toEqual([writeFailure, closeFailure, unlinkFailure]);
-    }
+    if (!CodexTokensWriteAndCleanupFailed.is(caught)) throw caught;
+    expect(caught.writeError.cause).toBe(writeFailure);
+    expect(caught.cleanupError.causes).toEqual([closeFailure, unlinkFailure]);
 
     const requestFailure = new Error("request failed");
     const exchanged = await exchangeCodeForTokensResult({
@@ -332,27 +332,15 @@ describe("Codex OAuth login", () => {
     const directory = await mkdtemp(path.join(tmpdir(), "codex-oauth-failure-"));
     const storagePath = path.join(directory, "codex.json");
     await mkdir(storagePath);
-    let caught: unknown;
     try {
-      await writeCodexTokens(
-        { type: "oauth", access: "access", refresh: "refresh", expires: 123 },
-        storagePath,
-      );
-    } catch (error) {
-      caught = error;
-    }
-    try {
-      expect(caught).toBeInstanceOf(Error);
-      if (!(caught instanceof Error)) throw new Error("Expected token write to fail");
-      expect(caught.constructor).toBe(Error);
-      expect(caught.message).toContain(storagePath);
-      expect(caught.cause).toBeDefined();
-      expect((await readdir(directory)).filter((file) => file.endsWith(".tmp"))).toEqual([]);
       const result = await writeCodexTokensResult(
         { type: "oauth", access: "access", refresh: "refresh", expires: 123 },
         storagePath,
       );
-      expect(result.status).toBe("error");
+      expect(result).toMatchObject({
+        error: { message: expect.stringContaining(storagePath), cause: expect.anything() },
+      });
+      expect((await readdir(directory)).filter((file) => file.endsWith(".tmp"))).toEqual([]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -484,9 +472,6 @@ describe("Codex OAuth login", () => {
       error: undefined,
       errorDescription: undefined,
     });
-    await expect(
-      login.exchange({ code: "manual", state: "wrong", pkceVerifier: login.pkce.verifier }),
-    ).rejects.toThrow("Invalid state");
     const invalidState = await login.exchangeResult({
       code: "manual",
       state: "wrong",
@@ -494,17 +479,17 @@ describe("Codex OAuth login", () => {
     });
     expect(invalidState.status).toBe("error");
     if (invalidState.status === "error") expect(invalidState.error.issue).toBe("invalid-state");
-    await expect(
-      login.exchange({ code: "manual", pkceVerifier: login.pkce.verifier }),
-    ).rejects.toThrow("Invalid state");
-    await login.exchange({
+    expect(
+      await login.exchangeResult({ code: "manual", pkceVerifier: login.pkce.verifier }),
+    ).toMatchObject({ error: { issue: "invalid-state" } });
+    await login.exchangeResult({
       callbackUrl: `${login.redirectUri}?code=manual&state=${login.state}`,
       pkceVerifier: login.pkce.verifier,
     });
     expect(writes).toHaveLength(1);
   });
 
-  it("preserves a caller token-write rejection through the legacy exchange", async () => {
+  it("reports a caller token-write rejection", async () => {
     const failure = new Error("caller write failed");
     const login = await startCodexOAuthLogin({
       callbackServer: "disabled",
@@ -514,7 +499,10 @@ describe("Codex OAuth login", () => {
       },
     });
 
-    await expect(login.exchange({ code: "code", state: login.state })).rejects.toBe(failure);
+    const exchanged = await login.exchangeResult({ code: "code", state: login.state });
+    expect(exchanged).toMatchObject({
+      error: { issue: "token-write", message: "caller write failed", cause: failure },
+    });
     await login.close();
   });
 
@@ -540,7 +528,7 @@ describe("Codex OAuth login", () => {
         writes.push(tokens);
       },
     });
-    const exchange = login.exchange({ code: "code", state: login.state });
+    const exchange = login.exchangeResult({ code: "code", state: login.state });
     await fetchStarted.promise;
 
     const close = login.close();
@@ -553,7 +541,9 @@ describe("Codex OAuth login", () => {
       }),
     );
 
-    await expect(exchange).rejects.toThrow("login closed");
+    expect(await exchange).toMatchObject({
+      error: { message: expect.stringContaining("login closed") },
+    });
     await close;
     expect(writes).toHaveLength(0);
   });
@@ -571,7 +561,7 @@ describe("Codex OAuth login", () => {
         writes.push(tokens);
       },
     });
-    const exchange = login.exchange({ code: "code", state: login.state });
+    const exchange = login.exchangeResult({ code: "code", state: login.state });
     await writeStarted.promise;
 
     let closeSettled = false;
@@ -583,7 +573,9 @@ describe("Codex OAuth login", () => {
 
     releaseWrite.resolve();
     await close;
-    await expect(exchange).rejects.toThrow("login closed");
+    expect(await exchange).toMatchObject({
+      error: { message: expect.stringContaining("login closed") },
+    });
     expect(writes).toHaveLength(1);
   });
 
@@ -594,11 +586,11 @@ describe("Codex OAuth login", () => {
       fetch: async () => response.promise,
       writeTokens: async () => {},
     });
-    const first = login.exchange({ code: "first", state: login.state });
+    const first = login.exchangeResult({ code: "first", state: login.state });
 
-    await expect(login.exchange({ code: "second", state: login.state })).rejects.toThrow(
-      "already in progress",
-    );
+    expect(await login.exchangeResult({ code: "second", state: login.state })).toMatchObject({
+      error: { message: expect.stringContaining("already in progress") },
+    });
     response.resolve(
       Response.json({
         id_token: jwt({}),
@@ -607,9 +599,9 @@ describe("Codex OAuth login", () => {
       }),
     );
     await first;
-    await expect(login.exchange({ code: "third", state: login.state })).rejects.toThrow(
-      "already completed",
-    );
+    expect(await login.exchangeResult({ code: "third", state: login.state })).toMatchObject({
+      error: { message: expect.stringContaining("already completed") },
+    });
     await login.close();
   });
 });

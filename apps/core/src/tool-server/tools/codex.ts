@@ -268,21 +268,10 @@ export class Codex implements ServerTool {
         );
       }
       const login = pending;
-      return (
-        await settleCapturedPromise(
-          Result.tryPromise({
-            try: () => login.exchange(payload),
-            catch: captureCodexFailure,
-          }),
-          (cause) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return codexFailure("denied", cause.message);
-          },
-        )
-      ).map((result) => {
-        if (pending === login) pending = null;
-        return { step: "exchange" as const, ...result };
-      });
+      const exchanged = await login.exchangeResult(payload);
+      if (exchanged.isErr()) return Result.err(codexFailure("denied", exchanged.error.message));
+      if (pending === login) pending = null;
+      return Result.ok({ step: "exchange" as const, ...exchanged.value });
     }
 
     if (callableId === "codex.status") {

@@ -695,7 +695,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["codex-oauth.ts", "parseJwtClaims", "signal"],
     ["codex-oauth.ts", "readCodexTokensResult", "signal"],
     ["codex-oauth.ts", "exchangeRefreshToken", "signal"],
-    ["codex-oauth.ts", "startCodexOAuthLogin.exchange", "signal"],
     ["codex-oauth.ts", "startCodexOAuthLogin.runExchangeResult", "signal"],
     ["codex-oauth.ts", "startCodexOAuthLogin", "signal"],
     ["codex-oauth.ts", "writeCodexTokens", "signal"],
