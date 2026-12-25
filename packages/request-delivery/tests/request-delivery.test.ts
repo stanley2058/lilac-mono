@@ -12,17 +12,7 @@ import {
   type BlobHandleV1,
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
-import {
-  createLilacBus,
-  lilacEventTypes,
-  type FetchOptions,
-  type PublishMessage,
-  type PublishOptions,
-  type RawBus,
-  type RawDeliveryHandler,
-  type RawMessageDecodeOutcome,
-  type SubscriptionOptions,
-} from "@stanley2058/lilac-event-bus";
+import { createLilacBus, lilacEventTypes, type RawBus } from "@stanley2058/lilac-event-bus";
 import { Result, type Result as ResultType } from "better-result";
 
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
@@ -62,13 +52,13 @@ async function memoryBlobStore(): Promise<BlobStore> {
   return resultValue(createMemoryBlobStore());
 }
 
-function createStore() {
+function createStore(dbPath = ":memory:") {
   return new SqliteRequestDeliveryStore<
     CorePreparedRequestEnvelope,
     CoreAcceptedRequestWork,
     CoreRequestOutputMetadata
   >({
-    dbPath: ":memory:",
+    dbPath,
     codecs: coreRequestDeliveryCodecs,
   });
 }
@@ -149,6 +139,51 @@ function publicationClaimMethods() {
   };
 }
 
+function prepareRequest(
+  store: ReturnType<typeof createStore>,
+  input: Parameters<typeof envelope>[0] & { readonly inputHandles?: readonly BlobHandleV1[] },
+): CorePreparedRequestEnvelope {
+  const preparedEnvelope = envelope(input);
+  value(
+    store.prepare({
+      requestDeliveryId: input.requestDeliveryId,
+      requestId: input.requestId,
+      envelope: preparedEnvelope,
+      inputHandles: input.inputHandles ?? [],
+      createdAt: 1,
+    }),
+  );
+  return preparedEnvelope;
+}
+
+function claimRawBus(onPublish: () => string): RawBus {
+  return {
+    publish: async () => ({ id: "ordinary-1", cursor: "ordinary-1" }),
+    acquireRequestPublicationClaim: async (requestDeliveryId) => ({
+      status: "acquired",
+      claim: { requestDeliveryId, token: crypto.randomUUID() },
+    }),
+    publishClaimedRequest: async () => {
+      const id = onPublish();
+      return { status: "published", receipt: { id, cursor: id } };
+    },
+    confirmRequestPublication: async () => "confirmed",
+    abandonRequestPublicationClaim: async () => "abandoned",
+    subscribe: async () =>
+      Result.ok({
+        done: Promise.resolve(Result.ok(undefined)),
+        stop: async () => Result.ok(undefined),
+      }),
+    fetch: async () => ({ messages: [] }),
+    close: async () => {},
+  };
+}
+
+async function close(store: ReturnType<typeof createStore>, blobs: BlobStore): Promise<void> {
+  store.close();
+  await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+}
+
 describe("durable request delivery", () => {
   test("hands retained input blobs to transcript ownership when the request ends", async () => {
     const store = createStore();
@@ -163,19 +198,12 @@ describe("durable request delivery", () => {
       );
       const ref = value(await blobs.resolve(upload.handle, { timeoutMs: 1_000 }));
       const id = crypto.randomUUID();
-      value(
-        store.prepare({
-          requestDeliveryId: id,
-          requestId: "retained",
-          envelope: envelope({
-            requestDeliveryId: id,
-            requestId: "retained",
-            handle: upload.handle,
-          }),
-          inputHandles: [upload.handle],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, {
+        requestDeliveryId: id,
+        requestId: "retained",
+        handle: upload.handle,
+        inputHandles: [upload.handle],
+      });
       let ownershipAvailable = false;
       const delivery = coordinator({
         store,
@@ -216,8 +244,7 @@ describe("durable request delivery", () => {
       );
     } finally {
       transcripts.close();
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      await close(store, blobs);
     }
   });
 
@@ -238,15 +265,7 @@ describe("durable request delivery", () => {
     for (const kind of ["completed", "cancelled", "abandoned"] as const) {
       const id = crypto.randomUUID();
       ids.set(kind, id);
-      value(
-        store.prepare({
-          requestDeliveryId: id,
-          requestId: kind,
-          envelope: envelope({ requestDeliveryId: id, requestId: kind }),
-          inputHandles: [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, { requestDeliveryId: id, requestId: kind });
       const pending = delivery.handleDelivery(id);
       expect(events.at(-1)).toBe(`start:${id}`);
       expect((await pending).disposition).toBe("accepted");
@@ -269,8 +288,7 @@ describe("durable request delivery", () => {
       await recovered.handleDelivery(id);
       expect(events).toHaveLength(count);
     }
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("releases presence inhibition when admission parks or recovery fails", async () => {
@@ -286,15 +304,7 @@ describe("durable request delivery", () => {
         active.delete(id);
       },
     };
-    value(
-      store.prepare({
-        requestDeliveryId: id,
-        requestId: "parked",
-        envelope: envelope({ requestDeliveryId: id, requestId: "parked" }),
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId: id, requestId: "parked" });
     const parked = new RequestDeliveryCoordinator({
       store,
       blobStore: blobs,
@@ -347,8 +357,7 @@ describe("durable request delivery", () => {
     expect((await delivery.handleDelivery(id)).disposition).toBe("park");
     expect(active.has(id)).toBe(true);
     load.mockRestore();
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("routes every cmd.request on the Core bus through a prepared record", async () => {
@@ -358,47 +367,11 @@ describe("durable request delivery", () => {
     const requestDeliveryId = crypto.randomUUID();
     let observedPrepared = false;
     let publishedCount = 0;
-    const raw: RawBus = {
-      async publish<TData>(_message: PublishMessage<TData>, _options: PublishOptions) {
-        return { id: "ordinary-1", cursor: "ordinary-1" };
-      },
-      async acquireRequestPublicationClaim(requestDeliveryId) {
-        return {
-          status: "acquired",
-          claim: { requestDeliveryId, token: crypto.randomUUID() },
-        };
-      },
-      async publishClaimedRequest() {
-        publishedCount += 1;
-        observedPrepared = value(store.load(requestDeliveryId)).state === "prepared";
-        return {
-          status: "published",
-          receipt: { id: "100-0", cursor: "100-0" },
-        };
-      },
-      async confirmRequestPublication() {
-        return "confirmed";
-      },
-      async abandonRequestPublicationClaim() {
-        return "abandoned";
-      },
-      async subscribe(_topic: string, _options: SubscriptionOptions, _handler: RawDeliveryHandler) {
-        return Result.ok({
-          done: Promise.resolve(Result.ok(undefined)),
-          stop: async () => Result.ok(undefined),
-        });
-      },
-      async fetch(
-        _topic: string,
-        _options: FetchOptions,
-      ): Promise<{
-        messages: Array<{ msg: RawMessageDecodeOutcome; cursor: string }>;
-        next?: string;
-      }> {
-        return { messages: [] };
-      },
-      async close() {},
-    };
+    const raw = claimRawBus(() => {
+      publishedCount += 1;
+      observedPrepared = value(store.load(requestDeliveryId)).state === "prepared";
+      return "100-0";
+    });
     const transportBus = createLilacBus(raw);
     const durableBus = createDurableCoreRequestBus({
       transportBus,
@@ -435,8 +408,7 @@ describe("durable request delivery", () => {
       },
     );
     expect(publishedCount).toBe(1);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("publishes active cancel, steer, interrupt, and workflow controls with one request ID", async () => {
@@ -444,38 +416,10 @@ describe("durable request delivery", () => {
     const blobs = await memoryBlobStore();
     const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
     let publishedCount = 0;
-    const raw: RawBus = {
-      async publish() {
-        return { id: "ordinary-1", cursor: "ordinary-1" };
-      },
-      async acquireRequestPublicationClaim(requestDeliveryId) {
-        return {
-          status: "acquired",
-          claim: { requestDeliveryId, token: crypto.randomUUID() },
-        };
-      },
-      async publishClaimedRequest() {
-        publishedCount += 1;
-        const id = `${publishedCount}-0`;
-        return { status: "published", receipt: { id, cursor: id } };
-      },
-      async confirmRequestPublication() {
-        return "confirmed";
-      },
-      async abandonRequestPublicationClaim() {
-        return "abandoned";
-      },
-      async subscribe() {
-        return Result.ok({
-          done: Promise.resolve(Result.ok(undefined)),
-          stop: async () => Result.ok(undefined),
-        });
-      },
-      async fetch() {
-        return { messages: [] };
-      },
-      async close() {},
-    };
+    const raw = claimRawBus(() => {
+      publishedCount += 1;
+      return `${publishedCount}-0`;
+    });
     const transportBus = createLilacBus(raw);
     const durableBus = createDurableCoreRequestBus({
       transportBus,
@@ -567,8 +511,7 @@ describe("durable request delivery", () => {
       ).requestDeliveryId,
     ).toBe(deliveries[0]!.requestDeliveryId);
     await resultValue(output.completion);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("prepares before publication and recovers an ambiguous publication idempotently", async () => {
@@ -611,8 +554,7 @@ describe("durable request delivery", () => {
     const durable = value(store.load(requestDeliveryId));
     expect(durable.state).toBe("prepared");
     expect(durable.publication?.streamId).toBe("100-0");
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("waits for publication claims that a killed process left behind", async () => {
@@ -621,22 +563,13 @@ describe("durable request delivery", () => {
       const blobs = await memoryBlobStore();
       await using _handles = {
         async [Symbol.asyncDispose]() {
-          store.close();
-          await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+          await close(store, blobs);
         },
       };
       const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
       for (const requestId of ["request-1", "request-2"]) {
         const requestDeliveryId = crypto.randomUUID();
-        value(
-          store.prepare({
-            requestDeliveryId,
-            requestId,
-            envelope: envelope({ requestDeliveryId, requestId }),
-            inputHandles: [],
-            createdAt: 1,
-          }),
-        );
+        prepareRequest(store, { requestDeliveryId, requestId });
       }
       const claims = publicationClaimMethods();
       const waits: number[] = [];
@@ -776,8 +709,7 @@ describe("durable request delivery", () => {
           recordedAt: 3,
         }).status,
       ).toBe("error");
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      await close(store, blobs);
     }
   });
 
@@ -831,8 +763,7 @@ describe("durable request delivery", () => {
     );
     expect(reconciled.status).toBe("already-published");
     expect(publications).toBe(1);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("retains live input ownership when the same delivery retries after acceptance", async () => {
@@ -847,20 +778,12 @@ describe("durable request delivery", () => {
     const reference = await resultValue(upload.completion);
     const requestDeliveryId = crypto.randomUUID();
     const requestId = "request-accepted-producer-retry";
-    const preparedEnvelope = envelope({
+    const preparedEnvelope = prepareRequest(store, {
       requestDeliveryId,
       requestId,
       handle: upload.handle,
+      inputHandles: [upload.handle],
     });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId,
-        envelope: preparedEnvelope,
-        inputHandles: [upload.handle],
-        createdAt: 1,
-      }),
-    );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     expect((await delivery.handleDelivery(requestDeliveryId)).disposition).toBe("accepted");
     let publications = 0;
@@ -890,8 +813,7 @@ describe("durable request delivery", () => {
       state: "accepted",
       inputReferences: [reference],
     });
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("deletes durable input handles when the prepared-record write fails", async () => {
@@ -933,8 +855,7 @@ describe("durable request delivery", () => {
     expect(prepared.status).toBe("error");
     expect(publishCalls).toBe(0);
     expect((await blobs.resolve(upload.handle, { timeoutMs: 1_000 })).status).toBe("error");
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("resolves handles before validation and commits accepted redelivery before blob access", async () => {
@@ -1005,8 +926,7 @@ describe("durable request delivery", () => {
     });
     expect(resolveCalls).toBe(1);
     expect(openCalls).toBe(1);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("terminalizes instead of accepting when a resolved blob fails its verified read", async () => {
@@ -1020,20 +940,12 @@ describe("durable request delivery", () => {
     );
     await resultValue(upload.completion);
     const requestDeliveryId = crypto.randomUUID();
-    const preparedEnvelope = envelope({
+    prepareRequest(store, {
       requestDeliveryId,
       requestId: "request-corrupt-input",
       handle: upload.handle,
+      inputHandles: [upload.handle],
     });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-corrupt-input",
-        envelope: preparedEnvelope,
-        inputHandles: collectCoreRequestInputHandles(preparedEnvelope),
-        createdAt: 1,
-      }),
-    );
 
     let openCalls = 0;
     const corruptBlobs: Pick<BlobStore, "resolve" | "open" | "delete"> = {
@@ -1081,8 +993,7 @@ describe("durable request delivery", () => {
       });
     }
 
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("uses one 60 second resolve budget and terminalizes a timed-out delivery", async () => {
@@ -1092,20 +1003,12 @@ describe("durable request delivery", () => {
       version: 1,
       objectId: "b1_11111111111111111111111111111111",
     } as const;
-    const preparedEnvelope = envelope({
+    prepareRequest(store, {
       requestDeliveryId,
       requestId: "request-3",
       handle,
+      inputHandles: [handle],
     });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-3",
-        envelope: preparedEnvelope,
-        inputHandles: [handle],
-        createdAt: 1,
-      }),
-    );
     let observedTimeout = 0;
     const blobPort: Pick<BlobStore, "resolve" | "open" | "delete"> = {
       async resolve(target, options) {
@@ -1167,20 +1070,12 @@ describe("durable request delivery", () => {
       version: 1,
       objectId: "b1_22222222222222222222222222222222",
     } as const;
-    const preparedEnvelope = envelope({
+    prepareRequest(store, {
       requestDeliveryId,
       requestId: "request-upload-failed",
       handle,
+      inputHandles: [handle],
     });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-upload-failed",
-        envelope: preparedEnvelope,
-        inputHandles: [handle],
-        createdAt: 1,
-      }),
-    );
     const errors: Array<{ message: string; context: Record<string, unknown> }> = [];
     const delivery = coordinator({
       store,
@@ -1234,19 +1129,7 @@ describe("durable request delivery", () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
     const requestDeliveryId = crypto.randomUUID();
-    const preparedEnvelope = envelope({
-      requestDeliveryId,
-      requestId: "request-4",
-    });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-4",
-        envelope: preparedEnvelope,
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId: "request-4" });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
     value(
@@ -1265,32 +1148,17 @@ describe("durable request delivery", () => {
     const afterCommit = value(await delivery.maintain({ now: 10 }));
     expect(afterCommit.tombstonesDeleted).toBe(1);
     expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("keeps a publication receipt after its record is deleted and the store reopens", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-receipts-"));
     const dbPath = path.join(directory, "deliveries.db");
-    const open = () =>
-      new SqliteRequestDeliveryStore<
-        CorePreparedRequestEnvelope,
-        CoreAcceptedRequestWork,
-        CoreRequestOutputMetadata
-      >({ dbPath, codecs: coreRequestDeliveryCodecs });
     const blobs = await memoryBlobStore();
-    const store = open();
+    const store = createStore(dbPath);
     const requestDeliveryId = crypto.randomUUID();
     const requestId = "request-receipt";
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId,
-        envelope: envelope({ requestDeliveryId, requestId }),
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId });
     expect(value(store.hasReceipt(requestDeliveryId))).toBe(false);
     value(store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }));
     expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
@@ -1309,7 +1177,7 @@ describe("durable request delivery", () => {
     expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
     store.close();
 
-    const reopened = open();
+    const reopened = createStore(dbPath);
     const restarted = coordinator({ store: reopened, blobStore: blobs });
     expect(value(reopened.hasReceipt(requestDeliveryId))).toBe(true);
     const retained = value(
@@ -1322,8 +1190,7 @@ describe("durable request delivery", () => {
     );
     expect(expired.receiptsDeleted).toBe(1);
     expect(value(reopened.hasReceipt(requestDeliveryId))).toBe(false);
-    reopened.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(reopened, blobs);
     rmSync(directory, { recursive: true, force: true });
   });
 
@@ -1331,19 +1198,10 @@ describe("durable request delivery", () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
     const requestDeliveryId = crypto.randomUUID();
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-accepted-first",
-        envelope: envelope({ requestDeliveryId, requestId: "request-accepted-first" }),
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId: "request-accepted-first" });
     await coordinator({ store, blobStore: blobs, now: () => 2 }).handleDelivery(requestDeliveryId);
     expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("accepts a lagging fanout commit after terminal tombstone cleanup", async () => {
@@ -1352,16 +1210,7 @@ describe("durable request delivery", () => {
     const requestDeliveryId = crypto.randomUUID();
     const requestId = "request-lagging-fanout";
     const streamId = "100-0";
-    const preparedEnvelope = envelope({ requestDeliveryId, requestId });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId,
-        envelope: preparedEnvelope,
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    const preparedEnvelope = prepareRequest(store, { requestDeliveryId, requestId });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
     value(
@@ -1408,8 +1257,7 @@ describe("durable request delivery", () => {
     );
 
     expect(value(observed)).toBeUndefined();
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("exhausts recovery pages without a published prefix starving later work", async () => {
@@ -1418,18 +1266,7 @@ describe("durable request delivery", () => {
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     const preparedIds = Array.from({ length: 105 }, () => crypto.randomUUID()).toSorted();
     for (const [index, requestDeliveryId] of preparedIds.entries()) {
-      value(
-        store.prepare({
-          requestDeliveryId,
-          requestId: `prepared-${index}`,
-          envelope: envelope({
-            requestDeliveryId,
-            requestId: `prepared-${index}`,
-          }),
-          inputHandles: [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, { requestDeliveryId, requestId: `prepared-${index}` });
     }
     for (const requestDeliveryId of preparedIds.slice(0, 12)) {
       value(
@@ -1465,18 +1302,7 @@ describe("durable request delivery", () => {
 
     const acceptedIds = Array.from({ length: 105 }, () => crypto.randomUUID()).toSorted();
     for (const [index, requestDeliveryId] of acceptedIds.entries()) {
-      value(
-        store.prepare({
-          requestDeliveryId,
-          requestId: `accepted-${index}`,
-          envelope: envelope({
-            requestDeliveryId,
-            requestId: `accepted-${index}`,
-          }),
-          inputHandles: [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, { requestDeliveryId, requestId: `accepted-${index}` });
       await delivery.handleDelivery(requestDeliveryId);
     }
     const resumed: string[] = [];
@@ -1491,31 +1317,18 @@ describe("durable request delivery", () => {
     );
     expect(acceptedSummary.resumed).toBe(105);
     expect(resumed.toSorted()).toEqual(acceptedIds);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("reports an undecodable accepted record and still recovers the rest", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-bad-record-"));
     const dbPath = path.join(directory, "deliveries.db");
-    const store = new SqliteRequestDeliveryStore<
-      CorePreparedRequestEnvelope,
-      CoreAcceptedRequestWork,
-      CoreRequestOutputMetadata
-    >({ dbPath, codecs: coreRequestDeliveryCodecs });
+    const store = createStore(dbPath);
     const blobs = await memoryBlobStore();
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     const ids = Array.from({ length: 5 }, () => crypto.randomUUID()).toSorted();
     for (const [index, requestDeliveryId] of ids.entries()) {
-      value(
-        store.prepare({
-          requestDeliveryId,
-          requestId: `accepted-${index}`,
-          envelope: envelope({ requestDeliveryId, requestId: `accepted-${index}` }),
-          inputHandles: [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, { requestDeliveryId, requestId: `accepted-${index}` });
       await delivery.handleDelivery(requestDeliveryId);
     }
     const corrupt = new Database(dbPath);
@@ -1547,8 +1360,7 @@ describe("durable request delivery", () => {
       inspect.close();
       expect(row?.state).toBe("accepted");
     } finally {
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      await close(store, blobs);
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -1556,11 +1368,7 @@ describe("durable request delivery", () => {
   test("tells the state of a request without reading the request", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-state-"));
     const dbPath = path.join(directory, "deliveries.db");
-    const store = new SqliteRequestDeliveryStore<
-      CorePreparedRequestEnvelope,
-      CoreAcceptedRequestWork,
-      CoreRequestOutputMetadata
-    >({ dbPath, codecs: coreRequestDeliveryCodecs });
+    const store = createStore(dbPath);
     const blobs = await memoryBlobStore();
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     const requestDeliveryId = crypto.randomUUID();
@@ -1571,15 +1379,7 @@ describe("durable request delivery", () => {
       expect(missing.match({ ok: () => null, err: (error) => error._tag })).toBe(
         "RequestDeliveryNotFound",
       );
-      value(
-        store.prepare({
-          requestDeliveryId,
-          requestId,
-          envelope: envelope({ requestDeliveryId, requestId }),
-          inputHandles: [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, { requestDeliveryId, requestId });
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "prepared" });
       expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
       await delivery.handleDelivery(requestDeliveryId);
@@ -1599,8 +1399,7 @@ describe("durable request delivery", () => {
       expect(value(store.listUnfinishedRequestIds())).toEqual([]);
     } finally {
       database.close();
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      await close(store, blobs);
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -1608,11 +1407,7 @@ describe("durable request delivery", () => {
   test("skips and logs undecodable prepared and cleanup records", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-bad-start-"));
     const dbPath = path.join(directory, "deliveries.db");
-    const store = new SqliteRequestDeliveryStore<
-      CorePreparedRequestEnvelope,
-      CoreAcceptedRequestWork,
-      CoreRequestOutputMetadata
-    >({ dbPath, codecs: coreRequestDeliveryCodecs });
+    const store = createStore(dbPath);
     const blobs = await memoryBlobStore();
     const errors: unknown[] = [];
     const delivery = coordinator({
@@ -1634,15 +1429,12 @@ describe("durable request delivery", () => {
             }),
           )
         : undefined;
-      value(
-        store.prepare({
-          requestDeliveryId,
-          requestId,
-          envelope: envelope({ requestDeliveryId, requestId, handle: upload?.handle }),
-          inputHandles: upload ? [upload.handle] : [],
-          createdAt: 1,
-        }),
-      );
+      prepareRequest(store, {
+        requestDeliveryId,
+        requestId,
+        handle: upload?.handle,
+        inputHandles: upload ? [upload.handle] : [],
+      });
       return requestDeliveryId;
     };
     const prepared: string[] = [];
@@ -1694,8 +1486,7 @@ describe("durable request delivery", () => {
       expect(maintained).toMatchObject({ inputObjectsDeleted: 1, failures: [] });
       expect(errors).toEqual([prepared[1], ended[0]]);
     } finally {
-      store.close();
-      await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+      await close(store, blobs);
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -1706,15 +1497,7 @@ describe("durable request delivery", () => {
     const requestDeliveryId = crypto.randomUUID();
     const originalRequestId = "request-model-control";
     const aliasRequestId = "request-model-control:projected-run";
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: originalRequestId,
-        envelope: envelope({ requestDeliveryId, requestId: originalRequestId }),
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId: originalRequestId });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     const accepted = await delivery.handleDelivery(requestDeliveryId);
     if (accepted.disposition !== "accepted") throw new Error("expected accepted work");
@@ -1779,27 +1562,14 @@ describe("durable request delivery", () => {
     );
     expect(resumed).toEqual([aliasRequestId]);
     await resultValue(outputUpload.completion);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("keeps output durable through the final Redis replay deadline", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
     const requestDeliveryId = crypto.randomUUID();
-    const preparedEnvelope = envelope({
-      requestDeliveryId,
-      requestId: "request-5",
-    });
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId: "request-5",
-        envelope: preparedEnvelope,
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId: "request-5" });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
 
@@ -1842,8 +1612,7 @@ describe("durable request delivery", () => {
         err: () => true,
       }),
     ).toBe(true);
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 
   test("uses a terminal journal head as execution authority without resuming the agent", async () => {
@@ -1851,15 +1620,7 @@ describe("durable request delivery", () => {
     const blobs = await memoryBlobStore();
     const requestDeliveryId = crypto.randomUUID();
     const requestId = "request-terminal-journal-recovery";
-    value(
-      store.prepare({
-        requestDeliveryId,
-        requestId,
-        envelope: envelope({ requestDeliveryId, requestId }),
-        inputHandles: [],
-        createdAt: 1,
-      }),
-    );
+    prepareRequest(store, { requestDeliveryId, requestId });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
     let resumes = 0;
@@ -1893,7 +1654,6 @@ describe("durable request delivery", () => {
       outcome: { kind: "completed", code: "journal-terminal" },
       finalReplayDeadline: 5_000,
     });
-    store.close();
-    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+    await close(store, blobs);
   });
 });
