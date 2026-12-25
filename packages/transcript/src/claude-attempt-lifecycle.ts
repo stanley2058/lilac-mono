@@ -56,17 +56,9 @@ export class CoreClaudeAttemptLifecycle {
       readonly prune: () => void;
     },
   ): ResultType<TAttempt, CoreClaudeAttemptMutationError> {
-    const decision = proof
-      .readBinding()
-      .match<
-        | { readonly kind: "binding"; readonly binding: TBinding | null }
-        | { readonly kind: "error"; readonly error: CoreClaudeBindingReadError }
-      >({
-        ok: (binding) => ({ kind: "binding", binding }),
-        err: (error) => ({ kind: "error", error }),
-      });
-    if (decision.kind === "error") return Result.err(decision.error);
-    const binding = decision.binding;
+    const bindingRead = proof.readBinding();
+    if (bindingRead.isErr()) return Result.err(bindingRead.error);
+    const binding = bindingRead.value;
     const bindingChanged =
       input.expectedBindingRevision === null
         ? binding !== null
@@ -94,18 +86,11 @@ export class CoreClaudeAttemptLifecycle {
         this.kind === "named"
           ? `named-active:${input.requestClient}:${input.lilacSessionId}:${input.providerId}`
           : `primary-active:${input.lilacSessionId}:${input.providerId}`,
-    }).match<
-      | { readonly kind: "count"; readonly count: number }
-      | { readonly kind: "error"; readonly error: TranscriptTransactionConflict }
-    >({
-      ok: (value) => ({ kind: "count", count: value.value.count }),
-      err: (error) => ({
-        kind: "error",
-        error: this.conflict("publication-verification-failed", error.message),
-      }),
     });
-    if (count.kind === "error") return Result.err(count.error);
-    if (count.count >= ACTIVE_ATTEMPT_LIMIT) {
+    if (count.isErr()) {
+      return Result.err(this.conflict("publication-verification-failed", count.error.message));
+    }
+    if (count.value.value.count >= ACTIVE_ATTEMPT_LIMIT) {
       return Result.err(
         this.conflict(
           "attempt-not-retained",

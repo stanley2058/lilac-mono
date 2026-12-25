@@ -1172,6 +1172,38 @@ describe("CoreResourceService", () => {
     await closeFixture(resources.service, resources.blobStore);
   });
 
+  test("reports a store failure while materializing as an unavailable lookup", async () => {
+    const resources = await fixture({
+      bytes: new TextEncoder().encode("new"),
+      filename: "note.txt",
+      declaredMediaType: "text/plain",
+      limits: { modelInlineMaxBytes: 1 },
+    });
+    const { store } = resources;
+    const loadRecord = store.getRetained.bind(store);
+    let lookups = 0;
+    store.getRetained = (resourceId) => {
+      lookups += 1;
+      if (lookups === 1) return loadRecord(resourceId);
+      return Result.err(
+        new ResourceStoreFailure({ operation: "get-retained-resource", message: "busy" }),
+      );
+    };
+
+    const error = failure(
+      await resources.service.materialize(resources.descriptor.uri, {
+        targetDirectory: tmpdir(),
+        maxBytes: 10,
+      }),
+    );
+    expect(error).toMatchObject({
+      _tag: "ResourceCacheUnavailable",
+      message: "Resource lookup is unavailable",
+    });
+
+    await closeFixture(resources.service, resources.blobStore);
+  });
+
   test("uses exclusive materialization without overwriting", async () => {
     const resources = await fixture({
       bytes: new TextEncoder().encode("new"),

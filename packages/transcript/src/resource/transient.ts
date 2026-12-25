@@ -155,20 +155,6 @@ function artifactFailure(uri: string, error: ToolResultArtifactError): ResourceA
   });
 }
 
-function readDecision(
-  result: ResultType<ToolResultArtifactRead, ToolResultArtifactError>,
-):
-  | { readonly kind: "read"; readonly read: ToolResultArtifactRead }
-  | { readonly kind: "error"; readonly error: ToolResultArtifactError } {
-  return result.match<
-    | { readonly kind: "read"; readonly read: ToolResultArtifactRead }
-    | { readonly kind: "error"; readonly error: ToolResultArtifactError }
-  >({
-    ok: (read) => ({ kind: "read" as const, read }),
-    err: (error) => ({ kind: "error" as const, error }),
-  });
-}
-
 async function cleanupOwnedFile(path: string): Promise<Error | null> {
   const removed = await Result.tryPromise({
     try: () => fs.rm(path, { force: true }),
@@ -232,22 +218,18 @@ async function readTransientResourceContent(input: {
     );
   }
 
-  const read = readDecision(
-    await input.store.read(input.uri, input.scopeId, {
-      maxBytes: input.maxBytes,
-      ...(input.signal ? { signal: input.signal } : {}),
-    }),
-  );
-  if (read.kind === "error") {
-    return Result.err(artifactFailure(input.uri, read.error));
-  }
-  if (read.read.bytes > input.maxBytes) {
+  const read = await input.store.read(input.uri, input.scopeId, {
+    maxBytes: input.maxBytes,
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  if (read.isErr()) return Result.err(artifactFailure(input.uri, read.error));
+  if (read.value.bytes > input.maxBytes) {
     return Result.err(
       new ResourceTooLarge({
         uri: input.uri,
         limit: input.maxBytes,
         limitKind: "operation",
-        reportedBytes: read.read.bytes,
+        reportedBytes: read.value.bytes,
         message: `Resource exceeds the ${input.maxBytes}-byte limit`,
       }),
     );
@@ -264,7 +246,7 @@ async function readTransientResourceContent(input: {
   return Result.ok({
     filename: `tool-result-${artifactId.replaceAll("-", "").slice(0, 8)}.txt`,
     mimeType: "text/plain",
-    data: Buffer.from(read.read.content, "utf8"),
+    data: Buffer.from(read.value.content, "utf8"),
   });
 }
 
@@ -277,42 +259,28 @@ async function materializeTransientResource(input: {
   readonly signal?: AbortSignal;
 }): Promise<ResultType<MaterializedResource, ResourceAccessError>> {
   const content = await readTransientResourceContent(input);
-  const contentDecision = content.match<
-    | { readonly kind: "content"; readonly value: TransientResourceContent }
-    | { readonly kind: "error"; readonly error: ResourceAccessError }
-  >({
-    ok: (value) => ({ kind: "content", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (contentDecision.kind === "error") return Result.err(contentDecision.error);
+  if (content.isErr()) return Result.err(content.error);
 
-  const destination = join(input.targetDirectory, contentDecision.value.filename);
+  const destination = join(input.targetDirectory, content.value.filename);
   const opened = await Result.tryPromise({
     try: () => fs.open(destination, "wx", 0o600),
     catch: captureFileFailure,
   });
-  const openDecision = opened.match<
-    | { readonly kind: "opened"; readonly handle: Awaited<ReturnType<typeof fs.open>> }
-    | { readonly kind: "error"; readonly error: Error | Panic }
-  >({
-    ok: (handle) => ({ kind: "opened", handle }),
-    err: ({ cause }) => ({ kind: "error", error: cause }),
-  });
-  if (openDecision.kind === "error") {
-    return Result.err(transientResourceOpenFailure(input.uri, destination, openDecision.error));
+  if (opened.isErr()) {
+    return Result.err(transientResourceOpenFailure(input.uri, destination, opened.error.cause));
   }
 
   const written = await Result.tryPromise({
     try: () =>
-      openDecision.handle.writeFile(
-        contentDecision.value.data,
+      opened.value.writeFile(
+        content.value.data,
         input.signal ? { signal: input.signal } : undefined,
       ),
     catch: captureFileFailure,
   });
   const writeFailure = capturedFailure(written);
   const closed = await Result.tryPromise({
-    try: () => openDecision.handle.close(),
+    try: () => opened.value.close(),
     catch: captureFileFailure,
   });
   const closeFailure = capturedFailure(closed);
@@ -331,10 +299,10 @@ async function materializeTransientResource(input: {
   return Result.ok({
     uri: input.uri,
     path: destination,
-    filename: contentDecision.value.filename,
-    mimeType: contentDecision.value.mimeType,
-    bytes: contentDecision.value.data.byteLength,
-    sha256: createHash("sha256").update(contentDecision.value.data).digest("hex"),
+    filename: content.value.filename,
+    mimeType: content.value.mimeType,
+    bytes: content.value.data.byteLength,
+    sha256: createHash("sha256").update(content.value.data).digest("hex"),
   });
 }
 

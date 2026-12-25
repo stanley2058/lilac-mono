@@ -244,15 +244,9 @@ function collectStoredResourceIds(
         }),
     );
   const addUri = (uri: string): ResourceStoreFailure | null => {
-    const parsed = parseUri(uri).match<
-      | { readonly kind: "resource"; readonly resourceId: ResourceId }
-      | { readonly kind: "error"; readonly error: ResourceStoreFailure }
-    >({
-      ok: (resourceId) => ({ kind: "resource", resourceId }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (parsed.kind === "error") return parsed.error;
-    resourceIds.add(parsed.resourceId);
+    const parsed = parseUri(uri);
+    if (parsed.isErr()) return parsed.error;
+    resourceIds.add(parsed.value);
     return null;
   };
   for (const message of messages) {
@@ -1297,14 +1291,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             );
           }
           const references = this.replaceTranscriptResourceReferences(input.requestId, resourceIds);
-          const referenceDecision = references.match<
-            | { readonly kind: "retained" }
-            | { readonly kind: "error"; readonly error: ResourceStoreFailure }
-          >({
-            ok: () => ({ kind: "retained" }),
-            err: (error) => ({ kind: "error", error }),
-          });
-          if (referenceDecision.kind === "error") return Result.err(referenceDecision.error);
+          if (references.isErr()) return Result.err(references.error);
           for (const reference of blobReferences) {
             const retained = this.ensureTranscriptOwnedBlob(reference);
             if (retained.isErr()) return Result.err(retained.error);
@@ -1312,21 +1299,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           this.replaceTranscriptBlobReferences(input.requestId, blobReferences);
           if (preparedLineage) {
             const lineage = this.saveCorePrimaryLineageManifestInTransaction(preparedLineage);
-            const lineageDecision = lineage.match<
-              | { readonly kind: "saved" }
-              | {
-                  readonly kind: "error";
-                  readonly error:
-                    | TranscriptTransactionPersistenceFailure
-                    | TranscriptTransactionConflict
-                    | CoreOwnedBlobIntegrityError
-                    | TranscriptStoreReadError;
-                }
-            >({
-              ok: () => ({ kind: "saved" }),
-              err: (error) => ({ kind: "error", error }),
-            });
-            if (lineageDecision.kind === "error") return Result.err(lineageDecision.error);
+            if (lineage.isErr()) return Result.err(lineage.error);
           }
           return Result.ok([]);
         };
@@ -1353,36 +1326,18 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           )
           .get(input.requestId);
         if (!existing) return persist();
-        const existingTranscriptDecision = decodeTranscriptRow({
+        const decodedExisting = decodeTranscriptRow({
           row: existing,
           schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-        })
-          .mapError(deferTranscriptPersistenceFailure)
-          .match<
-            | {
-                readonly kind: "error";
-                readonly error: TranscriptTransactionPersistenceFailure;
-              }
-            | {
-                readonly kind: "decoded";
-                readonly value: DecodedTranscriptRow;
-              }
-          >({
-            err: (error) => ({ kind: "error", error }),
-            ok: (decoded) => ({ kind: "decoded", value: decoded.value }),
-          });
-        if (existingTranscriptDecision.kind === "error") {
-          return Result.err(existingTranscriptDecision.error);
-        }
+        }).mapError(deferTranscriptPersistenceFailure);
+        if (decodedExisting.isErr()) return Result.err(decodedExisting.error);
+        const existingTranscript = decodedExisting.value.value;
         const retainedByLineage = Boolean(
           (digestIsRetained &&
             (existing.transcript_digest !== transcriptDigest ||
-              !isDeepStrictEqual(
-                existingTranscriptDecision.value.loadedCatalogIds,
-                loadedCatalogIds,
-              ))) ||
+              !isDeepStrictEqual(existingTranscript.loadedCatalogIds, loadedCatalogIds))) ||
           (requestMetadataIsRetained &&
-            !isDeepStrictEqual(existingTranscriptDecision.value.providerState, providerState)),
+            !isDeepStrictEqual(existingTranscript.providerState, providerState)),
         );
         if (retainedByLineage) {
           return Result.err(
@@ -1617,14 +1572,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         )
         .get(resourceId),
     );
-    const decision = read.match<
-      | { readonly kind: "row"; readonly row: PersistedResourceRecordRow | null }
-      | { readonly kind: "error" }
-    >({
-      ok: (row) => ({ kind: "row", row }),
-      err: () => ({ kind: "error" }),
-    });
-    if (decision.kind === "error") {
+    if (read.isErr()) {
       return Result.err(
         new ResourceStoreFailure({
           operation: "get-retained-resource",
@@ -1632,8 +1580,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         }),
       );
     }
-    if (decision.row === null) return Result.ok(null);
-    return this.decodeResourceRecord(decision.row, "get-retained-resource");
+    if (read.value === null) return Result.ok(null);
+    return this.decodeResourceRecord(read.value, "get-retained-resource");
   }
 
   compareAndSwapCache(inputValue: {
@@ -1868,14 +1816,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         )
         .all(input.limit),
     );
-    const decision = read.match<
-      | { readonly kind: "rows"; readonly rows: readonly PersistedResourceRecordRow[] }
-      | { readonly kind: "error" }
-    >({
-      ok: (rows) => ({ kind: "rows", rows }),
-      err: () => ({ kind: "error" }),
-    });
-    if (decision.kind === "error") {
+    if (read.isErr()) {
       return Result.err(
         new ResourceStoreFailure({
           operation: "list-unretained-resources",
@@ -1884,7 +1825,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       );
     }
     const decodedRows: ResultType<ResourceRecordV1, ResourceStoreFailure>[] = [];
-    for (const row of decision.rows) {
+    for (const row of read.value) {
       decodedRows.push(this.decodeResourceRecord(row, "list-unretained-resources"));
     }
     return Result.all(decodedRows);
@@ -3177,21 +3118,16 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
       recordId: row.resource_id,
     });
-    const decision = decoded.match<
-      | { readonly kind: "record"; readonly record: ResourceRecordV1 }
-      | { readonly kind: "error"; readonly error: PersistedDataError }
-    >({
-      ok: (value) => ({ kind: "record", record: value.value }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (decision.kind === "record") return Result.ok(decision.record);
-    this.reportPersistenceError(decision.error);
-    return Result.err(
-      new ResourceStoreFailure({
-        operation,
-        message: "Core resource record is corrupt",
-      }),
-    );
+    if (decoded.isErr()) {
+      this.reportPersistenceError(decoded.error);
+      return Result.err(
+        new ResourceStoreFailure({
+          operation,
+          message: "Core resource record is corrupt",
+        }),
+      );
+    }
+    return Result.ok(decoded.value.value);
   }
 
   private readResourceById(
