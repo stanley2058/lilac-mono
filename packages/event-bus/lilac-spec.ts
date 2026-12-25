@@ -139,10 +139,6 @@ export const cmdRequestMessageDataSchema = cmdRequestMessageDataShapeSchema.supe
 );
 export type CmdRequestMessageData = z.output<typeof cmdRequestMessageDataSchema>;
 
-export function parseCmdRequestMessageData(value: unknown): CmdRequestMessageData {
-  return cmdRequestMessageDataSchema.parse(value);
-}
-
 export const cmdSurfaceOutputReanchorDataSchema = z.strictObject({
   inheritReplyTo: z.boolean(),
   mode: z.enum(["steer", "interrupt"]).optional(),

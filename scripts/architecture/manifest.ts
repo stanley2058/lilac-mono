@@ -4109,13 +4109,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             })),
             {
               identity: {
-                module: "lilac-spec.ts",
-                exportName: "parseCmdRequestMessageData",
-              },
-              category: "wire" as const,
-            },
-            {
-              identity: {
                 module: "core-primary-lineage.ts",
                 exportName: "decodeCorePrimaryLineageV2",
               },

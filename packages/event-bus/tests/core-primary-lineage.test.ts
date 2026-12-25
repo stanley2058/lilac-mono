@@ -10,7 +10,7 @@ import {
   createCorePrimaryLineageFreshOnlyV2,
   decodeCorePrimaryLineageV2,
   extendCoreLineagePrefixDigestV2,
-  parseCmdRequestMessageData,
+  cmdRequestMessageDataSchema,
   type CoreLineageAtomV2,
   type CoreLineageManifestV2,
   type StoredMessageV1,
@@ -115,7 +115,7 @@ describe("Core primary lineage v2", () => {
     expect(decoded.status).toBe("ok");
     if (decoded.status === "ok") expect(decoded.value).toEqual(manifest);
     expect(
-      parseCmdRequestMessageData({
+      cmdRequestMessageDataSchema.parse({
         requestDeliveryId: crypto.randomUUID(),
         queue: "prompt",
         messages: MESSAGES,
@@ -250,7 +250,7 @@ describe("Core primary lineage v2", () => {
       });
     }
     expect(
-      parseCmdRequestMessageData({
+      cmdRequestMessageDataSchema.parse({
         requestDeliveryId: crypto.randomUUID(),
         queue: "prompt",
         messages: editedMessages,
