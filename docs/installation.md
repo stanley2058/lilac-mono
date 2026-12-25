@@ -57,19 +57,8 @@ Edit them yourself or ask Lilac to walk you through your preferences and update 
 
 ### Model providers
 
-Model slugs and reasoning levels are separate fields. Setup offers these initial choices:
-
-| Provider | Main model | Main reasoning | Fast model | Fast reasoning |
-| --- | --- | --- | --- | --- |
-| OpenAI API | `gpt-5.6-sol` | `medium` | `gpt-5.6-luna` | `low` |
-| OpenAI OAuth / Codex | `gpt-5.6-sol` | `medium` | `gpt-5.6-luna` | `low` |
-| Anthropic API | `opus-5` | `medium` | `sonnet-5` | `medium` |
-| Vercel AI Gateway | `openai/gpt-5.6-sol` | `medium` | `openai/gpt-5.6-luna` | `low` |
-| OpenRouter | `openai/gpt-5.6-sol` | `medium` | `openai/gpt-5.6-luna` | `low` |
-| xAI API | `grok-4.6` | `high` | `grok-4.5` | `medium` |
-| Cerebras | Enter a model slug | Select a level | Defaults to main | Defaults to main |
-| Groq | Enter a model slug | Select a level | Defaults to main | Defaults to main |
-| OpenAI-compatible | Enter a model slug | Select a level | Defaults to main | Defaults to main |
+For each provider, setup proposes a main and a fast model with reasoning levels, which you can edit.
+Cerebras, Groq and OpenAI-compatible need a model slug you enter; a blank fast model uses the main one.
 
 You can configure several providers and select main and fast models independently. API credentials
 are checked during setup. Codex uses browser login; an SSH session can complete it by pasting the
