@@ -63,6 +63,10 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
+import {
+  isSensitivePreviewKey,
+  redactSecrets,
+} from "@stanley2058/lilac-tool-results/secret-redaction";
 import type { AuthenticatedRequestOrigin } from "./request-message-cache";
 
 type ToolPluginManagerLike = {
@@ -201,25 +205,6 @@ const toolRequestHeadersSchema = z.object({
   "x-lilac-current-turn-user-id": z.string().optional(),
 });
 
-const SENSITIVE_PREVIEW_KEYS = new Set([
-  "authorization",
-  "Authorization",
-  "apiKey",
-  "apikey",
-  "token",
-  "access",
-  "refresh",
-  "idToken",
-  "code",
-  "pkceVerifier",
-  "privateKey",
-  "privateKeyPem",
-  "private_key",
-  "pem",
-  "keyPath",
-  "password",
-]);
-
 class ToolServerOptionsInvalid extends TaggedError("ToolServerOptionsInvalid")<{
   readonly message: string;
 }> {}
@@ -255,14 +240,14 @@ function projectToolPayloadForPreview(value: ToolJsonValue): ToolJsonValue {
   return Object.fromEntries(
     Object.entries(value).map(([key, nested]): [string, ToolJsonValue] => [
       key,
-      SENSITIVE_PREVIEW_KEYS.has(key) ? "<redacted>" : projectToolPayloadForPreview(nested),
+      isSensitivePreviewKey(key) ? "<redacted>" : projectToolPayloadForPreview(nested),
     ]),
   );
 }
 
 function safeJsonPreview(value: ToolJsonObject, maxChars = 2000): string {
   const raw = JSON.stringify(projectToolPayloadForPreview(value));
-  return raw.length > maxChars ? `${raw.slice(0, maxChars)}...` : raw;
+  return raw.length > maxChars ? `${redactSecrets(raw.slice(0, maxChars))}...` : redactSecrets(raw);
 }
 
 function safeToolInputPreview(callableId: string, input: ToolJsonObject): string {

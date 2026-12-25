@@ -632,6 +632,10 @@ describe("createToolServer", () => {
     });
     const response = await callTool(server, "preview.redaction", {
       nested: { authorization: secret },
+      clientSecret: secret,
+      Token: secret,
+      refresh_token: secret,
+      callbackUrl: `http://localhost:1455/auth/callback?code=${secret}&state=${secret}`,
       visible: "retained",
     });
     expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });

@@ -282,6 +282,19 @@ describe("formatToolLogPreview", () => {
     expect(preview.length).toBeLessThanOrEqual(4_003);
   });
 
+  it("redacts the values of credential keys", () => {
+    const preview = formatToolLogPreview({
+      toolName: "custom",
+      value: { passphrase: "FAKE1", nested: { client_secret: "FAKE2" }, visible: "retained" },
+    });
+
+    expect(JSON.parse(preview)).toEqual({
+      passphrase: "<redacted>",
+      nested: { client_secret: "<redacted>" },
+      visible: "retained",
+    });
+  });
+
   it("truncates batch previews", () => {
     const big = "x".repeat(6_000);
     const preview = formatToolLogPreview({
