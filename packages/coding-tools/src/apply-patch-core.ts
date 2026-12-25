@@ -22,13 +22,6 @@ import {
 export { parsePatchResult } from "./apply-patch";
 export type { PatchHunk };
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  if (result.isErr()) {
-    return adaptToolResultToHost(Result.err(result.error));
-  }
-  return result.value;
-}
-
 function resolvePath(baseDir: string, p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(baseDir, p);
 }
@@ -655,7 +648,7 @@ export async function applyHunksResult(
     const resolvedPath = path.resolve(expandTilde(deniedPath, host.homeDir));
     const canonical = await canonicalizeApplyPatchPath(host, resolvedPath);
     if (canonical.isErr()) return Result.err(canonical.error);
-    const canonicalPath = selectResultValue(canonical);
+    const canonicalPath = adaptToolResultToHost(canonical);
     denyAbs.push(resolvedPath);
     if (canonicalPath !== resolvedPath) denyAbs.push(canonicalPath);
   }

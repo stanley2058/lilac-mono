@@ -1,5 +1,6 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 
@@ -168,10 +169,6 @@ class GithubAcknowledgementDeleteFailed extends TaggedError("GithubAcknowledgeme
   readonly message: string;
 }> {}
 
-export function preserveGithubRelayPolicyPanic(cause: unknown): void {
-  if (Panic.is(cause)) throw cause;
-}
-
 export async function deleteGithubAcknowledgement(
   input: {
     readonly requestId: string;
@@ -212,7 +209,7 @@ export async function deleteGithubAcknowledgement(
 
   if (attempt.isErr()) {
     const cause = attempt.error.cause;
-    preserveGithubRelayPolicyPanic(cause);
+    rethrowPanic(cause);
     return Result.err(
       new GithubAcknowledgementDeleteFailed({
         cause,

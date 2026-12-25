@@ -84,19 +84,6 @@ const SUMMARY_MAX_ENTRIES = 5;
 const DEFAULT_READ_LIMIT = 50;
 const DEFAULT_SEARCH_MIN_SCORE = 0.1;
 
-function resultErrorOrNull<T, E>(result: ResultType<T, E>): E | null {
-  if (result.isErr()) {
-    return result.error;
-  }
-  return null;
-}
-
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  if (result.isErr()) {
-    return adaptToolResultToHost(Result.err(result.error));
-  }
-  return result.value;
-}
 const SUMMARY_PARSE_MAX_ATTEMPTS = 3;
 const SUMMARY_FAILURE_RETRY_MS = 60 * 60 * 1000;
 const HYBRID_LEXICAL_WEIGHT = 0.35;
@@ -1744,9 +1731,8 @@ export async function defaultSummarizer(input: {
   abortSignal?: AbortSignal;
 }): Promise<ResultType<ConversationThreadGeneratedEntry[], ConversationThreadGenerationError>> {
   const resolvedResult = resolveSummarizationModel(input.cfg);
-  const resolvedError = resultErrorOrNull(resolvedResult);
-  if (resolvedError) return Result.err(resolvedError);
-  const resolved = selectResultValue(resolvedResult);
+  if (resolvedResult.isErr()) return Result.err(resolvedResult.error);
+  const resolved = resolvedResult.value;
   const previous =
     input.previousEntries.map(formatPreviousEntryForSummary).join("\n\n") || "(none)";
 
@@ -1830,9 +1816,8 @@ async function defaultQueryAboutnessSummarizer(input: {
   queries: readonly string[];
 }): Promise<ResultType<ConversationThreadQueryAboutness, ConversationThreadGenerationError>> {
   const resolvedResult = resolveSearchPlannerModel(input.cfg);
-  const resolvedError = resultErrorOrNull(resolvedResult);
-  if (resolvedError) return Result.err(resolvedError);
-  const resolved = selectResultValue(resolvedResult);
+  if (resolvedResult.isErr()) return Result.err(resolvedResult.error);
+  const resolved = resolvedResult.value;
   const messages = [
     {
       role: "user",
@@ -1896,9 +1881,8 @@ async function defaultAutoInjectQueryPlanner(input: {
   autoInjectUsage?: ConversationThreadAutoInjectUsageAccumulator;
 }): Promise<ResultType<ConversationThreadAutoInjectQueryPlan, ConversationThreadGenerationError>> {
   const resolvedResult = resolveSearchPlannerModel(input.cfg, input.content);
-  const resolvedError = resultErrorOrNull(resolvedResult);
-  if (resolvedError) return Result.err(resolvedError);
-  const resolved = selectResultValue(resolvedResult);
+  if (resolvedResult.isErr()) return Result.err(resolvedResult.error);
+  const resolved = resolvedResult.value;
   const plannerPrefix = [
     "Create compact conversation-memory search queries for this new user message.",
     "Do not answer the message. Extract what prior conversation threads would be relevant context for responding.",
@@ -2193,9 +2177,8 @@ export class ConversationThreadService {
       usage.log({ status: "failed", mode, queryCount: describedQueries.length });
       return error;
     });
-    const recallError = resultErrorOrNull(recalledResult);
-    if (recallError) return Result.err(recallError);
-    const recalled = selectResultValue(recalledResult);
+    if (recalledResult.isErr()) return Result.err(recalledResult.error);
+    const recalled = recalledResult.value;
     const { aboutness: queryAboutness, error: queryAboutnessError } = input.queryAboutness
       ? { aboutness: normalizeQueryAboutness(input.queryAboutness), error: undefined }
       : await this.captureQueryAboutness({
@@ -2205,9 +2188,8 @@ export class ConversationThreadService {
           candidateCount: recalled.length,
         });
     const current = await this.searchStore({ type: "current", hits: recalled, filters, allowlist });
-    const currentError = resultErrorOrNull(current);
-    if (currentError) return Result.err(currentError);
-    const currentRevisions = new Set(selectResultValue(current).map(searchHitRevision));
+    if (current.isErr()) return Result.err(current.error);
+    const currentRevisions = new Set(current.value.map(searchHitRevision));
     const currentHits = recalled.filter((hit) => currentRevisions.has(searchHitRevision(hit)));
     const entryIds = new Set<string>();
     const hits = this.applyAboutnessCoverage(currentHits, queryAboutness)
@@ -2397,12 +2379,11 @@ export class ConversationThreadService {
       }
 
       const entriesResult = this.params.store.listSummaryEntries(thread.thread_id);
-      const entriesError = resultErrorOrNull(entriesResult);
-      if (entriesError) return Result.err(entriesError);
+      if (entriesResult.isErr()) return Result.err(entriesResult.error);
       threads.push(
         this.formatMetadataThread({
           thread,
-          entries: selectResultValue(entriesResult),
+          entries: entriesResult.value,
           messageCount: this.params.store.countThreadMessages(thread.thread_id),
         }),
       );
@@ -2998,9 +2979,8 @@ export class ConversationThreadService {
         });
         return error;
       });
-      const embeddingError = resultErrorOrNull(embeddingResult);
-      if (embeddingError) return Result.err(embeddingError);
-      const embedding = selectResultValue(embeddingResult);
+      if (embeddingResult.isErr()) return Result.err(embeddingResult.error);
+      const embedding = embeddingResult.value;
       dimensions ??= embedding.length;
       if (embedding.length !== dimensions) {
         const error = conversationThreadOperationFailed(
@@ -3055,8 +3035,7 @@ export class ConversationThreadService {
       });
       return error;
     });
-    const persistenceError = resultErrorOrNull(persistedResult);
-    if (persistenceError) return Result.err(persistenceError);
+    if (persistedResult.isErr()) return Result.err(persistedResult.error);
     this.logger.debug("thread embedding generation completed", {
       jobId: input.jobId,
       threadId: input.threadId,
@@ -3169,7 +3148,7 @@ export class ConversationThreadService {
     };
 
     const adapter = input.embeddingAdapter;
-    const [lexical, embedded] = await Promise.all([
+    const searched = await Promise.all([
       input.mode !== "semantic"
         ? this.searchStore({
             type: "lexical",
@@ -3189,15 +3168,16 @@ export class ConversationThreadService {
         : Promise.resolve(null),
       input.eligibleThreadIds,
     ]);
-    const lexicalError = resultErrorOrNull(lexical);
-    if (lexicalError) return Result.err(lexicalError);
-    for (const hit of selectResultValue(lexical)) {
+    const lexical = searched[0];
+    if (lexical.isErr()) return Result.err(lexical.error);
+    for (const hit of lexical.value) {
       hit.score = applyImportanceNudge(
         hit,
         hit.lexicalScore * (input.mode === "lexical" ? 1 : HYBRID_LEXICAL_WEIGHT),
       );
       add(hit);
     }
+    const embedded = searched[1];
     if (embedded && adapter) {
       const queryEmbedding = embedded;
       if (queryEmbedding.isErr()) {
@@ -3299,10 +3279,10 @@ export class ConversationThreadService {
       ConversationThreadSearchHitWithAttribution & { bestSelfScore: number }
     >();
 
-    for (const { query, hits } of rankedResults) {
-      const hitError = resultErrorOrNull(hits);
-      if (hitError) return Result.err(hitError);
-      const values = selectResultValue(hits);
+    for (const { query, hits: queryHits } of rankedResults) {
+      const hits = queryHits;
+      if (hits.isErr()) return Result.err(hits.error);
+      const values = hits.value;
       values.forEach((hit, index) => {
         const selfScore = hit.score;
         const contribution = selfScore / queryCount;
@@ -3458,11 +3438,7 @@ export function createConversationThreadToolService(
   const resolvePersistenceOperation = async <T>(
     operation: Promise<ResultType<T, Error>>,
   ): Promise<T> => {
-    const result = await operation;
-    if (result.isErr()) {
-      throw result.error;
-    }
-    return result.value;
+    return adaptToolResultToHost(await operation);
   };
   return {
     search: (input) => resolvePersistenceOperation(service.search(input)),

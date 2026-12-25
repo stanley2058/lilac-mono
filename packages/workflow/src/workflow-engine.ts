@@ -78,7 +78,6 @@ import {
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
 import { workflowConsumerId } from "./workflow-consumer-id";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 
 const WORKFLOW_LEASE_STALE_MS = 60_000;
 const WORKFLOW_LEASE_HEARTBEAT_MS = 20_000;
@@ -2267,7 +2266,7 @@ export class WorkflowEngine {
         } else {
           const liveParent =
             input.run.completionTarget.kind === "live_parent" ? input.run.completionTarget : null;
-          adaptEventPublishResultToHost(
+          adaptToolResultToHost(
             await this.input.bus.publish(
               lilacEventTypes.CmdRequestMessage,
               {
@@ -2535,7 +2534,7 @@ export class WorkflowEngine {
     state: WorkflowRun["state"],
     previousState?: WorkflowRun["state"],
   ): Promise<void> {
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: run.runId,
         revisionId: run.revisionId,
@@ -2552,7 +2551,7 @@ export class WorkflowEngine {
     state: WorkflowOperationState,
     previousState?: WorkflowOperationState,
   ): Promise<void> {
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
         runId: operation.runId,
         revisionId: revision.revisionId,
@@ -2565,7 +2564,7 @@ export class WorkflowEngine {
         ts: this.now(),
       }),
     );
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: operation.runId,
         revisionId: revision.revisionId,
@@ -2596,7 +2595,7 @@ export class WorkflowEngine {
     operationIdValue: string,
   ): Promise<void> {
     const aggregate = this.input.store.aggregateUsage(run.runId);
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowUsageChanged, {
         runId: run.runId,
         revisionId: revision.revisionId,

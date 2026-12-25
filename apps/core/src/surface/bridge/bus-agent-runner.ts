@@ -466,16 +466,6 @@ export async function projectTranscriptMessagesForPersistence(input: {
   return projection.messages;
 }
 
-function adaptModelResolutionToBusRunnerHost<T>(result: ResultType<T, ModelResolutionFailed>): T {
-  if (result.isErr()) {
-    switch (result.error._tag) {
-      case "ModelResolutionFailed":
-        throw result.error;
-    }
-  }
-  return result.value;
-}
-
 function buildResumePrompt(partialText: string): ModelMessage {
   const base =
     "System notice: the server restarted during your previous turn. Continue from the last stable boundary. If a tool was interrupted, treat it as failed with error: server restarted, and proceed safely.";
@@ -1005,7 +995,7 @@ export function resolveAgentRunModelFallbacks(params: {
   requestModelOverride?: string;
   reasoningOverride?: ModelReasoningEffort;
 }): readonly ResolvedModelRef[] {
-  return adaptModelResolutionToBusRunnerHost(resolveAgentRunModelFallbacksResult(params));
+  return adaptToolResultToHost(resolveAgentRunModelFallbacksResult(params));
 }
 
 export class WorkflowDispatchPolicyMismatch extends TaggedError("WorkflowDispatchPolicyMismatch")<{

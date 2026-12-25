@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   lilacEventTypes,
   type LilacBus,
@@ -15,7 +16,6 @@ import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapte
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   collectCoreRequestInputHandles,
@@ -447,7 +447,7 @@ export async function publishSurfaceOutputReanchor(input: {
   replyTo?: MsgRef;
   mode?: "steer" | "interrupt";
 }) {
-  adaptEventPublishResultToHost(
+  adaptToolResultToHost(
     await input.bus.publish(
       lilacEventTypes.CmdSurfaceOutputReanchor,
       {

@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type {
   EventPublishContractInvalid,
@@ -19,7 +20,6 @@ import {
 } from "./adapter-event-projection";
 import { toBusDiscordCommandInvokedData } from "@stanley2058/lilac-surface-discord/discord-command-projection";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,
@@ -69,7 +69,7 @@ export async function bridgeAdapterToBus(params: {
   ): void => {
     if (published.isErr()) {
       logPublish({ ...context, ok: false, errorClass: published.error._tag });
-      adaptEventPublishResultToHost(published);
+      adaptToolResultToHost(published);
     } else {
       logPublish({ ...context, ok: true });
     }
@@ -280,7 +280,7 @@ export async function bridgeAdapterToBus(params: {
       }
 
       case "adapter.action.invoked": {
-        adaptEventPublishResultToHost(
+        adaptToolResultToHost(
           await bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
             actionId: evt.actionId,
             platform: evt.platform,

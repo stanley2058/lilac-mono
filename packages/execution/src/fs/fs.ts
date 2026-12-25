@@ -122,13 +122,6 @@ function remoteMediaLogPath(url: URL): string {
   return `${url.origin}${url.pathname}`;
 }
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  if (result.isErr()) {
-    return adaptToolResultToHost(Result.err(result.error));
-  }
-  return result.value;
-}
-
 function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
   return dangerouslyAllow === true ? [] : DEFAULT_FS_DENY_PATHS;
 }
@@ -1773,7 +1766,7 @@ export function fsTool(
                   error: { code: "UNKNOWN", message: remoteRes.error.message },
                 };
               }
-              const remoteOutput = selectResultValue(remoteRes);
+              const remoteOutput = adaptToolResultToHost(remoteRes);
               if (remoteOutput.success) {
                 recordRemoteFileAccess({
                   host: cwdTarget.host,
@@ -2174,7 +2167,7 @@ export function fsTool(
           if (searched.isErr()) {
             return boundGrepOutput(grepFailure(mode, searched.error.message), maxOutputBytes);
           }
-          const searchValue = selectResultValue(searched);
+          const searchValue = adaptToolResultToHost(searched);
           if (mode === "default") {
             return boundGrepOutput(
               {
@@ -2350,7 +2343,7 @@ export function fsTool(
               error: { code: "UNKNOWN", message: remoteRes.error.message },
             });
           }
-          const remoteOutput = selectResultValue(remoteRes);
+          const remoteOutput = adaptToolResultToHost(remoteRes);
           if (remoteOutput.success) {
             recordRemoteFileAccess({
               host,

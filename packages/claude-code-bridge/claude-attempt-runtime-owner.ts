@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type {
   CanonicalPayloadSelection,
   PrepareModelCall,
@@ -170,9 +171,7 @@ async function rejectCandidate(
 
 export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   readonly prepare: PrepareModelCall = async (context) => {
-    const prepared = await this.prepareResult(context);
-    if (prepared.isErr()) throw prepared.error;
-    return prepared.value;
+    return adaptToolResultToHost(await this.prepareResult(context));
   };
 
   private readonly factoryInputs: FactoryInputs;
@@ -264,9 +263,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   getNativeInputEstimateFloor(input: ClaudeAttemptRuntimeInputEstimate): number | null {
-    const estimate = this.getNativeInputEstimateFloorResult(input);
-    if (estimate.isErr()) throw estimate.error;
-    return estimate.value;
+    return adaptToolResultToHost(this.getNativeInputEstimateFloorResult(input));
   }
 
   async recordSuccessfulModelCallResult(
@@ -350,8 +347,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void> {
-    const recorded = await this.recordSuccessfulModelCallResult(canonicalMessages);
-    if (recorded.isErr()) throw recorded.error;
+    adaptToolResultToHost(await this.recordSuccessfulModelCallResult(canonicalMessages));
   }
 
   async retireForRetryResult(): Promise<ResultType<void, ClaudeAttemptRuntimeError>> {
@@ -366,8 +362,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async retireForRetry(): Promise<void> {
-    const retired = await this.retireForRetryResult();
-    if (retired.isErr()) throw retired.error;
+    adaptToolResultToHost(await this.retireForRetryResult());
   }
 
   async retireForCanonicalReplacementResult(): Promise<
@@ -384,8 +379,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async retireForCanonicalReplacement(): Promise<void> {
-    const retired = await this.retireForCanonicalReplacementResult();
-    if (retired.isErr()) throw retired.error;
+    adaptToolResultToHost(await this.retireForCanonicalReplacementResult());
   }
 
   retireAtRunEndResult(): Promise<ResultType<void, ClaudeAttemptRuntimeError>> {
@@ -614,8 +608,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   private async adaptRunEndRetirementToHost(): Promise<void> {
-    const retired = await this.retireAtRunEndResult();
-    if (retired.isErr()) throw retired.error;
+    adaptToolResultToHost(await this.retireAtRunEndResult());
   }
 
   private resetAttemptState(options: { readonly preservePrepareContext: boolean }): void {

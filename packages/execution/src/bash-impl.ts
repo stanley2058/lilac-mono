@@ -240,13 +240,6 @@ async function settleBashExecution(
   return captured.mapError(mapCapturedBashExecutionFailure);
 }
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  if (result.isErr()) {
-    return adaptToolResultToHost(Result.err(result.error));
-  }
-  return result.value;
-}
-
 async function cleanupBashSpills(
   paths: readonly string[],
   operations: BashSpillFileOperations,
@@ -614,7 +607,7 @@ async function readOverflowTail(
     );
   }
 
-  const handle = selectResultValue(opened);
+  const handle = adaptToolResultToHost(opened);
   const readTail = async () => {
     const stat = await handle.stat();
     const readBytes = Math.min(stat.size, Math.max(4096, contentBudget * 4));
@@ -1815,7 +1808,7 @@ export async function executeBash(
       executionError,
     };
   }
-  const output = selectResultValue(executed);
+  const output = adaptToolResultToHost(executed);
   if (cleanupFailure) {
     return surfaceBashCleanupFailure(output, cleanupFailure);
   }

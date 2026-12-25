@@ -60,20 +60,6 @@ const SEARCH_LIMIT_MAX = 50;
 const THREAD_DISCOVERY_GAP_MS = 60 * 60 * 1000;
 const threadStoreLogger = createLogger({ module: "conversation-thread-store" });
 
-function resultErrorOrNull<T, E>(result: ResultType<T, E>): E | null {
-  if (result.isErr()) {
-    return result.error;
-  }
-  return null;
-}
-
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  if (result.isErr()) {
-    return adaptToolResultToHost(Result.err(result.error));
-  }
-  return result.value;
-}
-
 export const CONVERSATION_THREAD_SUMMARY_VERSION = 6;
 export const CONVERSATION_THREAD_EMBEDDING_VERSION = 1;
 
@@ -905,8 +891,8 @@ export class ConversationThreadStore {
 
   /** Record the returned states once the transaction commits. */
   private materializeNativeThreads(): NativeRefresh {
-    const { threads, unreadable } = selectResultValue(readNativeConversationThreads(this.db));
-    const gapMs = selectResultValue(readNativeDmContextGapMs(this.db));
+    const { threads, unreadable } = adaptToolResultToHost(readNativeConversationThreads(this.db));
+    const gapMs = adaptToolResultToHost(readNativeDmContextGapMs(this.db));
     for (const [threadId, error] of unreadable)
       if (!this.unreadableNativeThreads.has(threadId)) this.reportSkipped(threadId, error);
     this.unreadableNativeThreads = new Set(unreadable.keys());
@@ -1720,13 +1706,12 @@ export class ConversationThreadStore {
     const entries: ConversationThreadSummaryEntry[] = [];
     for (const row of rows) {
       const decoded = decodeConversationThreadSummaryRow(row);
-      const decodeError = resultErrorOrNull(decoded);
-      if (decodeError) {
-        this.reportPersistenceError(decodeError);
-        return Result.err(decodeError);
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        return Result.err(decoded.error);
       }
       entries.push({
-        ...summaryFromDecodedRow(selectResultValue(decoded).value),
+        ...summaryFromDecodedRow(decoded.value.value),
         entryOrdinal: row.entry_ordinal,
         ...(row.anchor_ordinal !== null ? { anchorOrdinal: row.anchor_ordinal } : {}),
       });
@@ -1820,7 +1805,7 @@ export class ConversationThreadStore {
 
     const nativeAttachments =
       threadId.startsWith("native:") && rows[0]
-        ? selectResultValue(
+        ? adaptToolResultToHost(
             readNativeConversationAttachments(
               this.db,
               rows[0].channel_id,
@@ -2449,12 +2434,11 @@ export class ConversationThreadStore {
     const hits: ConversationThreadSearchHit[] = [];
     for (const row of rows) {
       const decoded = decodeConversationThreadSummaryRow(row);
-      const decodeError = resultErrorOrNull(decoded);
-      if (decodeError) {
-        this.reportPersistenceError(decodeError);
-        return Result.err(decodeError);
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        return Result.err(decoded.error);
       }
-      const summary = selectResultValue(decoded).value;
+      const summary = decoded.value.value;
       const summarized =
         row.last_summarized_at !== null &&
         row.last_summarized_at >= row.thread_updated_at &&
@@ -2614,12 +2598,11 @@ export class ConversationThreadStore {
     const hits: ConversationThreadSearchHit[] = [];
     for (const row of rows) {
       const decoded = decodeConversationThreadSummaryRow(row);
-      const decodeError = resultErrorOrNull(decoded);
-      if (decodeError) {
-        this.reportPersistenceError(decodeError);
-        return Result.err(decodeError);
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        return Result.err(decoded.error);
       }
-      const summary = selectResultValue(decoded).value;
+      const summary = decoded.value.value;
       const summarized =
         row.last_summarized_at !== null &&
         row.last_summarized_at >= row.thread_updated_at &&

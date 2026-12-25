@@ -4,11 +4,6 @@ export type PreciseExceptionIdentity = readonly [
   mode: "signal",
 ];
 
-export const CORE_REVIEWED_PANIC_IDENTITIES = [
-  ["packages/surface-contracts/src/adapter.ts", "preserveSurfacePanic"],
-  ["packages/mcp/src/modern-result-validation.ts", "preserveTransportPanic"],
-] as const;
-
 export const CORE_FATAL_SIGNAL_IDENTITIES = [
   [
     "packages/surface-discord/src/discord-adapter.ts",
@@ -31,16 +26,12 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["packages/utils/custom-command-manager.ts", "importCustomCommandModule", "signal"],
   ["packages/utils/custom-command-manager.ts", "settleCustomCommand", "signal"],
-  ["packages/surface-github/src/github-api.ts", "adaptGithubApiResultToHost", "signal"],
   ["packages/surface-github/src/github-api.ts", "captureGithubApiExternal", "signal"],
   ["packages/surface-github/src/github-app-token.ts", "captureGithubAppAuth", "signal"],
   ["packages/surface-github/src/github-app.ts", "captureGithubAppFs", "signal"],
-  ["packages/surface-github/src/github-app.ts", "readGithubAppSecret", "signal"],
   ["packages/surface-github/src/github-auth.ts", "captureGithubAuthExternal", "signal"],
   ["packages/surface-contracts/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
   ["packages/surface-github/src/github-user-token.ts", "captureGithubUserTokenFs", "signal"],
-  ["packages/surface-github/src/github-user-token.ts", "readGithubUserTokenSecret", "signal"],
-  ["packages/surface-github/src/github-user-token.ts", "writeGithubUserTokenSecret", "signal"],
   [
     "packages/surface-github/src/webhook/github-webhook-server.ts",
     "captureGithubWebhookOperation",
@@ -83,17 +74,14 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "createCoreRuntimeCleanupSupervisor.finish",
     "signal",
   ],
-  ["packages/event-bus/event-bus-result.ts", "adaptEventPublishResultToHost", "signal"],
-  ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "adaptSurfaceOperationToRelay", "signal"],
-  ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "rethrowBusToAdapterPanic", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "captureDiscordOperation", "signal"],
-  [
-    "packages/surface-discord/src/discord-runtime-descriptor.ts",
-    "adaptDiscordSkippedOutputCleanupResultToHost",
-    "signal",
-  ],
   ["packages/surface-github/src/github-adapter.ts", "parseGithubThreadResult", "signal"],
   ["packages/surface-github/src/github-adapter.ts", "captureGithubOperation", "signal"],
+  [
+    "packages/surface-discord/src/discord-request-router.ts",
+    "adaptDiscordRequestRouterStartOutcomeToHost",
+    "signal",
+  ],
   ["packages/web-tools/src/web-search/shared.ts", "throwIfAborted", "signal"],
   ["packages/web-tools/src/web/page-content.ts", "checkPageSignal", "signal"],
   [
@@ -114,20 +102,11 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "packages/surface-github/src/github-app-token.ts",
-    "getGithubInstallationTokenOrThrow",
-    "signal",
-  ],
-  [
     "packages/surface-github/src/webhook/github-webhook-server.ts",
     "superviseGithubWebhookHandler",
     "signal",
   ],
-  ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFile", "signal"],
   ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFileResult", "signal"],
-  ["packages/mcp/src/credential-file.ts", "resolveMcpOAuthCredentialPath", "signal"],
-  ["packages/mcp/src/credential-file.ts", "updateMcpOAuthCredentialFile", "signal"],
-  ["packages/mcp/src/credential-file.ts", "writeMcpOAuthCredentialFileAtomic", "signal"],
   [
     "packages/mcp/src/credential-file.ts",
     "writeMcpOAuthCredentialFileAtomicResult.finish",
@@ -141,10 +120,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.assertActive", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.refreshCurrentTokens", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.clientInformation", "signal"],
-  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.completeAuthorization", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.rejectImplicitAuthorization", "signal"],
-  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.startAuthorization", "signal"],
-  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProviderService.startAuthorization", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.init.runLifecycle.<callback@1>", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.shutdown.runLifecycle.<callback@1>", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.wrapToolExecution.execute", "signal"],
@@ -165,21 +141,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "superviseBusToAdapterCleanup", "signal"],
-  [
-    "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-    "adaptBusToAdapterSubscriptionStart",
-    "signal",
-  ],
-  [
-    "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-    "adaptBusToAdapterSubscriptionStop",
-    "signal",
-  ],
-  [
-    "apps/core/src/surface/bridge/bus-agent-runner.ts",
-    "adaptModelResolutionToBusRunnerHost",
-    "signal",
-  ],
   [
     "apps/core/src/surface/bridge/bus-agent-runner/skills-context.ts",
     "maybeBuildSkillsSectionForPrimary",
@@ -203,18 +164,8 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["apps/core/src/agent/anthropic-fallback-media.ts", "resolveAnthropicFallbackDownload", "signal"],
   [
-    "apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts",
-    "adaptAgentOutputPublishResultToHost",
-    "signal",
-  ],
-  [
     "apps/core/src/surface/bridge/bus-agent-runner/prompt-overlays.ts",
     "resolveSessionAdditionalPrompts",
-    "signal",
-  ],
-  [
-    "packages/surface-discord/src/discord-request-router.ts",
-    "adaptDiscordRequestRouterStartOutcomeToHost",
     "signal",
   ],
   [
@@ -254,7 +205,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "bridgeAdapterToBus.subscribe.<callback@1>",
     "signal",
   ],
-  ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.connect", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.disconnect", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.getSelf", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.fetchChannelScope", "signal"],
@@ -271,11 +221,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   [
     "packages/surface-discord/src/output/discord-output-stream.ts",
     "DiscordOutputStream.ensureStarted",
-    "signal",
-  ],
-  [
-    "packages/surface-discord/src/output/discord-output-stream.ts",
-    "adaptDiscordOutputResultToHost",
     "signal",
   ],
   [
@@ -390,28 +335,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
   "packages/blob-storage": [],
   "packages/claude-code-bridge": [
     ["claude-code-agent-adapter.ts", "signalClaudeAdapterHost", "signal"],
-    ["claude-attempt-runtime-owner.ts", "ClaudeAttemptRuntimeOwner.prepare", "signal"],
-    [
-      "claude-attempt-runtime-owner.ts",
-      "ClaudeAttemptRuntimeOwner.adaptRunEndRetirementToHost",
-      "signal",
-    ],
-    [
-      "claude-attempt-runtime-owner.ts",
-      "ClaudeAttemptRuntimeOwner.getNativeInputEstimateFloor",
-      "signal",
-    ],
-    [
-      "claude-attempt-runtime-owner.ts",
-      "ClaudeAttemptRuntimeOwner.recordSuccessfulModelCall",
-      "signal",
-    ],
-    [
-      "claude-attempt-runtime-owner.ts",
-      "ClaudeAttemptRuntimeOwner.retireForCanonicalReplacement",
-      "signal",
-    ],
-    ["claude-attempt-runtime-owner.ts", "ClaudeAttemptRuntimeOwner.retireForRetry", "signal"],
     ["claude-attempt-runtime-owner.ts", "captureCandidateFactory", "signal"],
     ["claude-code-run.ts", "captureClaudeContextUsage", "signal"],
     ["claude-code-run.ts", "captureCleanupOperationSync", "signal"],
@@ -439,7 +362,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
   "packages/coding-tools": [
     ["src/buffered-file-sink.ts", "BufferedFileSink.open", "signal"],
     ["src/buffered-file-sink.ts", "continueBufferedSinkQueue", "signal"],
-    ["src/host-compatibility.ts", "adaptCodingToolResultToHost", "signal"],
   ],
   "packages/event-bus": [
     ["event-dead-letter.ts", "checkedDeadLetterAcceptance", "signal"],

@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   type EventPublishContractInvalid,
   type EventPublishTransportFailed,
@@ -50,14 +51,6 @@ function toAgentOutputPublishResult(
         }),
     )
     .map(() => undefined);
-}
-
-export function adaptAgentOutputPublishResultToHost(
-  result: ResultType<void, AgentOutputPublishFailed>,
-): void {
-  if (result.isErr()) {
-    throw result.error;
-  }
 }
 
 export type AgentOutputFlushScheduler = (callback: () => void, delayMs: number) => () => void;
@@ -128,7 +121,7 @@ export function createAgentOutputPublisher(params: {
     label: string,
     publish: () => Promise<ResultType<void, AgentOutputPublishFailed>>,
   ): Promise<void> => {
-    adaptAgentOutputPublishResultToHost(await enqueue(label, publish));
+    adaptToolResultToHost(await enqueue(label, publish));
   };
 
   const clearScheduledFlush = (): void => {

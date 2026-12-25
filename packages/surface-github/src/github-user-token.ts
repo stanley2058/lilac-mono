@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -93,11 +94,7 @@ export async function readGithubUserTokenSecretResult(
 export async function readGithubUserTokenSecret(
   dataDir: string,
 ): Promise<GithubUserTokenSecret | null> {
-  const read = await readGithubUserTokenSecretResult(dataDir);
-  if (read.isErr()) {
-    throw read.error;
-  }
-  return read.value;
+  return adaptToolResultToHost(await readGithubUserTokenSecretResult(dataDir));
 }
 
 export async function writeGithubUserTokenSecret(params: {
@@ -111,17 +108,15 @@ export async function writeGithubUserTokenSecret(params: {
   const jsonPath = resolveGithubUserTokenSecretPath(params.dataDir);
   const existed = await Bun.file(jsonPath).exists();
 
-  const decoded = decodeGithubUserTokenSecret(jsonPath, {
-    type: "github_user_token",
-    token: params.token.trim(),
-    host: params.host,
-    apiBaseUrl: params.apiBaseUrl,
-    login: params.login,
-  });
-  if (decoded.isErr()) {
-    throw decoded.error;
-  }
-  const secret = decoded.value;
+  const secret = adaptToolResultToHost(
+    decodeGithubUserTokenSecret(jsonPath, {
+      type: "github_user_token",
+      token: params.token.trim(),
+      host: params.host,
+      apiBaseUrl: params.apiBaseUrl,
+      login: params.login,
+    }),
+  );
   await writePrivateFile(jsonPath, serializeGithubUserTokenSecret(secret));
 
   return { jsonPath, overwritten: existed };

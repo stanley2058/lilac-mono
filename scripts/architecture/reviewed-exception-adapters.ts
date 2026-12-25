@@ -61,19 +61,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "packages/conversation-memory/src/thread-service.ts",
-      exportName: "createConversationThreadToolService.resolvePersistenceOperation",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "ConversationThreadToolService",
-    },
-    direction: "signal-host",
-    reason: "Signals a failed persisted-summary Result through the tool host exception contract.",
-  },
-  {
-    identity: {
       module: "packages/workflow/src/workflow-live-parent-bridge.ts",
       exportName: "WorkflowLiveParentBridge.registerParent",
     },
@@ -129,98 +116,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "packages/mcp/src/modern-result-validation.ts",
-      exportName: "preserveTransportPanic",
-    },
-    category: "defect-supervisor",
-    externalApi: {
-      package: "better-result",
-      exportName: "Panic.is",
-    },
-    direction: "observe-panic",
-    reason:
-      "Preserves exact Panic identity while modern discovery owns ordinary transport failures.",
-  },
-  {
-    identity: {
-      module: "packages/mcp/src/oauth-provider.ts",
-      exportName: "McpOAuthProvider.clientInformationForSdkAttempt",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@ai-sdk/mcp",
-      exportName: "OAuthClientProvider.clientInformation",
-    },
-    direction: "signal-host",
-    reason: "OAuthClientProvider requires credential failure through its rejection channel.",
-  },
-  {
-    identity: {
-      module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoverySearchInputResultToHost",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "legacy caller exception contract",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
-      module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoverySearchResultToHost",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "legacy caller exception contract",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
-      module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoveryCloseResultToHost",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "legacy caller exception contract",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
-      module: "packages/execution/src/ssh/ssh-config.ts",
-      exportName: "requireConfiguredSshHost",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "legacy caller exception contract",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
-      module: "packages/surface-contracts/src/adapter.ts",
-      exportName: "preserveSurfacePanic",
-    },
-    category: "defect-supervisor",
-    externalApi: {
-      package: "better-result",
-      exportName: "Panic.is",
-    },
-    direction: "observe-panic",
-    reason: "Preserves exact Panic identity at this reviewed Core defect boundary.",
-  },
-  {
-    identity: {
       module: "packages/surface-discord/src/discord-adapter.ts",
       exportName: "DiscordAdapter.reportDetachedPanic.queueMicrotask.<callback@1>",
     },
@@ -245,19 +140,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
     direction: "signal-host",
     reason:
       "Signals a hard descriptor-bound contract defect before an adapter-produced ref crosses a shared publication or persistence seam.",
-  },
-  {
-    identity: {
-      module: "packages/surface-github/src/github-runtime-descriptor.ts",
-      exportName: "preserveGithubRelayPolicyPanic",
-    },
-    category: "defect-supervisor",
-    externalApi: {
-      package: "better-result",
-      exportName: "Panic.is",
-    },
-    direction: "observe-panic",
-    reason: "Preserves exact Panic identity at the GitHub acknowledgement deletion boundary.",
   },
 ];
 

@@ -772,14 +772,7 @@ export class DiscordAdapter
 
     this.logger.debug("discord store initialized", { dbPath });
 
-    const tokenResult = resolveDiscordTokenResult(cfg);
-    if (tokenResult.isErr()) {
-      switch (tokenResult.error._tag) {
-        case "DiscordTokenMissing":
-          throw tokenResult.error;
-      }
-    }
-    const token = tokenResult.value;
+    const token = adaptToolResultToHost(resolveDiscordTokenResult(cfg));
 
     const intents = [
       GatewayIntentBits.Guilds,
@@ -992,10 +985,7 @@ export class DiscordAdapter
       );
     });
 
-    const loggedIn = await captureExternalCall("client.login", () => client.login(token));
-    if (loggedIn.isErr()) {
-      throw loggedIn.error;
-    }
+    adaptToolResultToHost(await captureExternalCall("client.login", () => client.login(token)));
 
     this.logger.debug("login ok");
 

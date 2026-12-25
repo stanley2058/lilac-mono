@@ -757,11 +757,7 @@ export function adaptDiscordRequestRouterStartOutcomeToHost(
     });
     throw outcome.panic;
   }
-  const result = outcome.result;
-  if (result.isErr()) {
-    throw result.error;
-  }
-  return result.value;
+  return adaptToolResultToHost(outcome.result);
 }
 
 function resolveTriggerType(input: {

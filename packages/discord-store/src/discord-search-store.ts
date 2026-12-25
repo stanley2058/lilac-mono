@@ -1,9 +1,9 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Database } from "bun:sqlite";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import {
-  preserveSurfacePanic,
   type SurfaceCacheBurstProvider,
   type SurfaceAdapter,
   type SurfaceBurstCacheInput,
@@ -591,7 +591,7 @@ export class DiscordSearchService {
         catch: captureError,
       });
       if (burst.isErr()) {
-        preserveSurfacePanic(burst.error.cause);
+        rethrowPanic(burst.error.cause);
         this.logger.warn("surface tool message refresh cache invalidation failed");
         return;
       }
@@ -698,7 +698,7 @@ export class DiscordSearchService {
 
         if (attempt.isErr()) {
           const cause = attempt.error.cause;
-          preserveSurfacePanic(cause);
+          rethrowPanic(cause);
         }
       }
     }
@@ -738,7 +738,7 @@ export class DiscordSearchService {
 
       if (attempt.isErr()) {
         const e = attempt.error.cause;
-        preserveSurfacePanic(e);
+        rethrowPanic(e);
         this.logger.error("search heal failed", {
           channelId: input.sessionRef.channelId,
           limit,

@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
@@ -154,11 +155,7 @@ export function resolveMcpOAuthCredentialPath(options: {
   readonly dataDir: string;
   readonly serverId: string;
 }): string {
-  const result = resolveMcpOAuthCredentialPathResult(options);
-  if (result.isErr()) {
-    throw result.error;
-  }
-  return result.value;
+  return adaptToolResultToHost(resolveMcpOAuthCredentialPathResult(options));
 }
 
 export async function readMcpOAuthCredentialFileResult(options: {
@@ -212,11 +209,7 @@ export async function readMcpOAuthCredentialFile(options: {
   readonly dataDir: string;
   readonly serverId: string;
 }): Promise<McpOAuthCredential | undefined> {
-  const read = await readMcpOAuthCredentialFileResult(options);
-  if (read.isErr()) {
-    throw read.error;
-  }
-  return read.value;
+  return adaptToolResultToHost(await readMcpOAuthCredentialFileResult(options));
 }
 
 export async function writeMcpOAuthCredentialFileAtomicResult(options: {
@@ -361,10 +354,7 @@ export async function writeMcpOAuthCredentialFileAtomic(options: {
   readonly credential: McpOAuthCredential;
   readonly dependencies?: McpOAuthCredentialFileDependencies;
 }): Promise<void> {
-  const written = await writeMcpOAuthCredentialFileAtomicResult(options);
-  if (written.isErr()) {
-    throw written.error;
-  }
+  adaptToolResultToHost(await writeMcpOAuthCredentialFileAtomicResult(options));
 }
 
 export function updateMcpOAuthCredentialFileResult(options: {
@@ -425,8 +415,5 @@ export async function updateMcpOAuthCredentialFile(options: {
   readonly serverUrl: string;
   readonly update: (credential: McpOAuthCredential) => McpOAuthCredential | undefined;
 }): Promise<void> {
-  const updated = await updateMcpOAuthCredentialFileResult(options);
-  if (updated.isErr()) {
-    throw updated.error;
-  }
+  adaptToolResultToHost(await updateMcpOAuthCredentialFileResult(options));
 }

@@ -4,7 +4,6 @@ import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
 import { createLogger, isPanic } from "@stanley2058/lilac-utils";
 import type { Panic } from "better-result";
 
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {
   adaptToolResultToHost,
   preserveToolPanic,
@@ -221,7 +220,7 @@ export class WorkflowTriggerScheduler {
         this.logInitialCardCreationFailure(firedRun.runId, error);
       }
     }
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: firedRun.runId,
         revisionId: firedRun.revisionId,
@@ -229,7 +228,7 @@ export class WorkflowTriggerScheduler {
         ts: now,
       }),
     );
-    adaptEventPublishResultToHost(
+    adaptToolResultToHost(
       await this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: firedRun.runId,
         revisionId: firedRun.revisionId,

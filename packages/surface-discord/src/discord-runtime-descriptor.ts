@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
@@ -131,10 +132,7 @@ async function adaptDiscordSkippedOutputCleanupResultToHost(
   adapter: SurfaceAdapter,
   ref: Parameters<SurfaceAdapter["deleteMsg"]>[0],
 ): Promise<void> {
-  const deleted = await adapter.deleteMsg(ref);
-  if (deleted.isErr()) {
-    throw deleted.error;
-  }
+  adaptToolResultToHost(await adapter.deleteMsg(ref));
 }
 
 export function createDiscordRelayPolicy(adapter: SurfaceAdapter): SurfaceRelayPolicy<"discord"> {

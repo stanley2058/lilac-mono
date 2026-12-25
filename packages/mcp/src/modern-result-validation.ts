@@ -1,3 +1,4 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 
 import {
@@ -388,10 +389,6 @@ export function retainTransportPanic(cause: unknown, holder: DiscoveryPanicHolde
   if (Panic.is(cause)) holder.panic = cause;
 }
 
-function preserveTransportPanic(cause: unknown): void {
-  if (Panic.is(cause)) throw cause;
-}
-
 function signalTransportCancellation(signal: AbortSignal | null | undefined): void {
   if (!signal?.aborted) return;
   signal.throwIfAborted();
@@ -410,7 +407,7 @@ async function fetchModernDiscovery(
   if (fetched.isErr()) {
     signalTransportCancellation(args[1]?.signal);
     retainTransportPanic(fetched.error.cause, panicHolder);
-    preserveTransportPanic(fetched.error.cause);
+    rethrowPanic(fetched.error.cause);
     return new Response(
       JSON.stringify(invalidModernResultMessage(request.id, "Modern MCP discovery request failed")),
       { status: 200, headers: { "content-type": "application/json" } },
@@ -603,7 +600,7 @@ function createModernResultValidatingFetch(fetchFn: McpFetch): McpFetch {
     const headers = new Headers(init?.headers);
     const request = requestContextFromBody(init?.body);
     if (request?.method === "initialize" && shouldBlockInitialize(discoveryState)) {
-      preserveTransportPanic(discoveryPanic.panic);
+      rethrowPanic(discoveryPanic.panic);
       return blockedInitializeResponse(request.id);
     }
     if (
@@ -684,7 +681,7 @@ function wrapCustomTransport(transport: MCPTransport): MCPTransport {
         shouldBlockInitialize(discoveryState)
       ) {
         requestMethods.delete(message.id);
-        preserveTransportPanic(discoveryPanic.panic);
+        rethrowPanic(discoveryPanic.panic);
         wrapped.onmessage?.(invalidModernResultMessage(message.id, BLOCKED_INITIALIZATION_MESSAGE));
         return;
       }
@@ -703,7 +700,7 @@ function wrapCustomTransport(transport: MCPTransport): MCPTransport {
       if (sent.isErr()) {
         signalTransportCancellation(options?.signal);
         retainTransportPanic(sent.error.cause, discoveryPanic);
-        preserveTransportPanic(sent.error.cause);
+        rethrowPanic(sent.error.cause);
         requestMethods.delete(message.id);
         discoveryState = "blocked";
         wrapped.onmessage?.(

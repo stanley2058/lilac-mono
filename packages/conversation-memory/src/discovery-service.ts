@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
@@ -244,28 +245,6 @@ export class DiscoveryCloseError extends TaggedError("DiscoveryCloseError")<{
 export type DiscoverySearchError = DiscoverySearchInputError | DiscoverySearchOperationError;
 
 type DiscoveryTimeInputError = DiscoverySearchInputError;
-
-function adaptDiscoverySearchInputResultToHost<T>(
-  result: ResultType<T, DiscoverySearchInputError>,
-): T {
-  if (result.isErr()) {
-    throw result.error;
-  }
-  return result.value;
-}
-
-function adaptDiscoverySearchResultToHost<T>(result: ResultType<T, DiscoverySearchError>): T {
-  if (result.isErr()) {
-    throw result.error;
-  }
-  return result.value;
-}
-
-function adaptDiscoveryCloseResultToHost(result: ResultType<void, DiscoveryCloseError>): void {
-  if (result.isErr()) {
-    throw result.error;
-  }
-}
 
 const RELATIVE_DURATION_RE = /^(?:\d+(?:ms|s|m|h|d|w))+$/u;
 const RELATIVE_DURATION_PART_RE = /(\d+)(ms|s|m|h|d|w)/gu;
@@ -1319,7 +1298,7 @@ export class DiscoveryService {
   }
 
   close(): void {
-    adaptDiscoveryCloseResultToHost(this.closeResult());
+    adaptToolResultToHost(this.closeResult());
   }
 
   private async getConfig(): Promise<CoreConfig | null> {
@@ -1981,7 +1960,7 @@ export class DiscoveryService {
   }
 
   async search(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {
-    return adaptDiscoverySearchResultToHost(await this.searchResult(input));
+    return adaptToolResultToHost(await this.searchResult(input));
   }
 
   private async searchDocuments(params: DocumentSearch): Promise<IndexedDocumentRow[]> {
@@ -2002,7 +1981,7 @@ export class DiscoveryService {
 
   private async searchOperation(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {
     const parsedQuery = parseTextSearchQuery(input.query);
-    const query = adaptDiscoverySearchInputResultToHost(
+    const query = adaptToolResultToHost(
       parsedQuery
         ? Result.ok(parsedQuery)
         : Result.err(
@@ -2022,12 +2001,12 @@ export class DiscoveryService {
     const surrounding = clampNonNegativeInt(input.surrounding, 1, DISCOVERY_SURROUNDING_MAX);
     const limit = clampPositiveInt(input.limit, 10, DISCOVERY_LIMIT_MAX);
     const verbose = input.verbose ?? false;
-    adaptDiscoverySearchInputResultToHost(resolveTimeWindow(input, Date.now()));
+    adaptToolResultToHost(resolveTimeWindow(input, Date.now()));
     const candidateLimit = Math.min(500, Math.max(limit * 8, 50));
 
     await this.syncAllSources();
     const nowMs = Date.now();
-    const window = adaptDiscoverySearchInputResultToHost(resolveTimeWindow(input, nowMs));
+    const window = adaptToolResultToHost(resolveTimeWindow(input, nowMs));
     const cfg = await this.getConfig();
 
     const rows = await this.searchDocuments({

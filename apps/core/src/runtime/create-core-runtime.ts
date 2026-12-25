@@ -68,7 +68,6 @@ import {
   removeToolTemporaryFiles,
   sweepMcpFiles,
 } from "@stanley2058/lilac-utils/core-temporary-files";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {
   DiscordSearchService,
   DiscordSearchStore,
@@ -2106,7 +2105,7 @@ export async function createCoreRuntime(
             toolResultArtifacts,
             getMaxActiveRuns: async () => (await getCoreConfig()).workflows.maxActiveRuns,
             onRunCreated: async (run) => {
-              adaptEventPublishResultToHost(
+              adaptToolResultToHost(
                 await durableBus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
                   runId: run.runId,
                   revisionId: run.revisionId,
@@ -2116,7 +2115,7 @@ export async function createCoreRuntime(
               );
             },
             onRunCancelled: async (run, previousState) => {
-              adaptEventPublishResultToHost(
+              adaptToolResultToHost(
                 await durableBus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
                   runId: run.runId,
                   revisionId: run.revisionId,
@@ -2126,7 +2125,7 @@ export async function createCoreRuntime(
                   ts: Date.now(),
                 }),
               );
-              adaptEventPublishResultToHost(
+              adaptToolResultToHost(
                 await durableBus.publish(lilacEventTypes.EvtWorkflowResultReady, {
                   runId: run.runId,
                   revisionId: run.revisionId,

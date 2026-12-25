@@ -1,12 +1,11 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import fs, { type FileHandle } from "node:fs/promises";
 import { Panic, Result, type Result as ResultType } from "better-result";
-
-import { adaptCodingToolResultToHost } from "./host-compatibility";
 
 const DEFAULT_BLOCK_BYTES = 64 * 1024;
 
 function signalBufferedFileSinkHost(error: Error): never {
-  return adaptCodingToolResultToHost(Result.err<never, Error>(error));
+  return adaptToolResultToHost(Result.err<never, Error>(error));
 }
 
 async function continueBufferedSinkQueue(operation: Promise<unknown>): Promise<void> {

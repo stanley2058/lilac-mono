@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -106,11 +107,7 @@ export async function readGithubAppSecretResult(
 }
 
 export async function readGithubAppSecret(dataDir: string): Promise<GithubAppSecret | null> {
-  const read = await readGithubAppSecretResult(dataDir);
-  if (read.isErr()) {
-    throw read.error;
-  }
-  return read.value;
+  return adaptToolResultToHost(await readGithubAppSecretResult(dataDir));
 }
 
 export async function writeGithubAppSecret(params: {

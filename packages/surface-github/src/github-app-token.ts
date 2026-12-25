@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createAppAuth } from "@octokit/auth-app";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -238,9 +239,5 @@ export async function getGithubInstallationTokenOrThrow(params: { dataDir: strin
   host?: string;
   apiBaseUrl: string;
 }> {
-  const token = await getGithubInstallationTokenResult(params);
-  if (token.isErr()) {
-    throw token.error;
-  }
-  return token.value;
+  return adaptToolResultToHost(await getGithubInstallationTokenResult(params));
 }

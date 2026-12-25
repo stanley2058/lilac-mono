@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createHash, randomBytes } from "node:crypto";
 
@@ -380,10 +381,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   private async clientInformationForSdkAttempt(): Promise<McpOAuthClientInformation | undefined> {
     const result = await this.clientInformationForAuthorization();
-    if (result.isErr()) {
-      throw oauthProviderError(this.serverId, "credentials", result.error);
-    }
-    return result.value;
+    return adaptToolResultToHost(
+      result.mapError((error) => oauthProviderError(this.serverId, "credentials", error)),
+    );
   }
 
   /**
@@ -497,11 +497,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async startAuthorization(): Promise<McpOAuthStartResult> {
-    const started = await this.startAuthorizationResult();
-    if (started.isErr()) {
-      throw started.error;
-    }
-    return started.value;
+    return adaptToolResultToHost(await this.startAuthorizationResult());
   }
 
   async completeAuthorizationResult(
@@ -546,14 +542,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
     callbackState: string,
     callbackIssuer?: string,
   ): Promise<void> {
-    const completed = await this.completeAuthorizationResult(
-      authorizationCode,
-      callbackState,
-      callbackIssuer,
+    adaptToolResultToHost(
+      await this.completeAuthorizationResult(authorizationCode, callbackState, callbackIssuer),
     );
-    if (completed.isErr()) {
-      throw completed.error;
-    }
   }
 
   private createPendingAuthorization(): ResultType<PendingAuthorization, McpOAuthProviderError> {
@@ -832,11 +823,7 @@ export class McpOAuthProviderService {
   }
 
   async startAuthorization(serverId: string): Promise<McpOAuthStartResult> {
-    const started = await this.startAuthorizationResult(serverId);
-    if (started.isErr()) {
-      throw started.error;
-    }
-    return started.value;
+    return adaptToolResultToHost(await this.startAuthorizationResult(serverId));
   }
 
   async startAuthorizationResult(
