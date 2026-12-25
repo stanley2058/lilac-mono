@@ -57,13 +57,6 @@ export class WorkflowArtifactAbsent extends TaggedError("WorkflowArtifactAbsent"
   readonly message: string;
 }> {}
 
-export class WorkflowArtifactUnsafePath extends TaggedError("WorkflowArtifactUnsafePath")<{
-  readonly artifactId: string;
-  readonly location: "root" | "artifact";
-  readonly issue: "symlink" | "not-directory" | "not-file" | "escaped-root";
-  readonly message: string;
-}> {}
-
 export class WorkflowArtifactIoFailed extends TaggedError("WorkflowArtifactIoFailed")<{
   readonly artifactId: string;
   readonly operation: WorkflowArtifactIoOperation;
@@ -95,7 +88,6 @@ export class WorkflowArtifactWriteAndCleanupFailed extends TaggedError(
 export type WorkflowArtifactReadError =
   | WorkflowArtifactInvalidId
   | WorkflowArtifactAbsent
-  | WorkflowArtifactUnsafePath
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactCodecError;
@@ -103,7 +95,6 @@ export type WorkflowArtifactReadError =
 export type WorkflowArtifactWriteError =
   | WorkflowArtifactInvalidId
   | WorkflowArtifactAbsent
-  | WorkflowArtifactUnsafePath
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactValueTooLarge

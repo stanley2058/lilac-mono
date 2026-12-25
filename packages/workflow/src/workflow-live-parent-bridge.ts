@@ -1299,17 +1299,6 @@ export class WorkflowLiveParentBridge {
     }
   }
 
-  private async cancelRun(run: WorkflowRun, detail: string): Promise<void> {
-    const cancelled = this.input.store.cancelRunAndChildren({
-      runId: run.runId,
-      now: this.now(),
-      detail,
-    });
-    if (cancelled?.state !== "cancelled") return;
-    const published = await this.publishRunCancelled(cancelled, run.state, detail);
-    adaptToolResultToHost(published);
-  }
-
   private async publishRunCancelled(
     run: WorkflowRun,
     previousState: WorkflowRun["state"],
