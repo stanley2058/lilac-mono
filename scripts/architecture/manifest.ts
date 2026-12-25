@@ -1005,7 +1005,8 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     ["apps/core/src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
     ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
     ["apps/core/src/tool-server/tools/codex.ts", "observeCodexLogin"],
-    ["apps/core/src/tool-server/tools/codex.ts", "Codex.runCallable"],
+    ["apps/core/src/tool-server/tools/codex.ts", "Codex.login"],
+    ["apps/core/src/tool-server/tools/codex.ts", "Codex.logout"],
     ["apps/core/src/tool-server/tools/conversation-thread.ts", "conversationThreadFailure"],
     ["apps/core/src/tool-server/tools/generate.ts", "readImageDataFromPath"],
     ["apps/core/src/tool-server/tools/generate.ts", "buildVideoGenerationPrompt"],
@@ -1016,7 +1017,7 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     ["apps/core/src/tool-server/tools/onboarding.ts", "ensurePlaywrightChromiumInstalled"],
     ["apps/core/src/tool-server/tools/onboarding.ts", "downloadToFile"],
     ["apps/core/src/tool-server/tools/onboarding.ts", "fetchGithubLatestRelease"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.runCallable"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "captureOperation"],
     [
       "apps/core/src/tool-server/tools/programmatic-workflow.ts",
       "ProgrammaticWorkflow.projectScope",
