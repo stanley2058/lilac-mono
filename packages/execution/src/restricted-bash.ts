@@ -197,18 +197,18 @@ export type RestrictedBashContext = {
   subagentProfile?: string;
 };
 
-type RestrictedBashFsCacheEntry = {
-  bash: Bash;
+type WorkspaceOverlayCacheEntry = {
+  overlay: OverlayFs;
   lastAccess: number;
 };
 
-const restrictedBashByRequest = new Map<string, RestrictedBashFsCacheEntry>();
-const RESTRICTED_BASH_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const workspaceOverlayByRequest = new Map<string, WorkspaceOverlayCacheEntry>();
+const WORKSPACE_OVERLAY_TTL_MS = 2 * 60 * 60 * 1000;
 
-function pruneRestrictedBashCache(now: number): void {
-  for (const [key, entry] of restrictedBashByRequest) {
-    if (now - entry.lastAccess > RESTRICTED_BASH_CACHE_TTL_MS) {
-      restrictedBashByRequest.delete(key);
+function pruneWorkspaceOverlays(now: number): void {
+  for (const [key, entry] of workspaceOverlayByRequest) {
+    if (now - entry.lastAccess > WORKSPACE_OVERLAY_TTL_MS) {
+      workspaceOverlayByRequest.delete(key);
     }
   }
 }
@@ -1079,12 +1079,7 @@ async function createRestrictedBash(params: {
           maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
           allowSymlinks: false,
         })
-      : new OverlayFs({
-          root: params.workspaceRoot,
-          mountPoint: "/",
-          maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
-          allowSymlinks: false,
-        }),
+      : getWorkspaceOverlay(params),
     false,
     params.workspaceRoot,
   );
@@ -1142,38 +1137,29 @@ async function initializeRestrictedFileHandles(): Promise<void> {
   await using _handle = await fs.open(process.execPath, "r");
 }
 
-async function getRestrictedBash(params: {
-  requestId?: string;
+/** The workspace writes of a request stay visible to its later Bash calls. */
+function getWorkspaceOverlay(params: {
   workspaceRoot: string;
-  sessionTmpDir: string;
   context: RestrictedBashContext;
-  classifyTermination: RestrictedBashTerminationClassifier;
-}): Promise<Bash> {
+}): OverlayFs {
   const now = Date.now();
-  pruneRestrictedBashCache(now);
-
-  if (!params.requestId) {
-    return await createRestrictedBash(params);
-  }
-  const cacheKey = JSON.stringify([
-    params.context.sessionId ?? "",
-    params.requestId,
-    params.context.requestDeliveryId ?? "",
-    params.workspaceRoot,
-    params.context.toolCallId ?? "",
-    params.context.currentTurnUserId ?? "",
-    params.context.workspaceWritable ? "write" : "read",
-  ]);
-
-  const cached = restrictedBashByRequest.get(cacheKey);
+  pruneWorkspaceOverlays(now);
+  const { requestId, sessionId } = params.context;
+  const cacheKey = JSON.stringify([sessionId ?? "", requestId, params.workspaceRoot]);
+  const cached = requestId ? workspaceOverlayByRequest.get(cacheKey) : undefined;
   if (cached) {
     cached.lastAccess = now;
-    return cached.bash;
+    return cached.overlay;
   }
 
-  const bash = await createRestrictedBash(params);
-  restrictedBashByRequest.set(cacheKey, { bash, lastAccess: now });
-  return bash;
+  const overlay = new OverlayFs({
+    root: params.workspaceRoot,
+    mountPoint: "/",
+    maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
+    allowSymlinks: false,
+  });
+  if (requestId) workspaceOverlayByRequest.set(cacheKey, { overlay, lastAccess: now });
+  return overlay;
 }
 
 export async function executeRestrictedBash(
@@ -1244,8 +1230,7 @@ export async function executeRestrictedBash(
       operation: "initialize_result_adapter",
       run: () => Promise.resolve(),
     });
-    const bash = await getRestrictedBash({
-      requestId: context.requestId,
+    const bash = await createRestrictedBash({
       workspaceRoot,
       sessionTmpDir,
       context,
@@ -1400,8 +1385,7 @@ export function prepareRestrictedBackgroundLaunch(
           operation: "initialize_result_adapter",
           run: () => Promise.resolve(),
         });
-        const bash = await getRestrictedBash({
-          requestId: context.requestId,
+        const bash = await createRestrictedBash({
           workspaceRoot,
           sessionTmpDir,
           context,

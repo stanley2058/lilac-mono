@@ -1034,6 +1034,42 @@ describe("executeRestrictedBash", () => {
     }
   });
 
+  it("keeps overlay writes for the later calls of a request and sends each call's own ID", async () => {
+    const workspace = await fs.mkdtemp(
+      path.join(await fs.realpath(tmpdir()), "lilac-restricted-overlay-"),
+    );
+    const toolCallIds: Array<string | null> = [];
+    const restoreFetch = installMockFetch(async (_input, init) => {
+      toolCallIds.push(new Headers(init?.headers).get("x-lilac-tool-call-id"));
+      return Response.json([]);
+    });
+    const testId = crypto.randomUUID();
+    const run = (command: string, requestId: string, toolCallId: string) =>
+      executeRestrictedBash(
+        { command, cwd: workspace },
+        {
+          workspaceRoot: workspace,
+          context: { requestId: `${requestId}-${testId}`, sessionId: testId },
+          toolCallId,
+        },
+      );
+    try {
+      const first = await run("tools --list && echo made > made.txt", "a", "call-1");
+      const second = await run("tools --list > /tmp/list.json; cat made.txt", "a", "call-2");
+      const other = await run("cat made.txt", "b", "call-3");
+
+      expect(first.exitCode).toBe(0);
+      expect(second).toMatchObject({ exitCode: 0, stdout: "made\n" });
+      expect(other.exitCode).not.toBe(0);
+      expect(toolCallIds).toEqual(["call-1", "call-2"]);
+      expect(await fs.readdir(workspace)).toEqual([]);
+    } finally {
+      restoreFetch();
+      await fs.rm(workspace, { recursive: true, force: true });
+      await fs.rm(resolveRestrictedSessionTmpDir(testId), { recursive: true, force: true });
+    }
+  });
+
   it("does not share cached shell state across sessions with the same request ID", async () => {
     const workspace = await fs.mkdtemp(
       path.join(await fs.realpath(tmpdir()), "lilac-restricted-isolation-workspace-"),
