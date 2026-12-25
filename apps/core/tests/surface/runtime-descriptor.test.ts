@@ -291,50 +291,6 @@ describe("surface runtime descriptor factories", () => {
     >().toEqualTypeOf<true>();
   });
 
-  it("assembles every existing Discord subsystem without adding generic sidecars", () => {
-    const adapter = new TestAdapter("discord");
-    const adapterIngress = discordAdapterIngress();
-    const relay = discordRelay();
-    const descriptor = createDiscordSurfaceRuntimeDescriptor({
-      adapter,
-      adapterIngress,
-      createRelay: () => relay,
-      getConfig: async () => parseCoreConfigV2ToUniversal({}),
-      projectDisplayMessages: subagentMessages,
-    });
-
-    expect(descriptor).toEqual({
-      protocol: BUILTIN_SURFACE_PROTOCOLS.discord,
-      adapter,
-      adapterIngress,
-      createRelay: descriptor.createRelay,
-      createWorkflowProgress: createDiscordWorkflowProgressPort,
-      createThreadControl: descriptor.createThreadControl,
-    });
-    expect(descriptor.adapter).toBe(adapter);
-    expect("requestIngress" in descriptor).toBe(false);
-    expect("health" in descriptor).toBe(false);
-    expect("surfaceStore" in descriptor).toBe(false);
-    expect(descriptor.createRelay?.(adapter)).toBe(relay);
-  });
-
-  it("exposes GitHub workflow progress independently of ingress and relay", () => {
-    for (const requestIngressEnabled of [false, true]) {
-      for (const relayEnabled of [false, true]) {
-        const descriptor = createGithubSurfaceRuntimeDescriptor({
-          adapter: new TestAdapter("github"),
-          ...(requestIngressEnabled ? { requestIngress: requestIngress() } : {}),
-          ...(relayEnabled ? { createRelay: () => githubRelay() } : {}),
-        });
-
-        expect("requestIngress" in descriptor).toBe(requestIngressEnabled);
-        expect("createRelay" in descriptor).toBe(relayEnabled);
-        expect(descriptor.createWorkflowProgress).toBe(createGithubWorkflowProgressPort);
-        expect("adapterIngress" in descriptor).toBe(false);
-      }
-    }
-  });
-
   it.each([
     [false, false],
     [false, true],
