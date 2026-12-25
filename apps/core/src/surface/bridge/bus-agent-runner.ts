@@ -1646,10 +1646,7 @@ export async function startBusAgentRunner(params: {
             },
             transportCommitRequired: true,
           });
-          terminalized.match({
-            ok: () => undefined,
-            err: (error) => signalBusAgentRunnerHostFailure(error),
-          });
+          if (terminalized.isErr()) return signalBusAgentRunnerHostFailure(terminalized.error);
         }
       }
       removeQueuedEntriesByReference(state.queue, group.entries);
@@ -1848,11 +1845,13 @@ export async function startBusAgentRunner(params: {
     }
 
     const requestDelivery = params.requestDelivery;
-    const acceptedDelivery = requestDelivery
-      ? await captureBusAgentRunnerOperation("durable request delivery admission", () =>
-          requestDelivery.handleDelivery(msg.data.requestDeliveryId),
-        )
-      : null;
+    const pendingRecord = pendingAttempt?.acceptedRecord;
+    const acceptedDelivery =
+      requestDelivery && !pendingRecord
+        ? await captureBusAgentRunnerOperation("durable request delivery admission", () =>
+            requestDelivery.handleDelivery(msg.data.requestDeliveryId),
+          )
+        : null;
     type DurableAdmissionDecision =
       | {
           readonly disposition: "accepted";
@@ -1884,11 +1883,17 @@ export async function startBusAgentRunner(params: {
         }),
       );
     }
-    const acceptedRecord = acceptedDecision?.record ?? null;
+    const acceptedRecord = pendingRecord ?? acceptedDecision?.record ?? null;
     const reconcileAcceptedProjectionFailure = async (
       error: BusAgentRunnerDeliveryError,
     ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
       if (!acceptedRecord) return Result.err(error);
+      const unfinishedAttempt = queueLifecycleAttempts.get(msg.id);
+      if (unfinishedAttempt && BusAgentRunnerIntakeFailed.is(error)) {
+        // The store admits a delivery once, so the redelivered control needs its record here.
+        unfinishedAttempt.acceptedRecord = acceptedRecord;
+        return Result.err(error);
+      }
       const resumed = await resumeAcceptedDelivery(acceptedRecord);
       return resumed.match<() => Promise<ResultType<void, BusAgentRunnerDeliveryError>>>({
         ok: () => async () => Result.ok(undefined),
@@ -2280,12 +2285,8 @@ export async function startBusAgentRunner(params: {
 
             if (pendingAttempt) {
               await resumeQueueLifecycleAttempt(pendingAttempt, state);
-              if (pendingAttempt.kind === "buffered-absorption") {
-                retainProjectedDeliveryUntilRunTerminal(
-                  "completed",
-                  "active-control-projection-recovered",
-                );
-              } else {
+              // The run that took any other kind of control already holds its delivery.
+              if (pendingAttempt.kind === "queued-cancellation") {
                 await terminalizeProjectedDelivery("completed", "control-projection-recovered");
               }
               return;
@@ -3277,7 +3278,7 @@ export async function startBusAgentRunner(params: {
     const attempt: QueueLifecycleAttempt = {
       ...control,
       sessionId,
-      kind: "queued-cancellation",
+      kind: "transferred-cancellation",
       detail: "cancelled while queued",
       pendingGroups: groupQueueCancellationEntries(transferred),
       controlApplied: true,

@@ -21,7 +21,11 @@ import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workf
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { type StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
-import type { RequestDeliveryTerminalOutcome } from "@stanley2058/lilac-request-delivery";
+import type {
+  AcceptedRequestDelivery,
+  CoreAcceptedRequestWork,
+  RequestDeliveryTerminalOutcome,
+} from "@stanley2058/lilac-request-delivery";
 import {
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
@@ -101,10 +105,11 @@ export type QueueLifecycleAttempt = {
   readonly controlRequestId: string;
   readonly controlRequestClient: AdapterPlatform;
   readonly sessionId: string;
-  readonly kind: "queued-cancellation" | "buffered-absorption";
+  readonly kind: "queued-cancellation" | "transferred-cancellation" | "buffered-absorption";
   readonly detail: string;
   pendingGroups: QueueCancellationGroup[];
   controlApplied: boolean;
+  acceptedRecord?: AcceptedRequestDelivery<CoreAcceptedRequestWork>;
 };
 
 export async function settlesBefore(
