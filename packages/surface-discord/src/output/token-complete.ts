@@ -11,7 +11,6 @@ interface CodeBlock {
   content: string;
   lang: string;
   closed: boolean;
-  markerLength?: number;
   closeTrailingNewline?: string;
 }
 
@@ -92,7 +91,6 @@ function escapeCodeBlocks(text: string): {
       content,
       lang: opener.lang,
       closed: isClosed,
-      markerLength: opener.markerLength,
       closeTrailingNewline:
         isClosed && text.slice(closerStart, closerEnd).endsWith("\n") ? "\n" : "",
     });
@@ -191,136 +189,9 @@ function closeUnclosedCodeFences(text: string): string {
   return out;
 }
 
-function safeRemend(text: string): string {
+export function completeMarkdown(text: string): string {
   const { escaped, codeBlocks } = escapeCodeBlocks(text);
   const completed = remend(escaped);
   const restored = restoreCodeBlocks(completed, codeBlocks);
   return closeUnclosedCodeFences(restored);
-}
-
-function longestCommonPrefixLength(a: string, b: string): number {
-  const max = Math.min(a.length, b.length);
-  let i = 0;
-  for (; i < max; i++) {
-    if (a.charCodeAt(i) !== b.charCodeAt(i)) break;
-  }
-  return i;
-}
-
-function getCloseSuffix(original: string, completed: string): string {
-  const lcp = longestCommonPrefixLength(original, completed);
-  return completed.slice(lcp);
-}
-
-function detectClosedTagsFromSuffix(addedSuffix: string): string[] {
-  const openingTags: string[] = [];
-
-  if (!addedSuffix) return openingTags;
-
-  let remaining = addedSuffix;
-
-  while (remaining.length > 0) {
-    const fenceMatch = /^`{3,}/u.exec(remaining);
-    if (fenceMatch?.[0]) {
-      openingTags.unshift(fenceMatch[0]);
-      remaining = remaining.slice(fenceMatch[0].length);
-    } else if (remaining.startsWith("***")) {
-      openingTags.unshift("***");
-      remaining = remaining.slice(3);
-    } else if (remaining.startsWith("**")) {
-      openingTags.unshift("**");
-      remaining = remaining.slice(2);
-    } else if (remaining.startsWith("__")) {
-      openingTags.unshift("__");
-      remaining = remaining.slice(2);
-    } else if (remaining.startsWith("~~")) {
-      openingTags.unshift("~~");
-      remaining = remaining.slice(2);
-    } else if (remaining.startsWith("$$")) {
-      openingTags.unshift("$$");
-      remaining = remaining.slice(2);
-    } else if (remaining.startsWith("`")) {
-      openingTags.unshift("`");
-      remaining = remaining.slice(1);
-    } else if (remaining.startsWith("*")) {
-      openingTags.unshift("*");
-      remaining = remaining.slice(1);
-    } else if (remaining.startsWith("_")) {
-      openingTags.unshift("_");
-      remaining = remaining.slice(1);
-    } else if (remaining.startsWith("\n$$")) {
-      openingTags.unshift("$$");
-      remaining = remaining.slice(3);
-    } else {
-      remaining = remaining.slice(1);
-    }
-  }
-
-  return openingTags;
-}
-
-function detectClosedTags(original: string, completed: string): string[] {
-  return detectClosedTagsFromSuffix(getCloseSuffix(original, completed));
-}
-
-function findCodeBlockLanguage(text: string): string {
-  const matches = [...text.matchAll(/^(?: {0,3})(`{3,})([^`\n]*)\n/gmu)];
-  const lastMatch = matches.at(-1);
-  if (!lastMatch) return "";
-
-  return (lastMatch[2] || "").trim();
-}
-
-function buildOpeningPrefix(closedTags: string[], originalText: string): string {
-  return closedTags
-    .map((tag) => {
-      if (tag.startsWith("```")) {
-        const lang = findCodeBlockLanguage(originalText);
-        return tag + lang + "\n";
-      }
-      if (tag === "$$") {
-        const isBlockMath = /\$\$\n/.test(originalText);
-        return isBlockMath ? "$$\n" : "$$";
-      }
-      return tag;
-    })
-    .join("");
-}
-
-export function tokenComplete(
-  input: string,
-  maxOutput: number,
-): { completed: string; overflow: string } {
-  const completed = safeRemend(input);
-
-  if (completed.length <= maxOutput) {
-    return {
-      completed,
-      overflow: "",
-    };
-  }
-
-  return tokenCompleteAt(input, maxOutput);
-}
-
-export function tokenCompleteAt(
-  input: string,
-  splitAt: number,
-): { completed: string; overflow: string } {
-  const clampedSplitAt = Math.max(0, Math.min(splitAt, input.length));
-  const firstPart = input.slice(0, clampedSplitAt);
-  const remainingPart = input.slice(clampedSplitAt);
-
-  const completedFirst = safeRemend(firstPart);
-  const closedTags = detectClosedTags(firstPart, completedFirst);
-  const openingPrefix = buildOpeningPrefix(closedTags, firstPart);
-
-  return {
-    completed: completedFirst,
-    overflow: remainingPart.length > 0 ? openingPrefix + remainingPart : "",
-  };
-}
-
-export function completeMarkdown(input: string): string {
-  return safeRemend(input);
 }
