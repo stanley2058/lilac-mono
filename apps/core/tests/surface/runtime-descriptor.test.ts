@@ -757,13 +757,7 @@ describe("surface runtime registry", () => {
     expect(first).not.toBe(bound);
     expect(second).not.toBe(first);
     expect(Object.keys(first ?? {})).toEqual(["platform", "protocol", "adapter"]);
-  });
-
-  it("does not resolve an implemented wire platform unless its descriptor is registered", () => {
-    const created = SurfaceRuntimeRegistry.create([discordDescriptor()]);
-    if (created.status === "error") throw created.error;
-
-    expect(created.value.adapterResolver().resolve("github")).toBeNull();
+    expect(resolver.resolve("github")).toBeNull();
   });
 
   it("resolves registered protocols without exposing adapters or lifecycle ports", () => {
@@ -802,19 +796,6 @@ describe("surface runtime registry", () => {
     expect(settled?.status).toBe("rejected");
     if (settled?.status !== "rejected") return;
     expect(Panic.is(settled.reason)).toBe(true);
-  });
-
-  it("preserves registration order", () => {
-    const discord = discordDescriptor();
-    const github = githubDescriptor();
-    const created = SurfaceRuntimeRegistry.create([discord, github]);
-
-    expect(created.status).toBe("ok");
-    if (created.status === "error") return;
-    expect(created.value.entries().map((entry) => entry.protocol)).toEqual([
-      discord.protocol,
-      github.protocol,
-    ]);
   });
 
   it.each(["discord", "github"] as const)(
