@@ -86,10 +86,12 @@ function workflowDefinitionFailure(error: WorkflowDefinitionStoreFailed): Server
     category = "not_found";
   } else if (/expectedsha256|already exists|changed|conflict/.test(normalized)) {
     category = "conflict";
+  } else if (
+    /symlinks?: |escapes (?:canonical|scope) |(?:permission|access) denied/.test(normalized)
+  ) {
+    category = "denied";
   } else if (/invalid|must |cannot |exceeds |unsupported/.test(normalized)) {
     category = "usage";
-  } else if (/symlink|escapes|outside|permission|denied/.test(normalized)) {
-    category = "denied";
   }
   return workflowFailure(category, error.message);
 }
