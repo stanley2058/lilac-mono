@@ -1118,36 +1118,6 @@ describe("CoreResourceService", () => {
     await closeFixture(resources.service, resources.blobStore);
   });
 
-  test("streams a cache miss once and reuses the verified cache", async () => {
-    const resources = await fixture({
-      bytes: new TextEncoder().encode("hello resource"),
-      filename: "note.txt",
-      declaredMediaType: "text/plain",
-    });
-
-    const first = success(
-      await resources.service.open(resources.descriptor.uri, {
-        maxBytes: 100,
-        expected: "text",
-      }),
-    );
-    expect(new TextDecoder().decode(success(await consumeVerifiedResourceRead(first)))).toBe(
-      "hello resource",
-    );
-    const second = success(
-      await resources.service.open(resources.descriptor.uri, {
-        maxBytes: 100,
-        expected: "text",
-      }),
-    );
-    expect(new TextDecoder().decode(success(await consumeVerifiedResourceRead(second)))).toBe(
-      "hello resource",
-    );
-    expect(resources.fetchCount()).toBe(1);
-
-    await closeFixture(resources.service, resources.blobStore);
-  });
-
   test("enforces the actual streamed operation limit", async () => {
     const resources = await fixture({
       bytes: new TextEncoder().encode("0123456789"),

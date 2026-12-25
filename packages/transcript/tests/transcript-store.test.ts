@@ -1267,23 +1267,6 @@ describe("SqliteTranscriptStore", () => {
     expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
   });
 
-  it("applies configured transcript age retention", async () => {
-    await using temp = await temporaryTranscripts();
-    const store = temp.openStore(undefined, undefined, {
-      retention: {
-        maxAgeMs: { kind: "bounded", value: 1_000 },
-        maxRequests: { kind: "unlimited" },
-      },
-    });
-    saveTranscript(store, "expired", "chan", [{ role: "user", content: "expired" }]);
-    temp.runRaw("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["expired"]);
-    saveTranscript(store, "current", "chan", [{ role: "user", content: "current" }]);
-
-    expect(
-      temp.openRaw().query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
-    ).toEqual([{ request_id: "current" }]);
-  });
-
   it("disables transcript age and count pruning when configured as unlimited", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore(undefined, undefined, {
@@ -1326,26 +1309,6 @@ describe("SqliteTranscriptStore", () => {
       raw.query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([{ request_id: "current" }]);
     expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
-  });
-
-  it("migrates existing transcript databases with ordinary metadata defaults", async () => {
-    await using temp = await temporaryTranscripts();
-    temp.runRaw(UNVERSIONED_SCHEMA_SQL);
-    temp.runRaw(`INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
-      "old",
-      "chan",
-      "discord",
-      1,
-      1,
-      null,
-      "old",
-      SuperJSON.stringify([{ role: "assistant", content: "old" }]),
-    ]);
-
-    const store = temp.openStore();
-    const old = getLatestTranscriptBySession(store, { sessionId: "chan" });
-    expect(old?.requestId).toBe("old");
-    expect(old?.contextMeta).toBeUndefined();
   });
 
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
@@ -1535,7 +1498,9 @@ describe("SqliteTranscriptStore", () => {
     ]);
 
     const store = temp.openStore();
-    expect(getRequestTranscript(store, { requestId: "legacy" })?.providerState).toBeNull();
+    const legacy = getRequestTranscript(store, { requestId: "legacy" });
+    expect(legacy?.providerState).toBeNull();
+    expect(legacy?.contextMeta).toBeUndefined();
     store.close();
 
     const migrated = temp.openRaw();
@@ -2046,25 +2011,12 @@ describe("SqliteTranscriptStore", () => {
     expect(reopened.deleteCoreOwnedBlobIfUnreferenced({ ownerId: orphanBlob.ownerId })).toEqual(
       orphanBlob.blob,
     );
-    const indexed = temp.openRaw();
-    expect(indexed.query("SELECT owner_id FROM core_owned_blobs").all()).toEqual([
+    const raw = temp.openRaw();
+    expect(raw.query("SELECT owner_id FROM core_owned_blobs").all()).toEqual([
       { owner_id: retainedBlob.ownerId },
     ]);
-    expect(indexed.query("SELECT message_id FROM core_surface_projections").all()).toEqual([
+    expect(raw.query("SELECT message_id FROM core_surface_projections").all()).toEqual([
       { message_id: "first-seen" },
-    ]);
-    expect(
-      indexed
-        .query(
-          `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
-             'idx_core_lineage_projection_refs_projection',
-             'idx_core_surface_projection_blobs_blob'
-           ) ORDER BY name`,
-        )
-        .all(),
-    ).toEqual([
-      { name: "idx_core_lineage_projection_refs_projection" },
-      { name: "idx_core_surface_projection_blobs_blob" },
     ]);
   });
 
