@@ -186,7 +186,7 @@ const definitionValidateInputSchema = z.strictObject({
 const definitionGetInputSchema = z.strictObject({
   scope: definitionScopeSchema,
   name: workflowNameParamSchema,
-  includeSource: z.coerce.boolean().default(false).describe("Include bounded source text."),
+  includeSource: z.boolean().default(false).describe("Include bounded source text."),
 });
 
 const definitionListInputSchema = z.strictObject({
@@ -259,8 +259,8 @@ const scheduledTriggerCancelInputSchema = scheduledTriggerGetInputSchema;
 
 const runGetInputSchema = z.strictObject({
   runId: workflowRunIdParamSchema,
-  includeSource: z.coerce.boolean().default(false),
-  includeResultArtifact: z.coerce
+  includeSource: z.boolean().default(false),
+  includeResultArtifact: z
     .boolean()
     .default(false)
     .describe("Include stored result payload when present."),

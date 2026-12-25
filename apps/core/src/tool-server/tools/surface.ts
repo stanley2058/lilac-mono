@@ -852,11 +852,8 @@ const messagesListInputSchema = baseInputSchema.extend({
   order: MESSAGE_LIST_ORDER_SCHEMA.optional().describe(
     "Optional sort order for returned messages (default: ts_desc).",
   ),
-  includeRaw: z.coerce
-    .boolean()
-    .optional()
-    .describe("Include raw platform payloads (default: false)."),
-  includeAttachments: z.coerce
+  includeRaw: z.boolean().optional().describe("Include raw platform payloads (default: false)."),
+  includeAttachments: z
     .boolean()
     .optional()
     .describe(
@@ -879,10 +876,7 @@ const messagesReadInputSchema = baseInputSchema.extend({
     .describe(
       "Target message id. If omitted, may default to the origin message when requestId encodes it (e.g. 'discord:<sessionId>:<messageId>' or 'github:<OWNER/REPO#N>:<triggerId>').",
     ),
-  includeRaw: z.coerce
-    .boolean()
-    .optional()
-    .describe("Include raw platform payloads (default: false)."),
+  includeRaw: z.boolean().optional().describe("Include raw platform payloads (default: false)."),
 });
 
 const optionalNonEmptyStringListInputSchema = z
@@ -909,7 +903,7 @@ const messagesSendInputSchema = baseInputSchema.extend({
     .describe(
       "Native only. Defaults to false: queue the message without running the destination agent. Set triggerRun=true explicitly to request a destination run, subject to the deployment cross-thread execution setting. Heartbeat always queues.",
     ),
-  silent: z.coerce
+  silent: z
     .boolean()
     .optional()
     .describe("Disable all notifications for this message (mentions + reply ping)."),
