@@ -331,15 +331,17 @@ describe("workflow subagent convergence", () => {
       store.close();
     }
   });
-  it("retries a run event whose child output subscription cannot start", async () => {
+  it("retries run events and child activity that fail", async () => {
     const { projectRoot, store, dispatcher } = await setup();
     const childTopic = outReqTopic("sub:child:1");
     let refusals = 1;
     const dispositions: string[] = [];
+    const childDispositions: string[] = [];
     const bus = createLilacBus(
       createInMemoryDeliveryBus(
         ({ topic, disposition }) => {
           if (topic === "evt.workflow") dispositions.push(disposition);
+          if (topic === childTopic) childDispositions.push(disposition);
         },
         undefined,
         (topic) => topic === childTopic && refusals-- > 0,
@@ -352,35 +354,52 @@ describe("workflow subagent convergence", () => {
       subscriptionId: "child-output-start-failure",
     });
     let activity = 0;
+    let activityFailures = 0;
     try {
       await bridge.start();
       const parent = bridge.registerParent({
         parentRequestId: "parent:1",
-        onActivity: () => (activity += 1),
+        onActivity: () => {
+          if (activityFailures-- > 0) throw new Error("activity callback failed");
+          activity += 1;
+        },
       });
       await parent.ready;
       const { runId } = await dispatcher.delegate(registration(projectRoot));
       const run = workflowStoreValue(store.getRun(runId));
       if (!run) throw new Error("generated subagent run not found");
-      requireBusOk(
-        await bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
-          runId,
-          revisionId: run.revisionId,
-          state: "queued",
-          ts: 1,
-        }),
-      );
+      const publishRunChanged = async () =>
+        requireBusOk(
+          await bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+            runId,
+            revisionId: run.revisionId,
+            state: "queued",
+            ts: 1,
+          }),
+        );
+      const publishChildActivity = async () =>
+        requireBusOk(
+          await bus.publish(
+            lilacEventTypes.EvtAgentOutputActivity,
+            { source: "model" },
+            { headers: { request_id: "sub:child:1" } },
+          ),
+        );
+
+      await publishRunChanged();
       expect(dispositions).toEqual(["retry", "commit"]);
 
       const before = activity;
-      requireBusOk(
-        await bus.publish(
-          lilacEventTypes.EvtAgentOutputActivity,
-          { source: "model" },
-          { headers: { request_id: "sub:child:1" } },
-        ),
-      );
+      await publishChildActivity();
       expect(activity).toBe(before + 1);
+
+      activityFailures = 1;
+      await publishRunChanged();
+      expect(dispositions).toEqual(["retry", "commit", "retry", "commit"]);
+
+      activityFailures = 1;
+      await publishChildActivity();
+      expect(childDispositions).toEqual(["commit", "retry"]);
       await parent.close();
     } finally {
       await bridge.stop();
