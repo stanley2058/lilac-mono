@@ -126,19 +126,14 @@ export async function loadOrCreateCoreDeadLetterKey(options: {
         operation = "read-key";
         {
           const readKey = await Result.tryPromise({
-            try: async () => {
-              return {
-                status: "return",
-                value: Result.ok(await readCoreDeadLetterKey(keyPath)),
-              } as const;
-            },
+            try: () => readCoreDeadLetterKey(keyPath),
             catch: captureError,
           });
           if (readKey.isErr()) {
             const cause = readKey.error.cause;
             if (errorCode(cause) !== "ENOENT") throw cause;
-          } else if (readKey.value.status === "return") {
-            return readKey.value.value;
+          } else {
+            return Result.ok(readKey.value);
           }
         }
 

@@ -523,10 +523,7 @@ export function createCorePrimaryClaudeRuntime(input: {
                   sourceBinding,
                   selection.canonicalEnd,
                 );
-                return {
-                  status: "return",
-                  value: adaptContinuationResultToHost(materialized),
-                } as const;
+                return adaptContinuationResultToHost(materialized);
               },
               catch: captureError,
             });
@@ -538,7 +535,9 @@ export function createCorePrimaryClaudeRuntime(input: {
                 mode: "fresh",
                 reason: "native-source-invalid",
               });
-            } else if (attempt.value.status === "return") return attempt.value.value;
+            } else {
+              return attempt.value;
+            }
           }
           const materialized = await materializeAttempt(
             persistedAttemptIndex + (selection.mode === "fork" ? 1 : 0),
@@ -645,28 +644,24 @@ export function createCorePrimaryClaudeRuntime(input: {
           });
         },
         recordSuccessfulModelCall: async (canonicalMessages) => {
-          {
-            const attempt = await Result.tryPromise({
-              try: async () => {
-                await owner.recordSuccessfulModelCall(canonicalMessages);
-                if (owner.state.phase !== "unusable")
-                  return { status: "return", value: undefined } as const;
-                throw new Error(owner.state.unusableReason ?? "Claude native observability failed");
-              },
-              catch: captureError,
+          const attempt = await Result.tryPromise({
+            try: async () => {
+              await owner.recordSuccessfulModelCall(canonicalMessages);
+              if (owner.state.phase !== "unusable") return;
+              throw new Error(owner.state.unusableReason ?? "Claude native observability failed");
+            },
+            catch: captureError,
+          });
+          if (attempt.isErr()) {
+            const error = attempt.error.cause;
+            recordAttemptOutcome("failed");
+            await owner.retireForCanonicalReplacement();
+            diagnostic("candidate-observability-lost", {
+              mode: "fresh",
+              reason: "native-observability-lost",
+              error: opaqueErrorMessage(error, "Unknown continuation failure"),
             });
-            if (attempt.isErr()) {
-              const error = attempt.error.cause;
-              recordAttemptOutcome("failed");
-              await owner.retireForCanonicalReplacement();
-              diagnostic("candidate-observability-lost", {
-                mode: "fresh",
-                reason: "native-observability-lost",
-                error: opaqueErrorMessage(error, "Unknown continuation failure"),
-              });
-            } else if (attempt.value.status === "return") return attempt.value.value;
           }
-          return undefined as never;
         },
         retireForRetry: async () => {
           recordAttemptOutcome("failed");

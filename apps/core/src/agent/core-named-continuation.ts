@@ -386,15 +386,8 @@ export function createCoreNamedClaudeRuntime(input: {
           });
 
           if (attempt.isErr()) {
-            const error = attempt.error.cause;
             recordAttemptOutcome("failed");
-            return adaptContinuationResultToHost(
-              Result.err(
-                error instanceof Error
-                  ? error
-                  : new Error("Claude continuation materialization failed"),
-              ),
-            );
+            return adaptContinuationResultToHost(Result.err(attempt.error.cause));
           }
           return attempt.value;
         }
@@ -433,30 +426,23 @@ export function createCoreNamedClaudeRuntime(input: {
             const attempt = await Result.tryPromise({
               try: async () => {
                 const materialized = await materializeAttempt(persistedAttemptIndex, binding);
-                return {
-                  status: "return",
-                  value: adaptContinuationResultToHost(materialized),
-                } as const;
+                return adaptContinuationResultToHost(materialized);
               },
               catch: captureError,
             });
             if (attempt.isErr()) {
               const error = attempt.error.cause;
               if (!(error instanceof ClaudeNativeSessionPreflightError)) {
-                return adaptContinuationResultToHost(
-                  Result.err(
-                    error instanceof Error
-                      ? error
-                      : new Error("Claude continuation candidate creation failed"),
-                  ),
-                );
+                return adaptContinuationResultToHost(Result.err(error));
               }
               diagnostic("native-source-invalid", {
                 issues: error.issues.map((issue) => issue.code).join(","),
                 mode: "fresh",
                 reason: "native-source-invalid",
               });
-            } else if (attempt.value.status === "return") return attempt.value.value;
+            } else {
+              return attempt.value;
+            }
           }
           const materialized = await materializeAttempt(
             persistedAttemptIndex + (binding ? 1 : 0),
@@ -533,28 +519,24 @@ export function createCoreNamedClaudeRuntime(input: {
           });
         },
         recordSuccessfulModelCall: async (canonicalMessages) => {
-          {
-            const attempt = await Result.tryPromise({
-              try: async () => {
-                await owner.recordSuccessfulModelCall(canonicalMessages);
-                if (owner.state.phase !== "unusable")
-                  return { status: "return", value: undefined } as const;
-                throw new Error(owner.state.unusableReason ?? "Claude native observability failed");
-              },
-              catch: captureError,
+          const attempt = await Result.tryPromise({
+            try: async () => {
+              await owner.recordSuccessfulModelCall(canonicalMessages);
+              if (owner.state.phase !== "unusable") return;
+              throw new Error(owner.state.unusableReason ?? "Claude native observability failed");
+            },
+            catch: captureError,
+          });
+          if (attempt.isErr()) {
+            const error = attempt.error.cause;
+            recordAttemptOutcome("failed");
+            await owner.retireForCanonicalReplacement();
+            diagnostic("candidate-observability-lost", {
+              mode: "fresh",
+              reason: "native-observability-lost",
+              error: opaqueErrorMessage(error, "Unknown continuation failure"),
             });
-            if (attempt.isErr()) {
-              const error = attempt.error.cause;
-              recordAttemptOutcome("failed");
-              await owner.retireForCanonicalReplacement();
-              diagnostic("candidate-observability-lost", {
-                mode: "fresh",
-                reason: "native-observability-lost",
-                error: opaqueErrorMessage(error, "Unknown continuation failure"),
-              });
-            } else if (attempt.value.status === "return") return attempt.value.value;
           }
-          return undefined as never;
         },
         retireForRetry: async () => {
           recordAttemptOutcome("failed");

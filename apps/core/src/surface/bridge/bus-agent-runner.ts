@@ -1873,7 +1873,7 @@ export async function startBusAgentRunner(params: {
       ResultType<void, BusAgentRunnerDeliveryError>
     > => {
       const attempted = await Result.tryPromise({
-        try: async () => {
+        try: async (): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
           const cachedExternal = requestMessageCache.cacheMessage(msg, requestProjection);
           let cachedExternalError: RequestMessageCacheAdmissionError | null = null;
           const selectExternalProjection = cachedExternal.match<
@@ -1887,18 +1887,14 @@ export async function startBusAgentRunner(params: {
           });
           const externalProjection = selectExternalProjection();
           if (cachedExternalError) {
-            return {
-              status: "return",
-              value: Result.err(
-                new BusAgentRunnerAuthenticationProjectionInvalid({
-                  cause: cachedExternalError,
-                  message: "cmd.request.message cache admission is invalid",
-                }),
-              ),
-            } as const;
+            return Result.err(
+              new BusAgentRunnerAuthenticationProjectionInvalid({
+                cause: cachedExternalError,
+                message: "cmd.request.message cache admission is invalid",
+              }),
+            );
           }
-          if (!externalProjection)
-            return { status: "return", value: Result.ok(undefined) } as const;
+          if (!externalProjection) return Result.ok(undefined);
           cacheAdmitted = true;
           const trustedProjection = projectDurableWorkflowRequestIdentity({
             projection: requestProjection,
@@ -1918,18 +1914,14 @@ export async function startBusAgentRunner(params: {
           });
           const authenticatedRequest = selectAuthenticatedRequest();
           if (cachedTrustedError) {
-            return {
-              status: "return",
-              value: Result.err(
-                new BusAgentRunnerAuthenticationProjectionInvalid({
-                  cause: cachedTrustedError,
-                  message: "cmd.request.message trusted cache admission is invalid",
-                }),
-              ),
-            } as const;
+            return Result.err(
+              new BusAgentRunnerAuthenticationProjectionInvalid({
+                cause: cachedTrustedError,
+                message: "cmd.request.message trusted cache admission is invalid",
+              }),
+            );
           }
-          if (!authenticatedRequest)
-            return { status: "return", value: Result.ok(undefined) } as const;
+          if (!authenticatedRequest) return Result.ok(undefined);
           await (async () => {
             rethrowBusAgentRunnerPanic(terminalPanic);
             await params.beforeRequestIntake?.(msg);
@@ -2736,68 +2728,34 @@ export async function startBusAgentRunner(params: {
           })();
           if (intakeError) {
             parkPending = true;
-            return {
-              status: "return",
-              value: Result.err(
-                new BusAgentRunnerIntakeFailed({
-                  cause: intakeError,
-                  message: "cmd.request.message intake failed",
-                }),
-              ),
-            } as const;
+            return Result.err(
+              new BusAgentRunnerIntakeFailed({
+                cause: intakeError,
+                message: "cmd.request.message intake failed",
+              }),
+            );
           }
           if (identityError) {
-            return {
-              status: "return",
-              value: Result.err(
-                new BusAgentRunnerAuthenticationProjectionInvalid({
-                  cause: identityError,
-                  message: "cmd.request.message identity ownership is invalid",
-                }),
-              ),
-            } as const;
+            return Result.err(
+              new BusAgentRunnerAuthenticationProjectionInvalid({
+                cause: identityError,
+                message: "cmd.request.message identity ownership is invalid",
+              }),
+            );
           }
-          return { status: "return", value: Result.ok(undefined) } as const;
+          return Result.ok(undefined);
         },
-        catch: (cause) =>
-          Panic.is(cause)
-            ? ({ kind: "panic", panic: cause } as const)
-            : ({
-                kind: "failure",
-                error: new BusAgentRunnerIntakeFailed({
-                  cause,
-                  message: "cmd.request.message intake failed",
-                }),
-              } as const),
+        catch: (cause) => ({ cause }),
       });
-      const outcome = attempted.match<
-        | {
-            readonly kind: "success";
-            readonly operation: import("better-result").InferOk<typeof attempted>;
-          }
-        | { readonly kind: "panic"; readonly panic: Panic }
-        | {
-            readonly kind: "failure";
-            readonly error: BusAgentRunnerIntakeFailed;
-          }
-      >({
-        ok: (operation) => ({ kind: "success", operation }),
-        err: (failure) => failure,
-      });
-      if (outcome.kind === "panic") {
-        rethrowBusAgentRunnerPanic(outcome.panic);
+      if (attempted.isErr()) {
+        const { cause } = attempted.error;
+        rethrowBusAgentRunnerPanic(cause);
+        parkPending = true;
         return Result.err(
-          new BusAgentRunnerIntakeFailed({
-            cause: outcome.panic,
-            message: "cmd.request.message intake failed",
-          }),
+          new BusAgentRunnerIntakeFailed({ cause, message: "cmd.request.message intake failed" }),
         );
       }
-      if (outcome.kind === "failure") {
-        parkPending = true;
-        return Result.err(outcome.error);
-      }
-      return outcome.operation.value;
+      return attempted.value;
     })().finally(() => {
       if (!parkPending) abandonQueueLifecycleAttempt(msg.id);
       if (cacheAdmitted) {

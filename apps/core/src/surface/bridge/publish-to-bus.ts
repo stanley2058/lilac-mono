@@ -162,7 +162,7 @@ export async function bridgeAdapterToBus(params: {
                 platform: evt.messageRef.platform,
                 channelId: evt.messageRef.channelId,
                 messageId: evt.messageRef.messageId,
-                errorMessage: cause instanceof Error ? cause.message : "Unknown unlink failure",
+                errorMessage: cause.message,
               }),
             );
           }
