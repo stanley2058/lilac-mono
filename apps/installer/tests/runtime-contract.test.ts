@@ -130,3 +130,15 @@ it("keeps shared Compose and Dockerfile environment defaults equal", async () =>
     }
   }
 });
+
+it("keeps the host's data paths and Redis address out of the source Compose container", async () => {
+  const environment = parseDocument(
+    await readFile(new URL("../../../compose.yaml", import.meta.url), "utf8"),
+  ).toJS().services.lilac.environment as Record<string, string>;
+  const containerPaths = Object.entries(environment).filter(([, value]) => value.includes("/data"));
+  expect(containerPaths.length).toBeGreaterThan(5);
+  const hostRunNames = [...containerPaths, ["REDIS_URL", environment.REDIS_URL!]].filter(
+    ([name, value]) => value!.includes(`\${${name}:`),
+  );
+  expect(hostRunNames).toEqual([]);
+});
