@@ -253,3 +253,19 @@ test("local reservation compare-and-swap has one cross-instance winner", async (
   expect(observed).not.toBeNull();
   expect([ready, interrupted].includes(observed ?? "")).toBe(true);
 });
+
+test("a missing file is an io failure whatever digits its object id contains", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-kind-")), "store");
+  const backend = new LocalBlobBackend(root);
+  success(await backend.initialize({ createIfMissing: true }));
+  for (const digits of ["403", "429"]) {
+    const objectId = `b1_${digits.padEnd(32, "a")}`;
+    const failed = failure(
+      await backend.commitTemp(objectId, "absent", `content/durable/${objectId}`, "{}", {
+        sha256: "",
+        byteLength: 0,
+      }),
+    );
+    expect(failed.kind).toBe("io");
+  }
+});
