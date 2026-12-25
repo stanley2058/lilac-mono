@@ -735,6 +735,61 @@ describe("native gateway", () => {
     });
   });
 
+  test("an unchanged reply stays below 1 KiB with the longest identifiers and WebSocket framing", async () => {
+    const { url, token, services } = await fixture();
+    const largest = {
+      protocolVersion: 1 as const,
+      historyGeneration: Number.MAX_SAFE_INTEGER,
+      projectionRevision: Number.MAX_SAFE_INTEGER,
+      cursor: "c".repeat(128),
+    };
+    services.threads.sync = () => Result.ok({ kind: "unchanged", checkpoint: largest });
+    const { client, socket } = connect(url, token);
+    const frames: { bytes: number; masked: boolean }[] = [];
+    const send = socket.send.bind(socket);
+    socket.send = (data) => {
+      frames.push({ bytes: Buffer.byteLength(String(data)), masked: true });
+      send(data);
+    };
+    socket.addEventListener("message", (event) =>
+      frames.push({ bytes: Buffer.byteLength(event.data), masked: false }),
+    );
+    const input = { threadId: "t".repeat(128), checkpoint: largest };
+    expect(await client.threads.sync(input)).toEqual({ kind: "unchanged", checkpoint: largest });
+    expect(frames.map((frame) => frame.masked)).toEqual([true, false]);
+    const headerBytes = (frame: (typeof frames)[number]) =>
+      2 + (frame.bytes < 126 ? 0 : 2) + (frame.masked ? 4 : 0);
+    const total = frames.reduce((sum, frame) => sum + frame.bytes + headerBytes(frame), 0);
+    expect(total).toBeLessThan(1024);
+  });
+
+  test.each(["cancel", "disconnect"] as const)(
+    "a WebSocket %s releases an idle server subscription",
+    async (ending) => {
+      const { url, token, services, fatalErrors } = await fixture();
+      const released = Promise.withResolvers<void>();
+      services.threads.watch = (_principal, _input, signal) =>
+        Result.ok(
+          (async function* () {
+            yield { kind: "replay" as const, reply: { kind: "unchanged" as const, checkpoint } };
+            await new Promise<void>((resolve) => {
+              if (signal?.aborted) return resolve();
+              signal?.addEventListener("abort", () => resolve(), { once: true });
+            });
+            released.resolve();
+          })(),
+        );
+      const { client, socket } = connect(url, token);
+      const abort = new AbortController();
+      const stream = await client.threads.watch({ threadId: "shared" }, { signal: abort.signal });
+      expect((await stream.next()).value).toMatchObject({ kind: "replay" });
+      if (ending === "cancel") abort.abort();
+      else socket.close();
+      await released.promise;
+      expect(fatalErrors).toEqual([]);
+    },
+  );
+
   test("socket logout acknowledges before closing", async () => {
     const { url, token } = await fixture();
     const { socket, client } = connect(url, token);

@@ -91,13 +91,6 @@ const displayStreamSyncSchema = displayStreamInputSchema.extend({
   checkpoint: replayCheckpointSchema.optional(),
 });
 
-export const nativeSyncContract = {
-  threads: {
-    sync: procedure.input(threadSyncInputSchema).output(replayReplySchema),
-    watch: procedure.input(threadSyncInputSchema).output(eventIterator(replayReplySchema)),
-  },
-};
-
 export const threadEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("replay"), reply: replayReplySchema }),
   z.strictObject({ kind: z.literal("update"), update: liveUpdateSchema }),
