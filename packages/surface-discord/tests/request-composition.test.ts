@@ -295,13 +295,6 @@ function createProjectionCapturingStore(admitted: AdmitCoreSurfaceProjection[]):
     saveRequestTranscript: () => Result.ok(undefined),
     linkSurfaceMessagesToRequest: () => undefined,
     getTranscriptBySurfaceMessage: () => Result.ok(null),
-    putCoreOwnedBlob: () => {
-      throw new Error("unexpected blob ownership write");
-    },
-    getCoreOwnedBlob: () => {
-      throw new Error("unexpected blob ownership read");
-    },
-    deleteCoreOwnedBlobIfUnreferenced: () => null,
     admitCoreSurfaceProjection(input) {
       admitted.push(input);
       return Result.ok({ ...input, createdAt: 0 });
@@ -682,7 +675,6 @@ describe("request-composition attachments", () => {
 
     const composed = await composeMessage(msg, {
       blobStore,
-      attachmentCache: { get: () => null, put: () => undefined, clear: () => null },
       resourceRegistry: createRecordingResourceRegistry().registry,
     });
 

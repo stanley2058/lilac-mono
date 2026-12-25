@@ -16,7 +16,6 @@ import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contract
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   collectCoreRequestInputHandles,
@@ -82,7 +81,6 @@ export type DiscordRequestPublishError =
 type DiscordRequestCompositionDependencies = {
   readonly blobStore: BlobStore;
   readonly resourceRegistry: ResourceRegistry;
-  readonly attachmentCache?: DiscordAttachmentCacheAccess;
   readonly messageCache?: DiscordMessageCacheAccess;
   readonly requestDelivery: DiscordRequestDeliveryPort;
 };
@@ -263,8 +261,6 @@ export async function publishComposedRequest(
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
     messageCache: params.messageCache,
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
@@ -363,8 +359,6 @@ export async function publishActiveChannelPrompt(
           transcriptStore: params.transcriptStore,
           blobStore: params.blobStore,
           resourceRegistry: params.resourceRegistry,
-          attachmentCache: params.attachmentCache,
-          attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
           messageCache: params.messageCache,
           ingressMessages: params.input.ingressMessages,
           currentRequestId: params.input.requestId,
@@ -389,8 +383,6 @@ export async function publishActiveChannelPrompt(
           transcriptStore: params.transcriptStore,
           blobStore: params.blobStore,
           resourceRegistry: params.resourceRegistry,
-          attachmentCache: params.attachmentCache,
-          attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
           messageCache: params.messageCache,
           ingressMessages: params.input.ingressMessages,
           currentRequestId: params.input.requestId,
@@ -496,8 +488,6 @@ export async function publishSingleMessageToActiveRequest(
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
     messageCache: params.messageCache,
     ingressMessages: ingressMessage ? [ingressMessage] : undefined,
     transformUserText: params.input.transformUserText,
@@ -588,8 +578,6 @@ export async function publishSingleMessagePrompt(
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
     messageCache: params.messageCache,
     ingressMessages: ingressMessage ? [ingressMessage] : undefined,
     transformUserText: params.input.transformUserText,

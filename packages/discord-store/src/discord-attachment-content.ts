@@ -1,26 +1,9 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { Result, TaggedError } from "better-result";
+import { Result } from "better-result";
 import { Buffer } from "node:buffer";
 
 import type { UserContent } from "ai";
-import type { Result as ResultType } from "better-result";
-import { fileTypeFromBuffer, fileTypeStream } from "file-type";
-import type {
-  BlobHandleV1,
-  BlobRefV1,
-  BlobStore,
-  BlobUpload,
-} from "@stanley2058/lilac-blob-storage";
-import type {
-  BusFilePartV2,
-  BusResourcePartV1,
-  StoredFilePartV1,
-  StoredResourcePartV1,
-} from "@stanley2058/lilac-event-bus";
-import {
-  DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
-  type RetentionLimit,
-} from "@stanley2058/lilac-utils";
+import { fileTypeFromBuffer } from "file-type";
 
 import {
   INLINE_ATTACHMENT_MAX_FILE_BYTES,
@@ -30,17 +13,8 @@ import {
   normalizeMimeType,
 } from "@stanley2058/lilac-transcript/resource/inline-attachment";
 import { inferMimeTypeFromFilename } from "@stanley2058/lilac-fs/attachment-utils";
-import type {
-  CoreOwnedBlobIntegrityError,
-  CoreOwnedBlobReference,
-} from "@stanley2058/lilac-transcript/transcript-store";
 
-import type {
-  DiscordAttachmentCacheAccess,
-  DiscordAttachmentCacheEntry,
-  DiscordAttachmentCacheKey,
-  DiscordAttachmentMeta,
-} from "./discord-attachment";
+import type { DiscordAttachmentMeta } from "./discord-attachment";
 
 const DEFAULT_INBOUND_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
@@ -52,66 +26,16 @@ type DiscordAttachmentState = {
   inlineFileData: boolean;
   // Keyed by URL.
   cache: Map<string, { bytes: Uint8Array; mimeType?: string }>;
-  ownBlob?: (input: {
-    bytes: Uint8Array;
-    mediaType: string;
-    filename: string;
-  }) => ResultType<CoreOwnedBlobReference, CoreOwnedBlobIntegrityError>;
-  ownStoredBlob?: (input: {
-    blob: BlobRefV1;
-    mediaType: string;
-    filename: string;
-  }) => ResultType<CoreOwnedBlobReference, CoreOwnedBlobIntegrityError>;
-  ownershipError: CoreOwnedBlobIntegrityError | null;
-  ownedBlobs: Map<string, CoreOwnedBlobReference>;
-  currentBlobs: Map<string, CoreOwnedBlobReference>;
-  blobStore?: BlobStore;
-  attachmentCache?: DiscordAttachmentCacheAccess;
-  attachmentCacheTtl: RetentionLimit;
-  now: () => number;
-  requestHandles: BlobHandleV1[];
 };
 
 export function createDiscordAttachmentState(input?: {
-  ownBlob?: DiscordAttachmentState["ownBlob"];
-  ownStoredBlob?: DiscordAttachmentState["ownStoredBlob"];
   inlineFileData?: boolean;
-  blobStore?: BlobStore;
-  attachmentCache?: DiscordAttachmentCacheAccess;
-  attachmentCacheTtl?: RetentionLimit;
-  now?: () => number;
 }): DiscordAttachmentState {
   return {
     downloadedTotalBytes: 0,
     inlineFileData: input?.inlineFileData === true,
     cache: new Map(),
-    ownBlob: input?.ownBlob,
-    ownStoredBlob: input?.ownStoredBlob,
-    ownershipError: null,
-    ownedBlobs: new Map(),
-    currentBlobs: new Map(),
-    blobStore: input?.blobStore,
-    attachmentCache: input?.attachmentCache,
-    attachmentCacheTtl: input?.attachmentCacheTtl ?? {
-      kind: "bounded",
-      value: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
-    },
-    now: input?.now ?? Date.now,
-    requestHandles: [],
   };
-}
-
-export function getDiscordRequestBlobHandles(
-  state: DiscordAttachmentState,
-): readonly BlobHandleV1[] {
-  return state.requestHandles;
-}
-
-export function rememberDiscordRequestBlobHandles(
-  state: DiscordAttachmentState,
-  handles: readonly BlobHandleV1[],
-): void {
-  state.requestHandles.push(...handles);
 }
 
 function pushOversizedAttachmentFallback(params: {
@@ -140,43 +64,6 @@ function pushOversizedAttachmentFallback(params: {
     size: params.size,
   });
   params.parts.push({ type: "text", text: `${header}\n${params.note}` });
-}
-
-export class DiscordAttachmentPreparationFailed extends TaggedError(
-  "DiscordAttachmentPreparationFailed",
-)<{
-  readonly attachment: string;
-  readonly message: string;
-}> {}
-
-export type DiscordBusUserContentPart =
-  | Exclude<UserContent, string>[number]
-  | BusFilePartV2
-  | BusResourcePartV1;
-
-export type DiscordStoredUserContentPart =
-  | Exclude<UserContent, string>[number]
-  | StoredFilePartV1
-  | StoredResourcePartV1;
-
-export function getDiscordOwnedBlobReferences(
-  state: DiscordAttachmentState,
-): CoreOwnedBlobReference[] {
-  return [...state.ownedBlobs.values()];
-}
-
-export function takeDiscordCurrentBlobReferences(
-  state: DiscordAttachmentState,
-): CoreOwnedBlobReference[] {
-  const references = [...state.currentBlobs.values()];
-  state.currentBlobs.clear();
-  return references;
-}
-
-export function getDiscordAttachmentOwnershipError(
-  state: DiscordAttachmentState,
-): CoreOwnedBlobIntegrityError | null {
-  return state.ownershipError;
 }
 
 function escapeMetadataValue(value: string): string {
@@ -271,78 +158,28 @@ async function downloadDiscordAttachment(url: URL): Promise<{
   };
 }
 
-function ownAttachmentBytes(input: {
-  state: DiscordAttachmentState;
-  bytes: Uint8Array;
-  mediaType: string;
-  filename?: string;
-  url: URL;
-}): void {
-  if (!input.state.ownBlob) return;
-  const reference = input.state.ownBlob({
-    bytes: input.bytes,
-    mediaType: input.mediaType,
-    filename: input.filename ?? input.url.pathname.split("/").pop() ?? "attachment",
-  });
-  reference.match({
-    err: (error) => () => {
-      input.state.ownershipError ??= error;
-    },
-    ok: (value) => () => {
-      input.state.ownedBlobs.set(value.ownerId, value);
-      input.state.currentBlobs.set(value.ownerId, value);
-    },
-  })();
-}
-
-function ownStoredAttachmentBlob(input: {
-  state: DiscordAttachmentState;
-  blob: BlobRefV1;
-  mediaType: string;
-  filename?: string;
-  url: URL;
-}): void {
-  if (!input.state.ownStoredBlob) return;
-  const owned = input.state.ownStoredBlob({
-    blob: input.blob,
-    mediaType: input.mediaType,
-    filename: input.filename ?? input.url.pathname.split("/").pop() ?? "attachment",
-  });
-  owned.match({
-    err: (error) => () => {
-      input.state.ownershipError ??= error;
-      if (input.state.blobStore) void input.state.blobStore.delete(input.blob);
-    },
-    ok: (value) => () => {
-      input.state.ownedBlobs.set(value.ownerId, value);
-      input.state.currentBlobs.set(value.ownerId, value);
-    },
-  })();
-}
-
-async function resolveOwnedFileData(input: {
+async function resolveAttachmentFileData(input: {
   state: DiscordAttachmentState;
   url: URL;
   mediaType: string;
   filename?: string;
 }): Promise<URL | Uint8Array> {
-  if (!input.state.ownBlob && !input.state.inlineFileData) return input.url;
+  if (!input.state.inlineFileData) return input.url;
   const cacheKey = input.url.toString();
   const cached = input.state.cache.get(cacheKey);
   const downloaded = cached ? null : await downloadDiscordAttachment(input.url);
   const bytes = cached?.bytes ?? downloaded!.bytes;
   if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-    throw new Error(`Attachment '${input.filename ?? cacheKey}' exceeds the ownership limit`);
+    throw new Error(`Attachment '${input.filename ?? cacheKey}' exceeds the inline limit`);
   }
   if (!cached) {
     const nextTotal = input.state.downloadedTotalBytes + bytes.byteLength;
     if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-      throw new Error("Discord attachments exceed the total ownership limit");
+      throw new Error("Discord attachments exceed the total inline limit");
     }
     input.state.downloadedTotalBytes = nextTotal;
     input.state.cache.set(cacheKey, { bytes, mimeType: input.mediaType });
   }
-  ownAttachmentBytes({ ...input, bytes });
   return bytes;
 }
 
@@ -359,13 +196,12 @@ async function appendMediaAttachment(input: {
     const header = formatAttachmentHeader({ url, filename, mimeType: mediaType, size });
     parts.push({ type: "text", text: `${header}\n${note}` });
   };
-  const inlined = state.ownBlob !== undefined || state.inlineFileData;
-  if (inlined && size !== undefined && size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
+  if (state.inlineFileData && size !== undefined && size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
     pushNote("(attachment too large to inline; fetch via URL)");
     return;
   }
   const data = await Result.tryPromise({
-    try: () => resolveOwnedFileData({ state, url, mediaType, filename }),
+    try: () => resolveAttachmentFileData({ state, url, mediaType, filename }),
     catch: captureError,
   });
   if (data.isErr()) {
@@ -479,13 +315,6 @@ export async function appendDiscordAttachmentsToUserContent(
               state.downloadedTotalBytes = nextTotal;
               state.cache.set(url.toString(), { bytes, mimeType });
             }
-            ownAttachmentBytes({
-              state,
-              bytes,
-              mediaType: mimeType,
-              filename: att.filename,
-              url,
-            });
 
             const decoded = decodeUtf8BestEffort(bytes);
             const header = formatAttachmentHeader({
@@ -513,8 +342,6 @@ export async function appendDiscordAttachmentsToUserContent(
           catch: captureError,
         });
         if (attempt.isErr()) {
-          const error = attempt.error.cause;
-          if (state.ownBlob) throw error;
           const header = formatAttachmentHeader({
             url,
             filename: att.filename,
@@ -605,13 +432,6 @@ export async function appendDiscordAttachmentsToUserContent(
               state.downloadedTotalBytes = nextTotal;
               state.cache.set(url.toString(), { bytes, mimeType: inferred });
             }
-            ownAttachmentBytes({
-              state,
-              bytes,
-              mediaType: inferred,
-              filename: att.filename,
-              url,
-            });
 
             const decoded = decodeUtf8BestEffort(bytes);
             const header = formatAttachmentHeader({
@@ -639,8 +459,6 @@ export async function appendDiscordAttachmentsToUserContent(
           catch: captureError,
         });
         if (attempt.isErr()) {
-          const error = attempt.error.cause;
-          if (state.ownBlob) throw error;
           const header = formatAttachmentHeader({
             url,
             filename: att.filename,
@@ -731,14 +549,6 @@ export async function appendDiscordAttachmentsToUserContent(
               bestEffortInferMimeType({ filename: att.filename, url }) ||
               "application/octet-stream";
 
-            ownAttachmentBytes({
-              state,
-              bytes,
-              mediaType: resolvedMimeType,
-              filename: att.filename,
-              url,
-            });
-
             state.cache.set(url.toString(), {
               bytes,
               mimeType: resolvedMimeType,
@@ -749,8 +559,6 @@ export async function appendDiscordAttachmentsToUserContent(
           catch: captureError,
         });
         if (attempt.isErr()) {
-          const error = attempt.error.cause;
-          if (state.ownBlob) throw error;
           const header = formatAttachmentHeader({
             url,
             filename: att.filename,
@@ -838,744 +646,4 @@ export async function appendDiscordAttachmentsToUserContent(
       text: `${header}\n(binary attachment; fetch via URL if needed)`,
     });
   }
-}
-
-function attachmentPreparationError(
-  attachment: DiscordAttachmentMeta,
-  message: string,
-): DiscordAttachmentPreparationFailed {
-  return new DiscordAttachmentPreparationFailed({
-    attachment: attachment.filename ?? attachment.id ?? attachment.url,
-    message,
-  });
-}
-
-function accountDownloadedBytes(input: {
-  state: DiscordAttachmentState;
-  attachment: DiscordAttachmentMeta;
-  fileBytes: number;
-  chunkBytes: number;
-}): ResultType<void, DiscordAttachmentPreparationFailed> {
-  if (input.fileBytes + input.chunkBytes > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-    return Result.err(
-      attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),
-    );
-  }
-  if (input.state.downloadedTotalBytes + input.chunkBytes > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-    return Result.err(
-      attachmentPreparationError(
-        input.attachment,
-        "Discord attachments exceed the total download limit",
-      ),
-    );
-  }
-  input.state.downloadedTotalBytes += input.chunkBytes;
-  return Result.ok(undefined);
-}
-
-function limitDiscordAttachmentStream(input: {
-  state: DiscordAttachmentState;
-  attachment: DiscordAttachmentMeta;
-  source: ReadableStream<Uint8Array>;
-}): ReadableStream<Uint8Array> {
-  let fileBytes = 0;
-  return input.source.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        const accounted = accountDownloadedBytes({
-          state: input.state,
-          attachment: input.attachment,
-          fileBytes,
-          chunkBytes: chunk.byteLength,
-        });
-        accounted.match({
-          ok: () => {
-            fileBytes += chunk.byteLength;
-            controller.enqueue(chunk);
-          },
-          err: (error) => controller.error(error),
-        });
-      },
-    }),
-  );
-}
-
-function attachmentCacheKey(input: {
-  channelId: string;
-  messageId: string;
-  ordinal: number;
-  attachment: DiscordAttachmentMeta;
-}): DiscordAttachmentCacheKey {
-  return {
-    channelId: input.channelId,
-    messageId: input.messageId,
-    ordinal: input.ordinal,
-    ...(input.attachment.id ? { attachmentId: input.attachment.id } : {}),
-  };
-}
-
-function readAttachmentCacheEntry(
-  state: DiscordAttachmentState,
-  key: DiscordAttachmentCacheKey,
-  attachment: DiscordAttachmentMeta,
-): DiscordAttachmentCacheEntry | null {
-  if (!state.attachmentCache) return attachment.cache ?? null;
-  const cached = Result.try({
-    try: () => state.attachmentCache!.get(key),
-    catch: captureError,
-  });
-  if (cached.isErr()) return attachment.cache ?? null;
-  return cached.value ?? attachment.cache ?? null;
-}
-
-function clearAttachmentCacheEntry(
-  state: DiscordAttachmentState,
-  key: DiscordAttachmentCacheKey,
-  fallback: BlobRefV1,
-): void {
-  const cleared = state.attachmentCache
-    ? Result.try({
-        try: () => state.attachmentCache!.clear({ ...key, expected: fallback }),
-        catch: captureError,
-      }).match({ ok: (value) => value, err: () => null })
-    : null;
-  if (state.blobStore) void state.blobStore.delete(cleared ?? fallback);
-}
-
-async function readVerifiedCacheBytes(input: {
-  state: DiscordAttachmentState;
-  key: DiscordAttachmentCacheKey;
-  attachment: DiscordAttachmentMeta;
-}): Promise<Uint8Array | null> {
-  const cached = readAttachmentCacheEntry(input.state, input.key, input.attachment);
-  if (!cached || !input.state.blobStore) return null;
-  const now = input.state.now();
-  const physicallyExpired = cached.blob.expiresAt !== undefined && cached.blob.expiresAt <= now;
-  const olderThanConfiguredTtl =
-    input.state.attachmentCacheTtl.kind === "bounded" &&
-    cached.cachedAt + input.state.attachmentCacheTtl.value <= now;
-  if (physicallyExpired || olderThanConfiguredTtl) {
-    clearAttachmentCacheEntry(input.state, input.key, cached.blob);
-    return null;
-  }
-
-  const opened = await input.state.blobStore.open(cached.blob);
-  const read = opened.match({ ok: (value) => value, err: () => null });
-  if (!read) {
-    clearAttachmentCacheEntry(input.state, input.key, cached.blob);
-    return null;
-  }
-  const consumed = await Result.tryPromise({
-    try: async () => new Uint8Array(await new Response(read.stream).arrayBuffer()),
-    catch: captureError,
-  });
-  const completion = await read.completion;
-  const verified = completion.match({ ok: () => true, err: () => false });
-  const bytes = consumed.match({ ok: (value) => value, err: () => null });
-  if (!bytes || !verified) {
-    clearAttachmentCacheEntry(input.state, input.key, cached.blob);
-    return null;
-  }
-  return bytes;
-}
-
-function rememberCompletedCacheUpload(input: {
-  state: DiscordAttachmentState;
-  key: DiscordAttachmentCacheKey;
-  upload: BlobUpload;
-  cachedAt: number;
-}): void {
-  void input.upload.completion.then((completed) => {
-    completed.match({
-      err: () => undefined,
-      ok: (blob) => {
-        if (!input.state.attachmentCache) return;
-        Result.try({
-          try: () =>
-            input.state.attachmentCache!.put({
-              ...input.key,
-              blob,
-              cachedAt: input.cachedAt,
-            }),
-          catch: captureError,
-        });
-      },
-    });
-  });
-}
-
-async function startCacheUpload(input: {
-  state: DiscordAttachmentState;
-  key: DiscordAttachmentCacheKey;
-  source: Uint8Array | ReadableStream<Uint8Array>;
-  expectedByteLength?: number;
-  expectedSha256?: string;
-}): Promise<void> {
-  if (!input.state.blobStore || !input.state.attachmentCache) return;
-  const cachedAt = input.state.now();
-  const retention =
-    input.state.attachmentCacheTtl.kind === "unlimited"
-      ? ({ kind: "durable" } as const)
-      : ({
-          kind: "expires",
-          expiresAt: cachedAt + input.state.attachmentCacheTtl.value,
-        } as const);
-  const started = await input.state.blobStore.startUpload({
-    source: input.source,
-    retention,
-    ...(input.expectedByteLength !== undefined
-      ? { expectedByteLength: input.expectedByteLength }
-      : {}),
-    ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {}),
-  });
-  started.match({
-    err: () => {
-      if (input.source instanceof ReadableStream) void input.source.cancel();
-    },
-    ok: (upload) => rememberCompletedCacheUpload({ ...input, upload, cachedAt }),
-  });
-}
-
-async function startDurableRequestUpload(input: {
-  state: DiscordAttachmentState;
-  metadata: DiscordAttachmentMeta;
-  source: Uint8Array | ReadableStream<Uint8Array>;
-  expectedByteLength?: number;
-  expectedSha256?: string;
-}): Promise<ResultType<BlobHandleV1, DiscordAttachmentPreparationFailed>> {
-  if (!input.state.blobStore) {
-    return Result.err(
-      attachmentPreparationError(
-        input.metadata,
-        "Blob storage is unavailable while preparing Discord media",
-      ),
-    );
-  }
-  const started = await input.state.blobStore.startUpload({
-    source: input.source,
-    retention: { kind: "durable" },
-    ...(input.expectedByteLength !== undefined
-      ? { expectedByteLength: input.expectedByteLength }
-      : {}),
-    ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {}),
-  });
-  return started.match<ResultType<BlobHandleV1, DiscordAttachmentPreparationFailed>>({
-    err: (error) => {
-      if (input.source instanceof ReadableStream) void input.source.cancel();
-      return Result.err(
-        attachmentPreparationError(
-          input.metadata,
-          `Failed to reserve durable attachment upload: ${error.message}`,
-        ),
-      );
-    },
-    ok: (upload) => {
-      input.state.requestHandles.push(upload.handle);
-      return Result.ok(upload.handle);
-    },
-  });
-}
-
-async function uploadDurableStoredBlob(input: {
-  state: DiscordAttachmentState;
-  metadata: DiscordAttachmentMeta;
-  source: Uint8Array | ReadableStream<Uint8Array>;
-  expectedByteLength?: number;
-  expectedSha256?: string;
-}): Promise<ResultType<BlobRefV1, DiscordAttachmentPreparationFailed>> {
-  if (!input.state.blobStore) {
-    return Result.err(
-      attachmentPreparationError(
-        input.metadata,
-        "Blob storage is unavailable while preparing Discord media",
-      ),
-    );
-  }
-  const started = await input.state.blobStore.startUpload({
-    source: input.source,
-    retention: { kind: "durable" },
-    ...(input.expectedByteLength !== undefined
-      ? { expectedByteLength: input.expectedByteLength }
-      : {}),
-    ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {}),
-  });
-  if (started.isErr()) {
-    if (input.source instanceof ReadableStream) void input.source.cancel();
-    return Result.err(
-      attachmentPreparationError(
-        input.metadata,
-        `Failed to reserve durable attachment upload: ${started.error.message}`,
-      ),
-    );
-  }
-  const upload = started.value;
-  const completed = await upload.completion;
-  return completed.mapError((error) =>
-    attachmentPreparationError(
-      input.metadata,
-      `Failed to store durable attachment: ${error.message}`,
-    ),
-  );
-}
-
-async function loadAttachmentBytes(input: {
-  state: DiscordAttachmentState;
-  key: DiscordAttachmentCacheKey;
-  attachment: DiscordAttachmentMeta;
-  url: URL;
-}): Promise<
-  ResultType<{ bytes: Uint8Array; contentType?: string }, DiscordAttachmentPreparationFailed>
-> {
-  const cached = await readVerifiedCacheBytes(input);
-  if (cached) {
-    const detected = await fileTypeFromBuffer(Buffer.from(cached));
-    const accounted = accountDownloadedBytes({
-      state: input.state,
-      attachment: input.attachment,
-      fileBytes: 0,
-      chunkBytes: cached.byteLength,
-    });
-    return accounted.map(() => ({
-      bytes: cached,
-      contentType: normalizeMimeType(detected?.mime ?? input.attachment.mimeType),
-    }));
-  }
-
-  if (
-    input.attachment.size !== undefined &&
-    input.attachment.size > INLINE_ATTACHMENT_MAX_FILE_BYTES
-  ) {
-    return Result.err(
-      attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),
-    );
-  }
-  if (
-    input.attachment.size !== undefined &&
-    input.state.downloadedTotalBytes + input.attachment.size > DEFAULT_INBOUND_MAX_TOTAL_BYTES
-  ) {
-    return Result.err(
-      attachmentPreparationError(
-        input.attachment,
-        "Discord attachments exceed the total download limit",
-      ),
-    );
-  }
-
-  const downloaded = await Result.tryPromise({
-    try: async () => {
-      if (!DISCORD_CDN_HOSTS.has(input.url.hostname)) {
-        throw new Error(`Blocked attachment host '${input.url.hostname}'`);
-      }
-      const response = await fetch(input.url.toString(), {
-        redirect: "follow",
-        signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS),
-      });
-      if (!response.ok) throw new Error(`Failed to download attachment (${response.status})`);
-      if (!response.body) throw new Error("Discord attachment response has no body");
-      const source = limitDiscordAttachmentStream({
-        state: input.state,
-        attachment: input.attachment,
-        source: response.body,
-      });
-      return {
-        bytes: new Uint8Array(await new Response(source).arrayBuffer()),
-        contentType: normalizeMimeType(response.headers.get("content-type") ?? undefined),
-      };
-    },
-    catch: captureError,
-  });
-  if (downloaded.isErr()) {
-    return Result.err(attachmentPreparationError(input.attachment, downloaded.error.cause.message));
-  }
-  const bytes = downloaded.value.bytes;
-  await startCacheUpload({
-    state: input.state,
-    key: input.key,
-    source: bytes,
-    expectedByteLength: bytes.byteLength,
-  });
-  return Result.ok(downloaded.value);
-}
-
-async function appendKnownBlobAttachment(input: {
-  parts: DiscordBusUserContentPart[];
-  state: DiscordAttachmentState;
-  key: DiscordAttachmentCacheKey;
-  attachment: DiscordAttachmentMeta;
-  url: URL;
-  mediaType: string;
-}): Promise<ResultType<void, DiscordAttachmentPreparationFailed>> {
-  const cached = await readVerifiedCacheBytes(input);
-  if (cached) {
-    const detected = await fileTypeFromBuffer(Buffer.from(cached));
-    const cachedMediaType = normalizeMimeType(detected?.mime ?? input.mediaType);
-    if (
-      !cachedMediaType ||
-      (!isImageMimeType(cachedMediaType) && !isPdfMimeType(cachedMediaType))
-    ) {
-      return Result.err(
-        attachmentPreparationError(
-          input.attachment,
-          `Cached attachment type '${cachedMediaType ?? "unknown"}' is not supported as direct media`,
-        ),
-      );
-    }
-    const accounted = accountDownloadedBytes({
-      state: input.state,
-      attachment: input.attachment,
-      fileBytes: 0,
-      chunkBytes: cached.byteLength,
-    });
-    const accountingError = accounted.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (accountingError) return Result.err(accountingError);
-    const cachedEntry = readAttachmentCacheEntry(input.state, input.key, input.attachment);
-    const started = await startDurableRequestUpload({
-      state: input.state,
-      metadata: input.attachment,
-      source: cached,
-      expectedByteLength: cached.byteLength,
-      ...(cachedEntry ? { expectedSha256: cachedEntry.blob.sha256 } : {}),
-    });
-    return started.map((handle) => {
-      input.parts.push({
-        type: "blob",
-        blob: handle,
-        mediaType: cachedMediaType,
-        ...(input.attachment.filename ? { filename: input.attachment.filename } : {}),
-      });
-    });
-  }
-
-  if (
-    input.attachment.size !== undefined &&
-    input.attachment.size > INLINE_ATTACHMENT_MAX_FILE_BYTES
-  ) {
-    return Result.err(
-      attachmentPreparationError(input.attachment, "Discord attachment exceeds the per-file limit"),
-    );
-  }
-
-  const responseAttempt = await Result.tryPromise({
-    try: async () => {
-      if (!DISCORD_CDN_HOSTS.has(input.url.hostname)) {
-        throw new Error(`Blocked attachment host '${input.url.hostname}'`);
-      }
-      const response = await fetch(input.url.toString(), {
-        redirect: "follow",
-        signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS),
-      });
-      if (!response.ok) throw new Error(`Failed to download attachment (${response.status})`);
-      if (!response.body) throw new Error("Discord attachment response has no body");
-      return {
-        body: response.body,
-        responseMimeType: normalizeMimeType(response.headers.get("content-type") ?? undefined),
-      };
-    },
-    catch: captureError,
-  });
-  if (responseAttempt.isErr()) {
-    return Result.err(
-      attachmentPreparationError(input.attachment, responseAttempt.error.cause.message),
-    );
-  }
-
-  const expectedByteLength = input.attachment.size;
-  if (
-    expectedByteLength !== undefined &&
-    input.state.downloadedTotalBytes + expectedByteLength > DEFAULT_INBOUND_MAX_TOTAL_BYTES
-  ) {
-    void responseAttempt.value.body.cancel();
-    return Result.err(
-      attachmentPreparationError(
-        input.attachment,
-        "Discord attachments exceed the total download limit",
-      ),
-    );
-  }
-  const [inspectionSource, downloadedStream] = responseAttempt.value.body.tee();
-  const detectedType = await Result.tryPromise({
-    try: async () => {
-      const inspected = await fileTypeStream(inspectionSource);
-      void inspected.cancel();
-      return inspected.fileType;
-    },
-    catch: captureError,
-  });
-  if (detectedType.isErr()) {
-    void downloadedStream.cancel();
-    return Result.err(
-      attachmentPreparationError(
-        input.attachment,
-        `Failed to inspect downloaded attachment type: ${detectedType.error.cause.message}`,
-      ),
-    );
-  }
-  const downloadedMediaType = normalizeMimeType(
-    detectedType.value?.mime ?? responseAttempt.value.responseMimeType ?? input.mediaType,
-  );
-  if (
-    !downloadedMediaType ||
-    (!isImageMimeType(downloadedMediaType) && !isPdfMimeType(downloadedMediaType))
-  ) {
-    void downloadedStream.cancel();
-    return Result.err(
-      attachmentPreparationError(
-        input.attachment,
-        `Downloaded attachment type '${downloadedMediaType ?? "unknown"}' is not supported as direct media`,
-      ),
-    );
-  }
-  const limitedSource = limitDiscordAttachmentStream({
-    state: input.state,
-    attachment: input.attachment,
-    source: downloadedStream,
-  });
-  const [requestSource, cacheSource] = input.state.attachmentCache
-    ? limitedSource.tee()
-    : [limitedSource, null];
-  const requestUpload = await startDurableRequestUpload({
-    state: input.state,
-    metadata: input.attachment,
-    source: requestSource,
-  });
-  const handle = requestUpload.match({ ok: (value) => value, err: () => null });
-  if (!handle) {
-    if (cacheSource) void cacheSource.cancel();
-    return requestUpload.map(() => undefined);
-  }
-  if (cacheSource) {
-    await startCacheUpload({
-      state: input.state,
-      key: input.key,
-      source: cacheSource,
-    });
-  }
-  input.parts.push({
-    type: "blob",
-    blob: handle,
-    mediaType: downloadedMediaType,
-    ...(input.attachment.filename ? { filename: input.attachment.filename } : {}),
-  });
-  return Result.ok(undefined);
-}
-
-/**
- * Binary parts contain durable upload handles. This waits only for storage reservations, not for
- * upload completion. Text extraction still waits for the attachment download because the extracted
- * text itself is part of the request envelope.
- */
-export async function appendDiscordAttachmentsToBusContent(
-  parts: DiscordBusUserContentPart[],
-  attachments: readonly DiscordAttachmentMeta[],
-  state: DiscordAttachmentState,
-  context: { readonly channelId: string; readonly messageId: string },
-): Promise<ResultType<void, DiscordAttachmentPreparationFailed>> {
-  for (const [ordinal, attachment] of attachments.entries()) {
-    const parsedUrl = Result.try({
-      try: () => new URL(attachment.url),
-      catch: captureError,
-    });
-    if (parsedUrl.isErr()) continue;
-    const url = parsedUrl.value;
-    const key = attachmentCacheKey({ ...context, ordinal, attachment });
-    const declaredMimeType = normalizeMimeType(attachment.mimeType);
-    const inferredMimeType = bestEffortInferMimeType({
-      filename: attachment.filename,
-      url,
-    });
-    const initialMimeType = declaredMimeType ?? inferredMimeType;
-
-    if (initialMimeType && (isImageMimeType(initialMimeType) || isPdfMimeType(initialMimeType))) {
-      const appended = await appendKnownBlobAttachment({
-        parts,
-        state,
-        key,
-        attachment,
-        url,
-        mediaType: initialMimeType,
-      });
-      const error = appended.match({ ok: () => null, err: (value) => value });
-      if (error) return Result.err(error);
-      continue;
-    }
-
-    if (declaredMimeType && !isTextExtractableMimeType(declaredMimeType)) {
-      const header = formatAttachmentHeader({
-        url,
-        filename: attachment.filename,
-        mimeType: declaredMimeType,
-        size: attachment.size,
-      });
-      parts.push({
-        type: "text",
-        text: `${header}\n(binary attachment; fetch via URL if needed)`,
-      });
-      continue;
-    }
-
-    const loaded = await loadAttachmentBytes({ state, key, attachment, url });
-    if (loaded.isErr()) return Result.err(loaded.error);
-    const value = loaded.value;
-    const detected = await fileTypeFromBuffer(Buffer.from(value.bytes));
-    const mediaType =
-      detected?.mime ??
-      value.contentType ??
-      declaredMimeType ??
-      inferredMimeType ??
-      "application/octet-stream";
-
-    if (isImageMimeType(mediaType) || isPdfMimeType(mediaType)) {
-      const started = await startDurableRequestUpload({
-        state,
-        metadata: attachment,
-        source: value.bytes,
-        expectedByteLength: value.bytes.byteLength,
-      });
-      const handle = started.match({ ok: (blob) => blob, err: () => null });
-      if (!handle) return started.map(() => undefined);
-      parts.push({
-        type: "blob",
-        blob: handle,
-        mediaType,
-        ...(attachment.filename ? { filename: attachment.filename } : {}),
-      });
-      continue;
-    }
-
-    const header = formatAttachmentHeader({
-      url,
-      filename: attachment.filename,
-      mimeType: mediaType,
-      size: attachment.size,
-    });
-    if (!isTextExtractableMimeType(mediaType)) {
-      parts.push({
-        type: "text",
-        text: `${header}\n(binary attachment; fetch via URL if needed)`,
-      });
-      continue;
-    }
-    const decoded = decodeUtf8BestEffort(value.bytes);
-    if (!decoded.text) {
-      parts.push({
-        type: "text",
-        text: `${header}\n(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`,
-      });
-      continue;
-    }
-    parts.push({
-      type: "text",
-      text: `${header}\n${decoded.text}${decoded.truncatedBytes ? "\n\n(truncated)" : ""}`,
-    });
-  }
-  return Result.ok(undefined);
-}
-
-/**
- * Each blob is independently owned from the request upload. Unlike the bus helper, this waits for
- * each upload to finish so the caller can commit only resolved references through
- * `putCoreOwnedBlob`.
- */
-export async function appendDiscordAttachmentsToStoredContent(
-  parts: DiscordStoredUserContentPart[],
-  attachments: readonly DiscordAttachmentMeta[],
-  state: DiscordAttachmentState,
-  context: { readonly channelId: string; readonly messageId: string },
-): Promise<ResultType<void, DiscordAttachmentPreparationFailed>> {
-  for (const [ordinal, attachment] of attachments.entries()) {
-    const parsedUrl = Result.try({
-      try: () => new URL(attachment.url),
-      catch: captureError,
-    });
-    if (parsedUrl.isErr()) continue;
-    const url = parsedUrl.value;
-    const key = attachmentCacheKey({ ...context, ordinal, attachment });
-    const declaredMimeType = normalizeMimeType(attachment.mimeType);
-    const inferredMimeType = bestEffortInferMimeType({
-      filename: attachment.filename,
-      url,
-    });
-
-    if (declaredMimeType && !isTextExtractableMimeType(declaredMimeType)) {
-      if (!isImageMimeType(declaredMimeType) && !isPdfMimeType(declaredMimeType)) {
-        const header = formatAttachmentHeader({
-          url,
-          filename: attachment.filename,
-          mimeType: declaredMimeType,
-          size: attachment.size,
-        });
-        parts.push({
-          type: "text",
-          text: `${header}\n(binary attachment; fetch via URL if needed)`,
-        });
-        continue;
-      }
-    }
-
-    const loaded = await loadAttachmentBytes({ state, key, attachment, url });
-    if (loaded.isErr()) return Result.err(loaded.error);
-    const value = loaded.value;
-    const detected = await fileTypeFromBuffer(Buffer.from(value.bytes));
-    const mediaType =
-      detected?.mime ??
-      value.contentType ??
-      declaredMimeType ??
-      inferredMimeType ??
-      "application/octet-stream";
-
-    if (isImageMimeType(mediaType) || isPdfMimeType(mediaType)) {
-      const stored = await uploadDurableStoredBlob({
-        state,
-        metadata: attachment,
-        source: value.bytes,
-        expectedByteLength: value.bytes.byteLength,
-      });
-      const blob = stored.match({ ok: (ref) => ref, err: () => null });
-      if (!blob) return stored.map(() => undefined);
-      ownStoredAttachmentBlob({
-        state,
-        blob,
-        mediaType,
-        filename: attachment.filename,
-        url,
-      });
-      parts.push({
-        type: "blob",
-        blob,
-        mediaType,
-        ...(attachment.filename ? { filename: attachment.filename } : {}),
-      });
-      continue;
-    }
-
-    const header = formatAttachmentHeader({
-      url,
-      filename: attachment.filename,
-      mimeType: mediaType,
-      size: attachment.size,
-    });
-    if (!isTextExtractableMimeType(mediaType)) {
-      parts.push({
-        type: "text",
-        text: `${header}\n(binary attachment; fetch via URL if needed)`,
-      });
-      continue;
-    }
-    const decoded = decodeUtf8BestEffort(value.bytes);
-    if (!decoded.text) {
-      parts.push({
-        type: "text",
-        text: `${header}\n(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`,
-      });
-      continue;
-    }
-    parts.push({
-      type: "text",
-      text: `${header}\n${decoded.text}${decoded.truncatedBytes ? "\n\n(truncated)" : ""}`,
-    });
-  }
-  return Result.ok(undefined);
 }

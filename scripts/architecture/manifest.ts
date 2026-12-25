@@ -444,7 +444,6 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   materializationModules: [
     "apps/core/src/agent/anthropic-fallback-media.ts",
     "apps/core/src/surface/bridge/generated-output-materialization.ts",
-    "packages/discord-store/src/discord-attachment-content.ts",
     "packages/request-delivery/src/prepare-bus-messages.ts",
     "packages/transcript/src/resource/service.ts",
     "packages/transcript/src/resource/image-preview.ts",
@@ -1602,11 +1601,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         [
           "apps/core/src/agent/core-named-continuation.ts",
           "decodeStoredContinuationModelMessages",
-          "persistence",
-        ],
-        [
-          "packages/discord-store/src/discord-search-store.ts",
-          "decodeCachedBlobReference",
           "persistence",
         ],
         ["packages/request-delivery/src/prepare-bus-messages.ts", "preparePart", "request"],
@@ -5421,7 +5415,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "01440ce70ebdc4cb900bb0cc111481e9c863169933d0da429f5c34b5c3a5e282";
 
 export const architectureManifest = {
   version: 1,

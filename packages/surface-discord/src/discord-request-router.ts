@@ -54,7 +54,6 @@ import {
 } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  CoreOwnedBlobIntegrityError,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import {
@@ -121,7 +120,6 @@ import {
   publishSurfaceOutputReanchor as publishSurfaceOutputReanchorImpl,
   resolveCorrelatedOriginMessage,
 } from "./discord-request-router/publish";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   ResourceIdCollisionExhausted,
@@ -181,9 +179,6 @@ export type DiscordRequestCompositionFailurePolicy = {
 export function discordRequestCompositionFailurePolicy(
   error: RequestCompositionError,
 ): DiscordRequestCompositionFailurePolicy {
-  if (error instanceof CoreOwnedBlobIntegrityError) {
-    return { disposition: "drop-integrity-failure", level: "error", retryable: false };
-  }
   if (error instanceof ResourceStoreFailure || error instanceof ResourceIdCollisionExhausted) {
     return {
       disposition: "drop-transient-gateway-event",
@@ -198,13 +193,6 @@ export function discordRequestCompositionFailurePolicy(
     error._tag === "StoredMessageValidationError"
   ) {
     return { disposition: "drop-integrity-failure", level: "error", retryable: false };
-  }
-  if (error._tag === "DiscordAttachmentPreparationFailed") {
-    return {
-      disposition: "drop-transient-gateway-event",
-      level: "warn",
-      retryable: true,
-    };
   }
   return discordSurfaceCompositionFailurePolicy(error);
 }
@@ -251,16 +239,6 @@ function logCompositionFailureWithPolicy(
   error: RequestCompositionError,
   { level, disposition, retryable }: DiscordRequestCompositionFailurePolicy,
 ): void {
-  if (error instanceof CoreOwnedBlobIntegrityError) {
-    logger[level]("request composition failed", {
-      ...request,
-      disposition,
-      retryable,
-      errorType: "CoreOwnedBlobIntegrityError",
-      errorMessage: "Core owned blob integrity check failed",
-    });
-    return;
-  }
   logger[level]("request composition failed", {
     ...request,
     disposition,
@@ -885,7 +863,6 @@ export type StartDiscordRequestRouterInput = {
   bus: LilacBus;
   blobStore: BlobStore;
   resourceRegistry: ResourceRegistry;
-  attachmentCache?: DiscordAttachmentCacheAccess;
   messageCache?: DiscordMessageCacheAccess;
   requestDelivery: DiscordRequestDeliveryPort;
   subscriptionId: string;
@@ -1093,8 +1070,6 @@ export async function startDiscordRequestRouter(
       transcriptStore: params.transcriptStore,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      attachmentCacheTtl: input.cfg.surface.discord.attachmentCache.ttlMs,
       messageCache: params.messageCache,
       ingressMessages: [input.ingressMessage],
       currentRequestId: input.requestId ?? requestId,
@@ -2156,8 +2131,6 @@ export async function startDiscordRequestRouter(
       transcriptStore: params.transcriptStore,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      attachmentCacheTtl: cfg.surface.discord.attachmentCache.ttlMs,
       messageCache: params.messageCache,
       ingressMessages: batch.items.flatMap((item) =>
         item.ingressMessage ? [item.ingressMessage] : [],
@@ -2210,8 +2183,6 @@ export async function startDiscordRequestRouter(
         transcriptStore: params.transcriptStore,
         blobStore: params.blobStore,
         resourceRegistry: params.resourceRegistry,
-        attachmentCache: params.attachmentCache,
-        attachmentCacheTtl: cfg.surface.discord.attachmentCache.ttlMs,
         messageCache: params.messageCache,
         ingressMessages: item.ingressMessage ? [item.ingressMessage] : undefined,
         transformUserText: transformPendingUserText(item),
@@ -3348,7 +3319,6 @@ export async function startDiscordRequestRouter(
       cfg,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
       messageCache: params.messageCache,
       requestDelivery: params.requestDelivery,
       transcriptStore: params.transcriptStore,
@@ -3379,7 +3349,6 @@ export async function startDiscordRequestRouter(
       cfg,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
       messageCache: params.messageCache,
       requestDelivery: params.requestDelivery,
       transcriptStore: params.transcriptStore,
@@ -3417,7 +3386,6 @@ export async function startDiscordRequestRouter(
       cfg,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
       messageCache: params.messageCache,
       requestDelivery: params.requestDelivery,
       transcriptStore: params.transcriptStore,
@@ -3447,7 +3415,6 @@ export async function startDiscordRequestRouter(
       cfg,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
       messageCache: params.messageCache,
       requestDelivery: params.requestDelivery,
       transcriptStore: params.transcriptStore,

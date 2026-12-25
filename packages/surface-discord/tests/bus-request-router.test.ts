@@ -71,10 +71,7 @@ import type {
   SurfaceSelf,
 } from "@stanley2058/lilac-surface-contracts/types";
 
-import {
-  CoreOwnedBlobIntegrityError,
-  type TranscriptStore,
-} from "@stanley2058/lilac-transcript/transcript-store";
+import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { DiscordRequestBlobCleanupFailed } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import type { ModelMessage } from "ai";
 import { SurfaceAdapterTestBase } from "../../surface-contracts/tests/helpers/surface-adapter-test-base";
@@ -782,16 +779,6 @@ describe("Discord request composition failure policy", () => {
     expect(discordRequestCompositionFailurePolicy(error)).toEqual({
       disposition: "drop-permanent-gateway-event",
       level: "warn",
-      retryable: false,
-    });
-  });
-
-  it("keeps owned blob integrity failures distinct", () => {
-    expect(
-      discordRequestCompositionFailurePolicy(new CoreOwnedBlobIntegrityError("corrupt blob")),
-    ).toEqual({
-      disposition: "drop-integrity-failure",
-      level: "error",
       retryable: false,
     });
   });

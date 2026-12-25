@@ -16,8 +16,7 @@ import {
   type StoredResourcePartV1,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import type { RetentionLimit } from "@stanley2058/lilac-utils";
+import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   SurfaceUnavailable,
   withSurfaceRequestReadScope,
@@ -42,8 +41,6 @@ import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-ra
 
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  type CoreOwnedBlobIntegrityError,
-  type CoreOwnedBlobReference,
   type CoreSurfaceProjection,
   type TranscriptSnapshot,
   type TranscriptStore,
@@ -52,15 +49,6 @@ import {
   hashCanonicalStoredMessagesV2,
   StoredMessageValidationError,
 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
-import {
-  createDiscordAttachmentState,
-  type DiscordAttachmentPreparationFailed,
-  getDiscordAttachmentOwnershipError,
-  getDiscordOwnedBlobReferences,
-  getDiscordRequestBlobHandles,
-  rememberDiscordRequestBlobHandles,
-} from "@stanley2058/lilac-discord-store/discord-attachment-content";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   prepareStoredMessagesForBus,
@@ -109,8 +97,6 @@ export type {
 } from "./request-composition/types";
 
 export type RequestCompositionPrimaryError =
-  | CoreOwnedBlobIntegrityError
-  | DiscordAttachmentPreparationFailed
   | DiscordStoredBlobPreparationError
   | ResourceRegistrationError
   | StoredMessageValidationError
@@ -137,27 +123,12 @@ type StoredLineageSegmentInputV2 = Omit<CoreLineageSegmentInputV2, "canonicalMes
 };
 
 type ProjectionCapableStore = TranscriptStore &
-  Required<
-    Pick<
-      TranscriptStore,
-      | "admitCoreSurfaceProjection"
-      | "getCoreSurfaceProjection"
-      | "putCoreOwnedBlob"
-      | "getCoreOwnedBlob"
-      | "deleteCoreOwnedBlobIfUnreferenced"
-    >
-  >;
+  Required<Pick<TranscriptStore, "admitCoreSurfaceProjection" | "getCoreSurfaceProjection">>;
 
 function isProjectionCapableStore(
   store: TranscriptStore | undefined,
 ): store is ProjectionCapableStore {
-  return Boolean(
-    store?.admitCoreSurfaceProjection &&
-    store.getCoreSurfaceProjection &&
-    store.putCoreOwnedBlob &&
-    store.getCoreOwnedBlob &&
-    store.deleteCoreOwnedBlobIfUnreferenced,
-  );
+  return Boolean(store?.admitCoreSurfaceProjection && store.getCoreSurfaceProjection);
 }
 
 function surfaceIdForDiscordSession(sessionId: string): string {
@@ -482,15 +453,7 @@ async function renderSurfaceProjectionCandidate(input: {
   reactions: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   resourceRegistry?: ResourceRegistry;
-}): Promise<
-  ResultType<
-    {
-      messages: StoredMessageV1[];
-      ownedBlobs: CoreOwnedBlobReference[];
-    },
-    RequestCompositionError
-  >
-> {
+}): Promise<ResultType<StoredMessageV1[], ResourceRegistrationError>> {
   const normalized = normalizeText(input.message.text, {});
   const registered = await registerDiscordResourceParts({
     attachments: input.message.attachments,
@@ -501,17 +464,14 @@ async function renderSurfaceProjectionCandidate(input: {
   return registered.map((resourceParts) => {
     if (input.isBot) {
       const assistantText = normalizeAssistantContextText(normalized);
-      return {
-        messages: [
-          resourceParts.length === 0
-            ? { role: "assistant" as const, content: assistantText }
-            : {
-                role: "assistant" as const,
-                content: [{ type: "text" as const, text: assistantText }, ...resourceParts],
-              },
-        ],
-        ownedBlobs: [],
-      };
+      return [
+        resourceParts.length === 0
+          ? { role: "assistant" as const, content: assistantText }
+          : {
+              role: "assistant" as const,
+              content: [{ type: "text" as const, text: assistantText }, ...resourceParts],
+            },
+      ];
     }
 
     const header = formatDiscordAttributionHeader({
@@ -526,17 +486,14 @@ async function renderSurfaceProjectionCandidate(input: {
       ...(input.message.relay ? { relay: input.message.relay } : {}),
     });
     const mainText = `${header}\n${escapeSurfaceMetadataTags(normalized)}`.trimEnd();
-    return {
-      messages: [
-        resourceParts.length === 0
-          ? { role: "user" as const, content: mainText }
-          : {
-              role: "user" as const,
-              content: [{ type: "text" as const, text: mainText }, ...resourceParts],
-            },
-      ],
-      ownedBlobs: [],
-    };
+    return [
+      resourceParts.length === 0
+        ? { role: "user" as const, content: mainText }
+        : {
+            role: "user" as const,
+            content: [{ type: "text" as const, text: mainText }, ...resourceParts],
+          },
+    ];
   });
 }
 
@@ -607,8 +564,6 @@ async function composeSelectedDiscordChain(input: {
   transcriptStore?: TranscriptStore;
   discordUserAliasById?: ReadonlyMap<string, string>;
   blobStore?: BlobStore;
-  attachmentCache?: DiscordAttachmentCacheAccess;
-  attachmentCacheTtl?: RetentionLimit;
   resourceRegistry?: ResourceRegistry;
   resolvedProjections?: ReadonlyMap<string, CoreSurfaceProjection | null>;
   leftOutMessageIds?: readonly string[];
@@ -626,20 +581,7 @@ async function composeSelectedDiscordChain(input: {
   const projectionStore = isProjectionCapableStore(input.transcriptStore)
     ? input.transcriptStore
     : undefined;
-  const attachmentState = createDiscordAttachmentState({
-    blobStore: input.blobStore,
-    attachmentCache: input.attachmentCache,
-    attachmentCacheTtl: input.attachmentCacheTtl,
-    ownStoredBlob: projectionStore
-      ? ({ blob, mediaType, filename }) => {
-          return projectionStore.putCoreOwnedBlob({
-            blob,
-            mediaType,
-            filename,
-          });
-        }
-      : undefined,
-  });
+  const inputHandles: BlobHandleV1[] = [];
   const outcome = await (async () => {
     const projections = new Map<string, CoreSurfaceProjection | null>();
     for (const message of input.chain) {
@@ -701,7 +643,6 @@ async function composeSelectedDiscordChain(input: {
       return { status: "return", value: Result.err(reactionsByMessageId.error) } as const;
     const reactionValues = reactionsByMessageId.value;
     const projectedByMessageId = new Map<string, readonly StoredMessageV1[]>();
-    const candidateOwnedBlobsByMessageId = new Map<string, readonly CoreOwnedBlobReference[]>();
     let lineageComplete = Boolean(projectionStore);
     const transcriptSnapshotByMessageId = new Map<string, TranscriptSnapshot>();
     const skipsByMessageId = new Map<string, NonNullable<ReturnType<typeof discordSkippedReply>>>();
@@ -761,20 +702,7 @@ async function composeSelectedDiscordChain(input: {
             value: Result.err(candidateResult.error),
           } as const;
         }
-        const candidate = candidateResult.value;
-        const candidateOwnershipError = getDiscordAttachmentOwnershipError(attachmentState);
-        if (candidateOwnershipError) {
-          return {
-            status: "return",
-            value: Result.err(candidateOwnershipError),
-          } as const;
-        }
-        if (!projectionStore) {
-          projectedByMessageId.set(messageId, candidate.messages);
-          continue;
-        }
-        projectedByMessageId.set(messageId, candidate.messages);
-        candidateOwnedBlobsByMessageId.set(messageId, candidate.ownedBlobs);
+        projectedByMessageId.set(messageId, candidateResult.value);
       }
 
       const projectionSegmentIdsByMessageId = new Map<string, readonly string[]>();
@@ -826,7 +754,7 @@ async function composeSelectedDiscordChain(input: {
             segmentMessageIds: [...segmentMessageIds],
             segmentDigest,
           },
-          ownedBlobs: candidateOwnedBlobsByMessageId.get(messageId) ?? [],
+          ownedBlobs: [],
         });
         const admittedValue = admitted.match({
           ok: (value) => value,
@@ -1018,8 +946,6 @@ async function composeSelectedDiscordChain(input: {
       }
       corePrimaryLineage = createFreshOnlyLineage(reason, currentCanonicalStart);
     }
-    const ownershipError = getDiscordAttachmentOwnershipError(attachmentState);
-    if (ownershipError) return { status: "return", value: Result.err(ownershipError) } as const;
     const preparedMessages: BusMessageV2[] = [];
     for (const segment of segmentInputs) {
       const prepared = await prepareStoredMessagesForBus({
@@ -1032,14 +958,14 @@ async function composeSelectedDiscordChain(input: {
           value: Result.err(prepared.error),
         } as const;
       }
-      rememberDiscordRequestBlobHandles(attachmentState, prepared.value.inputHandles);
+      inputHandles.push(...prepared.value.inputHandles);
       preparedMessages.push(...prepared.value.messages);
     }
     return {
       status: "return",
       value: Result.ok({
         messages: preparedMessages,
-        inputHandles: [...getDiscordRequestBlobHandles(attachmentState)],
+        inputHandles,
         mergedGroups: merged.map((chunk) => ({
           authorId: chunk.authorId,
           messageIds: [...chunk.messageIds],
@@ -1047,16 +973,7 @@ async function composeSelectedDiscordChain(input: {
         corePrimaryLineage,
       }),
     } as const;
-  })().finally(() => {
-    if (projectionStore) {
-      for (const reference of getDiscordOwnedBlobReferences(attachmentState)) {
-        const deleted = projectionStore.deleteCoreOwnedBlobIfUnreferenced({
-          ownerId: reference.ownerId,
-        });
-        if (deleted && input.blobStore) void input.blobStore.delete(deleted);
-      }
-    }
-  });
+  })();
   const compositionResult: ResultType<
     {
       messages: RequestCompositionResult["messages"];
@@ -1082,10 +999,7 @@ async function composeSelectedDiscordChain(input: {
     ok: (value) => async () => Result.ok(value),
     err: (error) => async () => {
       if (input.blobStore) {
-        const cleanup = await deleteRequestBlobHandles(
-          input.blobStore,
-          getDiscordRequestBlobHandles(attachmentState),
-        );
+        const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
         return cleanup.match<ResultType<never, RequestCompositionError>>({
           ok: () => Result.err(error),
           err: (cleanupError) =>
@@ -1835,8 +1749,6 @@ export async function composeRequestMessages(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
   });
@@ -1978,8 +1890,6 @@ export async function composeRecentChannelMessages(
           discordUserAliasById: opts.discordUserAliasById,
           blobStore: opts.blobStore,
           resourceRegistry: opts.resourceRegistry,
-          attachmentCache: opts.attachmentCache,
-          attachmentCacheTtl: opts.attachmentCacheTtl,
           resolvedProjections: layered.projections,
           leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
         });
@@ -2168,8 +2078,6 @@ export async function composeRecentChannelMessages(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
@@ -2249,8 +2157,6 @@ export async function composeSingleMessageWithLineage(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
   });

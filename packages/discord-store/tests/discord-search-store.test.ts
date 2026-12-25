@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
-import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
 import type {
   LimitOpts,
   SessionRef,
@@ -56,10 +55,7 @@ describe("discord search store", () => {
     }
   });
 
-  it("persists an expiring attachment cache reference without changing message freshness", () => {
-    const originalDateNow = Date.now;
-    let now = 1_000;
-    Date.now = () => now;
+  it("drops the indexed attachments that an edit removes", () => {
     const store = new DiscordSearchStore(":memory:");
     const message: SurfaceMessage = {
       ref: { platform: "discord", channelId: "123", messageId: "m1" },
@@ -79,195 +75,45 @@ describe("discord search store", () => {
         ],
       },
     };
-    const blob: BlobRefV1 = {
-      version: 1,
-      objectId: `b1_${"1".repeat(32)}`,
-      sha256: "a".repeat(64),
-      byteLength: 123,
-      expiresAt: 86_401_000,
-    };
-
-    try {
-      expect(store.upsertMessages([message])).toBe(1);
-      store.putAttachmentCache({
-        channelId: "123",
-        messageId: "m1",
-        ordinal: 0,
-        attachmentId: "a1",
-        blob,
-        cachedAt: now,
-      });
-
-      expect(
-        store.getAttachmentCache({
-          channelId: "123",
-          messageId: "m1",
-          ordinal: 0,
-          attachmentId: "a1",
-        }),
-      ).toEqual({ blob, cachedAt: 1_000 });
-      expect(store.getIndexedMessage({ channelId: "123", messageId: "m1" })?.attachments).toEqual([
-        {
-          id: "a1",
-          filename: "image.png",
-          mimeType: "image/png",
-          size: 123,
-          cache: { blob, cachedAt: 1_000 },
-        },
-      ]);
-
-      const durableBlob: BlobRefV1 = {
-        version: 1,
-        objectId: `b1_${"2".repeat(32)}`,
-        sha256: "b".repeat(64),
-        byteLength: 123,
-      };
-      store.putAttachmentCache({
-        channelId: "123",
-        messageId: "m1",
-        ordinal: 0,
-        attachmentId: "a1",
-        blob: durableBlob,
-        cachedAt: now,
-      });
-      expect(
-        store.getAttachmentCache({
-          channelId: "123",
-          messageId: "m1",
-          ordinal: 0,
-          attachmentId: "a1",
-        }),
-      ).toEqual({ blob: durableBlob, cachedAt: 1_000 });
-
-      now = 2_000;
-      expect(store.upsertMessages([{ ...message, text: "edited text" }])).toBe(1);
-      expect(
-        store.getAttachmentCache({
-          channelId: "123",
-          messageId: "m1",
-          ordinal: 0,
-          attachmentId: "a1",
-        }),
-      ).toEqual({ blob: durableBlob, cachedAt: 1_000 });
-    } finally {
-      store.close();
-      Date.now = originalDateNow;
-    }
-  });
-
-  it("detaches and reports a cached blob when attachment metadata is pruned", () => {
-    const pruned: BlobRefV1[] = [];
-    const store = new DiscordSearchStore(":memory:", {
-      onAttachmentCachePruned: (blob) => pruned.push(blob),
-    });
-    const message: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "123", messageId: "m1" },
-      session: { platform: "discord", channelId: "123" },
-      userId: "u1",
-      text: "attachment",
-      ts: 1,
-      raw: {
-        attachments: [
-          {
-            id: "a1",
-            url: "https://cdn.discordapp.com/attachments/1/2/image.png",
-            filename: "image.png",
-          },
-        ],
-      },
-    };
-    const blob: BlobRefV1 = {
-      version: 1,
-      objectId: `b1_${"2".repeat(32)}`,
-      sha256: "b".repeat(64),
-      byteLength: 5,
-      expiresAt: 86_401_000,
-    };
 
     store.upsertMessages([message]);
-    store.putAttachmentCache({
-      channelId: "123",
-      messageId: "m1",
-      ordinal: 0,
-      attachmentId: "a1",
-      blob,
-      cachedAt: 1_000,
-    });
-    store.upsertMessages([{ ...message, raw: { attachments: [] } }]);
+    expect(store.listMessageAttachments("123", "m1")).toEqual([
+      { id: "a1", filename: "image.png", mimeType: "image/png", size: 123 },
+    ]);
 
-    expect(pruned).toEqual([blob]);
+    store.upsertMessages([{ ...message, raw: { attachments: [] } }]);
     expect(store.listMessageAttachments("123", "m1")).toEqual([]);
     store.close();
   });
 
   it("does not treat reported attachment MIME or size changes as identity changes", () => {
-    const pruned: BlobRefV1[] = [];
-    const store = new DiscordSearchStore(":memory:", {
-      onAttachmentCachePruned: (blob) => pruned.push(blob),
-    });
+    const store = new DiscordSearchStore(":memory:");
+    const attachment = {
+      id: "a1",
+      url: "https://cdn.discordapp.com/attachments/1/2/diagram.webp",
+      filename: "diagram.webp",
+      mimeType: "image/webp",
+      size: 123,
+    };
     const message: SurfaceMessage = {
       ref: { platform: "discord", channelId: "123", messageId: "m1" },
       session: { platform: "discord", channelId: "123" },
       userId: "u1",
       text: "attachment",
       ts: 1,
-      raw: {
-        attachments: [
-          {
-            id: "a1",
-            url: "https://cdn.discordapp.com/attachments/1/2/diagram.webp",
-            filename: "diagram.webp",
-            mimeType: "image/webp",
-            size: 123,
-          },
-        ],
-      },
-    };
-    const blob: BlobRefV1 = {
-      version: 1,
-      objectId: `b1_${"3".repeat(32)}`,
-      sha256: "c".repeat(64),
-      byteLength: 456,
+      raw: { attachments: [attachment] },
     };
 
     try {
       expect(store.upsertMessages([message])).toBe(1);
-      store.putAttachmentCache({
-        channelId: "123",
-        messageId: "m1",
-        ordinal: 0,
-        attachmentId: "a1",
-        blob,
-        cachedAt: 1_000,
-      });
-
       expect(
         store.upsertMessages([
           {
             ...message,
-            raw: {
-              attachments: [
-                {
-                  id: "a1",
-                  url: "https://cdn.discordapp.com/attachments/1/2/diagram.webp",
-                  filename: "diagram.webp",
-                  mimeType: "image/png",
-                  size: 456,
-                },
-              ],
-            },
+            raw: { attachments: [{ ...attachment, mimeType: "image/png", size: 456 }] },
           },
         ]),
       ).toBe(0);
-      expect(pruned).toEqual([]);
-      expect(
-        store.getAttachmentCache({
-          channelId: "123",
-          messageId: "m1",
-          ordinal: 0,
-          attachmentId: "a1",
-        }),
-      ).toEqual({ blob, cachedAt: 1_000 });
     } finally {
       store.close();
     }
