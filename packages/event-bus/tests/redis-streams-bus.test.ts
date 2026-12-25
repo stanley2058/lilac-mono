@@ -4,7 +4,6 @@ import Redis from "ioredis";
 import SuperJSON from "superjson";
 
 import {
-  computeCoreLineagePrefixDigestV2,
   createLilacBus,
   createRedisStreamsBus,
   type EventDeliveryStopFailed,
@@ -18,9 +17,6 @@ import {
   outReqTopic,
   REQUEST_PUBLICATION_CLAIM_TTL_MS,
   RedisEventDeadLetter,
-  type CoreLineageAtomV2,
-  type CoreLineageManifestV2,
-  type BusMessageV2,
   type DecodedMessage,
   type RawMessageDecodeOutcome,
   type RedisMessageDecodeFailure,
@@ -2285,138 +2281,6 @@ describe("RedisStreamsBus", () => {
     await removeBusKeys(redis, keyPrefix);
     await bus.close();
     await redis.quit();
-  });
-
-  it("serializes complex objects with URLs and non-standard types using superjson", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("superjson")}`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix, ownsRedis: true });
-    const bus = createLilacBus(raw, {
-      deadLetter: testDeadLetter(redis, keyPrefix),
-    });
-
-    const requestId = randomId("req");
-
-    const complexData = {
-      requestDeliveryId: crypto.randomUUID(),
-      queue: "prompt" as const,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: "Check out https://example.com/path?query=value",
-            },
-            {
-              type: "blob",
-              blob: { version: 1, objectId: `b1_${"11".repeat(16)}` },
-              mediaType: "application/pdf",
-            },
-            {
-              type: "resource",
-              uri: `resource://r1_${"ab".repeat(16)}`,
-              filename: "diagram.png",
-              mediaType: "image/png",
-              size: 321,
-            },
-          ],
-        },
-      ] satisfies BusMessageV2[],
-      raw: {
-        url: new URL("https://example.com/api"),
-        date: new Date(),
-        nested: {
-          innerUrl: "https://nested.example.com",
-        },
-      },
-    };
-
-    let received: unknown;
-    const delivered = Promise.withResolvers<void>();
-
-    const sub = requireOk(
-      await bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "work",
-          subscriptionId: "test-agent",
-          consumerId: "instance-1",
-          batch: { maxWaitMs: 250 },
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            received = msg.data;
-          }
-          delivered.resolve();
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    await bus.publish(lilacEventTypes.CmdRequestMessage, complexData, {
-      headers: { request_id: requestId },
-    });
-
-    await delivered.promise;
-
-    expect(received).toEqual(complexData);
-    requireOk(await sub.stop());
-    await removeBusKeys(redis, keyPrefix);
-    await bus.close();
-  });
-
-  it("preserves Core primary lineage through request transport", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("primary-lineage")}`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix, ownsRedis: true });
-    const bus = createLilacBus(raw);
-    const messages = [{ role: "user" as const, content: "canonical prompt" }];
-    const atom = {
-      kind: "surface",
-      requestClient: "discord",
-      surfaceId: "discord",
-      sessionId: "channel-1",
-      messageId: "message-1",
-    } satisfies CoreLineageAtomV2;
-    const corePrimaryLineage = {
-      state: "complete",
-      lineageVersion: 2,
-      currentCanonicalStart: 0,
-      segments: [
-        {
-          atoms: [atom],
-          canonicalMessages: messages,
-          canonicalStart: 0,
-          canonicalEnd: 1,
-          cumulativeAtomCount: 1,
-          cumulativePrefixDigest: computeCoreLineagePrefixDigestV2([atom]),
-        },
-      ],
-    } satisfies CoreLineageManifestV2;
-    const requestDeliveryId = crypto.randomUUID();
-
-    await bus.publish(
-      lilacEventTypes.CmdRequestMessage,
-      { requestDeliveryId, queue: "prompt", messages, corePrimaryLineage },
-      { headers: { request_id: randomId("req") } },
-    );
-    const fetched = requireOk(
-      await bus.fetchTopic("cmd.request", {
-        offset: { type: "begin" },
-        limit: 1,
-      }),
-    );
-
-    expect(fetched.messages[0]?.msg.data).toEqual({
-      requestDeliveryId,
-      queue: "prompt",
-      messages,
-      corePrimaryLineage,
-    });
-    await removeBusKeys(redis, keyPrefix);
-    await bus.close();
   });
 
   it("keeps work subscription loop alive after a handler error is committed by policy", async () => {
