@@ -3316,10 +3316,6 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     module: "packages/workflow/src/workflow-migrations.ts",
     exportName: "applyWorkflowSchemaMigrations",
   },
-  {
-    module: "packages/workflow/src/workflow-migrations.ts",
-    exportName: "applyWorkflowBlobStorageSchema26Migration",
-  },
   ...[
     "SqliteQuestionStore.create",
     "SqliteQuestionStore.migrateDiscordSchema",
@@ -4265,13 +4261,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           },
           category: "persistence" as const,
         })),
-        {
-          identity: {
-            module: "packages/workflow/src/workflow-migrations.ts",
-            exportName: "decodeStagedWorkflowArtifactReference",
-          },
-          category: "persistence",
-        },
         {
           identity: {
             module: "packages/mcp/src/config-file.ts",

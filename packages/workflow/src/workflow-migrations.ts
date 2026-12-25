@@ -2,12 +2,7 @@ import type { Database } from "bun:sqlite";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import {
-  WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
-  workflowArtifactReferenceSchema,
-  type WorkflowArtifactReference,
-} from "./workflow-domain";
-import { canonicalJson } from "./workflow-definition";
+import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "./workflow-domain";
 
 export const WORKFLOW_SCHEMA_VERSION = 29;
 const WORKFLOW_BLOB_SCHEMA_VERSION = 26;
@@ -1607,19 +1602,11 @@ export class WorkflowBlobStorageMigrationRequired extends TaggedError(
   readonly message: string;
 }> {}
 
-export class WorkflowMigrationArtifactSetInvalid extends TaggedError(
-  "WorkflowMigrationArtifactSetInvalid",
-)<{
-  readonly artifactId: string;
-  readonly message: string;
-}> {}
-
 export type WorkflowMigrationError =
   | WorkflowMigrationUnsupportedVersion
   | WorkflowMigrationNameMismatch
   | WorkflowMigrationInvalidTimestamp
   | WorkflowBlobStorageMigrationRequired
-  | WorkflowMigrationArtifactSetInvalid
   | WorkflowMigrationSqliteDriverFailure;
 
 function captureWorkflowMigrationTimestamp(
@@ -1647,167 +1634,6 @@ function classifyMigrationDriverFailure(
     code: sqliteError.code,
     message: "Workflow schema migration SQLite operation failed",
   });
-}
-
-export type StagedWorkflowArtifact = {
-  readonly reference: WorkflowArtifactReference;
-  readonly createdAt: number;
-};
-
-export function decodeStagedWorkflowArtifactReference(
-  input: unknown,
-): ResultType<WorkflowArtifactReference, WorkflowMigrationArtifactSetInvalid> {
-  const decoded = workflowArtifactReferenceSchema.safeParse(input);
-  return decoded.success
-    ? Result.ok(decoded.data)
-    : Result.err(
-        new WorkflowMigrationArtifactSetInvalid({
-          artifactId: "invalid-artifact",
-          message: "Workflow blob migration artifact reference is invalid",
-        }),
-      );
-}
-
-export function applyWorkflowBlobStorageSchema26Migration(
-  db: Database,
-  artifacts: readonly StagedWorkflowArtifact[],
-  now: () => number = Date.now,
-): ResultType<void, WorkflowMigrationError> {
-  const timestamp = captureWorkflowMigrationTimestamp(now);
-  function* applyWorkflowBlobMigration() {
-    const appliedAt = yield* timestamp;
-    const encodedById = new Map<
-      string,
-      { readonly referenceJson: string; readonly blobRefJson: string; readonly createdAt: number }
-    >();
-    for (const artifact of artifacts) {
-      const reference = yield* decodeStagedWorkflowArtifactReference(artifact.reference);
-      if (
-        !Number.isInteger(artifact.createdAt) ||
-        artifact.createdAt < 0 ||
-        encodedById.has(reference.artifactId)
-      ) {
-        return Result.err(
-          new WorkflowMigrationArtifactSetInvalid({
-            artifactId: artifact.reference.artifactId.slice(0, 256),
-            message: "Workflow blob migration artifact set is invalid",
-          }),
-        );
-      }
-      encodedById.set(reference.artifactId, {
-        referenceJson: canonicalJson(reference),
-        blobRefJson: canonicalJson(reference.blobRef),
-        createdAt: artifact.createdAt,
-      });
-    }
-
-    yield* runBunSqliteTransaction(
-      db,
-      (): ResultType<void, WorkflowMigrationError> => {
-        const rows = db
-          .query<{ version: number; name: string }, []>(
-            "SELECT version, name FROM workflow_schema_migrations ORDER BY version",
-          )
-          .all();
-        if (rows.length !== 25 || rows.at(-1)?.version !== 25) {
-          return Result.err(
-            new WorkflowMigrationUnsupportedVersion({
-              version: rows.at(-1)?.version ?? 0,
-              message: "Workflow blob migration requires exact schema 25",
-            }),
-          );
-        }
-        for (const [index, row] of rows.entries()) {
-          const expected = WORKFLOW_MIGRATIONS[index];
-          if (!expected || row.version !== expected.version || row.name !== expected.name) {
-            return Result.err(
-              new WorkflowMigrationNameMismatch({
-                version: row.version,
-                expectedName: expected?.name ?? "missing migration",
-                storedName: row.name,
-                message: `Workflow migration ${row.version} name mismatch`,
-              }),
-            );
-          }
-        }
-
-        const referencedIds = db
-          .query<{ artifact_id: string }, []>(
-            `SELECT snapshot_artifact_id AS artifact_id FROM workflow_revisions
-             UNION SELECT result_artifact_id FROM workflow_runs WHERE result_artifact_id IS NOT NULL
-             UNION SELECT result_artifact_id FROM workflow_operations WHERE result_artifact_id IS NOT NULL
-             UNION SELECT result_artifact_id FROM workflow_request_terminal_receipts
-               WHERE result_artifact_id IS NOT NULL`,
-          )
-          .all()
-          .map((row) => row.artifact_id);
-        for (const artifactId of referencedIds) {
-          if (encodedById.has(artifactId)) continue;
-          return Result.err(
-            new WorkflowMigrationArtifactSetInvalid({
-              artifactId: artifactId.slice(0, 256),
-              message: "Workflow blob migration is missing a referenced artifact",
-            }),
-          );
-        }
-        if (referencedIds.length !== encodedById.size) {
-          const referenced = new Set(referencedIds);
-          const extra = [...encodedById.keys()].find((artifactId) => !referenced.has(artifactId));
-          return Result.err(
-            new WorkflowMigrationArtifactSetInvalid({
-              artifactId: (extra ?? "unknown-artifact").slice(0, 256),
-              message: "Workflow blob migration contains an unreferenced artifact",
-            }),
-          );
-        }
-
-        const migration = WORKFLOW_MIGRATIONS.find(({ version }) => version === 26);
-        if (!migration) {
-          return Result.err(
-            new WorkflowMigrationUnsupportedVersion({
-              version: 26,
-              message: "Workflow schema 26 is unavailable",
-            }),
-          );
-        }
-        db.run(migration.statements[0]!);
-        for (const [artifactId, encoded] of encodedById) {
-          db.run(
-            `INSERT INTO workflow_artifacts (artifact_id, blob_ref_json, created_at)
-             VALUES (?, ?, ?)`,
-            [artifactId, encoded.blobRefJson, encoded.createdAt],
-          );
-          db.run(
-            "UPDATE workflow_revisions SET snapshot_artifact_id = ? WHERE snapshot_artifact_id = ?",
-            [encoded.referenceJson, artifactId],
-          );
-          db.run("UPDATE workflow_runs SET result_artifact_id = ? WHERE result_artifact_id = ?", [
-            encoded.referenceJson,
-            artifactId,
-          ]);
-          db.run(
-            "UPDATE workflow_operations SET result_artifact_id = ? WHERE result_artifact_id = ?",
-            [encoded.referenceJson, artifactId],
-          );
-          db.run(
-            `UPDATE workflow_request_terminal_receipts
-             SET result_artifact_id = ? WHERE result_artifact_id = ?`,
-            [encoded.referenceJson, artifactId],
-          );
-        }
-        for (const statement of migration.statements.slice(1)) db.run(statement);
-        db.run(
-          `INSERT INTO workflow_schema_migrations (version, name, applied_at)
-           VALUES (?, ?, ?)`,
-          [migration.version, migration.name, appliedAt],
-        );
-        return Result.ok(undefined);
-      },
-      (cause) => classifyMigrationDriverFailure("apply-v26-offline", cause),
-    );
-    return Result.ok(undefined);
-  }
-  return Result.gen(applyWorkflowBlobMigration);
 }
 
 export function applyWorkflowSchemaMigrations(

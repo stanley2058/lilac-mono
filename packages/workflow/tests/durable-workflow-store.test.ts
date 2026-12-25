@@ -6,10 +6,9 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { canonicalJsonSha256, WORKFLOW_RUNTIME_VERSION } from "../src/workflow-definition";
+import { canonicalJsonSha256 } from "../src/workflow-definition";
 import { type WorkflowRun, type WorkflowSurfaceBinding } from "../src/workflow-domain";
 import {
-  applyWorkflowBlobStorageSchema26Migration,
   applyWorkflowSchemaMigrations,
   WorkflowBlobStorageMigrationRequired,
   WORKFLOW_BLOB_MIGRATION_COMMAND,
@@ -229,82 +228,6 @@ describe("durable workflow store minimal dispatch schema", () => {
     }
   });
 
-  it("requires the offline command for schema 25 and atomically installs artifact references", () => {
-    const db = new Database(":memory:");
-    try {
-      const legacy = applyWorkflowSchemaMigrations(db, () => 25, 25);
-      expect(legacy.status).toBe("ok");
-      const reference = workflowSourceArtifactReferenceForTest("legacy workflow source");
-      db.run(
-        `INSERT INTO workflow_revisions (
-           revision_id, canonical_project_id, canonical_workspace_root, scope,
-           normalized_path, name, snapshot_artifact_id, source_sha256,
-           input_schema_sha256, capability_sha256, metadata_json, input_schema_json,
-           capabilities_json, limits_json, runtime_version, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          "legacy-revision",
-          "legacy-project",
-          "/legacy",
-          "project",
-          "legacy.ts",
-          "legacy",
-          reference.artifactId,
-          "a".repeat(64),
-          "b".repeat(64),
-          "c".repeat(64),
-          '{"name":"legacy","description":"Legacy workflow"}',
-          "{}",
-          '{"agents":{"maxConcurrent":1,"maxTotal":1},"maxNestingDepth":1,"operationIdleTimeoutMs":1000,"waits":[]}',
-          '{"maxSourceBytes":100,"maxInputBytes":100,"maxOperationOutputBytes":100,"maxResultBytes":100}',
-          WORKFLOW_RUNTIME_VERSION,
-          10,
-        ],
-      );
-
-      const runtimeOpen = applyWorkflowSchemaMigrations(db, () => 26);
-      expect(runtimeOpen.status).toBe("error");
-      if (runtimeOpen.status === "error") {
-        expect(runtimeOpen.error).toBeInstanceOf(WorkflowBlobStorageMigrationRequired);
-        expect(runtimeOpen.error.message).toContain(WORKFLOW_BLOB_MIGRATION_COMMAND);
-      }
-      expect(
-        db
-          .query<{ count: number }, []>(
-            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'workflow_artifacts'",
-          )
-          .get()?.count,
-      ).toBe(0);
-
-      const migrated = applyWorkflowBlobStorageSchema26Migration(
-        db,
-        [{ reference, createdAt: 10 }],
-        () => 26,
-      );
-      expect(migrated.status).toBe("ok");
-      expect(
-        db
-          .query<{ version: number }, []>(
-            "SELECT version FROM workflow_schema_migrations ORDER BY version DESC LIMIT 1",
-          )
-          .get()?.version,
-      ).toBe(26);
-      const migratedRevision = db
-        .query<{ snapshot_artifact_id: string }, []>(
-          "SELECT snapshot_artifact_id FROM workflow_revisions WHERE revision_id = 'legacy-revision'",
-        )
-        .get();
-      expect(JSON.parse(migratedRevision?.snapshot_artifact_id ?? "null")).toEqual(reference);
-      const artifact = db
-        .query<{ blob_ref_json: string }, [string]>(
-          "SELECT blob_ref_json FROM workflow_artifacts WHERE artifact_id = ?",
-        )
-        .get(reference.artifactId);
-      expect(JSON.parse(artifact?.blob_ref_json ?? "null")).toEqual(reference.blobRef);
-    } finally {
-      db.close();
-    }
-  });
   it("opens a new database again after its first start runs out of disk space", () => {
     const db = new Database(":memory:");
     try {
