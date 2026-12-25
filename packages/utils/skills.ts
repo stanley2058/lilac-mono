@@ -295,7 +295,6 @@ export function parseSkillMarkdown(raw: string): ParsedSkillFile {
 export type SkillScanRoot = {
   pattern: string;
   source: SkillSource;
-  precedence: number;
 };
 
 export function defaultSkillScanRoots(params: {
@@ -316,110 +315,89 @@ export function defaultSkillScanRoots(params: {
     {
       pattern: path.join(params.dataDir, "skills", "*", "SKILL.md"),
       source: "lilac-data",
-      precedence: 300,
     },
 
     {
       pattern: path.join(ws, ".agents", "skills", "**", "SKILL.md"),
       source: "agent-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".claude", "skills", "*", "SKILL.md"),
       source: "claude-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".cursor", "skills", "*", "SKILL.md"),
       source: "cursor-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".github", "skills", "*", "SKILL.md"),
       source: "copilot-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".github", "copilot", "skills", "*", "SKILL.md"),
       source: "copilot-project-legacy",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".codex", "skills", "**", "SKILL.md"),
       source: "codex-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".opencode", "skill", "*", "SKILL.md"),
       source: "opencode-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".opencode", "skills", "*", "SKILL.md"),
       source: "opencode-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".agent", "skills", "**", "SKILL.md"),
       source: "agent-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".gemini", "skills", "**", "SKILL.md"),
       source: "gemini-project",
-      precedence: 200,
     },
     {
       pattern: path.join(ws, ".windsurf", "skills", "*", "SKILL.md"),
       source: "windsurf-project",
-      precedence: 200,
     },
 
     {
       pattern: path.join(home, ".claude", "skills", "*", "SKILL.md"),
       source: "claude-user",
-      precedence: 100,
     },
     {
       pattern: path.join(home, ".cursor", "skills", "*", "SKILL.md"),
       source: "cursor-user",
-      precedence: 100,
     },
     {
       pattern: path.join(home, ".copilot", "skills", "*", "SKILL.md"),
       source: "copilot-user",
-      precedence: 100,
     },
     {
       pattern: path.join(home, ".agents", "skills", "**", "SKILL.md"),
       source: "agent-user",
-      precedence: 100,
     },
     {
       pattern: path.join(home, ".codex", "skills", "**", "SKILL.md"),
       source: "codex-user",
-      precedence: 100,
     },
     {
       pattern: path.join(xdgConfigHome, "opencode", "skill", "*", "SKILL.md"),
       source: "opencode-user",
-      precedence: 100,
     },
     {
       // add-skill installs opencode skills here by default.
       pattern: path.join(xdgConfigHome, "opencode", "skills", "*", "SKILL.md"),
       source: "opencode-user",
-      precedence: 100,
     },
     {
       pattern: path.join(home, ".gemini", "skills", "**", "SKILL.md"),
       source: "gemini-user",
-      precedence: 100,
     },
     {
       pattern: path.join(import.meta.dir, "builtin-skills", "*", "SKILL.md"),
       source: "lilac-builtin",
-      precedence: 0,
     },
   ];
 }

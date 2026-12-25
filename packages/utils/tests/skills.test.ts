@@ -219,7 +219,6 @@ Instructions
         {
           pattern: path.join(skillsRoot, "*", "SKILL.md"),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxSkills: 2,
@@ -250,7 +249,6 @@ Instructions
         {
           pattern: path.join(skillsRoot, "**", "SKILL.md"),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxScanEntries: 1,
@@ -297,7 +295,6 @@ Instructions
         {
           pattern: path.join(skillsRoot, "**", "SKILL.md"),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxScanEntries: 100,
@@ -309,7 +306,6 @@ Instructions
         {
           pattern: path.join(skillsRoot, "*", "*", "SKILL.md"),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxScanEntries: 100,
@@ -336,7 +332,6 @@ Instructions
         {
           pattern: path.join(skillsRoot, "**", "SKILL.md"),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxScanEntries: 100,
@@ -362,7 +357,6 @@ Instructions
         {
           pattern: path.relative(process.cwd(), path.join(skillsRoot, "*", "SKILL.md")),
           source: "agent-project",
-          precedence: 1,
         },
       ],
       maxScanEntries: 100,
