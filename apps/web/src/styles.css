@@ -163,11 +163,6 @@
     flex: 1;
   }
 
-  .message-controls .icon-button {
-    width: var(--ui-control-compact);
-    height: var(--ui-control-compact);
-  }
-
   .work-participant + .work-participant {
     margin-left: calc(-1 * calc(var(--ui-space-unit) * 2));
   }
@@ -183,38 +178,8 @@
     padding: calc(var(--ui-space-unit) * 3);
   }
 
-  .composer textarea {
-    display: block;
-    width: 100%;
-    padding: calc(var(--ui-space-unit) * 2);
-    max-height: 14rem;
-    min-height: 4.5rem;
-    background: transparent;
-    border-radius: 0;
-    line-height: var(--ui-line-normal);
-    resize: vertical;
-  }
-
   .completion-popover .virtual-list {
     height: 100%;
-  }
-
-  .skill-chips {
-    display: flex;
-    gap: calc(var(--ui-space-unit) * 2);
-    flex-wrap: wrap;
-    padding: calc(var(--ui-space-unit) * 2);
-  }
-  .skill-chips svg {
-    width: var(--ui-text-xs);
-    height: var(--ui-text-xs);
-  }
-
-  .attachment > img {
-    width: 4rem;
-    height: 4rem;
-    object-fit: cover;
-    border-radius: var(--ui-radius-sm);
   }
 
   progress {
@@ -258,25 +223,7 @@
     font-weight: 550;
   }
 
-  .tabs button {
-    padding: calc(var(--ui-space-unit) * 2) calc(var(--ui-space-unit) * 3);
-    border-radius: var(--ui-radius-sm);
-    font-size: var(--ui-text-sm);
-  }
-  .tabs button.selected {
-    background: var(--ui-surface);
-    color: var(--ui-primary);
-  }
-
-  .reload-results > div {
-    padding: calc(var(--ui-space-unit) * 2);
-  }
-  .reload-results strong {
-    margin-right: calc(var(--ui-space-unit) * 3);
-  }
-
-  .inline-form input,
-  .inline-form > select:first-child {
+  .inline-form input {
     flex: 1;
     min-width: 0;
   }
@@ -287,18 +234,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .person-row select {
-    font-size: var(--ui-text-sm);
-  }
-
-  .external-thread-list,
   .external-messages {
     flex: 1;
   }
 
-  .external-thread:hover {
-    background: var(--ui-surface);
-  }
   .markdown {
     line-height: var(--ui-line-normal);
   }
@@ -494,10 +433,6 @@
   .markdown-diagram > svg {
     width: auto;
     max-height: 36rem;
-  }
-  .markdown-rich-error {
-    color: var(--ui-muted-foreground);
-    font-size: var(--ui-text-xs);
   }
   @media (width < 47.5rem) {
     :root {
@@ -851,12 +786,6 @@
 .sidebar-toggle .icon-button,
 .right-panel-toggle .icon-button {
   color: color-mix(in srgb, var(--ui-foreground) 80%, transparent);
-}
-
-@media (width < 47.5rem) {
-  .workspace-side-panel[data-side="left"][data-open="true"] {
-    box-shadow: var(--ui-shadow-overlay);
-  }
 }
 
 [data-shine] {

@@ -262,9 +262,7 @@ export function AgentTurn(props: TurnProps) {
     >
       {gap === "top" ? loadMore : null}
       {firstUser ? (
-        <div
-          className={`user-turn ml-12 max-workspace:ml-6 ${active || hasRemaining ? "mb-10" : ""}`}
-        >
+        <div className={`user-turn ${active || hasRemaining ? "mb-10" : ""}`}>
           <MessageBody
             live={props.animateArrivals ?? true}
             message={firstUser}

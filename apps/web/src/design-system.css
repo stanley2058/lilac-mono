@@ -91,10 +91,3 @@
     }
   }
 }
-
-.ds-agent-workspace .ds-agent-preview {
-  height: 100%;
-  max-height: none;
-  border: 0;
-  border-radius: 0;
-}

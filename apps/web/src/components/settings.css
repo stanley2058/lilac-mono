@@ -80,7 +80,6 @@
   display: none;
 }
 
-.settings-row > span,
 .settings-row-description > span {
   display: block;
   padding-block: calc(var(--ui-space-unit) * 2);

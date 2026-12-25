@@ -69,9 +69,6 @@
   width: var(--ui-control-compact);
   height: var(--ui-control-compact);
 }
-.thread-card-actions .destructive-action {
-  color: var(--ui-danger);
-}
 .thread-card:hover .thread-card-actions,
 .thread-card:focus-within .thread-card-actions {
   opacity: 1;

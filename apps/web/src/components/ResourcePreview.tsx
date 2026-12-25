@@ -684,7 +684,7 @@ function isPreviewBackdrop(target: EventTarget, x: number, y: number): boolean {
   if (!(target instanceof Element)) return false;
   if (
     target.closest(
-      "button, a, audio, video, object, [data-ui=file-source], [data-ui=media-preview-toolbar], [data-ui=attachment-preview-note], [data-ui=resource-preview-title], [data-ui=attachment-preview-empty] > *",
+      "button, a, audio, video, object, [data-ui=file-source], [data-ui=media-preview-toolbar], [data-ui=resource-preview-title], [data-ui=attachment-preview-empty] > *",
     )
   )
     return false;

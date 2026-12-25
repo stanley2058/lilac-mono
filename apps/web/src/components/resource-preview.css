@@ -87,8 +87,6 @@
   max-width: none;
   object-fit: contain;
 }
-.attachment-text-preview,
-.attachment-rendered-preview,
 .attachment-pdf-preview {
   width: 100%;
   max-width: var(--ui-chat-width);
@@ -101,28 +99,6 @@
   border-radius: var(--ui-radius-md);
   background: var(--ui-background);
   font-size: var(--ui-text-sm);
-}
-.attachment-text-preview,
-.attachment-rendered-preview {
-  padding: calc(var(--ui-space-unit) * 4);
-}
-.attachment-text-preview {
-  margin-block: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.attachment-rendered-preview .markdown > :first-child {
-  margin-top: 0;
-}
-
-.attachment-preview-note {
-  color: var(--ui-muted-foreground);
-  font-size: var(--ui-text-xs);
-  margin: calc(var(--ui-space-unit) * 2) 0 0;
-}
-.attachment-preview-note a {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
 }
 @media (max-width: 40rem) {
   .resource-preview-dialog {
