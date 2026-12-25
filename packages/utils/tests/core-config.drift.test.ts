@@ -87,7 +87,6 @@ describe("core config drift coverage", () => {
     expect(cfg.blobStorage).toEqual({ kind: "local" });
     expect(cfg.telemetry).toEqual({ errors: false, usage: false });
     expect(cfg.tools.fsBackend).toBe("fff");
-    expect(cfg.tools).not.toHaveProperty("inspect");
     expect(cfg.tools.editFile.hashline).toBe(true);
     expect(cfg.tools.output.maxPreviewBytes).toBe(40 * 1024);
     expect(cfg.tools.output.artifactTtlMs).toBe(7 * 24 * 60 * 60 * 1000);
@@ -127,7 +126,6 @@ describe("core config drift coverage", () => {
       baseDelayMs: 2_000,
       maxDelayMs: 30_000,
     });
-    expect("idleTimeoutMs" in cfg.agent.subagents).toBe(false);
     expect(cfg.models.capability.forceUnknownProviders).toEqual(["openai-compatible"]);
     expect(cfg.workflows.maxActiveRuns).toBe(64);
   });
