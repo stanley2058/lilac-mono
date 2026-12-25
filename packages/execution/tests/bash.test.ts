@@ -282,13 +282,25 @@ rmdir "$media_dir"`,
     expect(res.exitCode).not.toBe(0);
   });
 
+  it("adds nothing when the background process ends soon after the shell", async () => {
+    const result = await executeBash({ command: "(sleep 0.01; echo late) & echo started" });
+    expect(result).toEqual({ stdout: "started\nlate\n", stderr: "", exitCode: 0 });
+  });
+
   describe("when a process in another session keeps the output open", () => {
     useShortGracePeriods();
 
-    async function runWithDaemon(options: { timeoutMs?: number; cancel?: boolean }) {
+    async function runWithDaemon(options: {
+      timeoutMs?: number;
+      cancel?: boolean;
+      shell?: string;
+    }) {
       const controller = new AbortController();
       const result = await executeBash(
-        { command: `${SETSID} sh -c 'echo $$; exec sleep 600' &`, timeoutMs: options.timeoutMs },
+        {
+          command: `${SETSID} sh -c 'echo $$; exec sleep 600' & ${options.shell ?? "exec sleep 600"}`,
+          timeoutMs: options.timeoutMs,
+        },
         {
           abortSignal: controller.signal,
           onActivity: () => {
@@ -305,6 +317,25 @@ rmdir "$media_dir"`,
     it("returns the captured output after a cancel", async () => {
       const result = await runWithDaemon({ cancel: true });
       expect(result.executionError).toMatchObject({ type: "aborted" });
+    });
+
+    it("returns the captured output after the shell exits", async () => {
+      const result = await runWithDaemon({ shell: "exit 3" });
+      expect(result.exitCode).toBe(3);
+      expect(result.executionError).toBeUndefined();
+      expect(result.stderr).toContain("A background process still held the output");
+    });
+
+    it("says that the later output of a printing background process is lost", async () => {
+      const result = await executeBash({
+        command: "while echo tick; do sleep 0.01; done & echo $! >&2",
+      });
+      const [pid, ...note] = result.stderr.split("\n");
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toStartWith("tick\n");
+      expect(note.join("\n")).toContain("Its later output is lost");
+      // test-wait-justification: nothing reports the end of a process that is not our child
+      while (isAlive(Number(pid))) await Bun.sleep(10);
     });
 
     it("returns the captured output after the wall deadline", async () => {

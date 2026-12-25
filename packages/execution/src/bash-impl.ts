@@ -55,6 +55,8 @@ import {
 
 export const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";
+const OUTPUT_STILL_OPEN_NOTE =
+  "[A background process still held the output when the shell exited. Its later output is lost, and a write to it can end the process. Redirect the output of a process that must keep running, for example to a file.]";
 const DEFAULT_BASH_STDIN_MODE: BashStdinMode = "error";
 
 const DEFAULT_MAX_BASH_OUTPUT_BYTES = 40 * 1024;
@@ -1238,17 +1240,13 @@ export async function executeBash(
     hardKillTimer.unref?.();
   };
 
-  // A daemon that the command started leaves the process group and keeps the output open.
-  const OUTPUT_DRAIN_AFTER_TERMINATION_MS = 2000;
+  // A background process that the command started can keep the output open. No signal is sent to it,
+  // but its next write fails once the pipe is closed.
+  const OUTPUT_DRAIN_AFTER_EXIT_MS = 2000;
   const outputStop = new AbortController();
   let childExited = false;
   let isDetached = false;
   let outputStopTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleOutputStop = () => {
-    if (!(termination || isDetached) || !childExited || outputStopTimer) return;
-    outputStopTimer = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_TERMINATION_MS);
-    outputStopTimer.unref?.();
-  };
 
   const terminate = (
     reason:
@@ -1263,7 +1261,6 @@ export async function executeBash(
       killProcessGroupBestEffort(pid, "SIGTERM");
       scheduleHardKill();
     }
-    scheduleOutputStop();
   };
 
   let abortListener: (() => void) | null = null;
@@ -1614,7 +1611,8 @@ export async function executeBash(
       }),
       child.exited.finally(() => {
         childExited = true;
-        scheduleOutputStop();
+        outputStopTimer = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_EXIT_MS);
+        outputStopTimer.unref?.();
       }),
     ]);
     const detached = await detachWhenSlow(child.pid, child.exited, captured);
@@ -1881,10 +1879,13 @@ export async function executeBash(
       });
     }
 
-    return withLimitedBashOutput(
+    const completed = withLimitedBashOutput(
       { stdout: safeStdout, stderr: safeStderr, exitCode },
       bashLimitOptions,
     );
+    if (!stdoutResult.value.wasStopped && !stderrResult.value.wasStopped) return completed;
+    const separator = completed.stderr && !completed.stderr.endsWith("\n") ? "\n" : "";
+    return { ...completed, stderr: completed.stderr + separator + OUTPUT_STILL_OPEN_NOTE };
   };
   const executed = await settleBashExecution(runExecution);
   const cleanup = await cleanupBashSpills(
