@@ -104,7 +104,6 @@
         "@stanley2058/lilac-core": "workspace:*",
         "@stanley2058/lilac-plugin-runtime": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
-        "@stanley2058/simple-module-logger": "^0.0.4",
         "better-result": "catalog:",
         "zod": "^4.3.6",
       },
@@ -157,7 +156,6 @@
         "@tiptap/starter-kit": "^3.31.4",
         "better-result": "catalog:",
         "class-variance-authority": "^0.7.1",
-        "clsx": "^2.1.1",
         "cn": "^0.3.0",
         "dompurify": "^3.4.15",
         "loading-dev": "^0.3.4",
@@ -177,7 +175,6 @@
         "remark-parse": "^11.0.0",
         "remark-stringify": "^11.0.0",
         "shiki": "^4.4.3",
-        "tailwind-merge": "^3.7.0",
         "tailwindcss": "^4.3.5",
         "unified": "^11.0.5",
         "zod": "4.3.6",
@@ -295,7 +292,6 @@
       "name": "@stanley2058/lilac-coding-tools",
       "version": "0.0.0",
       "dependencies": {
-        "@stanley2058/lilac-agent": "workspace:*",
         "@stanley2058/lilac-fs": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
         "ai": "^7.0.130",
@@ -362,7 +358,6 @@
         "@stanley2058/lilac-blob-storage": "workspace:*",
         "@stanley2058/lilac-utils": "workspace:*",
         "@stanley2058/simple-module-logger": "^0.0.4",
-        "ai": "^7.0.130",
         "better-result": "catalog:",
         "ioredis": "^5.10.1",
         "superjson": "^2.2.6",
@@ -2992,8 +2987,6 @@
     "tabbable": ["tabbable@6.5.0", "", {}, "sha512-wieBHXygIm7OyQOu5hQlkk62/WyCFYGlWg7L6/ZCUZwx0o398Zkn4pVmMyfYhfMG8kGrj/Krt8eIk6UKC6VzwA=="],
 
     "tagged-tag": ["tagged-tag@1.0.0", "", {}, "sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng=="],
-
-    "tailwind-merge": ["tailwind-merge@3.7.0", "", {}, "sha512-XPPUyAc+cvspz3lHTcR/QgPfW2A0lv/xQNIjX3HGhLR+Nq2lHaLq5MtTesHn8GUr3W3DguT2KT5x3NVgRtYwmA=="],
 
     "tailwindcss": ["tailwindcss@4.3.5", "", {}, "sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ=="],
 
