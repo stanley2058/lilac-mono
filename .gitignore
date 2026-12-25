@@ -4,6 +4,7 @@ node_modules
 # output
 out
 apps/installer/dist/
+apps/tool-bridge/dist/
 apps/web/dist/
 apps/tui/dist/
 *.tgz

@@ -72,9 +72,6 @@
         "@types/bun": "^1.5.0",
         "just-bash": "^3.0.1",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "apps/installer": {
       "name": "@stanley2058/lilac-installer",
@@ -109,9 +106,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "apps/tui": {
@@ -205,9 +199,6 @@
         "@types/bun": "^1.5.0",
         "@types/ws": "^8.18.2",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/bash-safety": {
       "name": "@stanley2058/lilac-bash-safety",
@@ -219,9 +210,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/blob-storage": {
       "name": "@stanley2058/lilac-blob-storage",
@@ -232,9 +220,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/claude-code-bridge": {
@@ -251,9 +236,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/client": {
       "name": "@stanley2058/lilac-client",
@@ -268,9 +250,6 @@
         "@orpc/server": "1.15.1",
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/client-protocol": {
       "name": "@stanley2058/lilac-client-protocol",
@@ -283,9 +262,6 @@
         "@orpc/client": "1.15.1",
         "@types/bun": "^1.5.0",
         "ai": "^7.0.130",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/coding-tools": {
@@ -300,9 +276,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/computer-use-runner": {
@@ -329,9 +302,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/discord-store": {
       "name": "@stanley2058/lilac-discord-store",
@@ -348,9 +318,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/event-bus": {
       "name": "@stanley2058/lilac-event-bus",
@@ -365,9 +332,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/execution": {
@@ -392,9 +356,6 @@
         "@stanley2058/simple-module-logger": "^0.0.4",
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/fs": {
       "name": "@stanley2058/lilac-fs",
@@ -407,9 +368,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/mcp": {
@@ -424,9 +382,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
         "ai": "^7.0.130",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/native-store": {
@@ -443,9 +398,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/plugin-runtime": {
       "name": "@stanley2058/lilac-plugin-runtime",
@@ -457,9 +409,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/request-delivery": {
@@ -479,9 +428,6 @@
         "@types/bun": "^1.5.0",
         "ioredis": "^5.10.1",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/surface-contracts": {
       "name": "@stanley2058/lilac-surface-contracts",
@@ -496,9 +442,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/surface-discord": {
@@ -530,9 +473,6 @@
         "@types/bun": "^1.5.0",
         "@types/mdast": "^4.0.4",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/surface-github": {
       "name": "@stanley2058/lilac-surface-github",
@@ -550,9 +490,6 @@
       "devDependencies": {
         "@stanley2058/lilac-blob-storage": "workspace:*",
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/surface-native": {
@@ -595,9 +532,6 @@
         "@types/mdast": "^4.0.4",
         "@types/web-push": "^3.6.4",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/tool-results": {
       "name": "@stanley2058/lilac-tool-results",
@@ -611,9 +545,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/transcript": {
@@ -633,9 +564,6 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
     "packages/utils": {
@@ -659,9 +587,6 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/web-tools": {
       "name": "@stanley2058/lilac-web-tools",
@@ -684,9 +609,6 @@
         "@types/jsdom": "^28.0.3",
         "@types/turndown": "^5.0.6",
       },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
-      },
     },
     "packages/workflow": {
       "name": "@stanley2058/lilac-workflow",
@@ -705,9 +627,6 @@
       "devDependencies": {
         "@stanley2058/simple-module-logger": "^0.0.4",
         "@types/bun": "^1.5.0",
-      },
-      "peerDependencies": {
-        "typescript": "^7.1.2",
       },
     },
   },

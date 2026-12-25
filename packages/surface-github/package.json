@@ -21,9 +21,6 @@
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@types/bun": "^1.5.0"
   },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
-  },
   "dependencies": {
     "@octokit/auth-app": "^8.2.0",
     "@stanley2058/lilac-event-bus": "workspace:*",

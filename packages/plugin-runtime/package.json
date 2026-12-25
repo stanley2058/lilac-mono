@@ -23,8 +23,5 @@
     "ai": "^7.0.130",
     "better-result": "catalog:",
     "zod": "^4.3.6"
-  },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
   }
 }

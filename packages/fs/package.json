@@ -20,9 +20,6 @@
   "devDependencies": {
     "@types/bun": "^1.5.0"
   },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
-  },
   "dependencies": {
     "@ff-labs/fff-node": "^0.9.4",
     "better-result": "catalog:",

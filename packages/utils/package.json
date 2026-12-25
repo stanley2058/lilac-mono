@@ -9,9 +9,6 @@
   "devDependencies": {
     "@types/bun": "^1.5.0"
   },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
-  },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.74",
     "@ai-sdk/cerebras": "^3.0.65",
