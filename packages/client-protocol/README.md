@@ -36,8 +36,7 @@ checks the authenticated actor and thread starter at each operation.
 
 Browser callers import `NativeContract` as a type, leaving schemas, Core and the AI SDK runtime out of
 the client bundle. The installed oRPC version is pinned to 1.15.1. Core serves the contract through
-`@orpc/server/bun-ws`. The reducer under `tests/support` is a fixture model; `packages/client` owns the
-production reducer and cache.
+`@orpc/server/bun-ws`. `packages/client` owns the production reducer and cache.
 
 Tests use runtime schema checks, replay fixtures and a browser-target bundle. The gateway tests in
 `packages/surface-native` cover the transport. They keep a no-change request and reply below 1 KiB,
