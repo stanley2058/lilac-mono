@@ -16,7 +16,7 @@ export async function startNativeClerkBrowserFixture(
   if (!/^[a-z0-9.-]+$/i.test(frontendHost))
     throw new Error("Clerk fixture publishable key is invalid");
   const port = options.port ?? Number(process.env.TEST_NATIVE_CLERK_PORT ?? 8789);
-  const fixture = await startNativeBrowserFixture(undefined, {
+  return startNativeBrowserFixture(undefined, {
     port,
     webOrigins: options.webOrigins,
     clerk: {
@@ -27,27 +27,4 @@ export async function startNativeClerkBrowserFixture(
       oauthClientId: process.env.TEST_NATIVE_CLERK_OAUTH_CLIENT_ID,
     },
   });
-  return {
-    ...fixture,
-    browserUrl: `http://localhost:${port}/?thread=${encodeURIComponent(fixture.threads.rich)}`,
-  };
-}
-
-if (import.meta.main) {
-  const fixture = await startNativeClerkBrowserFixture();
-  console.info(
-    JSON.stringify({
-      kind: "native-clerk-browser-fixture-ready",
-      url: fixture.browserUrl,
-      provider: "clerk",
-    }),
-  );
-  let closing = false;
-  const close = () => {
-    if (closing) return;
-    closing = true;
-    void fixture.close().then(() => process.exit(0));
-  };
-  process.once("SIGINT", close);
-  process.once("SIGTERM", close);
 }
