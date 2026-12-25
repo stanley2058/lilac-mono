@@ -1,4 +1,5 @@
 use crate::cx::{Cx, Fallible};
+use crate::identity::{NodeIdentity, identity_owns};
 use crate::model::{PackageSymbolIdentity, SymbolIdentity};
 use crate::paths::{ProductionFiles, module_path};
 use crate::ts::*;
@@ -105,6 +106,43 @@ impl Cx<'_> {
         let declarations: &'static _ = Box::leak(Box::new(declarations));
         self.facts.declarations.insert(key, declarations);
         declarations
+    }
+
+    fn callable_identities(&mut self, module: &str) -> &'static [&'static NodeIdentity] {
+        let Some(file) = self.production_module(module) else {
+            return &[];
+        };
+        if let Some(&known) = self.facts.callable_identities.get(&file) {
+            return known;
+        }
+        let mut identities = Vec::new();
+        each_node(file.node(), &mut |node| {
+            if is_function_like(node) {
+                identities.push(self.identity(node));
+            }
+        });
+        let identities: &'static [_] = identities.leak();
+        self.facts.callable_identities.insert(file, identities);
+        identities
+    }
+
+    pub fn assert_unknown_owner_resolves(
+        &mut self,
+        description: &str,
+        identity: &SymbolIdentity,
+    ) -> Fallible {
+        let callables = self.callable_identities(&identity.module);
+        if callables
+            .iter()
+            .any(|callable| identity_owns(identity, callable))
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "{description} {}/{} must resolve to a callable.",
+            self.ws.name,
+            identity.key(),
+        ))
     }
 
     pub fn registered_nodes(

@@ -883,6 +883,32 @@ describe.concurrent("boundary validation rules", () => {
     expect(findings.some((finding) => finding.location?.line === 57)).toBeTrue();
   });
 
+  test("fails for owners of unknown that no longer resolve to a callable", async () => {
+    const identity = (exportName: string, module = "domain.ts") => ({ module, exportName });
+    const reason = "Fixture registration.";
+    const stale = analyze({
+      ...BASE_WORKSPACE,
+      boundaryDecoders: [
+        { identity: identity("opaqueStringify"), category: "projection" },
+        { identity: identity("removedDecoder"), category: "projection" },
+        { identity: identity("opaqueStringify", "removed.ts"), category: "projection" },
+      ],
+      opaqueUnknown: [
+        { identity: identity("OpaqueContract.accept"), reason },
+        { identity: identity("OpaqueContract.removed"), reason },
+      ],
+      capabilityPredicates: [{ identity: identity("removedPredicate"), reason }],
+    });
+    await expect(stale).rejects.toThrow(
+      [
+        "Boundary decoder fixture/domain.ts#removedDecoder must resolve to a callable.",
+        "Boundary decoder fixture/removed.ts#opaqueStringify must resolve to a callable.",
+        "Opaque unknown fixture/domain.ts#OpaqueContract.removed must resolve to a callable.",
+        "Capability predicate fixture/domain.ts#removedPredicate must resolve to a callable.",
+      ].join("\n"),
+    );
+  });
+
   test("does not exempt unknown parameters through exception capture registrations", async () => {
     const findings = await findingsFor("architecture/no-domain-unknown", "exception-adapter.ts");
     expect(findings).toHaveLength(2);

@@ -83,7 +83,31 @@ pub fn registration_checks(ws: &'static Workspace) -> Vec<RegistrationCheck> {
         |cx, consumer| cx.assert_event_delivery_consumer_resolves(consumer),
     );
     add_infrastructure_checks(ws, &mut checks);
+    add_unknown_owner_checks(ws, &mut checks);
     checks.0
+}
+
+/// These registrations only remove findings, so no rule notices when their symbol is gone.
+fn add_unknown_owner_checks(ws: &'static Workspace, checks: &mut Checks) {
+    let start = checks.0.len();
+    checks.add(
+        &ws.boundary_decoders,
+        |decoder| &decoder.identity.module,
+        |cx, decoder| cx.assert_unknown_owner_resolves("Boundary decoder", &decoder.identity),
+    );
+    checks.add(
+        &ws.opaque_unknown,
+        |opaque| &opaque.identity.module,
+        |cx, opaque| cx.assert_unknown_owner_resolves("Opaque unknown", &opaque.identity),
+    );
+    checks.add(
+        &ws.capability_predicates,
+        |predicate| &predicate.identity.module,
+        |cx, predicate| {
+            cx.assert_unknown_owner_resolves("Capability predicate", &predicate.identity)
+        },
+    );
+    checks.join_failures_since(start);
 }
 
 fn add_infrastructure_checks(ws: &'static Workspace, checks: &mut Checks) {

@@ -49,7 +49,9 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 - operational Result APIs, compatibility outputs, and Panic sites; and
 - host-signal adapters and defect supervisors.
 
-Registrations name exact modules and symbols. Specialized Result-bearing registrations must also appear
+Registrations name exact modules and symbols, and a registration whose symbol is gone fails its workspace.
+TaggedError formatters and structured loggers are not resolved, so remove their entries with their symbols.
+Specialized Result-bearing registrations must also appear
 in `operationalResultApis`. Event codec registrations point to one strict `defineLilacEvents` catalog;
 the analyzer derives canonical and family membership and verifies that the codec registry is projected
 from that exact catalog.

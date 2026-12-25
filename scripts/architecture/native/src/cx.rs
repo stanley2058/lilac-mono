@@ -43,6 +43,7 @@ pub struct Facts {
     pub modules: Map<String, &'static Map<String, SourceFile>>,
     pub declarations: Map<(String, String), &'static Map<String, Vec<Node>>>,
     pub identities: Map<(&'static str, Node), &'static NodeIdentity>,
+    pub callable_identities: Map<SourceFile, &'static [&'static NodeIdentity]>,
     pub callable_parts: Map<SourceFile, &'static Map<Node, String>>,
     pub source_indexes: Map<SourceFile, &'static SourceIndex>,
     pub assignments: Map<SourceFile, &'static Map<Symbol, Vec<SymbolSource>>>,
