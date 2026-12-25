@@ -22,7 +22,7 @@ import {
 } from "../src";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
-import { ControlledS3Client } from "./controlled-s3-client";
+import { FakeS3Client } from "./helpers/fake-s3-client";
 
 function success<T, E>(result: Result<T, E>): T {
   return result.match({
@@ -79,7 +79,7 @@ const adapters: readonly ContractAdapter[] = [
   {
     name: "controlled S3",
     create: async () => {
-      const client = new ControlledS3Client();
+      const client = new FakeS3Client();
       const backend = new S3BlobBackend({
         bucket: "contract-bucket",
         prefix: "contract",

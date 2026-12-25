@@ -4,7 +4,7 @@ import type { Result } from "better-result";
 import { BlobObjectAbsent } from "../src/errors";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
-import { ControlledS3Client } from "./controlled-s3-client";
+import { FakeS3Client } from "./helpers/fake-s3-client";
 
 function success<T, E>(result: Result<T, E>): T {
   return result.match({
@@ -25,7 +25,7 @@ function failure<T, E>(result: Result<T, E>): E {
 }
 
 function backend(
-  client: ControlledS3Client,
+  client: FakeS3Client,
   fetch: ConstructorParameters<typeof S3BlobBackend>[0]["fetch"],
 ) {
   return new S3BlobBackend({
@@ -38,7 +38,7 @@ function backend(
   });
 }
 
-function delayedCopy(client: ControlledS3Client) {
+function delayedCopy(client: FakeS3Client) {
   const copying = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -59,7 +59,7 @@ function delayedCopy(client: ControlledS3Client) {
 }
 
 test("expired pending staging retains ownership of a copy that finishes after producer loss", async () => {
-  const client = new ControlledS3Client();
+  const client = new FakeS3Client();
   const copy = delayedCopy(client);
   const producerBackend = backend(client, copy.fetch);
   const maintenanceBackend = backend(client, client.fetch);
@@ -93,7 +93,7 @@ test("expired pending staging retains ownership of a copy that finishes after pr
 });
 
 test("confirmed completion of all content writes retires pending-stage cleanup ownership", async () => {
-  const client = new ControlledS3Client();
+  const client = new FakeS3Client();
   const copy = delayedCopy(client);
   const producerBackend = backend(client, copy.fetch);
   const maintenanceBackend = backend(client, client.fetch);
@@ -114,7 +114,7 @@ test("confirmed completion of all content writes retires pending-stage cleanup o
 });
 
 test("a failed copy promise cannot acknowledge a remote write that may still complete", async () => {
-  const client = new ControlledS3Client();
+  const client = new FakeS3Client();
   let finishRemoteCopy: (() => void) | undefined;
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const copySource = new Headers(init?.headers).get("x-amz-copy-source");
@@ -149,7 +149,7 @@ test("a failed copy promise cannot acknowledge a remote write that may still com
 
 for (const operation of ["temporary", "metadata"] as const) {
   test(`expired staging keeps ownership of a late ${operation} write after producer loss`, async () => {
-    const client = new ControlledS3Client();
+    const client = new FakeS3Client();
     const writing = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     if (operation === "temporary") {
