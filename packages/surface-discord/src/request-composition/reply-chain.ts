@@ -317,11 +317,10 @@ export async function fetchReplyChainFrom(
           .resolveMessagesByRefs([nextRef])
           .then((resolved) => resolved.map((messages) => messages[0] ?? null))
       : await adapter.readMsg(nextRef);
-    const continueNext = next.match<() => Promise<SurfaceOperationResult<ReplyChainMessage[]>>>({
-      err: (error) => async () => Result.err(error),
-      ok: (value) => () => (value ? walk(value, depth + 1) : Promise.resolve(finish())),
-    });
-    return continueNext();
+    if (next.isErr()) {
+      return Result.err(next.error);
+    }
+    return next.value ? walk(next.value, depth + 1) : Promise.resolve(finish());
   };
 
   const start = opts.resolveMessagesByRefs
@@ -329,11 +328,10 @@ export async function fetchReplyChainFrom(
         .resolveMessagesByRefs([opts.startMsgRef])
         .then((resolved) => resolved.map((messages) => messages[0] ?? null))
     : await adapter.readMsg(opts.startMsgRef);
-  const continueStart = start.match<() => Promise<SurfaceOperationResult<ReplyChainMessage[]>>>({
-    err: (error) => async () => Result.err(error),
-    ok: (value) => () => (value ? walk(value, 0) : Promise.resolve(Result.ok([]))),
-  });
-  return continueStart();
+  if (start.isErr()) {
+    return Result.err(start.error);
+  }
+  return start.value ? walk(start.value, 0) : Promise.resolve(Result.ok([]));
 }
 
 export async function fetchMentionThreadContext(

@@ -107,12 +107,10 @@ export async function readGithubAppSecretResult(
 
 export async function readGithubAppSecret(dataDir: string): Promise<GithubAppSecret | null> {
   const read = await readGithubAppSecretResult(dataDir);
-  return read.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (read.isErr()) {
+    throw read.error;
+  }
+  return read.value;
 }
 
 export async function writeGithubAppSecret(params: {

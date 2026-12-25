@@ -62,7 +62,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/conversation-memory/src/thread-service.ts",
-      exportName: "createConversationThreadToolService.resolvePersistenceOperation.err.<callback>",
+      exportName: "createConversationThreadToolService.resolvePersistenceOperation",
     },
     category: "result-to-framework",
     externalApi: {
@@ -144,7 +144,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/mcp/src/oauth-provider.ts",
-      exportName: "McpOAuthProvider.clientInformationForSdkAttempt.err.<callback>",
+      exportName: "McpOAuthProvider.clientInformationForSdkAttempt",
     },
     category: "result-to-framework",
     externalApi: {
@@ -157,7 +157,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoverySearchInputResultToHost.err.<callback>",
+      exportName: "adaptDiscoverySearchInputResultToHost",
     },
     category: "result-to-framework",
     externalApi: {
@@ -170,7 +170,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoverySearchResultToHost.err.<callback>",
+      exportName: "adaptDiscoverySearchResultToHost",
     },
     category: "result-to-framework",
     externalApi: {
@@ -183,7 +183,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/conversation-memory/src/discovery-service.ts",
-      exportName: "adaptDiscoveryCloseResultToHost.err.<callback>",
+      exportName: "adaptDiscoveryCloseResultToHost",
     },
     category: "result-to-framework",
     externalApi: {
@@ -196,7 +196,7 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/execution/src/ssh/ssh-config.ts",
-      exportName: "requireConfiguredSshHost.err.<callback>",
+      exportName: "requireConfiguredSshHost",
     },
     category: "result-to-framework",
     externalApi: {

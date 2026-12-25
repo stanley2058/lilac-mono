@@ -152,14 +152,12 @@ function captureBridgeOperation<T, E>(
     try: operation,
     catch: captureBridgeFailure,
   });
-  const continueCapture = captured.match<() => ResultType<T, E>>({
-    ok: (value) => () => Result.ok(value),
-    err: (failure) => () => {
-      if (failure.kind === "panic") signalBridgeDefect(failure.panic);
-      return Result.err(mapError(failure.cause));
-    },
-  });
-  return continueCapture();
+  if (captured.isErr()) {
+    const failure = captured.error;
+    if (failure.kind === "panic") signalBridgeDefect(failure.panic);
+    return Result.err(mapError(failure.cause));
+  }
+  return Result.ok(captured.value);
 }
 
 async function captureBridgeOperationAsync<T, E>(
@@ -167,14 +165,12 @@ async function captureBridgeOperationAsync<T, E>(
   mapError: (cause: Error) => E,
 ): Promise<ResultType<T, E>> {
   const captured = await Result.tryPromise({ try: operation, catch: captureBridgeFailure });
-  const continueCapture = captured.match<() => ResultType<T, E>>({
-    ok: (value) => () => Result.ok(value),
-    err: (failure) => () => {
-      if (failure.kind === "panic") signalBridgeDefect(failure.panic);
-      return Result.err(mapError(failure.cause));
-    },
-  });
-  return continueCapture();
+  if (captured.isErr()) {
+    const failure = captured.error;
+    if (failure.kind === "panic") signalBridgeDefect(failure.panic);
+    return Result.err(mapError(failure.cause));
+  }
+  return Result.ok(captured.value);
 }
 
 function backendUrl(): string {
@@ -1156,39 +1152,28 @@ async function main(): Promise<ResultType<void, BridgeClientError>> {
       }
       const input = await buildToolInput(command, primaryPositional);
       if (input.isErr()) return Result.err(input.error);
-      const continueCalled = (await callTool(command.callableId, input.value)).match<
-        () => ResultType<void, BridgeClientError>
-      >({
-        ok: (called) => () => {
-          if (called.status === "error") {
-            return Result.err(called.error);
-          }
-          writeLine(
-            JSON.stringify(
-              called.value,
-              null,
-              command.outputMode === "json-pretty" ? 2 : undefined,
-            ),
-          );
-          return Result.ok(undefined);
-        },
-        err: (error) => () => Result.err(error),
-      });
-      return continueCalled();
+      const result = await callTool(command.callableId, input.value);
+      if (result.isErr()) {
+        return Result.err(result.error);
+      }
+      const called = result.value;
+      if (called.status === "error") {
+        return Result.err(called.error);
+      }
+      writeLine(
+        JSON.stringify(called.value, null, command.outputMode === "json-pretty" ? 2 : undefined),
+      );
+      return Result.ok(undefined);
     }
     case "onboard": {
-      const continueOnboarded = (await runOnboardingWizard(command)).match<
-        () => ResultType<void, BridgeClientError>
-      >({
-        ok: (onboarded) => () => {
-          writeLine(
-            JSON.stringify(onboarded, null, command.outputMode === "json-pretty" ? 2 : undefined),
-          );
-          return Result.ok(undefined);
-        },
-        err: (error) => () => Result.err(error),
-      });
-      return continueOnboarded();
+      const onboarded = await runOnboardingWizard(command);
+      if (onboarded.isErr()) {
+        return Result.err(onboarded.error);
+      }
+      writeLine(
+        JSON.stringify(onboarded.value, null, command.outputMode === "json-pretty" ? 2 : undefined),
+      );
+      return Result.ok(undefined);
     }
     case "unknown":
       return Result.err(new BridgeArgumentInvalid({ message: "Unknown command, try --help" }));
@@ -2006,11 +1991,9 @@ async function reportMainResult(
   result: ResultType<void, BridgeClientError>,
   outputMode: OutputMode,
 ): Promise<void> {
-  const report = result.match<() => Promise<void>>({
-    ok: () => async () => undefined,
-    err: (error) => () => reportProjectedFailure(error, outputMode),
-  });
-  await report();
+  if (result.isErr()) {
+    await reportProjectedFailure(result.error, outputMode);
+  }
 }
 
 export function reportMainDefect(_cause: unknown, outputMode: OutputMode = "json"): void {
@@ -2026,12 +2009,14 @@ export async function runMainEntrypoint(): Promise<void> {
     try: main,
     catch: captureBridgeFailure,
   });
-  const report = result.match<() => Promise<void>>({
-    ok: (value) => () => reportMainResult(value, outputMode),
-    err: (failure) => async () =>
-      reportMainDefect(failure.kind === "panic" ? failure.panic : failure.cause, outputMode),
-  });
-  await report();
+  if (result.isErr()) {
+    reportMainDefect(
+      result.error.kind === "panic" ? result.error.panic : result.error.cause,
+      outputMode,
+    );
+    return;
+  }
+  await reportMainResult(result.value, outputMode);
 }
 
 export async function runCapturedCliInvocation(

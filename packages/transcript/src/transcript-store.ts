@@ -1091,15 +1091,10 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         try: () => this.onPersistenceDiagnostic(diagnostic),
         catch: captureError,
       });
-      const finishEmission = emitted.match<() => void>({
-        ok: () => () => undefined,
-        err:
-          ({ cause }) =>
-          () => {
-            if (Panic.is(cause)) adaptToolResultToHost(Result.err(cause));
-          },
-      });
-      finishEmission();
+      if (emitted.isErr()) {
+        const { cause } = emitted.error;
+        if (Panic.is(cause)) adaptToolResultToHost(Result.err(cause));
+      }
     }
   }
 
@@ -1122,15 +1117,13 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   private finalizeTransactionPersistenceDiagnostics<T, TError>(
     result: ResultType<T, TranscriptTransactionPersistenceFailure | TError>,
   ): ResultType<T, PersistedDataError | TError> {
-    const finish = result.match<() => ResultType<T, PersistedDataError | TError>>({
-      ok: (value) => () => Result.ok(value),
-      err: (error) => () => {
-        if (!TranscriptTransactionPersistenceFailure.is(error)) return Result.err(error);
-        this.emitPersistenceDiagnosticsAfterTransaction(error.diagnostics);
-        return Result.err(error.error);
-      },
-    });
-    return finish();
+    if (result.isErr()) {
+      const error = result.error;
+      if (!TranscriptTransactionPersistenceFailure.is(error)) return Result.err(error);
+      this.emitPersistenceDiagnosticsAfterTransaction(error.diagnostics);
+      return Result.err(error.error);
+    }
+    return Result.ok(result.value);
   }
 
   private readFromSqlite<T>(
@@ -3265,39 +3258,31 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (!transcript) {
           return Result.ok({ requestId: mapping.request_id, checkpointDeleted: false });
         }
-        const continueUnlink = decodeTranscriptCompactionContext({
+        const result = decodeTranscriptCompactionContext({
           raw: transcript.context_meta_json,
           schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
           recordId: mapping.request_id,
-        })
-          .mapError(deferTranscriptPersistenceFailure)
-          .match<
-            () => ResultType<UnlinkSurfaceMessageResult, TranscriptTransactionPersistenceFailure>
-          >({
-            err: (error) => () => Result.err(error),
-            ok: (contextMeta) => () => {
-              if (!contextMeta.value) {
-                return Result.ok({ requestId: mapping.request_id, checkpointDeleted: false });
-              }
-              const retained = this.isRequestTranscriptRetained(mapping.request_id).mapError(
-                deferTranscriptPersistenceFailure,
-              );
-              if (retained.isErr()) return Result.err(retained.error);
-              const isRetained = retained.value;
-              if (isRetained) {
-                return Result.ok({
-                  requestId: mapping.request_id,
-                  checkpointDeleted: false,
-                });
-              }
-
-              this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [
-                mapping.request_id,
-              ]);
-              return Result.ok({ requestId: mapping.request_id, checkpointDeleted: true });
-            },
+        }).mapError(deferTranscriptPersistenceFailure);
+        if (result.isErr()) {
+          return Result.err(result.error);
+        }
+        if (!result.value.value) {
+          return Result.ok({ requestId: mapping.request_id, checkpointDeleted: false });
+        }
+        const retained = this.isRequestTranscriptRetained(mapping.request_id).mapError(
+          deferTranscriptPersistenceFailure,
+        );
+        if (retained.isErr()) return Result.err(retained.error);
+        const isRetained = retained.value;
+        if (isRetained) {
+          return Result.ok({
+            requestId: mapping.request_id,
+            checkpointDeleted: false,
           });
-        return continueUnlink();
+        }
+
+        this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [mapping.request_id]);
+        return Result.ok({ requestId: mapping.request_id, checkpointDeleted: true });
       },
       (cause) => classifyTranscriptSqliteDriverFailure("unlink-surface-message", cause),
     );
@@ -3327,30 +3312,24 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           )
           .get(input.requestId);
         if (!transcript) return Result.ok(false);
-        const continueDeletion = decodeTranscriptCompactionContext({
+        const result = decodeTranscriptCompactionContext({
           raw: transcript.context_meta_json,
           schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
           recordId: input.requestId,
-        })
-          .mapError(deferTranscriptPersistenceFailure)
-          .match<() => ResultType<boolean, TranscriptTransactionPersistenceFailure>>({
-            err: (error) => () => Result.err(error),
-            ok: (contextMeta) => () => {
-              if (!contextMeta.value) return Result.ok(false);
-              const retained = this.isRequestTranscriptRetained(input.requestId).mapError(
-                deferTranscriptPersistenceFailure,
-              );
-              if (retained.isErr()) return Result.err(retained.error);
-              const isRetained = retained.value;
-              if (isRetained) return Result.ok(false);
+        }).mapError(deferTranscriptPersistenceFailure);
+        if (result.isErr()) {
+          return Result.err(result.error);
+        }
+        if (!result.value.value) return Result.ok(false);
+        const retained = this.isRequestTranscriptRetained(input.requestId).mapError(
+          deferTranscriptPersistenceFailure,
+        );
+        if (retained.isErr()) return Result.err(retained.error);
+        const isRetained = retained.value;
+        if (isRetained) return Result.ok(false);
 
-              this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [
-                input.requestId,
-              ]);
-              return Result.ok(true);
-            },
-          });
-        return continueDeletion();
+        this.db.run("DELETE FROM request_transcripts WHERE request_id = ?", [input.requestId]);
+        return Result.ok(true);
       },
       (cause) =>
         classifyTranscriptSqliteDriverFailure("delete-unlinked-checkpoint-candidate", cause),
@@ -4237,15 +4216,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
         recordId: typeof row.request_id === "string" ? row.request_id : "unknown-record",
       });
-      const finish = decoded.match<() => DecodedSurfaceMessageLinkRow | null>({
-        ok: (result) => () => result.value,
-        err: (error) => () => {
-          this.reportPersistenceError(error);
-          return null;
-        },
-      });
-      const value = finish();
-      if (!value) continue;
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        continue;
+      }
+      const { value } = decoded.value;
       const ref = projectBuiltinSurfaceMessageRef(value);
       if (ref) refs.push(ref);
     }
@@ -4299,15 +4274,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
         recordId: typeof row.request_id === "string" ? row.request_id : "unknown-record",
       });
-      const finish = decoded.match<() => DecodedRecentAgentWriteRow | null>({
-        ok: (result) => () => result.value,
-        err: (error) => () => {
-          this.reportPersistenceError(error);
-          return null;
-        },
-      });
-      const value = finish();
-      if (!value) continue;
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        continue;
+      }
+      const { value } = decoded.value;
       const ref = projectBuiltinSurfaceMessageRef({
         platform: value.platform,
         channelId: value.channelId,
@@ -4415,15 +4386,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
         recordId: typeof row.request_id === "string" ? row.request_id : "unknown-record",
       });
-      const finish = decoded.match<() => DecodedDiscoveryRecordRow | null>({
-        ok: (result) => () => result.value,
-        err: (error) => () => {
-          this.reportPersistenceError(error);
-          return null;
-        },
-      });
-      const value = finish();
-      if (!value) continue;
+      if (decoded.isErr()) {
+        this.reportPersistenceError(decoded.error);
+        continue;
+      }
+      const { value } = decoded.value;
       let record = byRequestId.get(value.requestId);
       if (!record) {
         record = {
@@ -4508,49 +4475,48 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     ) {
       return Result.ok(false);
     }
-    const continuePromotion = this.assertVerifiedCoreNamedTerminal({
+    const result = this.assertVerifiedCoreNamedTerminal({
       requestClient: attempt.requestClient,
       lilacSessionId: attempt.lilacSessionId,
       terminalRequestId: attempt.terminalRequestId,
       canonicalHeadHash: attempt.terminalCanonicalHeadHash,
       canonicalMessageCount: attempt.terminalCanonicalMessageCount,
-    }).match<() => ResultType<boolean, CoreClaudeBindingReadError>>({
-      err: () => () => {
-        this.failSucceededCoreNamedAttempt(attempt);
-        return Result.ok(false);
-      },
-      ok: () => () => {
-        const currentRead = this.readCoreNamedClaudeSessionBinding({
-          providerId: input.providerId,
-          requestClient: input.requestClient,
-          lilacSessionId: input.lilacSessionId,
-        });
-        if (currentRead.isErr()) return Result.err(currentRead.error);
-        const current = currentRead.value;
-        if (
-          current?.claudeSessionId === attempt.candidateSessionId &&
-          current.terminalRequestId === attempt.terminalRequestId &&
-          current.canonicalHeadHash === attempt.terminalCanonicalHeadHash &&
-          current.canonicalMessageCount === attempt.terminalCanonicalMessageCount
-        ) {
-          return Result.ok(true);
-        }
-        const sourceMatches =
-          attempt.expectedBindingRevision === null
-            ? current === null
-            : current !== null &&
-              current.revision === attempt.expectedBindingRevision &&
-              current.terminalRequestId === attempt.sourceTerminalRequestId &&
-              current.canonicalHeadHash === attempt.sourceCanonicalHeadHash &&
-              current.canonicalMessageCount === attempt.sourceCanonicalMessageCount;
-        if (!sourceMatches) {
-          this.failSucceededCoreNamedAttempt(attempt);
-          return Result.ok(false);
-        }
+    });
+    if (result.isErr()) {
+      this.failSucceededCoreNamedAttempt(attempt);
+      return Result.ok(false);
+    }
+    const currentRead = this.readCoreNamedClaudeSessionBinding({
+      providerId: input.providerId,
+      requestClient: input.requestClient,
+      lilacSessionId: input.lilacSessionId,
+    });
+    if (currentRead.isErr()) return Result.err(currentRead.error);
+    const current = currentRead.value;
+    if (
+      current?.claudeSessionId === attempt.candidateSessionId &&
+      current.terminalRequestId === attempt.terminalRequestId &&
+      current.canonicalHeadHash === attempt.terminalCanonicalHeadHash &&
+      current.canonicalMessageCount === attempt.terminalCanonicalMessageCount
+    ) {
+      return Result.ok(true);
+    }
+    const sourceMatches =
+      attempt.expectedBindingRevision === null
+        ? current === null
+        : current !== null &&
+          current.revision === attempt.expectedBindingRevision &&
+          current.terminalRequestId === attempt.sourceTerminalRequestId &&
+          current.canonicalHeadHash === attempt.sourceCanonicalHeadHash &&
+          current.canonicalMessageCount === attempt.sourceCanonicalMessageCount;
+    if (!sourceMatches) {
+      this.failSucceededCoreNamedAttempt(attempt);
+      return Result.ok(false);
+    }
 
-        const revision = (current?.revision ?? 0) + 1;
-        this.db.run(
-          `INSERT INTO core_named_claude_bindings (
+    const revision = (current?.revision ?? 0) + 1;
+    this.db.run(
+      `INSERT INTO core_named_claude_bindings (
          request_client, session_id, provider_id, binding_protocol_version, provider_family,
          terminal_request_id, canonical_hash_version, canonical_head_hash,
          canonical_message_count, execution_scope_hash_version, execution_scope_hash,
@@ -4571,29 +4537,26 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
          last_reasoning = excluded.last_reasoning,
          revision = excluded.revision,
          updated_ts = excluded.updated_ts`,
-          [
-            attempt.requestClient,
-            attempt.lilacSessionId,
-            attempt.providerId,
-            attempt.terminalRequestId,
-            attempt.terminalCanonicalHeadHash,
-            attempt.terminalCanonicalMessageCount,
-            attempt.executionScopeHash,
-            attempt.candidateSessionId,
-            attempt.nativeCwd,
-            attempt.nativeLastModified,
-            attempt.nativeContextTokens,
-            attempt.nativeContextMaxTokens,
-            attempt.lastModelSpecifier,
-            attempt.lastReasoning,
-            revision,
-            Date.now(),
-          ],
-        );
-        return Result.ok(true);
-      },
-    });
-    return continuePromotion();
+      [
+        attempt.requestClient,
+        attempt.lilacSessionId,
+        attempt.providerId,
+        attempt.terminalRequestId,
+        attempt.terminalCanonicalHeadHash,
+        attempt.terminalCanonicalMessageCount,
+        attempt.executionScopeHash,
+        attempt.candidateSessionId,
+        attempt.nativeCwd,
+        attempt.nativeLastModified,
+        attempt.nativeContextTokens,
+        attempt.nativeContextMaxTokens,
+        attempt.lastModelSpecifier,
+        attempt.lastReasoning,
+        revision,
+        Date.now(),
+      ],
+    );
+    return Result.ok(true);
   }
 
   private failSucceededCoreNamedAttempt(attempt: CoreNamedClaudeSessionAttempt): void {
@@ -4730,23 +4693,22 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         requestId: attempt.requestId,
         attemptIndex: attempt.attemptIndex,
       });
-      const emitPromotionDiagnostic = promotion.match({
-        ok: (value) => () => this.emitCoreNamedRecoveryPromotion(attempt, value),
-        err: (error) => () =>
-          this.emitLifecycleDiagnostic("warn", "core_named_claude.promotion_recovery_failed", {
-            requestId: attempt.requestId,
-            sessionId: attempt.lilacSessionId,
-            requestClient: attempt.requestClient,
-            providerId: attempt.providerId,
-            mode: "cas",
-            reason: "promotion-failed",
-            bindingRevision: attempt.expectedBindingRevision,
-            model: attempt.lastModelSpecifier,
-            reasoning: attempt.lastReasoning,
-            errorTag: coreClaudeAttemptMutationErrorTag(error),
-          }),
-      });
-      emitPromotionDiagnostic();
+      if (promotion.isErr()) {
+        this.emitLifecycleDiagnostic("warn", "core_named_claude.promotion_recovery_failed", {
+          requestId: attempt.requestId,
+          sessionId: attempt.lilacSessionId,
+          requestClient: attempt.requestClient,
+          providerId: attempt.providerId,
+          mode: "cas",
+          reason: "promotion-failed",
+          bindingRevision: attempt.expectedBindingRevision,
+          model: attempt.lastModelSpecifier,
+          reasoning: attempt.lastReasoning,
+          errorTag: coreClaudeAttemptMutationErrorTag(promotion.error),
+        });
+      } else {
+        this.emitCoreNamedRecoveryPromotion(attempt, promotion.value);
+      }
     }
     const owners = this.db
       .query<{ request_client: string; session_id: string; provider_id: string }, []>(
@@ -4897,7 +4859,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     ) {
       return Result.ok(false);
     }
-    const continuePromotion = this.assertVerifiedCorePrimaryTerminal({
+    const result = this.assertVerifiedCorePrimaryTerminal({
       requestClient: attempt.requestClient,
       lilacSessionId: attempt.lilacSessionId,
       terminalRequestId: attempt.terminalRequestId,
@@ -4905,45 +4867,44 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       terminalAtomCount: attempt.terminalAtomCount,
       terminalPrefixDigest: attempt.terminalPrefixDigest,
       terminalCanonicalMessageCount: attempt.terminalCanonicalMessageCount,
-    }).match<() => ResultType<boolean, CoreClaudeBindingReadError>>({
-      err: () => () => {
-        this.failSucceededCorePrimaryAttempt(attempt);
-        return Result.ok(false);
-      },
-      ok: () => () => {
-        const currentRead = this.readCorePrimaryClaudeSessionBinding({
-          providerId: input.providerId,
-          requestClient: input.requestClient,
-          lilacSessionId: input.lilacSessionId,
-        });
-        if (currentRead.isErr()) return Result.err(currentRead.error);
-        const current = currentRead.value;
-        if (
-          current?.claudeSessionId === attempt.candidateSessionId &&
-          current.lineageVersion === attempt.terminalLineageVersion &&
-          current.atomCount === attempt.terminalAtomCount &&
-          current.prefixDigest === attempt.terminalPrefixDigest &&
-          current.canonicalMessageCount === attempt.terminalCanonicalMessageCount
-        ) {
-          return Result.ok(true);
-        }
-        const sourceMatches =
-          attempt.expectedBindingRevision === null
-            ? current === null
-            : current !== null &&
-              current.revision === attempt.expectedBindingRevision &&
-              current.lineageVersion === attempt.sourceLineageVersion &&
-              current.atomCount === attempt.sourceAtomCount &&
-              current.prefixDigest === attempt.sourcePrefixDigest &&
-              current.canonicalMessageCount === attempt.sourceCanonicalMessageCount;
-        if (!sourceMatches) {
-          this.failSucceededCorePrimaryAttempt(attempt);
-          return Result.ok(false);
-        }
+    });
+    if (result.isErr()) {
+      this.failSucceededCorePrimaryAttempt(attempt);
+      return Result.ok(false);
+    }
+    const currentRead = this.readCorePrimaryClaudeSessionBinding({
+      providerId: input.providerId,
+      requestClient: input.requestClient,
+      lilacSessionId: input.lilacSessionId,
+    });
+    if (currentRead.isErr()) return Result.err(currentRead.error);
+    const current = currentRead.value;
+    if (
+      current?.claudeSessionId === attempt.candidateSessionId &&
+      current.lineageVersion === attempt.terminalLineageVersion &&
+      current.atomCount === attempt.terminalAtomCount &&
+      current.prefixDigest === attempt.terminalPrefixDigest &&
+      current.canonicalMessageCount === attempt.terminalCanonicalMessageCount
+    ) {
+      return Result.ok(true);
+    }
+    const sourceMatches =
+      attempt.expectedBindingRevision === null
+        ? current === null
+        : current !== null &&
+          current.revision === attempt.expectedBindingRevision &&
+          current.lineageVersion === attempt.sourceLineageVersion &&
+          current.atomCount === attempt.sourceAtomCount &&
+          current.prefixDigest === attempt.sourcePrefixDigest &&
+          current.canonicalMessageCount === attempt.sourceCanonicalMessageCount;
+    if (!sourceMatches) {
+      this.failSucceededCorePrimaryAttempt(attempt);
+      return Result.ok(false);
+    }
 
-        const revision = (current?.revision ?? 0) + 1;
-        this.db.run(
-          `INSERT INTO core_primary_claude_bindings (
+    const revision = (current?.revision ?? 0) + 1;
+    this.db.run(
+      `INSERT INTO core_primary_claude_bindings (
          request_client, session_id, provider_id, binding_protocol_version, provider_family,
           terminal_request_id, lineage_version, atom_count, prefix_digest, canonical_message_count,
          execution_scope_hash_version, execution_scope_hash, claude_session_id, native_cwd,
@@ -4965,30 +4926,27 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
          last_reasoning = excluded.last_reasoning,
          revision = excluded.revision,
          updated_ts = excluded.updated_ts`,
-          [
-            attempt.requestClient,
-            attempt.lilacSessionId,
-            attempt.providerId,
-            attempt.terminalRequestId,
-            attempt.terminalAtomCount,
-            attempt.terminalPrefixDigest,
-            attempt.terminalCanonicalMessageCount,
-            attempt.executionScopeHash,
-            attempt.candidateSessionId,
-            attempt.nativeCwd,
-            attempt.nativeLastModified,
-            attempt.nativeContextTokens,
-            attempt.nativeContextMaxTokens,
-            attempt.lastModelSpecifier,
-            attempt.lastReasoning,
-            revision,
-            Date.now(),
-          ],
-        );
-        return Result.ok(true);
-      },
-    });
-    return continuePromotion();
+      [
+        attempt.requestClient,
+        attempt.lilacSessionId,
+        attempt.providerId,
+        attempt.terminalRequestId,
+        attempt.terminalAtomCount,
+        attempt.terminalPrefixDigest,
+        attempt.terminalCanonicalMessageCount,
+        attempt.executionScopeHash,
+        attempt.candidateSessionId,
+        attempt.nativeCwd,
+        attempt.nativeLastModified,
+        attempt.nativeContextTokens,
+        attempt.nativeContextMaxTokens,
+        attempt.lastModelSpecifier,
+        attempt.lastReasoning,
+        revision,
+        Date.now(),
+      ],
+    );
+    return Result.ok(true);
   }
 
   private failSucceededCorePrimaryAttempt(attempt: CorePrimaryClaudeSessionAttempt): void {
@@ -5117,23 +5075,22 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         requestId: attempt.requestId,
         attemptIndex: attempt.attemptIndex,
       });
-      const emitPromotionDiagnostic = promotion.match({
-        ok: (value) => () => this.emitCorePrimaryRecoveryPromotion(attempt, value),
-        err: (error) => () =>
-          this.emitLifecycleDiagnostic("warn", "core_primary_claude.promotion_recovery_failed", {
-            requestId: attempt.requestId,
-            sessionId: attempt.lilacSessionId,
-            requestClient: attempt.requestClient,
-            providerId: attempt.providerId,
-            mode: "cas",
-            reason: "promotion-failed",
-            bindingRevision: attempt.expectedBindingRevision,
-            model: attempt.lastModelSpecifier,
-            reasoning: attempt.lastReasoning,
-            errorTag: coreClaudeAttemptMutationErrorTag(error),
-          }),
-      });
-      emitPromotionDiagnostic();
+      if (promotion.isErr()) {
+        this.emitLifecycleDiagnostic("warn", "core_primary_claude.promotion_recovery_failed", {
+          requestId: attempt.requestId,
+          sessionId: attempt.lilacSessionId,
+          requestClient: attempt.requestClient,
+          providerId: attempt.providerId,
+          mode: "cas",
+          reason: "promotion-failed",
+          bindingRevision: attempt.expectedBindingRevision,
+          model: attempt.lastModelSpecifier,
+          reasoning: attempt.lastReasoning,
+          errorTag: coreClaudeAttemptMutationErrorTag(promotion.error),
+        });
+      } else {
+        this.emitCorePrimaryRecoveryPromotion(attempt, promotion.value);
+      }
     }
     const owners = this.db
       .query<{ request_client: string; session_id: string; provider_id: string }, []>(
@@ -5198,14 +5155,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       row,
       schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
     });
-    const finish = decoded.match<() => ResultType<TranscriptSnapshot, PersistedDataError>>({
-      ok: (value) => () => Result.ok(value.value),
-      err: (error) => () => {
-        this.reportPersistenceError(error);
-        return Result.err(error);
-      },
-    });
-    return finish();
+    if (decoded.isErr()) {
+      this.reportPersistenceError(decoded.error);
+      return Result.err(decoded.error);
+    }
+    return Result.ok(decoded.value.value);
   }
 
   private pruneRetention(

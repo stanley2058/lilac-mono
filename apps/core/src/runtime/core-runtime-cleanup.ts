@@ -70,11 +70,10 @@ export function createCoreRuntimeCleanupSupervisor(
       record(label, outcome.panic, "Opaque cleanup panic");
       return;
     }
-    const recordOutcome = outcome.result.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => record(label, error),
-    });
-    recordOutcome();
+    const result = outcome.result;
+    if (result.isErr()) {
+      record(label, result.error);
+    }
   }
 
   function finish(): void {

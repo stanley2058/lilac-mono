@@ -94,11 +94,10 @@ export function nativeRuntimeFailureToHost(error: Error): never {
 }
 
 export function nativeRuntimeResultToHost<T>(result: ResultType<T, Error>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeRuntimeFailureToHost(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeRuntimeFailureToHost(result.error);
+  }
+  return result.value;
 }
 
 /** Output of all threads is applied in one order, so an event that is retried holds up every thread. */

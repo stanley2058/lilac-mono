@@ -31,28 +31,16 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["packages/utils/custom-command-manager.ts", "importCustomCommandModule", "signal"],
   ["packages/utils/custom-command-manager.ts", "settleCustomCommand", "signal"],
-  [
-    "packages/surface-github/src/github-api.ts",
-    "adaptGithubApiResultToHost.err.<callback>",
-    "signal",
-  ],
+  ["packages/surface-github/src/github-api.ts", "adaptGithubApiResultToHost", "signal"],
   ["packages/surface-github/src/github-api.ts", "captureGithubApiExternal", "signal"],
   ["packages/surface-github/src/github-app-token.ts", "captureGithubAppAuth", "signal"],
   ["packages/surface-github/src/github-app.ts", "captureGithubAppFs", "signal"],
-  ["packages/surface-github/src/github-app.ts", "readGithubAppSecret.err.<callback>", "signal"],
+  ["packages/surface-github/src/github-app.ts", "readGithubAppSecret", "signal"],
   ["packages/surface-github/src/github-auth.ts", "captureGithubAuthExternal", "signal"],
   ["packages/surface-contracts/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
   ["packages/surface-github/src/github-user-token.ts", "captureGithubUserTokenFs", "signal"],
-  [
-    "packages/surface-github/src/github-user-token.ts",
-    "readGithubUserTokenSecret.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-github/src/github-user-token.ts",
-    "writeGithubUserTokenSecret.err.<callback>",
-    "signal",
-  ],
+  ["packages/surface-github/src/github-user-token.ts", "readGithubUserTokenSecret", "signal"],
+  ["packages/surface-github/src/github-user-token.ts", "writeGithubUserTokenSecret", "signal"],
   [
     "packages/surface-github/src/webhook/github-webhook-server.ts",
     "captureGithubWebhookOperation",
@@ -63,39 +51,31 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/plugins/builtin/server-tools.ts", "signalBuiltinPluginSkip", "signal"],
   [
     "apps/core/src/plugins/manager.ts",
-    "createCoreToolPluginManager.adaptPluginResultToHost.err.<callback>",
+    "createCoreToolPluginManager.adaptPluginResultToHost",
     "signal",
   ],
   ["apps/core/src/runtime/core-config-watch.ts", "captureCoreConfigWatchRead", "signal"],
-  [
-    "apps/core/src/runtime/core-event-bus.ts",
-    "adaptCoreEventBusCleanupResultToHost.err.<callback>",
-    "signal",
-  ],
+  ["apps/core/src/runtime/core-event-bus.ts", "adaptCoreEventBusCleanupResultToHost", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreEventBusCleanup", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreLilacBusConstruction", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreRawBusConstruction", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreRedisConnection", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreRedisConstruction", "signal"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreWorkspacePreparation", "signal"],
+  ["apps/core/src/runtime/create-core-runtime.ts", "createCoreRuntime.probeRedisHealth", "signal"],
   [
     "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.probeRedisHealth.err.<callback>",
+    "createCoreRuntime.readCoreConfigParserVersion",
     "signal",
   ],
   [
     "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.readCoreConfigParserVersion.err.<callback>",
+    "createCoreRuntime.startCoreConfigWatcher",
     "signal",
   ],
   [
     "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.startCoreConfigWatcher.err.<callback>",
-    "signal",
-  ],
-  [
-    "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.validateCoreConfigOnChange.err.<callback>",
+    "createCoreRuntime.validateCoreConfigOnChange",
     "signal",
   ],
   [
@@ -104,16 +84,12 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["packages/event-bus/event-bus-result.ts", "adaptEventPublishResultToHost", "signal"],
-  [
-    "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-    "adaptSurfaceOperationToRelay.err.<callback>",
-    "signal",
-  ],
+  ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "adaptSurfaceOperationToRelay", "signal"],
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "rethrowBusToAdapterPanic", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "captureDiscordOperation", "signal"],
   [
     "packages/surface-discord/src/discord-runtime-descriptor.ts",
-    "adaptDiscordSkippedOutputCleanupResultToHost.err.<callback>",
+    "adaptDiscordSkippedOutputCleanupResultToHost",
     "signal",
   ],
   ["packages/surface-github/src/github-adapter.ts", "parseGithubThreadResult", "signal"],
@@ -126,7 +102,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["packages/web-tools/src/web/provider-page-extraction.ts", "withAbortSignal", "signal"],
-  ["packages/utils/tool-result-adapters.ts", "adaptToolResultToHost.err.<callback>", "signal"],
+  ["packages/utils/tool-result-adapters.ts", "adaptToolResultToHost", "signal"],
   [
     "packages/transcript/src/transcript-migrations.ts",
     "migrateTranscriptSchema.transaction.<callback@1>",
@@ -139,7 +115,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   [
     "packages/surface-github/src/github-app-token.ts",
-    "getGithubInstallationTokenOrThrow.err.<callback>",
+    "getGithubInstallationTokenOrThrow",
     "signal",
   ],
   [
@@ -147,22 +123,14 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "superviseGithubWebhookHandler",
     "signal",
   ],
-  ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFile.err.<callback>", "signal"],
+  ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFile", "signal"],
+  ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFileResult", "signal"],
+  ["packages/mcp/src/credential-file.ts", "resolveMcpOAuthCredentialPath", "signal"],
+  ["packages/mcp/src/credential-file.ts", "updateMcpOAuthCredentialFile", "signal"],
+  ["packages/mcp/src/credential-file.ts", "writeMcpOAuthCredentialFileAtomic", "signal"],
   [
     "packages/mcp/src/credential-file.ts",
-    "readMcpOAuthCredentialFileResult.ok.<callback>",
-    "signal",
-  ],
-  ["packages/mcp/src/credential-file.ts", "resolveMcpOAuthCredentialPath.err.<callback>", "signal"],
-  ["packages/mcp/src/credential-file.ts", "updateMcpOAuthCredentialFile.err.<callback>", "signal"],
-  [
-    "packages/mcp/src/credential-file.ts",
-    "writeMcpOAuthCredentialFileAtomic.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/mcp/src/credential-file.ts",
-    "writeMcpOAuthCredentialFileAtomicResult.ok.<callback>.finish",
+    "writeMcpOAuthCredentialFileAtomicResult.finish",
     "signal",
   ],
   [
@@ -173,22 +141,10 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.assertActive", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.refreshCurrentTokens", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.clientInformation", "signal"],
-  [
-    "packages/mcp/src/oauth-provider.ts",
-    "McpOAuthProvider.completeAuthorization.err.<callback>",
-    "signal",
-  ],
+  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.completeAuthorization", "signal"],
   ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.rejectImplicitAuthorization", "signal"],
-  [
-    "packages/mcp/src/oauth-provider.ts",
-    "McpOAuthProvider.startAuthorization.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/mcp/src/oauth-provider.ts",
-    "McpOAuthProviderService.startAuthorization.err.<callback>",
-    "signal",
-  ],
+  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProvider.startAuthorization", "signal"],
+  ["packages/mcp/src/oauth-provider.ts", "McpOAuthProviderService.startAuthorization", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.init.runLifecycle.<callback@1>", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.shutdown.runLifecycle.<callback@1>", "signal"],
   ["packages/mcp/src/registry.ts", "McpRegistry.wrapToolExecution.execute", "signal"],
@@ -211,17 +167,17 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/surface/bridge/subscribe-from-bus.ts", "superviseBusToAdapterCleanup", "signal"],
   [
     "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-    "adaptBusToAdapterSubscriptionStart.err.<callback>",
+    "adaptBusToAdapterSubscriptionStart",
     "signal",
   ],
   [
     "apps/core/src/surface/bridge/subscribe-from-bus.ts",
-    "adaptBusToAdapterSubscriptionStop.err.<callback>",
+    "adaptBusToAdapterSubscriptionStop",
     "signal",
   ],
   [
     "apps/core/src/surface/bridge/bus-agent-runner.ts",
-    "adaptModelResolutionToBusRunnerHost.err.<callback>",
+    "adaptModelResolutionToBusRunnerHost",
     "signal",
   ],
   [
@@ -248,7 +204,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/agent/anthropic-fallback-media.ts", "resolveAnthropicFallbackDownload", "signal"],
   [
     "apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts",
-    "adaptAgentOutputPublishResultToHost.err.<callback>",
+    "adaptAgentOutputPublishResultToHost",
     "signal",
   ],
   [
@@ -259,16 +215,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   [
     "packages/surface-discord/src/discord-request-router.ts",
     "adaptDiscordRequestRouterStartOutcomeToHost",
-    "signal",
-  ],
-  [
-    "packages/surface-discord/src/discord-request-router.ts",
-    "adaptDiscordRequestRouterStartOutcomeToHost.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-discord/src/discord-request-router.ts",
-    "adaptRouterSubscriptionsStop.err.<callback>",
     "signal",
   ],
   [
@@ -308,16 +254,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "bridgeAdapterToBus.subscribe.<callback@1>",
     "signal",
   ],
-  [
-    "packages/surface-discord/src/discord-adapter.ts",
-    "DiscordAdapter.connect.err@1.<callback>@1",
-    "signal",
-  ],
-  [
-    "packages/surface-discord/src/discord-adapter.ts",
-    "DiscordAdapter.connect.err@2.<callback>@2",
-    "signal",
-  ],
+  ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.connect", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.disconnect", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.getSelf", "signal"],
   ["packages/surface-discord/src/discord-adapter.ts", "DiscordAdapter.fetchChannelScope", "signal"],
@@ -338,7 +275,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   [
     "packages/surface-discord/src/output/discord-output-stream.ts",
-    "adaptDiscordOutputResultToHost.err.<callback>",
+    "adaptDiscordOutputResultToHost",
     "signal",
   ],
   [
@@ -347,12 +284,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptPanicToToolServerHost", "signal"],
-  ["apps/core/src/tool-server/create-tool-server.ts", "adaptResultToHost.err.<callback>", "signal"],
-  [
-    "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.start.try.runSummarization.err.<callback>",
-    "signal",
-  ],
+  ["apps/core/src/tool-server/create-tool-server.ts", "adaptResultToHost", "signal"],
   [
     "apps/core/src/tool-server/health-state.ts",
     "createToolServerHealthState.captureActiveLevel1Work",
@@ -370,22 +302,22 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   [
     "packages/web-tools/src/web/direct-http-page-acquisition.ts",
-    "adaptDirectHttpPageResultToHost.err.<callback>",
+    "adaptDirectHttpPageResultToHost",
     "signal",
   ],
   [
     "packages/web-tools/src/web-search/exa-web-search-provider.ts",
-    "adaptExaProviderResultToHost.err.<callback>",
+    "adaptExaProviderResultToHost",
     "signal",
   ],
   [
     "packages/web-tools/src/web-search/firecrawl-web-search-provider.ts",
-    "adaptFirecrawlSearchResultToProviderHost.err.<callback>",
+    "adaptFirecrawlSearchResultToProviderHost",
     "signal",
   ],
   [
     "packages/web-tools/src/web-search/tavily-web-search-provider.ts",
-    "adaptTavilyProviderResultToHost.err.<callback>",
+    "adaptTavilyProviderResultToHost",
     "signal",
   ],
   [

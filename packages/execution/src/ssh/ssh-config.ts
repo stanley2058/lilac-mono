@@ -167,10 +167,7 @@ export async function requireConfiguredSshHostResult(
 
 export async function requireConfiguredSshHost(host: string): Promise<void> {
   const required = await requireConfiguredSshHostResult(host);
-  required.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (required.isErr()) {
+    throw required.error;
+  }
 }

@@ -982,39 +982,23 @@ async function composeSelectedDiscordChain(input: {
     },
     RequestCompositionPrimaryError
   > = outcome.value;
-  const cleanupFailedComposition = compositionResult.match<
-    () => Promise<
-      ResultType<
-        {
-          messages: RequestCompositionResult["messages"];
-          inputHandles: RequestCompositionResult["inputHandles"];
-          mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
-          corePrimaryLineage: CorePrimaryLineageV2;
-        },
-        RequestCompositionError
-      >
-    >
-  >({
-    ok: (value) => async () => Result.ok(value),
-    err: (error) => async () => {
-      if (input.blobStore) {
-        const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
-        return cleanup.match<ResultType<never, RequestCompositionError>>({
-          ok: () => Result.err(error),
-          err: (cleanupError) =>
-            Result.err(
-              new DiscordRequestCompositionAndCleanupFailed({
-                primary: error,
-                cleanup: cleanupError,
-                message: "Discord request composition and input handle cleanup failed",
-              }),
-            ),
-        });
+  if (compositionResult.isErr()) {
+    const error = compositionResult.error;
+    if (input.blobStore) {
+      const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
+      if (cleanup.isErr()) {
+        return Result.err(
+          new DiscordRequestCompositionAndCleanupFailed({
+            primary: error,
+            cleanup: cleanup.error,
+            message: "Discord request composition and input handle cleanup failed",
+          }),
+        );
       }
-      return Result.err(error);
-    },
-  });
-  return cleanupFailedComposition();
+    }
+    return Result.err(error);
+  }
+  return Result.ok(compositionResult.value);
 }
 
 function resolveTranscriptSnapshot(input: {

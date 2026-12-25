@@ -94,12 +94,10 @@ export async function readGithubUserTokenSecret(
   dataDir: string,
 ): Promise<GithubUserTokenSecret | null> {
   const read = await readGithubUserTokenSecretResult(dataDir);
-  return read.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (read.isErr()) {
+    throw read.error;
+  }
+  return read.value;
 }
 
 export async function writeGithubUserTokenSecret(params: {
@@ -120,12 +118,10 @@ export async function writeGithubUserTokenSecret(params: {
     apiBaseUrl: params.apiBaseUrl,
     login: params.login,
   });
-  const secret = decoded.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (decoded.isErr()) {
+    throw decoded.error;
+  }
+  const secret = decoded.value;
   await writePrivateFile(jsonPath, serializeGithubUserTokenSecret(secret));
 
   return { jsonPath, overwritten: existed };

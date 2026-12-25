@@ -56,11 +56,10 @@ export function nativeTuiHttpFailure(error: TuiRequestError): never {
 }
 
 function httpValue<T>(result: Result<T, TuiRequestError>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeTuiHttpFailure(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeTuiHttpFailure(result.error);
+  }
+  return result.value;
 }
 
 function responseStatus(response: Response): Result<Response, TuiRequestError> {

@@ -86,13 +86,13 @@ function onboardingFailure(kind: ServerToolFailure["kind"], message: string): Se
 }
 
 function requireWorkspaceRoot(): ResultType<string, ServerToolFailure> {
-  return findWorkspaceRootResult().match<() => ResultType<string, ServerToolFailure>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (Panic.is(error)) return preserveToolPanic(error);
-      return Result.err(onboardingFailure("not_found", error.message));
-    },
-  })();
+  const result = findWorkspaceRootResult();
+  if (result.isErr()) {
+    const error = result.error;
+    if (Panic.is(error)) return preserveToolPanic(error);
+    return Result.err(onboardingFailure("not_found", error.message));
+  }
+  return Result.ok(result.value);
 }
 
 const githubBashEnvDocs = {
@@ -648,15 +648,13 @@ async function fetchGithubLatestRelease(
     const raw = yield* Result.await(
       captureUnavailableOperation(async () => (await res.json()) as unknown),
     );
-    return decodeGithubReleaseResponse(raw).match<
-      () => ResultType<GithubRelease, ServerToolFailure>
-    >({
-      ok: (value) => () => Result.ok(value),
-      err: (error) => () => {
-        if (Panic.is(error)) return preserveToolPanic(error);
-        return Result.err(onboardingFailure("unavailable", `${error.message} for ${repo}`));
-      },
-    })();
+    const result = decodeGithubReleaseResponse(raw);
+    if (result.isErr()) {
+      const error = result.error;
+      if (Panic.is(error)) return preserveToolPanic(error);
+      return Result.err(onboardingFailure("unavailable", `${error.message} for ${repo}`));
+    }
+    return Result.ok(result.value);
   });
 }
 

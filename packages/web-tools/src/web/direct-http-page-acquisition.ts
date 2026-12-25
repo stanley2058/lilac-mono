@@ -31,12 +31,10 @@ class DirectHttpPageFailure extends TaggedError("DirectHttpPageFailure")<{
 function adaptDirectHttpPageResultToHost<TValue>(
   result: ResultType<TValue, DirectHttpPageFailure>,
 ): TValue {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
+  if (result.isErr()) {
+    throw new Error(result.error.message);
+  }
+  return result.value;
 }
 
 function signalDirectHttpPageFailure(message: string): never {

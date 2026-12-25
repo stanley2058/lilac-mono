@@ -773,15 +773,13 @@ export class DiscordAdapter
     this.logger.debug("discord store initialized", { dbPath });
 
     const tokenResult = resolveDiscordTokenResult(cfg);
-    const token = tokenResult.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        switch (error._tag) {
-          case "DiscordTokenMissing":
-            throw error;
-        }
-      },
-    })();
+    if (tokenResult.isErr()) {
+      switch (tokenResult.error._tag) {
+        case "DiscordTokenMissing":
+          throw tokenResult.error;
+      }
+    }
+    const token = tokenResult.value;
 
     const intents = [
       GatewayIntentBits.Guilds,
@@ -995,12 +993,9 @@ export class DiscordAdapter
     });
 
     const loggedIn = await captureExternalCall("client.login", () => client.login(token));
-    loggedIn.match({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
+    if (loggedIn.isErr()) {
+      throw loggedIn.error;
+    }
 
     this.logger.debug("login ok");
 

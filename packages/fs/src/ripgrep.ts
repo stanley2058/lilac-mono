@@ -223,23 +223,19 @@ export async function ripgrep(
       }
 
       const parsed = decodeRipgrepMatchLine(line);
-      const handle = parsed.match<() => void>({
-        err: (error) => () => {
-          outputFailed = true;
-          child.kill("SIGTERM");
-          child.stdout.destroy();
-          settle(Result.err(error));
-        },
-        ok: (match) => () => {
-          if (match === null) {
-            completed ||= line.includes('"type":"summary"');
-            return;
-          }
-          matches.push(match);
-          if (matches.length > limit) stopAtLimit();
-        },
-      });
-      handle();
+      if (parsed.isErr()) {
+        outputFailed = true;
+        child.kill("SIGTERM");
+        child.stdout.destroy();
+        settle(Result.err(parsed.error));
+      } else {
+        if (parsed.value === null) {
+          completed ||= line.includes('"type":"summary"');
+          return;
+        }
+        matches.push(parsed.value);
+        if (matches.length > limit) stopAtLimit();
+      }
     };
 
     const collectLine = (chunk: Buffer) => {

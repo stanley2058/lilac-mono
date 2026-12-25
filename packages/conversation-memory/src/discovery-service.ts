@@ -248,30 +248,23 @@ type DiscoveryTimeInputError = DiscoverySearchInputError;
 function adaptDiscoverySearchInputResultToHost<T>(
   result: ResultType<T, DiscoverySearchInputError>,
 ): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }
 
 function adaptDiscoverySearchResultToHost<T>(result: ResultType<T, DiscoverySearchError>): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }
 
 function adaptDiscoveryCloseResultToHost(result: ResultType<void, DiscoveryCloseError>): void {
-  result.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
 }
 
 const RELATIVE_DURATION_RE = /^(?:\d+(?:ms|s|m|h|d|w))+$/u;

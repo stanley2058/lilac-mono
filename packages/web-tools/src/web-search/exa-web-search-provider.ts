@@ -18,12 +18,10 @@ class ExaProviderConfigurationInvalid extends TaggedError("ExaProviderConfigurat
 function adaptExaProviderResultToHost<TValue>(
   result: ResultType<TValue, ExaProviderConfigurationInvalid>,
 ): TValue {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
+  if (result.isErr()) {
+    throw new Error(result.error.message);
+  }
+  return result.value;
 }
 
 function mapTopicToExaCategory(topic: WebSearchInput["topic"]): ExaCategory | undefined {

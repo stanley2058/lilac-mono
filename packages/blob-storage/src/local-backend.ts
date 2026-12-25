@@ -556,21 +556,20 @@ export class LocalBlobBackend implements BlobBackend {
       },
       catch: classifyLocalFileCause,
     });
-    return captured.match<() => ResultType<boolean, BlobAdapterFailure>>({
-      ok: (value) => () => Result.ok(value),
-      err: (failure) => () => {
-        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-        if (failure.kind === "missing") return Result.ok(false);
-        return Result.err(
-          new BlobAdapterFailure({
-            adapter: this.kind,
-            kind: "io",
-            operation,
-            message: `local blob storage failed to ${operation}`,
-          }),
-        );
-      },
-    })();
+    if (captured.isErr()) {
+      const failure = captured.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing") return Result.ok(false);
+      return Result.err(
+        new BlobAdapterFailure({
+          adapter: this.kind,
+          kind: "io",
+          operation,
+          message: `local blob storage failed to ${operation}`,
+        }),
+      );
+    }
+    return Result.ok(captured.value);
   }
 
   async #durableWrite(key: string, value: string): Promise<void> {
@@ -623,14 +622,12 @@ export class LocalBlobBackend implements BlobBackend {
       try: () => this.#removeAbandonedMetadataWrites(),
       catch: classifyLocalFileCause,
     });
-    cleaned.match<() => void>({
-      ok: () => () => undefined,
-      err: (failure) => () => {
-        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-        if (failure.kind === "missing") return;
-        signalBlobAdapterFailure("Blob storage cannot clean up interrupted metadata writes");
-      },
-    })();
+    if (cleaned.isErr()) {
+      const failure = cleaned.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing") return;
+      signalBlobAdapterFailure("Blob storage cannot clean up interrupted metadata writes");
+    }
   }
 
   async #removeAbandonedMetadataWrites(): Promise<void> {
@@ -706,14 +703,13 @@ export class LocalBlobBackend implements BlobBackend {
       try: async () => this.#assertSafeParent(key),
       catch: classifyLocalFileCause,
     });
-    return checked.match<() => boolean>({
-      ok: () => () => true,
-      err: (failure) => () => {
-        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-        if (failure.kind === "missing") return false;
-        return signalBlobAdapterFailure("Blob storage path traverses an unsafe directory");
-      },
-    })();
+    if (checked.isErr()) {
+      const failure = checked.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing") return false;
+      return signalBlobAdapterFailure("Blob storage path traverses an unsafe directory");
+    }
+    return true;
   }
 
   async #assertRoot(): Promise<void> {

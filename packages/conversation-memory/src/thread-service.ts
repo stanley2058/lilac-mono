@@ -85,19 +85,17 @@ const DEFAULT_READ_LIMIT = 50;
 const DEFAULT_SEARCH_MIN_SCORE = 0.1;
 
 function resultErrorOrNull<T, E>(result: ResultType<T, E>): E | null {
-  const select = result.match<() => E | null>({
-    ok: () => () => null,
-    err: (error) => () => error,
-  });
-  return select();
+  if (result.isErr()) {
+    return result.error;
+  }
+  return null;
 }
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
+  if (result.isErr()) {
+    return adaptToolResultToHost(Result.err(result.error));
+  }
+  return result.value;
 }
 const SUMMARY_PARSE_MAX_ATTEMPTS = 3;
 const SUMMARY_FAILURE_RETRY_MS = 60 * 60 * 1000;
@@ -904,17 +902,14 @@ function captureConversationThreadSqliteOperation(
     try: run,
     catch: (cause) => captureError(cause, "Conversation thread SQLite operation defect"),
   });
-  return captured.match<() => ResultType<void, ConversationThreadOperationFailed>>({
-    ok: (value) => () => Result.ok(value),
-    err:
-      ({ cause: error }) =>
-      () => {
-        if (error instanceof Error && classifyBunSqliteError(error) !== undefined) {
-          return Result.err(conversationThreadOperationFailed(operation, message));
-        }
-        return signalConversationThreadDefect(error);
-      },
-  })();
+  if (captured.isErr()) {
+    const { cause: error } = captured.error;
+    if (error instanceof Error && classifyBunSqliteError(error) !== undefined) {
+      return Result.err(conversationThreadOperationFailed(operation, message));
+    }
+    return signalConversationThreadDefect(error);
+  }
+  return Result.ok(captured.value);
 }
 
 /**
@@ -1516,15 +1511,11 @@ function parseConversationThreadJson(
     try: (): unknown => JSON.parse(extractJsonObject(text)),
     catch: (cause) => cause,
   });
-  return parsed.match<() => ResultType<unknown, ConversationThreadSummaryParseError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (!(error instanceof SyntaxError)) return signalConversationThreadDefect(error);
-      return Result.err(
-        new ConversationThreadSummaryParseError(message, truncateErrorDetail(text)),
-      );
-    },
-  })();
+  if (parsed.isErr()) {
+    if (!(parsed.error instanceof SyntaxError)) return signalConversationThreadDefect(parsed.error);
+    return Result.err(new ConversationThreadSummaryParseError(message, truncateErrorDetail(text)));
+  }
+  return Result.ok(parsed.value);
 }
 
 function parseSummaryJson(
@@ -2840,33 +2831,26 @@ export class ConversationThreadService {
         : (await defaultSummarizer(generationInput)).map(
             (entries): ConversationThreadSummarizerOutput => entries,
           );
-      const completed = summary.match<
-        () => ResultType<
-          ConversationThreadSummarizerOutput,
-          ConversationThreadGenerationError
-        > | null
-      >({
-        ok: (value) => () => Result.ok(value),
-        err: (error) => () => {
-          if (!(error instanceof ConversationThreadSummaryParseError)) {
-            if (ConversationThreadOperationFailed.is(error)) return Result.err(error);
-            if (ModelResolutionFailed.is(error)) return Result.err(error);
-            return Result.err(
-              conversationThreadOperationFailed("summarize-thread", "Summary generation failed"),
-            );
-          }
-          lastError = error;
-          this.logger.warn("thread summary parse failed", {
-            jobId: input.jobId,
-            threadId: input.threadId,
-            attempt,
-            maxAttempts: SUMMARY_PARSE_MAX_ATTEMPTS,
-            ...formatTaggedErrorForLog(error),
-          });
-          return null;
-        },
-      })();
-      if (completed) return completed;
+      if (summary.isErr()) {
+        const error = summary.error;
+        if (!(error instanceof ConversationThreadSummaryParseError)) {
+          if (ConversationThreadOperationFailed.is(error)) return Result.err(error);
+          if (ModelResolutionFailed.is(error)) return Result.err(error);
+          return Result.err(
+            conversationThreadOperationFailed("summarize-thread", "Summary generation failed"),
+          );
+        }
+        lastError = error;
+        this.logger.warn("thread summary parse failed", {
+          jobId: input.jobId,
+          threadId: input.threadId,
+          attempt,
+          maxAttempts: SUMMARY_PARSE_MAX_ATTEMPTS,
+          ...formatTaggedErrorForLog(error),
+        });
+        continue;
+      }
+      return Result.ok(summary.value);
     }
 
     return Result.err(
@@ -3215,42 +3199,37 @@ export class ConversationThreadService {
       add(hit);
     }
     if (embedded && adapter) {
-      const semantic = await embedded.match({
-        err: (error) => async () => {
-          this.logger.warn("thread semantic search failed; using lexical fallback", {
-            ...formatTaggedErrorForLog(
-              conversationThreadOperationFailed(
-                "search-embedding",
-                error instanceof Error ? error.message : String(error),
-              ),
+      const queryEmbedding = embedded;
+      if (queryEmbedding.isErr()) {
+        const { error } = queryEmbedding;
+        this.logger.warn("thread semantic search failed; using lexical fallback", {
+          ...formatTaggedErrorForLog(
+            conversationThreadOperationFailed(
+              "search-embedding",
+              error instanceof Error ? error.message : String(error),
             ),
-          });
-          return Result.ok(undefined);
-        },
-        ok: (queryEmbedding) => async () =>
-          (
-            await this.searchStore({
-              type: "semantic",
-              eligibleThreadIds: await input.eligibleThreadIds,
-              embedding: new Float32Array(queryEmbedding),
-              modelId: adapter.modelId,
-              dimensions: queryEmbedding.length,
-              limit: input.limit * 5,
-              filters: input.filters,
-              allowlist: input.allowlist,
-            })
-          ).map((hits) => {
-            for (const hit of hits) {
-              hit.score = applyImportanceNudge(
-                hit,
-                hit.semanticScore + hit.lexicalScore * HYBRID_LEXICAL_WEIGHT,
-              );
-              add(hit);
-            }
-          }),
-      })();
-      const semanticError = resultErrorOrNull(semantic);
-      if (semanticError) return Result.err(semanticError);
+          ),
+        });
+      } else {
+        const semantic = await this.searchStore({
+          type: "semantic",
+          eligibleThreadIds: await input.eligibleThreadIds,
+          embedding: new Float32Array(queryEmbedding.value),
+          modelId: adapter.modelId,
+          dimensions: queryEmbedding.value.length,
+          limit: input.limit * 5,
+          filters: input.filters,
+          allowlist: input.allowlist,
+        });
+        if (semantic.isErr()) return Result.err(semantic.error);
+        for (const hit of semantic.value) {
+          hit.score = applyImportanceNudge(
+            hit,
+            hit.semanticScore + hit.lexicalScore * HYBRID_LEXICAL_WEIGHT,
+          );
+          add(hit);
+        }
+      }
     }
 
     return Result.ok(
@@ -3480,12 +3459,10 @@ export function createConversationThreadToolService(
     operation: Promise<ResultType<T, Error>>,
   ): Promise<T> => {
     const result = await operation;
-    return result.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
+    if (result.isErr()) {
+      throw result.error;
+    }
+    return result.value;
   };
   return {
     search: (input) => resolvePersistenceOperation(service.search(input)),

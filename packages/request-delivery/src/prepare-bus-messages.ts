@@ -308,10 +308,6 @@ export async function prepareStoredMessagesForBus(input: {
     DiscordStoredBlobPreparationError
   >
 > {
-  type PreparedMessages = {
-    readonly messages: BusMessageV2[];
-    readonly inputHandles: readonly BlobHandleV1[];
-  };
   const handles: BlobHandleV1[] = [];
   const prepared = await Result.gen(async function* () {
     const messages: BusMessageV2[] = [];
@@ -322,28 +318,20 @@ export async function prepareStoredMessagesForBus(input: {
     }
     return Result.ok({ messages, inputHandles: handles });
   });
-  return prepared.match({
-    ok: async (value): Promise<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>> =>
-      Result.ok(value),
-    err: async (
-      error,
-    ): Promise<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>> => {
-      const blobStore = input.blobStore;
-      if (blobStore) {
-        const cleanup = await deleteRequestBlobHandles(blobStore, handles);
-        return cleanup.match<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>>({
-          ok: () => Result.err(error),
-          err: (cleanupError) =>
-            Result.err(
-              new DiscordStoredBlobPreparationAndCleanupFailed({
-                primary: error,
-                cleanup: cleanupError,
-                message: "Discord stored blob preparation and input handle cleanup failed",
-              }),
-            ),
-        });
-      }
-      return Result.err(error);
-    },
-  });
+  if (prepared.isErr()) {
+    const { error } = prepared;
+    if (!input.blobStore) return Result.err(error);
+    const cleanup = await deleteRequestBlobHandles(input.blobStore, handles);
+    if (cleanup.isErr()) {
+      return Result.err(
+        new DiscordStoredBlobPreparationAndCleanupFailed({
+          primary: error,
+          cleanup: cleanup.error,
+          message: "Discord stored blob preparation and input handle cleanup failed",
+        }),
+      );
+    }
+    return Result.err(error);
+  }
+  return Result.ok(prepared.value);
 }

@@ -269,12 +269,10 @@ async function githubFetchJsonResult<T>(
 function adaptGithubApiResultToHost<T>(
   result: ResultType<T, GithubApiError | GithubAuthFailed>,
 ): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }
 
 async function githubFetchJson<T>(input: GithubJsonRequest<T>): Promise<T> {

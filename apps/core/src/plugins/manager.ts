@@ -205,12 +205,10 @@ export function createCoreToolPluginManager(params: {
     operation: string,
     result: ResultType<T, import("@stanley2058/lilac-plugin-runtime").ToolPluginManagerError>,
   ): T => {
-    return result.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw new Error(logPluginOperation(operation, error));
-      },
-    })();
+    if (result.isErr()) {
+      throw new Error(logPluginOperation(operation, result.error));
+    }
+    return result.value;
   };
 
   const pluginOperationFailure = (

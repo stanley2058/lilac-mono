@@ -132,12 +132,9 @@ async function adaptDiscordSkippedOutputCleanupResultToHost(
   ref: Parameters<SurfaceAdapter["deleteMsg"]>[0],
 ): Promise<void> {
   const deleted = await adapter.deleteMsg(ref);
-  deleted.match<() => void>({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (deleted.isErr()) {
+    throw deleted.error;
+  }
 }
 
 export function createDiscordRelayPolicy(adapter: SurfaceAdapter): SurfaceRelayPolicy<"discord"> {

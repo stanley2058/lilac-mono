@@ -161,21 +161,18 @@ export function createConversationThreadEmbeddingAdapterResolver(
 
   const resolve = async (): Promise<ConversationThreadEmbeddingAdapter | null> => {
     const config = await getConfig();
-    return resolveConversationThreadEmbeddingModel(config).match({
-      err: (error) => () => {
-        logger.warn("conversation thread embeddings disabled", formatTaggedErrorForLog(error));
-        return null;
-      },
-      ok: (resolved) => () => {
-        const servers = openAICompatibleServersOf(config);
-        const key = JSON.stringify([embeddingAdapterCacheKey(resolved), servers]);
-        if (cached?.key === key) return cached.adapter;
+    const result = resolveConversationThreadEmbeddingModel(config);
+    if (result.isErr()) {
+      logger.warn("conversation thread embeddings disabled", formatTaggedErrorForLog(result.error));
+      return null;
+    }
+    const servers = openAICompatibleServersOf(config);
+    const key = JSON.stringify([embeddingAdapterCacheKey(result.value), servers]);
+    if (cached?.key === key) return cached.adapter;
 
-        const adapter = createConversationThreadEmbeddingAdapterFromResolved(resolved, servers);
-        cached = { key, adapter };
-        return adapter;
-      },
-    })();
+    const adapter = createConversationThreadEmbeddingAdapterFromResolved(result.value, servers);
+    cached = { key, adapter };
+    return adapter;
   };
 
   return async () => {

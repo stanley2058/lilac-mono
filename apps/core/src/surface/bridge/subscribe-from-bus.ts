@@ -269,34 +269,27 @@ export function adaptSurfaceOperationToRelay<T>(
   operation: BusToAdapterEffect,
   result: SurfaceOperationResult<T>,
 ): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw relaySurfaceOperationFailure(operation, error);
-    },
-  })();
+  if (result.isErr()) {
+    throw relaySurfaceOperationFailure(operation, result.error);
+  }
+  return result.value;
 }
 
 export function adaptBusToAdapterSubscriptionStart(
   started: ResultType<ResultSubscription, EventDeliveryStartFailed>,
 ): ResultSubscription {
-  return started.match({
-    ok: (subscription) => () => subscription,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (started.isErr()) {
+    throw started.error;
+  }
+  return started.value;
 }
 
 export function adaptBusToAdapterSubscriptionStop(
   stopped: ResultType<void, EventDeliveryStopFailed>,
 ): void {
-  stopped.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (stopped.isErr()) {
+    throw stopped.error;
+  }
 }
 
 export async function superviseBusToAdapterCleanup(

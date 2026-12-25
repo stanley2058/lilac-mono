@@ -15,6 +15,7 @@ import {
 } from "@stanley2058/lilac-surface-native/runtime";
 import { maintainWorkflowArtifactPublications } from "@stanley2058/lilac-workflow/workflow-artifact-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { LogLevel } from "@stanley2058/simple-module-logger";
 import {
   configureTelemetry,
@@ -1281,13 +1282,11 @@ export async function createCoreRuntime(
     ).mapError((captured) =>
       projectCapturedRuntimeError(captured, "Core config version read failed"),
     );
-    return loaded.match<() => number | "unknown">({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        if (isPanic(error)) throw error;
-        return "unknown";
-      },
-    })();
+    if (loaded.isErr()) {
+      if (isPanic(loaded.error)) throw loaded.error;
+      return "unknown";
+    }
+    return loaded.value;
   }
 
   let toolServer: {
@@ -1311,17 +1310,16 @@ export async function createCoreRuntime(
     const pinged = (
       await Result.tryPromise({ try: () => redisHealthPing.ping(), catch: captureRuntimeError })
     ).mapError((captured) => projectCapturedRuntimeError(captured, "Redis health probe failed"));
-    return pinged.match({
-      ok: () => () => ({ ok: true, durationMs: Date.now() - startedAt }),
-      err: (error) => () => {
-        if (isPanic(error)) throw error;
-        return {
-          ok: false,
-          durationMs: Date.now() - startedAt,
-          error: errorMessage(error),
-        };
-      },
-    })();
+    if (pinged.isErr()) {
+      const error = pinged.error;
+      if (isPanic(error)) throw error;
+      return {
+        ok: false,
+        durationMs: Date.now() - startedAt,
+        error: errorMessage(error),
+      };
+    }
+    return { ok: true, durationMs: Date.now() - startedAt };
   }
 
   async function getRuntimeHealthReport(
@@ -1410,22 +1408,21 @@ export async function createCoreRuntime(
         catch: captureRuntimeError,
       })
     ).mapError((captured) => projectCapturedRuntimeError(captured, "Core config reload failed"));
-    await loaded.match({
-      ok: (config) => async () => {
-        activeTranscriptRetention = config.agent.transcriptRetention;
-        currentCoreConfig = config;
-        syncTelemetryConfig(config);
-        await nativeRuntime?.updateCatalog();
-        coreConfigValidationLog.succeeded(reason, config.configVersion);
-        if (discordEnabled) await adapter.refreshCoreConfig();
-        await toolServer?.reload();
-        conversationThreadMaterializer?.invalidate();
-      },
-      err: (error) => async () => {
-        if (isPanic(error)) throw error;
-        await coreConfigValidationLog.failed(reason, error);
-      },
-    })();
+    if (loaded.isErr()) {
+      const error = loaded.error;
+      if (isPanic(error)) throw error;
+      await coreConfigValidationLog.failed(reason, error);
+    } else {
+      const config = loaded.value;
+      activeTranscriptRetention = config.agent.transcriptRetention;
+      currentCoreConfig = config;
+      syncTelemetryConfig(config);
+      await nativeRuntime?.updateCatalog();
+      coreConfigValidationLog.succeeded(reason, config.configVersion);
+      if (discordEnabled) await adapter.refreshCoreConfig();
+      await toolServer?.reload();
+      conversationThreadMaterializer?.invalidate();
+    }
   }
 
   function scheduleCoreConfigValidation(reason: "watch"): void {
@@ -1482,17 +1479,18 @@ export async function createCoreRuntime(
     ).mapError((captured) =>
       projectCapturedRuntimeError(captured, "Core config watcher startup failed"),
     );
-    startedWatcher.match({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        if (isPanic(error)) throw error;
-        logger.warn("Core config hot-reload validator disabled", {
-          path: configPath,
-          ...formatRuntimeErrorForLog(error, "Core config watcher startup failed"),
-        });
-        coreConfigWatcher = null;
-      },
-    })();
+    if (startedWatcher.isErr()) {
+      if (isPanic(startedWatcher.error)) throw startedWatcher.error;
+      disableCoreConfigWatcher(configPath, startedWatcher.error);
+    }
+  }
+
+  function disableCoreConfigWatcher(configPath: string, error: Error): void {
+    logger.warn("Core config hot-reload validator disabled", {
+      path: configPath,
+      ...formatRuntimeErrorForLog(error, "Core config watcher startup failed"),
+    });
+    coreConfigWatcher = null;
   }
 
   function stopCoreConfigWatcher(): void {
@@ -1879,33 +1877,27 @@ export async function createCoreRuntime(
                 platform: "discord",
                 ...ref,
               });
-              const continueRead = read.match<
-                () => Promise<ResultType<typeof hydrated, ConversationThreadOperationFailed>>
-              >({
-                err: (error) => async () =>
-                  Result.err(
-                    new ConversationThreadOperationFailed({
-                      operation: "summarize-thread",
-                      message: error.message,
-                    }),
-                  ),
-                ok: (message) => async () => {
-                  if (!message) {
-                    return Result.err(
-                      new ConversationThreadOperationFailed({
-                        operation: "summarize-thread",
-                        message: `Surface message not found: ${ref.messageId}`,
-                      }),
-                    );
-                  }
-                  hydrated.push({
-                    ref,
-                    attachments: toReplyChainMessage(message).attachments,
-                  });
-                  return await hydrateAt(index + 1);
-                },
+              if (read.isErr()) {
+                return Result.err(
+                  new ConversationThreadOperationFailed({
+                    operation: "summarize-thread",
+                    message: read.error.message,
+                  }),
+                );
+              }
+              if (!read.value) {
+                return Result.err(
+                  new ConversationThreadOperationFailed({
+                    operation: "summarize-thread",
+                    message: `Surface message not found: ${ref.messageId}`,
+                  }),
+                );
+              }
+              hydrated.push({
+                ref,
+                attachments: toReplyChainMessage(read.value).attachments,
               });
-              return await continueRead();
+              return await hydrateAt(index + 1);
             };
             return await hydrateAt(0);
           };
@@ -2216,12 +2208,7 @@ export async function createCoreRuntime(
               const result = await resolveConversationThreadSummarizationToolOperation(
                 summarizationRunner.runSummarization(input),
               );
-              return result.match({
-                ok: (value) => () => value,
-                err: (error) => () => {
-                  throw new Error(error.message);
-                },
-              })();
+              return adaptToolResultToHost(result.mapError((error) => new Error(error.message)));
             },
           };
 
@@ -2746,16 +2733,14 @@ export async function createCoreRuntime(
       await stop(outcome.panic);
       return outcome;
     }
-    return outcome.result.match({
-      ok: () => async () => outcome,
-      err: (error) => async () => {
-        logger.error("Core runtime start failed", {
-          ...formatTaggedErrorForLog(error),
-        });
-        await stop();
-        return outcome;
-      },
-    })();
+    const capturedResult = outcome.result;
+    if (capturedResult.isErr()) {
+      logger.error("Core runtime start failed", {
+        ...formatTaggedErrorForLog(capturedResult.error),
+      });
+      await stop();
+    }
+    return outcome;
   }
 
   async function stop(

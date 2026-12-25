@@ -123,11 +123,10 @@ function remoteMediaLogPath(url: URL): string {
 }
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
+  if (result.isErr()) {
+    return adaptToolResultToHost(Result.err(result.error));
+  }
+  return result.value;
 }
 
 function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {

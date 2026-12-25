@@ -752,12 +752,10 @@ async function safeEdit(msg: Message, options: Parameters<Message["edit"]>[0]): 
 }
 
 function adaptDiscordOutputResultToHost<T, E>(result: ResultType<T, E>): T {
-  return result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }
 
 function scheduleUnrefTimeout(callback: () => void, delayMs: number): () => void {

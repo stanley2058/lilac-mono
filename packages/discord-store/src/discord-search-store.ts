@@ -709,33 +709,29 @@ export class DiscordSearchService {
           const messages = await this.params.adapter.listMsg(input.sessionRef, {
             limit,
           });
-          return messages.match({
-            err: (error) => () => {
-              this.logger.error("search heal failed", {
-                channelId: input.sessionRef.channelId,
-                limit,
-                ...formatTaggedErrorForLog(error),
-              });
-              return {
-                attempted: true,
-                skipped: false,
-                limit,
-                fetched: 0,
-                indexed: 0,
-              };
-            },
-            ok: (value) => () => {
-              const indexed = this.indexMessages(input.sessionRef.channelId, value);
-              if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
-              return {
-                attempted: true,
-                skipped: false,
-                limit,
-                fetched: value.length,
-                indexed,
-              };
-            },
-          })();
+          if (messages.isErr()) {
+            this.logger.error("search heal failed", {
+              channelId: input.sessionRef.channelId,
+              limit,
+              ...formatTaggedErrorForLog(messages.error),
+            });
+            return {
+              attempted: true,
+              skipped: false,
+              limit,
+              fetched: 0,
+              indexed: 0,
+            };
+          }
+          const indexed = this.indexMessages(input.sessionRef.channelId, messages.value);
+          if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
+          return {
+            attempted: true,
+            skipped: false,
+            limit,
+            fetched: messages.value.length,
+            indexed,
+          };
         },
         catch: captureError,
       });

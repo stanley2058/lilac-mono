@@ -49,24 +49,20 @@ function analyzeCommandAtCwd(
   }
 
   const parsed = parseBashCommand(command);
-  const continueAnalysis = parsed.match<() => AnalyzeResult | null>({
-    ok: (script) => () =>
-      analyzeScript(
-        script,
-        {
-          depth,
-          options,
-          originalCwd: options.cwd,
-          analyzeNestedCommand: (nestedCommand, nestedDepth, nestedCwd) =>
-            analyzeCommandAtCwd(nestedCommand, nestedDepth, options, nestedCwd),
-        },
-        { cwd: effectiveCwd },
-        null,
-      ),
-    err: () => () => {
-      const violation = dangerousReasonInText(command, options);
-      return violation ? { ...violation, segment: command } : null;
+  if (parsed.isErr()) {
+    const violation = dangerousReasonInText(command, options);
+    return violation ? { ...violation, segment: command } : null;
+  }
+  return analyzeScript(
+    parsed.value,
+    {
+      depth,
+      options,
+      originalCwd: options.cwd,
+      analyzeNestedCommand: (nestedCommand, nestedDepth, nestedCwd) =>
+        analyzeCommandAtCwd(nestedCommand, nestedDepth, options, nestedCwd),
     },
-  });
-  return continueAnalysis();
+    { cwd: effectiveCwd },
+    null,
+  );
 }

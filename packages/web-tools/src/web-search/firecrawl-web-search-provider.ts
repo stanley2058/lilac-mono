@@ -73,12 +73,10 @@ export function decodeFirecrawlSearchResponse(
 function adaptFirecrawlSearchResultToProviderHost<TValue>(
   result: ResultType<TValue, FirecrawlSearchFailure>,
 ): TValue {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
+  if (result.isErr()) {
+    throw new Error(result.error.message);
+  }
+  return result.value;
 }
 
 function decodeFirecrawlApiKey(

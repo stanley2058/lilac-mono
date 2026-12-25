@@ -154,16 +154,13 @@ async function captureOAuthAttempt<T>(options: {
     try: options.run,
     catch: captureError,
   });
-  return captured.match<() => ResultType<T, McpOAuthProviderError>>({
-    ok: (value) => () => Result.ok(value),
-    err:
-      ({ cause }) =>
-      () => {
-        rethrowPanic(cause);
-        logOAuthFailure({ provider: "mcp", serverId: options.serverId }, "authorization");
-        return Result.err(oauthProviderError(options.serverId, options.operation, cause));
-      },
-  })();
+  if (captured.isErr()) {
+    const { cause } = captured.error;
+    rethrowPanic(cause);
+    logOAuthFailure({ provider: "mcp", serverId: options.serverId }, "authorization");
+    return Result.err(oauthProviderError(options.serverId, options.operation, cause));
+  }
+  return Result.ok(captured.value);
 }
 
 export class McpOAuthCredentialResolutionError extends TaggedError(
@@ -368,32 +365,25 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
     const client = this.authConfig.client;
     const clientId = await this.resolveStaticCredential(client.clientId, "client_id");
-    return clientId.match({
-      err: (error) => async () => Result.err(error),
-      ok: (resolvedClientId) => async () => {
-        if (client.clientSecret === undefined) {
-          return Result.ok({ client_id: resolvedClientId });
-        }
-        const clientSecret = await this.resolveStaticCredential(
-          client.clientSecret,
-          "client_secret",
-        );
-        return clientSecret.map((resolvedClientSecret) => ({
-          client_id: resolvedClientId,
-          client_secret: resolvedClientSecret,
-        }));
-      },
-    })();
+    if (clientId.isErr()) {
+      return Result.err(clientId.error);
+    }
+    if (client.clientSecret === undefined) {
+      return Result.ok({ client_id: clientId.value });
+    }
+    const clientSecret = await this.resolveStaticCredential(client.clientSecret, "client_secret");
+    return clientSecret.map((resolvedClientSecret) => ({
+      client_id: clientId.value,
+      client_secret: resolvedClientSecret,
+    }));
   }
 
   private async clientInformationForSdkAttempt(): Promise<McpOAuthClientInformation | undefined> {
     const result = await this.clientInformationForAuthorization();
-    return result.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw oauthProviderError(this.serverId, "credentials", error);
-      },
-    })();
+    if (result.isErr()) {
+      throw oauthProviderError(this.serverId, "credentials", result.error);
+    }
+    return result.value;
   }
 
   /**
@@ -508,12 +498,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   async startAuthorization(): Promise<McpOAuthStartResult> {
     const started = await this.startAuthorizationResult();
-    return started.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
+    if (started.isErr()) {
+      throw started.error;
+    }
+    return started.value;
   }
 
   async completeAuthorizationResult(
@@ -541,20 +529,16 @@ export class McpOAuthProvider implements OAuthClientProvider {
           ...(this.fetchFn ? { fetchFn: this.fetchFn } : {}),
         }),
     });
-    return completed.match({
-      err: (error) => () => {
-        if (this.isActive(pending)) pending.status = "pending";
-        return Result.err(error);
-      },
-      ok: (status) => () => {
-        if (status !== "AUTHORIZED") {
-          if (this.isActive(pending)) pending.status = "pending";
-          return Result.err(oauthProviderError(this.serverId, "complete"));
-        }
-        this.deletePending(pending);
-        return Result.ok();
-      },
-    })();
+    if (completed.isErr()) {
+      if (this.isActive(pending)) pending.status = "pending";
+      return Result.err(completed.error);
+    }
+    if (completed.value !== "AUTHORIZED") {
+      if (this.isActive(pending)) pending.status = "pending";
+      return Result.err(oauthProviderError(this.serverId, "complete"));
+    }
+    this.deletePending(pending);
+    return Result.ok();
   }
 
   async completeAuthorization(
@@ -567,12 +551,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
       callbackState,
       callbackIssuer,
     );
-    completed.match({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
+    if (completed.isErr()) {
+      throw completed.error;
+    }
   }
 
   private createPendingAuthorization(): ResultType<PendingAuthorization, McpOAuthProviderError> {
@@ -852,12 +833,10 @@ export class McpOAuthProviderService {
 
   async startAuthorization(serverId: string): Promise<McpOAuthStartResult> {
     const started = await this.startAuthorizationResult(serverId);
-    return started.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
+    if (started.isErr()) {
+      throw started.error;
+    }
+    return started.value;
   }
 
   async startAuthorizationResult(

@@ -609,74 +609,69 @@ export class SupervisedBlobStore implements BlobStore {
     }
 
     const observed = await this.#readReservation(decoded.data.objectId);
-    const established = await observed.match<
-      Promise<ResultType<ReadableStream<Uint8Array>, BlobReadError>>
-    >({
-      ok: async (reservation) => {
-        if (reservation === null || reservation.state !== "ready") {
-          return Result.err(
-            new BlobObjectAbsent({
-              objectId: decoded.data.objectId,
-              message: `Blob ${decoded.data.objectId} is absent`,
-            }),
-          );
-        }
-        if (JSON.stringify(reservation.ref) !== JSON.stringify(decoded.data)) {
-          return Result.err(
+    if (observed.isErr()) return Result.err(observed.error);
+    const reservation = observed.value;
+    if (reservation === null || reservation.state !== "ready") {
+      return Result.err(
+        new BlobObjectAbsent({
+          objectId: decoded.data.objectId,
+          message: `Blob ${decoded.data.objectId} is absent`,
+        }),
+      );
+    }
+    if (JSON.stringify(reservation.ref) !== JSON.stringify(decoded.data)) {
+      return Result.err(
+        new BlobIntegrityFailure({
+          objectId: decoded.data.objectId,
+          reason: "Reference does not match committed metadata",
+          message: `Blob ${decoded.data.objectId} metadata is corrupt`,
+        }),
+      );
+    }
+    const technicalMetadata = await this.#backend.readMetadata(reservation.contentKey);
+    const current = await this.#readReservation(decoded.data.objectId);
+    const absent = current.map((value) => value === null || value.state === "deleted");
+    const isAbsent = absent.unwrapOr(false);
+    if (isAbsent)
+      return Result.err(
+        new BlobObjectAbsent({
+          objectId: decoded.data.objectId,
+          message: `Blob ${decoded.data.objectId} is absent`,
+        }),
+      );
+    const verifiedMetadata = technicalMetadata.andThen((serialized) =>
+      serialized === `${JSON.stringify(decoded.data)}\n`
+        ? Result.ok(undefined)
+        : Result.err(
             new BlobIntegrityFailure({
               objectId: decoded.data.objectId,
-              reason: "Reference does not match committed metadata",
+              reason: "Committed technical metadata is missing or inconsistent",
               message: `Blob ${decoded.data.objectId} metadata is corrupt`,
             }),
-          );
-        }
-        const technicalMetadata = await this.#backend.readMetadata(reservation.contentKey);
-        const current = await this.#readReservation(decoded.data.objectId);
-        const absent = current.map((value) => value === null || value.state === "deleted");
-        const isAbsent = absent.unwrapOr(false);
-        if (isAbsent)
+          ),
+    );
+    const established = await Result.gen(async function* (this: SupervisedBlobStore) {
+      yield* verifiedMetadata;
+      const stream = yield* Result.await(this.#backend.openContent(reservation.contentKey));
+      if (stream === null) {
+        const current = yield* Result.await(this.#readReservation(decoded.data.objectId));
+        if (current === null || current.state === "deleted")
           return Result.err(
             new BlobObjectAbsent({
               objectId: decoded.data.objectId,
               message: `Blob ${decoded.data.objectId} is absent`,
             }),
           );
-        const verifiedMetadata = technicalMetadata.andThen((serialized) =>
-          serialized === `${JSON.stringify(decoded.data)}\n`
-            ? Result.ok(undefined)
-            : Result.err(
-                new BlobIntegrityFailure({
-                  objectId: decoded.data.objectId,
-                  reason: "Committed technical metadata is missing or inconsistent",
-                  message: `Blob ${decoded.data.objectId} metadata is corrupt`,
-                }),
-              ),
+        return Result.err(
+          new BlobIntegrityFailure({
+            objectId: decoded.data.objectId,
+            reason: "Committed content is missing",
+            message: `Blob ${decoded.data.objectId} content is corrupt`,
+          }),
         );
-        return Result.gen(async function* (this: SupervisedBlobStore) {
-          yield* verifiedMetadata;
-          const stream = yield* Result.await(this.#backend.openContent(reservation.contentKey));
-          if (stream === null) {
-            const current = yield* Result.await(this.#readReservation(decoded.data.objectId));
-            if (current === null || current.state === "deleted")
-              return Result.err(
-                new BlobObjectAbsent({
-                  objectId: decoded.data.objectId,
-                  message: `Blob ${decoded.data.objectId} is absent`,
-                }),
-              );
-            return Result.err(
-              new BlobIntegrityFailure({
-                objectId: decoded.data.objectId,
-                reason: "Committed content is missing",
-                message: `Blob ${decoded.data.objectId} content is corrupt`,
-              }),
-            );
-          }
-          return Result.ok(stream);
-        }, this);
-      },
-      err: async (error) => Result.err(error),
-    });
+      }
+      return Result.ok(stream);
+    }, this);
     return established.map((stream) => createVerifiedRead(decoded.data, stream));
   }
 
@@ -709,67 +704,61 @@ export class SupervisedBlobStore implements BlobStore {
     }
     return this.#withObjectLock(objectId, async () => {
       const observed = await this.#readReservation(objectId);
-      return observed.match<Promise<ResultType<"deleted" | "absent", BlobDeleteError>>>({
-        ok: async (reservation) => {
-          if (reservation === null) return Result.ok("absent");
-          if (reservation.state === "deleted") return this.#cleanupDeletedReservation(reservation);
-          if (
-            decodedRef.success &&
-            (reservation.state === "ready" || reservation.state === "staged") &&
-            JSON.stringify(reservation.ref) !== JSON.stringify(decodedRef.data)
-          ) {
-            return Result.err(
-              new BlobIntegrityFailure({
-                objectId,
-                reason: "Delete reference does not match committed metadata",
-                message: `Blob ${objectId} metadata is corrupt`,
+      if (observed.isErr()) return Result.err(observed.error);
+      const reservation = observed.value;
+      if (reservation === null) return Result.ok("absent");
+      if (reservation.state === "deleted") return this.#cleanupDeletedReservation(reservation);
+      if (
+        decodedRef.success &&
+        (reservation.state === "ready" || reservation.state === "staged") &&
+        JSON.stringify(reservation.ref) !== JSON.stringify(decodedRef.data)
+      ) {
+        return Result.err(
+          new BlobIntegrityFailure({
+            objectId,
+            reason: "Delete reference does not match committed metadata",
+            message: `Blob ${objectId} metadata is corrupt`,
+          }),
+        );
+      }
+      const active = this.#active.get(reservation.objectId);
+      const fence = await this.#persistDeletedFence(reservation);
+      if (fence.isErr()) {
+        const failure = fence.error;
+        if (active !== undefined && active.phase !== "completed") {
+          active.completion.resolve(
+            Result.err(
+              new BlobUploadFailed({
+                objectId: reservation.objectId,
+                reason: "write",
+                message: `Blob upload ${reservation.objectId} deletion fence failed`,
+              }),
+            ),
+          );
+        }
+        return failure instanceof BlobIntegrityFailure
+          ? Result.err(failure)
+          : Result.err(
+              new BlobDeleteFailed({
+                objectId: reservation.objectId,
+                failure,
+                message: `Could not fence blob ${reservation.objectId} for deletion`,
               }),
             );
-          }
-          const active = this.#active.get(reservation.objectId);
-          const fence = await this.#persistDeletedFence(reservation);
-          return fence.match<Promise<ResultType<"deleted", BlobDeleteError>>>({
-            ok: async (fenced) => {
-              if (active !== undefined && active.phase !== "completed") {
-                active.completion.resolve(
-                  Result.err(
-                    new BlobUploadFailed({
-                      objectId: reservation.objectId,
-                      reason: "fenced",
-                      message: `Blob upload ${reservation.objectId} was deleted`,
-                    }),
-                  ),
-                );
-              }
-              this.#active.delete(reservation.objectId);
-              return this.#cleanupDeletedReservation(fenced);
-            },
-            err: async (failure) => {
-              if (active !== undefined && active.phase !== "completed") {
-                active.completion.resolve(
-                  Result.err(
-                    new BlobUploadFailed({
-                      objectId: reservation.objectId,
-                      reason: "write",
-                      message: `Blob upload ${reservation.objectId} deletion fence failed`,
-                    }),
-                  ),
-                );
-              }
-              return failure instanceof BlobIntegrityFailure
-                ? Result.err(failure)
-                : Result.err(
-                    new BlobDeleteFailed({
-                      objectId: reservation.objectId,
-                      failure,
-                      message: `Could not fence blob ${reservation.objectId} for deletion`,
-                    }),
-                  );
-            },
-          });
-        },
-        err: async (error) => Result.err(error),
-      });
+      }
+      if (active !== undefined && active.phase !== "completed") {
+        active.completion.resolve(
+          Result.err(
+            new BlobUploadFailed({
+              objectId: reservation.objectId,
+              reason: "fenced",
+              message: `Blob upload ${reservation.objectId} was deleted`,
+            }),
+          ),
+        );
+      }
+      this.#active.delete(reservation.objectId);
+      return this.#cleanupDeletedReservation(fence.value);
     });
   }
 

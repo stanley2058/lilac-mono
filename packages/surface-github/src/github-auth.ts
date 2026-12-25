@@ -75,24 +75,21 @@ async function fetchViewerLoginFromGithub(input: {
       "GitHub authenticated user error response was unreadable",
       () => res.text(),
     );
-    const continueErrorBody = body.match<() => ResultType<string, GithubAuthFailed>>({
-      err: (error) => () =>
-        Result.err(
-          new GithubAuthFailed({
-            operation: "viewer",
-            cause: error,
-            message: `GitHub API error (${res.status} ${res.statusText}) at ${path}`,
-          }),
-        ),
-      ok: (value) => () =>
-        Result.err(
-          new GithubAuthFailed({
-            operation: "viewer",
-            message: `GitHub API error (${res.status} ${res.statusText}) at ${path}${value ? `: ${value}` : ""}`,
-          }),
-        ),
-    });
-    return continueErrorBody();
+    if (body.isErr()) {
+      return Result.err(
+        new GithubAuthFailed({
+          operation: "viewer",
+          cause: body.error,
+          message: `GitHub API error (${res.status} ${res.statusText}) at ${path}`,
+        }),
+      );
+    }
+    return Result.err(
+      new GithubAuthFailed({
+        operation: "viewer",
+        message: `GitHub API error (${res.status} ${res.statusText}) at ${path}${body.value ? `: ${body.value}` : ""}`,
+      }),
+    );
   }
 
   const body = await captureGithubAuthExternal(

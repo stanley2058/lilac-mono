@@ -169,15 +169,12 @@ export function decodeGithubWebhookEvent(
     },
     catch: captureError,
   });
-  return decoded.match<() => ProjectedGithubWebhookEvent>({
-    ok: (value) => () => value,
-    err:
-      ({ cause }) =>
-      () => {
-        if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
-        return { kind: "unsupported", reason: "payload_invalid" };
-      },
-  })();
+  if (decoded.isErr()) {
+    const { cause } = decoded.error;
+    if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+    return { kind: "unsupported", reason: "payload_invalid" };
+  }
+  return decoded.value;
 }
 
 async function captureGithubWebhookOperation<T>(
@@ -668,27 +665,23 @@ export function createGithubWebhookApp(options: {
       const payload = await captureGithubWebhookOperation("decode JSON", async () =>
         JSON.parse(new TextDecoder().decode(raw)),
       );
-      return payload.match<() => Promise<{ ok: boolean; error?: string }>>({
-        err: () => async () => {
-          logger.warn("github.webhook.rejected", {
-            event,
-            deliveryId,
-            reason: "invalid_json",
-            statusCode: 400,
-            durationMs: Date.now() - startedAt,
-          });
-          set.status = 400;
-          return { ok: false, error: "invalid json" };
-        },
-        ok: (payload) => async () => {
-          queued.set(request, {
-            event,
-            deliveryId,
-            projected: decodeGithubWebhookEvent(event, payload),
-          });
-          return { ok: true };
-        },
-      })();
+      if (payload.isErr()) {
+        logger.warn("github.webhook.rejected", {
+          event,
+          deliveryId,
+          reason: "invalid_json",
+          statusCode: 400,
+          durationMs: Date.now() - startedAt,
+        });
+        set.status = 400;
+        return { ok: false, error: "invalid json" };
+      }
+      queued.set(request, {
+        event,
+        deliveryId,
+        projected: decodeGithubWebhookEvent(event, payload.value),
+      });
+      return { ok: true };
     },
     {
       afterResponse: async ({ request }) => {

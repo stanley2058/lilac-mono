@@ -7,6 +7,7 @@ import {
 import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import {
   RetryBudget,
@@ -583,13 +584,11 @@ async function stopRouterSubscriptionsAllSettled(
       }
       continue;
     }
-    stopped.value.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        residualSubscriptions.push(subscription);
-        failures.push(error);
-      },
-    })();
+    const result = stopped.value;
+    if (result.isErr()) {
+      residualSubscriptions.push(subscription);
+      failures.push(result.error);
+    }
   }
 
   return { failures, panics, residualSubscriptions };
@@ -642,14 +641,7 @@ async function adaptRouterSubscriptionsStop(
   subscriptions: readonly RouterDeliverySubscription[],
 ): Promise<void> {
   const results = await Promise.all(subscriptions.map((subscription) => subscription.stop()));
-  for (const result of results) {
-    result.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        throw error;
-      },
-    })();
-  }
+  for (const result of results) adaptToolResultToHost(result);
 }
 
 function createResidualDiscordRequestRouter(
@@ -765,12 +757,11 @@ export function adaptDiscordRequestRouterStartOutcomeToHost(
     });
     throw outcome.panic;
   }
-  return outcome.result.match<() => DiscordRequestRouter>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  const result = outcome.result;
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }
 
 function resolveTriggerType(input: {
@@ -2557,14 +2548,12 @@ export async function startDiscordRequestRouter(
       operation: () => flushDebounce(sessionId),
       reportFatalPanic: debounceDefect.reject,
     });
-    flushed.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logger.error(
-          "router flushDebounce failed",
-          formatBridgeTaggedErrorForLog(error, { sessionId }),
-        ),
-    })();
+    if (flushed.isErr()) {
+      logger.error(
+        "router flushDebounce failed",
+        formatBridgeTaggedErrorForLog(flushed.error, { sessionId }),
+      );
+    }
   }
 
   /** Events can arrive in another order than Discord got the messages. */

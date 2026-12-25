@@ -245,19 +245,17 @@ async function captureSubagentOperation<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque subagent ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, SubagentDelegationError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      return Result.err(
-        new SubagentDelegationError({
-          operation: params.operation,
-          cause,
-          message: opaqueErrorMessage(cause, `Subagent ${params.operation} failed`),
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    return Result.err(
+      new SubagentDelegationError({
+        operation: params.operation,
+        cause,
+        message: opaqueErrorMessage(cause, `Subagent ${params.operation} failed`),
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 function decodeRequestContext(
@@ -497,48 +495,44 @@ export function subagentTools(params: {
         }).finally(() => {
           abortListener?.();
         });
-        const complete = completed.match<() => SubagentDelegateOutput>({
-          err: (error) => () => {
-            logger.error("subagent delegate failed", {
-              requestId: ctx.requestId,
-              sessionId: ctx.sessionId,
-              parentToolCallId: toolCallId,
-              childRequestId,
-              childSessionId,
-              profile,
-              idleTimeoutMs,
-              ...formatTaggedErrorForLog(error),
-            });
-            return adaptToolResultToHost<never, SubagentDelegationError>(Result.err(error));
-          },
-          ok: (outcome) => () => {
-            const status = outcome.status;
-            const ok = status === "resolved";
-            logger.info("subagent delegate done", {
-              requestId: ctx.requestId,
-              sessionId: ctx.sessionId,
-              parentToolCallId: toolCallId,
-              childRequestId,
-              childSessionId,
-              profile,
-              status,
-              ok,
-              idleTimeoutMs,
-              workflowRunId: handle.runId,
-            });
-            return {
-              ok,
-              mode: "sync",
-              status,
-              workflowRunId: handle.runId,
-              permissions: profile,
-              sessionName,
-              finalText: outcome.finalText,
-              detail: outcome.detail,
-            };
-          },
+        if (completed.isErr()) {
+          logger.error("subagent delegate failed", {
+            requestId: ctx.requestId,
+            sessionId: ctx.sessionId,
+            parentToolCallId: toolCallId,
+            childRequestId,
+            childSessionId,
+            profile,
+            idleTimeoutMs,
+            ...formatTaggedErrorForLog(completed.error),
+          });
+          return adaptToolResultToHost<never, SubagentDelegationError>(Result.err(completed.error));
+        }
+        const outcome = completed.value;
+        const status = outcome.status;
+        const ok = status === "resolved";
+        logger.info("subagent delegate done", {
+          requestId: ctx.requestId,
+          sessionId: ctx.sessionId,
+          parentToolCallId: toolCallId,
+          childRequestId,
+          childSessionId,
+          profile,
+          status,
+          ok,
+          idleTimeoutMs,
+          workflowRunId: handle.runId,
         });
-        return complete();
+        return {
+          ok,
+          mode: "sync",
+          status,
+          workflowRunId: handle.runId,
+          permissions: profile,
+          sessionName,
+          finalText: outcome.finalText,
+          detail: outcome.detail,
+        };
       },
     }),
   };

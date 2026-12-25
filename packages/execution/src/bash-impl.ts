@@ -241,11 +241,10 @@ async function settleBashExecution(
 }
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
+  if (result.isErr()) {
+    return adaptToolResultToHost(Result.err(result.error));
+  }
+  return result.value;
 }
 
 async function cleanupBashSpills(
@@ -1242,14 +1241,12 @@ export async function executeBash(
     }).mapError((captured) =>
       projectCapturedRuntimeError(captured, "Opaque Bash process termination failure"),
     );
-    groupKill.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => preserveToolPanic(error),
-    })();
-    processKill.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => preserveToolPanic(error),
-    })();
+    if (groupKill.isErr()) {
+      preserveToolPanic(groupKill.error);
+    }
+    if (processKill.isErr()) {
+      preserveToolPanic(processKill.error);
+    }
   };
 
   const HARD_KILL_DELAY_MS = 2000;

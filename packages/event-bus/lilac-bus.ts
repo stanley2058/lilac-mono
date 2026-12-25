@@ -727,18 +727,13 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
         if ("_tag" in entry.msg) {
           contractError = normalizeTransportInvalid(entry.msg);
         } else {
-          const continueDecoded = decodeLilacMessageForTopic(entry.msg, topic).match<
-            () => EventContractInvalid | undefined
-          >({
-            ok: (message) => () => {
-              messages.push({ msg: message, cursor: entry.cursor });
-              return undefined;
-            },
-            err: (error) => () => normalizeContractInvalid(error),
-          });
-          const decodedError = continueDecoded();
-          if (decodedError === undefined) continue;
-          contractError = decodedError;
+          const decoded = decodeLilacMessageForTopic(entry.msg, topic);
+          if (decoded.isErr()) {
+            contractError = normalizeContractInvalid(decoded.error);
+          } else {
+            messages.push({ msg: decoded.value, cursor: entry.cursor });
+            continue;
+          }
         }
         logContractInvalid(options.logger, topic, entry.cursor, contractError);
         return Result.err(

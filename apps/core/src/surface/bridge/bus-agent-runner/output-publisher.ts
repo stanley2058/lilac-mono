@@ -55,12 +55,9 @@ function toAgentOutputPublishResult(
 export function adaptAgentOutputPublishResultToHost(
   result: ResultType<void, AgentOutputPublishFailed>,
 ): void {
-  result.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
 }
 
 export type AgentOutputFlushScheduler = (callback: () => void, delayMs: number) => () => void;
@@ -103,10 +100,9 @@ export function createAgentOutputPublisher(params: {
     const publication = run();
     const settle = async (): Promise<ResultType<void, never>> => {
       const result = await publication;
-      result.match({
-        ok: () => () => undefined,
-        err: (error) => () => params.onError?.(label, error),
-      })();
+      if (result.isErr()) {
+        params.onError?.(label, result.error);
+      }
       return Result.ok(undefined);
     };
     const settlement = settle();

@@ -33,35 +33,21 @@ export async function createLocalBlobStore(
   options: LocalBlobStoreOptions,
 ): Promise<ResultType<BlobStore, BlobStoreCreateError>> {
   const valid = validateLocalOptions(options);
-  return valid.match<Promise<ResultType<BlobStore, BlobStoreCreateError>>>({
-    ok: async () => {
-      const preflight = await preflightLocalBlobStore(options);
-      return preflight.match<Promise<ResultType<BlobStore, BlobStoreCreateError>>>({
-        ok: async () => initializeBackend(new LocalBlobBackend(options.root), options.logger),
-        err: async (error) => Result.err(error),
-      });
-    },
-    err: async (error) => Result.err(error),
-  });
+  if (valid.isErr()) return Result.err(valid.error);
+  const preflight = await preflightLocalBlobStore(options);
+  if (preflight.isErr()) return Result.err(preflight.error);
+  return initializeBackend(new LocalBlobBackend(options.root), options.logger);
 }
 
 export async function createS3BlobStore(
   options: S3BlobStoreOptions,
 ): Promise<ResultType<BlobStore, BlobStoreCreateError>> {
   const valid = validateS3Options(options);
-  return valid.match<Promise<ResultType<BlobStore, BlobStoreCreateError>>>({
-    ok: async () => {
-      const preflight = await preflightS3BlobStore(options);
-      return preflight.match<Promise<ResultType<BlobStore, BlobStoreCreateError>>>({
-        ok: async () => {
-          const { logger, ...backendOptions } = options;
-          return initializeBackend(new S3BlobBackend(backendOptions), logger);
-        },
-        err: async (error) => Result.err(error),
-      });
-    },
-    err: async (error) => Result.err(error),
-  });
+  if (valid.isErr()) return Result.err(valid.error);
+  const preflight = await preflightS3BlobStore(options);
+  if (preflight.isErr()) return Result.err(preflight.error);
+  const { logger, ...backendOptions } = options;
+  return initializeBackend(new S3BlobBackend(backendOptions), logger);
 }
 
 export async function createMemoryBlobStore(options?: {

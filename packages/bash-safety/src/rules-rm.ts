@@ -179,16 +179,13 @@ function isCwdSelfTarget(target: string, cwd: string, effectiveCwd: string | nul
   if (!effectiveCwd) return false;
   const resolvedTarget = resolve(effectiveCwd, target);
   const resolvedPaths = resolveRmPaths(cwd, resolvedTarget);
-  const compare = resolvedPaths.match<() => boolean>({
-    ok: (paths) => () => paths.target === paths.cwd,
-    err: () => () => {
-      // Missing paths cannot be canonicalized, so preserve the lexical fallback.
-      const resolved = resolvedTarget;
-      const normalizedCwd = normalize(cwd);
-      return resolved === normalizedCwd;
-    },
-  });
-  return compare();
+  if (resolvedPaths.isErr()) {
+    // Missing paths cannot be canonicalized, so preserve the lexical fallback.
+    const resolved = resolvedTarget;
+    const normalizedCwd = normalize(cwd);
+    return resolved === normalizedCwd;
+  }
+  return resolvedPaths.value.target === resolvedPaths.value.cwd;
 }
 
 function isTargetWithinCwd(target: string, originalCwd: string, effectiveCwd: string): boolean {

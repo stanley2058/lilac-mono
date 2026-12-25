@@ -154,14 +154,11 @@ async function observeNativeIteratorStep<T>(
   call: FailedCall,
 ): Promise<T> {
   const captured = await Result.tryPromise({ try: operation, catch: captureError });
-  const settle = captured.match({
-    ok: (value) => () => value,
-    err: (failure) => () => {
-      observeNativeGatewayFailure(failure.cause, call);
-      return rethrowNativeGatewayFailure(failure.cause);
-    },
-  });
-  return settle();
+  if (captured.isErr()) {
+    observeNativeGatewayFailure(captured.error.cause, call);
+    return rethrowNativeGatewayFailure(captured.error.cause);
+  }
+  return captured.value;
 }
 
 function observeNativeIterator<T, TReturn, TNext>(

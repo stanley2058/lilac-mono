@@ -99,11 +99,10 @@ function createCallable<P extends string>(): ServerToolCallableBuilder<P> {
       catalog: definition.catalog,
       async invoke(callableId, input: Record<string, unknown>, opts) {
         const decoded = decodeToolInput({ callableId, input, schema: definition.inputSchema });
-        const invoke = decoded.match<() => Promise<ServerToolResult<TResult>>>({
-          ok: (value) => () => Promise.resolve(definition.run(value, opts)),
-          err: (error) => () => Promise.resolve(Result.err(validationFailure(validation, error))),
-        });
-        return invoke();
+        if (decoded.isErr()) {
+          return Promise.resolve(Result.err(validationFailure(validation, decoded.error)));
+        }
+        return Promise.resolve(definition.run(decoded.value, opts));
       },
     };
   };
@@ -192,13 +191,11 @@ export function defineServerTool<P extends string = string>(
       return entries;
     },
     async call(callableId, input, opts) {
-      const invoke = lookupServerToolCallable(callables, callableId).match<
-        () => Promise<ServerToolResult>
-      >({
-        ok: (entry) => () => entry.invoke(callableId, input, opts),
-        err: (error) => () => Promise.resolve(Result.err(error)),
-      });
-      return invoke();
+      const result = lookupServerToolCallable(callables, callableId);
+      if (result.isErr()) {
+        return Promise.resolve(Result.err(result.error));
+      }
+      return result.value.invoke(callableId, input, opts);
     },
   };
 }

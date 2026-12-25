@@ -139,7 +139,6 @@ import {
   type RequestIdentityAliasTargetOccupied,
   type RequestIdentitySourceMissing,
   type RequestMessageCache,
-  type RequestMessageCacheAdmissionError,
   type RequestMessageCacheOwner,
 } from "../../tool-server/request-message-cache";
 import {
@@ -165,6 +164,7 @@ import {
 import {
   COMPACTION_CHECKPOINT_FORMAT_VERSION,
   type TranscriptSnapshot,
+  type TranscriptStoreReadError,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { type ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
@@ -467,15 +467,13 @@ export async function projectTranscriptMessagesForPersistence(input: {
 }
 
 function adaptModelResolutionToBusRunnerHost<T>(result: ResultType<T, ModelResolutionFailed>): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      switch (error._tag) {
-        case "ModelResolutionFailed":
-          throw error;
-      }
-    },
-  })();
+  if (result.isErr()) {
+    switch (result.error._tag) {
+      case "ModelResolutionFailed":
+        throw result.error;
+    }
+  }
+  return result.value;
 }
 
 function buildResumePrompt(partialText: string): ModelMessage {
@@ -1331,32 +1329,28 @@ export async function startBusAgentRunner(params: {
     if (params.config) return;
 
     const loaded = await captureBusAgentRunnerOperation("core config reload", getCoreConfig);
-    const applyLoadedConfig = loaded.match<() => void>({
-      err: (loadError) => () => {
-        const message = loadError.message;
-        if (!coreConfigReloadHadError || lastCoreConfigReloadError !== message) {
-          logger.warn(
-            "core-config reload failed; using last known config",
-            formatBridgeTaggedErrorForLog(loadError, {
-              path: "core-config.yaml",
-            }),
-          );
-        }
-        coreConfigReloadHadError = true;
-        lastCoreConfigReloadError = message;
-      },
-      ok: (loadedConfig) => () => {
-        cfg = loadedConfig;
-        if (coreConfigReloadHadError) {
-          logger.info("core-config reload recovered", {
+    if (loaded.isErr()) {
+      const message = loaded.error.message;
+      if (!coreConfigReloadHadError || lastCoreConfigReloadError !== message) {
+        logger.warn(
+          "core-config reload failed; using last known config",
+          formatBridgeTaggedErrorForLog(loaded.error, {
             path: "core-config.yaml",
-          });
-        }
-        coreConfigReloadHadError = false;
-        lastCoreConfigReloadError = null;
-      },
-    });
-    applyLoadedConfig();
+          }),
+        );
+      }
+      coreConfigReloadHadError = true;
+      lastCoreConfigReloadError = message;
+    } else {
+      cfg = loaded.value;
+      if (coreConfigReloadHadError) {
+        logger.info("core-config reload recovered", {
+          path: "core-config.yaml",
+        });
+      }
+      coreConfigReloadHadError = false;
+      lastCoreConfigReloadError = null;
+    }
   }
   const cwd = params.cwd ?? process.env.LILAC_WORKSPACE_DIR ?? process.cwd();
   const workflowRunnerOwnerId = `agent-runner:${process.pid}:${crypto.randomUUID()}`;
@@ -1694,18 +1688,17 @@ export async function startBusAgentRunner(params: {
         return Result.err(error);
       }
       const resumed = await resumeAcceptedDelivery(acceptedRecord);
-      return resumed.match<() => Promise<ResultType<void, BusAgentRunnerDeliveryError>>>({
-        ok: () => async () => Result.ok(undefined),
+      if (resumed.isErr()) {
         // The next attempt would commit the accepted record without queueing it.
-        err: (cause) => () =>
-          endFailedIntake(
-            msg,
-            new BusAgentRunnerIntakeFailed({
-              cause,
-              message: "Accepted durable work could not enter the recovery queue",
-            }),
-          ),
-      })();
+        return endFailedIntake(
+          msg,
+          new BusAgentRunnerIntakeFailed({
+            cause: resumed.error,
+            message: "Accepted durable work could not enter the recovery queue",
+          }),
+        );
+      }
+      return Result.ok(undefined);
     };
     const storedMessages = acceptedRecord
       ? [...acceptedRecord.work.data.messages]
@@ -1772,25 +1765,15 @@ export async function startBusAgentRunner(params: {
       const attempted = await Result.tryPromise({
         try: async (): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
           const cachedExternal = requestMessageCache.cacheMessage(msg, requestProjection);
-          let cachedExternalError: RequestMessageCacheAdmissionError | null = null;
-          const selectExternalProjection = cachedExternal.match<
-            () => AuthenticatedRequestProjection | undefined
-          >({
-            err: (error) => () => {
-              cachedExternalError = error;
-              return undefined;
-            },
-            ok: (projection) => () => projection,
-          });
-          const externalProjection = selectExternalProjection();
-          if (cachedExternalError) {
+          if (cachedExternal.isErr()) {
             return Result.err(
               new BusAgentRunnerAuthenticationProjectionInvalid({
-                cause: cachedExternalError,
+                cause: cachedExternal.error,
                 message: "cmd.request.message cache admission is invalid",
               }),
             );
           }
+          const externalProjection = cachedExternal.value;
           if (!externalProjection) return Result.ok(undefined);
           cacheAdmitted = true;
           const trustedProjection = projectDurableWorkflowRequestIdentity({
@@ -1799,26 +1782,15 @@ export async function startBusAgentRunner(params: {
             store: params.durableWorkflowStore,
           });
           const cachedTrusted = requestMessageCache.cacheMessage(msg, trustedProjection);
-          let cachedTrustedError: RequestMessageCacheAdmissionError | null = null;
-          const selectAuthenticatedRequest = cachedTrusted.match<
-            () => AuthenticatedRequestProjection | undefined
-          >({
-            err: (error) => () => {
-              cachedTrustedError = error;
-              return undefined;
-            },
-            ok: (projection) => () => projection ?? externalProjection,
-          });
-          const authenticatedRequest = selectAuthenticatedRequest();
-          if (cachedTrustedError) {
+          if (cachedTrusted.isErr()) {
             return Result.err(
               new BusAgentRunnerAuthenticationProjectionInvalid({
-                cause: cachedTrustedError,
+                cause: cachedTrusted.error,
                 message: "cmd.request.message trusted cache admission is invalid",
               }),
             );
           }
-          if (!authenticatedRequest) return Result.ok(undefined);
+          const authenticatedRequest = cachedTrusted.value ?? externalProjection;
           await (async () => {
             rethrowBusAgentRunnerPanic(terminalPanic);
             await params.beforeRequestIntake?.(msg);
@@ -2718,14 +2690,12 @@ export async function startBusAgentRunner(params: {
       );
       const sub = unwrapOrSignalHostFailure(startedSubscription);
       const subscriptionDone = sub.done.then((done) => {
-        done.match({
-          ok: () => () => undefined,
-          err: (error) => () => {
-            if (!(error instanceof EventDeliveryStopped && isRunnerAdmissionStop(error))) {
-              signalBusAgentRunnerHostFailure(error);
-            }
-          },
-        })();
+        if (done.isErr()) {
+          const error = done.error;
+          if (!(error instanceof EventDeliveryStopped && isRunnerAdmissionStop(error))) {
+            signalBusAgentRunnerHostFailure(error);
+          }
+        }
       });
       const supervisedSubscriptionDone = superviseSubscriptionDone();
       void ignoreDetachedFailure(supervisedSubscriptionDone);
@@ -2741,14 +2711,12 @@ export async function startBusAgentRunner(params: {
         const stopped = await sub.stop();
         unwrapOrSignalHostFailure(stopped);
         const done = await sub.done;
-        done.match({
-          ok: () => () => undefined,
-          err: (error) => () => {
-            if (!(error instanceof EventDeliveryStopped && isRunnerAdmissionStop(error))) {
-              signalBusAgentRunnerHostFailure(error);
-            }
-          },
-        })();
+        if (done.isErr()) {
+          const error = done.error;
+          if (!(error instanceof EventDeliveryStopped && isRunnerAdmissionStop(error))) {
+            signalBusAgentRunnerHostFailure(error);
+          }
+        }
       };
     })();
     return subscriptionStart;
@@ -3353,14 +3321,8 @@ export async function startBusAgentRunner(params: {
       const retryResult = await captureBusAgentRunnerOperation("idle retry backoff", () =>
         idleRetryBudget.next(abortSignal),
       );
-      const selectDecision = retryResult.match<() => ReturnType<typeof toIdleRetryDecision> | null>(
-        {
-          err: () => () => null,
-          ok: (backoff) => () => toIdleRetryDecision(backoff),
-        },
-      );
-      const decision = selectDecision();
-      if (!decision) return "fail" as const;
+      if (retryResult.isErr()) return "fail" as const;
+      const decision = toIdleRetryDecision(retryResult.value);
       if (decision.status === "fail") return "fail" as const;
       const retry = decision.attempt;
       logger.warn(
@@ -3411,32 +3373,25 @@ export async function startBusAgentRunner(params: {
         const waited = await captureBusAgentRunnerOperation("agent idle watchdog wait", () =>
           runIdleWatchdog.waitFor(tracked),
         );
-        const continueWait = waited.match<
-          () => Promise<ResultType<T, BusAgentRunnerOperationFailed> | null>
-        >({
-          ok: (value) => async () => Result.ok(value),
-          err: (waitError) => async () => {
-            const recovery = idleRecoveryPromise;
-            if (waitError.failureKind !== "idle-timeout" || !recovery) {
-              return Result.err(waitError);
-            }
-            const result = await recovery;
-            if (idleRecoveryPromise === recovery) idleRecoveryPromise = null;
-            if (
-              result.status !== "retried" &&
-              !(
-                result.status === "superseded" &&
-                (result.reason === "cancel" || result.reason === "interrupt")
-              )
-            ) {
-              return Result.err(waitError);
-            }
-            runIdleWatchdog.restart();
-            return null;
-          },
-        });
-        const outcome = await continueWait();
-        if (outcome) return outcome;
+        if (waited.isErr()) {
+          const waitError = waited.error;
+          const recovery = idleRecoveryPromise;
+          if (waitError.failureKind !== "idle-timeout" || !recovery) return Result.err(waitError);
+          const result = await recovery;
+          if (idleRecoveryPromise === recovery) idleRecoveryPromise = null;
+          if (
+            result.status !== "retried" &&
+            !(
+              result.status === "superseded" &&
+              (result.reason === "cancel" || result.reason === "interrupt")
+            )
+          ) {
+            return Result.err(waitError);
+          }
+          runIdleWatchdog.restart();
+          continue;
+        }
+        return Result.ok(waited.value);
       }
     };
     const waitForRunAtHost = async <T>(promise: Promise<T>): Promise<T> => {
@@ -4296,6 +4251,34 @@ export async function startBusAgentRunner(params: {
           let seededStoredMessages: StoredMessageV1[] = [];
           let seededSessionTranscript: TranscriptSnapshot | null = null;
           const seededToolState: { loadedCatalogIds: string[] } = { loadedCatalogIds: [] };
+          const applyDecodedTranscript = (
+            decoded: ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>,
+          ): void => {
+            if (decoded.isErr()) {
+              logger.warn(
+                "failed to decode subagent continuation transcript",
+                formatBridgeTaggedErrorForLog(decoded.error, {
+                  requestId: next.requestId,
+                  sessionId: next.sessionId,
+                }),
+              );
+              return;
+            }
+            const latest = decoded.value;
+            if (!latest || latest.messages.length === 0) return;
+            seededStoredMessages = [...latest.messages];
+            seededSessionTranscript = latest;
+            seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
+            logger.info(
+              "subagent continuation seeded from transcript",
+              formatBridgeLogContext({
+                requestId: next.requestId,
+                sessionId: next.sessionId,
+                fromRequestId: latest.requestId,
+                messagesSeeded: latest.messages.length,
+              }),
+            );
+          };
           if (!next.recovery && runProfile !== "primary" && params.transcriptStore) {
             const loadedTranscript = await captureBusAgentRunnerOperation(
               "subagent continuation transcript load",
@@ -4317,34 +4300,8 @@ export async function startBusAgentRunner(params: {
                   sessionId: next.sessionId,
                 }),
               );
-            } else {
-              const applyDecodedTranscript = loadedTranscript.value?.match<() => void>({
-                ok: (latest) => () => {
-                  if (!latest || latest.messages.length === 0) return;
-                  seededStoredMessages = [...latest.messages];
-                  seededSessionTranscript = latest;
-                  seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
-                  logger.info(
-                    "subagent continuation seeded from transcript",
-                    formatBridgeLogContext({
-                      requestId: next.requestId,
-                      sessionId: next.sessionId,
-                      fromRequestId: latest.requestId,
-                      messagesSeeded: latest.messages.length,
-                    }),
-                  );
-                },
-                err: (error) => () => {
-                  logger.warn(
-                    "failed to decode subagent continuation transcript",
-                    formatBridgeTaggedErrorForLog(error, {
-                      requestId: next.requestId,
-                      sessionId: next.sessionId,
-                    }),
-                  );
-                },
-              });
-              applyDecodedTranscript?.();
+            } else if (loadedTranscript.value) {
+              applyDecodedTranscript(loadedTranscript.value);
             }
             if (seededStoredMessages.length > 0) {
               const materialized = await materializeStoredMessagesV1({
@@ -8172,16 +8129,12 @@ export async function startBusAgentRunner(params: {
       data: work.data,
     };
     const projected = (params.projectAuthenticatedRequest ?? projectAuthenticatedRequest)(message);
-    let projectionError: AuthenticatedRequestProjectionInvalid | undefined;
-    const selectProjection = projected.match<() => AuthenticatedRequestProjection | undefined>({
-      err: (error) => () => {
-        projectionError = error;
-        return undefined;
-      },
-      ok: (projection) => () => projection,
+    const projectionError = projected.match<AuthenticatedRequestProjectionInvalid | undefined>({
+      ok: () => undefined,
+      err: (error) => error,
     });
-    const externalProjection = selectProjection();
-    if (projectionError || !externalProjection) {
+    const externalProjection = projected.unwrapOr(undefined);
+    if (!externalProjection) {
       logger.warn(
         "accepted request recovery identity restricted",
         formatBridgeLogContext({
@@ -8214,16 +8167,7 @@ export async function startBusAgentRunner(params: {
     }
 
     const cached = requestMessageCache.cacheMessage(message, projection);
-    let cacheError: RequestMessageCacheAdmissionError | undefined;
-    const selectCachedProjection = cached.match<() => AuthenticatedRequestProjection | undefined>({
-      err: (error) => () => {
-        cacheError = error;
-        return undefined;
-      },
-      ok: (value) => () => value,
-    });
-    const cachedProjection = selectCachedProjection();
-    if (cacheError) {
+    if (cached.isErr()) {
       logger.warn(
         "accepted request recovery identity restricted",
         formatBridgeLogContext({
@@ -8231,11 +8175,12 @@ export async function startBusAgentRunner(params: {
           requestId: work.requestId,
           sessionId: work.sessionId,
           reason: "cache-admission-failed",
-          errorTag: cacheError.name,
+          errorTag: cached.error.name,
         }),
       );
       return undefined;
     }
+    const cachedProjection = cached.value;
     if (!cachedProjection) {
       requestMessageCache.finishDelivery({
         requestId: work.requestId,
@@ -8255,21 +8200,12 @@ export async function startBusAgentRunner(params: {
     }
 
     const owner = requestMessageCache.acquireOwner(work.requestId);
-    let ownerError: RequestIdentitySourceMissing | undefined;
-    const selectOwner = owner.match<() => RequestMessageCacheOwner | undefined>({
-      err: (error) => () => {
-        ownerError = error;
-        return undefined;
-      },
-      ok: (identityOwner) => () => identityOwner,
-    });
-    const identityOwner = selectOwner();
     requestMessageCache.finishDelivery({
       requestId: work.requestId,
       eventId,
       disposition: "release",
     });
-    if (ownerError || !identityOwner) {
+    if (owner.isErr()) {
       logger.warn(
         "accepted request recovery identity restricted",
         formatBridgeLogContext({
@@ -8277,12 +8213,12 @@ export async function startBusAgentRunner(params: {
           requestId: work.requestId,
           sessionId: work.sessionId,
           reason: "cache-owner-failed",
-          errorTag: ownerError?.name,
+          errorTag: owner.error.name,
         }),
       );
       return undefined;
     }
-    return { identityOwner, projection: cachedProjection };
+    return { identityOwner: owner.value, projection: cachedProjection };
   }
 
   async function resumeAcceptedDelivery(

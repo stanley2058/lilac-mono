@@ -40,13 +40,11 @@ function safeValidateSync(
   }).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Opaque tool argument validation failure"),
   );
-  return validated.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      preserveToolPanic(error);
-      return undefined;
-    },
-  })();
+  if (validated.isErr()) {
+    preserveToolPanic(validated.error);
+    return undefined;
+  }
+  return validated.value;
 }
 
 function truncateEnd(input: string, maxLen: number): string {

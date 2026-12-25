@@ -51,11 +51,10 @@ export function nativeSearchFailureToHost(error: NativeStoreError): never {
 }
 
 export function resolveNativeSearchToHost<T>(result: NativeStoreResult<T>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeSearchFailureToHost(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeSearchFailureToHost(result.error);
+  }
+  return result.value;
 }
 
 export class NativeSearchService {

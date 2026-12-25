@@ -23,11 +23,10 @@ export { parsePatchResult } from "./apply-patch";
 export type { PatchHunk };
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
+  if (result.isErr()) {
+    return adaptToolResultToHost(Result.err(result.error));
+  }
+  return result.value;
 }
 
 function resolvePath(baseDir: string, p: string): string {
@@ -110,22 +109,20 @@ async function captureApplyPatchOperation<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque apply_patch ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, ApplyPatchOperationError | ApplyPatchCancelled>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      if (params.signal?.aborted) {
-        return Result.err(new ApplyPatchCancelled({ cause, message: "patch was cancelled" }));
-      }
-      return Result.err(
-        new ApplyPatchOperationError({
-          operation: params.operation,
-          cause,
-          message: opaqueErrorMessage(cause, `patch failed while ${params.operation}`),
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    if (params.signal?.aborted) {
+      return Result.err(new ApplyPatchCancelled({ cause, message: "patch was cancelled" }));
+    }
+    return Result.err(
+      new ApplyPatchOperationError({
+        operation: params.operation,
+        cause,
+        message: opaqueErrorMessage(cause, `patch failed while ${params.operation}`),
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 async function runHostOperation<T>(params: {

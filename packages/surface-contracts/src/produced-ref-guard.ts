@@ -174,11 +174,11 @@ function requireOperationResult<T>(
   expectedSessionId?: string,
   onOk?: (value: T) => void,
 ): void {
-  result.match<() => void>({
-    err: (error) => () =>
-      requireOperationError(descriptorPlatform, error, contract, expectedSessionId),
-    ok: (value) => () => onOk?.(value),
-  })();
+  if (result.isErr()) {
+    requireOperationError(descriptorPlatform, result.error, contract, expectedSessionId);
+  } else {
+    onOk?.(result.value);
+  }
 }
 
 function guardOutputStream(
@@ -339,32 +339,32 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
       : undefined;
     const started = await this.adapter.startOutput(sessionRef, guardedOpts);
     requireOperationResult(this.descriptorPlatform, started, "startOutput", sessionRef.channelId);
-    return started.match<() => Awaited<ReturnType<SurfaceAdapter["startOutput"]>>>({
-      err: (error) => () => Result.err(error),
-      ok: (value) => () =>
-        Result.ok(guardOutputStream(this.descriptorPlatform, sessionRef.channelId, value)),
-    })();
+    if (started.isErr()) {
+      return Result.err(started.error);
+    }
+    return Result.ok(
+      guardOutputStream(this.descriptorPlatform, sessionRef.channelId, started.value),
+    );
   }
 
   async startTyping(sessionRef: SessionRef, opts?: Parameters<SurfaceAdapter["startTyping"]>[1]) {
     const started = await this.adapter.startTyping(sessionRef, opts);
     requireOperationResult(this.descriptorPlatform, started, "startTyping", sessionRef.channelId);
-    return started.match<() => Awaited<ReturnType<SurfaceAdapter["startTyping"]>>>({
-      err: (error) => () => Result.err(error),
-      ok: (value) => () =>
-        Result.ok({
-          stop: async () => {
-            const stopped = await value.stop();
-            requireOperationResult(
-              this.descriptorPlatform,
-              stopped,
-              "startTyping.stop",
-              sessionRef.channelId,
-            );
-            return stopped;
-          },
-        }),
-    })();
+    if (started.isErr()) {
+      return Result.err(started.error);
+    }
+    return Result.ok({
+      stop: async () => {
+        const stopped = await started.value.stop();
+        requireOperationResult(
+          this.descriptorPlatform,
+          stopped,
+          "startTyping.stop",
+          sessionRef.channelId,
+        );
+        return stopped;
+      },
+    });
   }
 
   async prepareSendMsg(
@@ -661,24 +661,22 @@ export function createDescriptorBoundWorkflowProgressPort<P extends RegisteredSu
     ...port,
     send: async (input) => {
       const sent = await port.send(input);
-      sent.match<() => void>({
-        ok: (value) => () =>
-          requireProducedMsgRef(
-            descriptorPlatform,
-            value,
-            "workflowProgress.send.result",
-            input.channelId,
-          ),
-        err: (error) => () => {
-          if (error.kind !== "created") return;
-          requireProducedMsgRef(
-            descriptorPlatform,
-            error.ref,
-            "workflowProgress.send.error.created",
-            input.channelId,
-          );
-        },
-      })();
+      if (sent.isErr()) {
+        if (sent.error.kind !== "created") return sent;
+        requireProducedMsgRef(
+          descriptorPlatform,
+          sent.error.ref,
+          "workflowProgress.send.error.created",
+          input.channelId,
+        );
+        return sent;
+      }
+      requireProducedMsgRef(
+        descriptorPlatform,
+        sent.value,
+        "workflowProgress.send.result",
+        input.channelId,
+      );
       return sent;
     },
   };
@@ -714,16 +712,13 @@ export function requireSurfaceRelayPolicyRefs<P extends RegisteredSurfacePlatfor
       },
       decodeReanchorTarget: (input) => {
         const decoded = policy.refs.decodeReanchorTarget(input);
-        decoded.match<() => void>({
-          err: () => () => undefined,
-          ok: (value) => () =>
-            requireProducedMsgRef(
-              descriptorPlatform,
-              value,
-              "relay.refs.decodeReanchorTarget",
-              input.expectedSessionId,
-            ),
-        })();
+        if (decoded.isErr()) return decoded;
+        requireProducedMsgRef(
+          descriptorPlatform,
+          decoded.value,
+          "relay.refs.decodeReanchorTarget",
+          input.expectedSessionId,
+        );
         return decoded;
       },
     },

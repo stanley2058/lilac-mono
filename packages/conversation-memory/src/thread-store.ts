@@ -61,19 +61,17 @@ const THREAD_DISCOVERY_GAP_MS = 60 * 60 * 1000;
 const threadStoreLogger = createLogger({ module: "conversation-thread-store" });
 
 function resultErrorOrNull<T, E>(result: ResultType<T, E>): E | null {
-  const select = result.match<() => E | null>({
-    ok: () => () => null,
-    err: (error) => () => error,
-  });
-  return select();
+  if (result.isErr()) {
+    return result.error;
+  }
+  return null;
 }
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
+  if (result.isErr()) {
+    return adaptToolResultToHost(Result.err(result.error));
+  }
+  return result.value;
 }
 
 export const CONVERSATION_THREAD_SUMMARY_VERSION = 6;
@@ -1076,22 +1074,20 @@ export class ConversationThreadStore {
       try: () => sqliteVec.load(this.db),
       catch: (cause) => cause,
     });
-    loaded.match({
-      ok: () => () => {
-        this.vectorLoaded = true;
-        this.vectorLoadError = null;
-      },
-      err: (error) => () => {
-        if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        const sqliteFailure = classifyConversationThreadSqliteDriverFailure(
-          error,
-          "load-vector-extension",
-        );
-        if (!sqliteFailure) return signalConversationThreadStoreDefect(error);
-        this.vectorLoaded = false;
-        this.vectorLoadError = sqliteFailure.message;
-      },
-    })();
+    if (loaded.isErr()) {
+      const error = loaded.error;
+      if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
+      const sqliteFailure = classifyConversationThreadSqliteDriverFailure(
+        error,
+        "load-vector-extension",
+      );
+      if (!sqliteFailure) return signalConversationThreadStoreDefect(error);
+      this.vectorLoaded = false;
+      this.vectorLoadError = sqliteFailure.message;
+      return;
+    }
+    this.vectorLoaded = true;
+    this.vectorLoadError = null;
   }
 
   private attachSurfaceDb(): boolean {
@@ -1108,16 +1104,15 @@ export class ConversationThreadStore {
       },
       catch: (cause) => cause,
     });
-    return attached.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        if (!classifyConversationThreadSqliteDriverFailure(error, "attach-surface-db")) {
-          return signalConversationThreadStoreDefect(error);
-        }
-        return false;
-      },
-    })();
+    if (attached.isErr()) {
+      const error = attached.error;
+      if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
+      if (!classifyConversationThreadSqliteDriverFailure(error, "attach-surface-db")) {
+        return signalConversationThreadStoreDefect(error);
+      }
+      return false;
+    }
+    return attached.value;
   }
 
   private hasRequiredSurfaceTables(): boolean {
@@ -1137,16 +1132,15 @@ export class ConversationThreadStore {
       },
       catch: (cause) => cause,
     });
-    return checked.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        if (!classifyConversationThreadSqliteDriverFailure(error, "inspect-surface-db")) {
-          return signalConversationThreadStoreDefect(error);
-        }
-        return false;
-      },
-    })();
+    if (checked.isErr()) {
+      const error = checked.error;
+      if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
+      if (!classifyConversationThreadSqliteDriverFailure(error, "inspect-surface-db")) {
+        return signalConversationThreadStoreDefect(error);
+      }
+      return false;
+    }
+    return checked.value;
   }
 
   private ensureSurfaceDb(): boolean {
@@ -1702,16 +1696,11 @@ export class ConversationThreadStore {
       .get(threadId);
     if (!row) return Result.ok(null);
     const decoded = decodeConversationThreadSummaryRow(row);
-    const finish = decoded.match<
-      () => ResultType<ConversationThreadSummary | null, PersistedDataError>
-    >({
-      ok: (value) => () => Result.ok(summaryFromDecodedRow(value.value)),
-      err: (error) => () => {
-        this.reportPersistenceError(error);
-        return Result.err(error);
-      },
-    });
-    return finish();
+    if (decoded.isErr()) {
+      this.reportPersistenceError(decoded.error);
+      return Result.err(decoded.error);
+    }
+    return Result.ok(summaryFromDecodedRow(decoded.value.value));
   }
 
   listSummaryEntries(
