@@ -126,6 +126,13 @@ does not lose it. The database version does not change. An older web bundle, in 
 does not show these messages, leaves them in the browser, and deletes them at a sign-out. A browser without
 IndexedDB or Web Locks keeps these messages in memory only, so a reload loses them there.
 
+### Cached threads in the browser
+
+The browser stores its cached threads in a new format, so each browser loads every thread from Core once more.
+Messages and drafts stay. After a rollback, or in an open tab with the older web bundle, a sign-out deletes only
+the threads that the older bundle stored. The newer copies stay in the browser until a sign-out with the newer
+bundle.
+
 ### Replies that a workflow waits for
 
 The workflow database now records for each incoming message whether a workflow wait took it or the router got
