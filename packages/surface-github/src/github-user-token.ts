@@ -1,9 +1,10 @@
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
+
+import { captureSecretFs, ensureSecretDir, writePrivateFile } from "./github-secret-file";
 
 const githubUserTokenSecretSchema = z.object({
   type: z.literal("github_user_token"),
@@ -24,22 +25,6 @@ export class GithubUserTokenSecretReadError extends TaggedError("GithubUserToken
   readonly message: string;
 }> {}
 
-async function captureGithubUserTokenFs<T, E>(
-  run: () => Promise<T>,
-  mapError: <Cause>(cause: Cause) => E,
-): Promise<ResultType<T, E>> {
-  const captured = await Result.tryPromise({
-    try: run,
-    catch: captureError,
-  });
-  if (captured.isErr()) {
-    const cause = captured.error.cause;
-    if (Panic.is(cause)) throw cause;
-    return Result.err(mapError(cause));
-  }
-  return Result.ok(captured.value);
-}
-
 export function decodeGithubUserTokenSecret(
   secretPath: string,
   value: unknown,
@@ -59,22 +44,12 @@ export function resolveGithubUserTokenSecretPath(dataDir: string): string {
   return path.join(dataDir, "secret", "github-user-token.json");
 }
 
-async function ensureSecretDir(dataDir: string): Promise<void> {
-  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true, mode: 0o700 });
-}
-
-async function writePrivateFile(filePath: string, text: string): Promise<void> {
-  await fs.writeFile(filePath, text, { encoding: "utf8", mode: 0o600 });
-  // `mode` applies only to a new file.
-  await fs.chmod(filePath, 0o600);
-}
-
 export async function readGithubUserTokenSecretResult(
   dataDir: string,
 ): Promise<ResultType<GithubUserTokenSecret | null, GithubUserTokenSecretReadError>> {
   const jsonPath = resolveGithubUserTokenSecretPath(dataDir);
   const file = Bun.file(jsonPath);
-  const loaded = await captureGithubUserTokenFs(
+  const loaded = await captureSecretFs(
     async (): Promise<unknown | null> => {
       if (!(await file.exists())) return null;
       return JSON.parse(await file.text()) as unknown;
@@ -128,7 +103,7 @@ function serializeGithubUserTokenSecret(secret: GithubUserTokenSecret): string {
 
 export async function clearGithubUserTokenSecret(dataDir: string): Promise<void> {
   const jsonPath = resolveGithubUserTokenSecretPath(dataDir);
-  await captureGithubUserTokenFs(
+  await captureSecretFs(
     () => fs.rm(jsonPath, { force: true }),
     (cause) => cause,
   );

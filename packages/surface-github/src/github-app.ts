@@ -1,9 +1,10 @@
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
+
+import { captureSecretFs, ensureSecretDir, writePrivateFile } from "./github-secret-file";
 
 const githubAppSecretSchema = z.object({
   type: z.literal("github_app"),
@@ -23,22 +24,6 @@ export class GithubAppSecretReadError extends TaggedError("GithubAppSecretReadEr
   readonly cause: unknown;
   readonly message: string;
 }> {}
-
-async function captureGithubAppFs<T, E>(
-  run: () => Promise<T>,
-  mapError: <Cause>(cause: Cause) => E,
-): Promise<ResultType<T, E>> {
-  const captured = await Result.tryPromise({
-    try: run,
-    catch: captureError,
-  });
-  if (captured.isErr()) {
-    const cause = captured.error.cause;
-    if (Panic.is(cause)) throw cause;
-    return Result.err(mapError(cause));
-  }
-  return Result.ok(captured.value);
-}
 
 export function decodeGithubAppSecret(
   secretPath: string,
@@ -65,16 +50,6 @@ export function resolveGithubAppSecretPaths(dataDir: string): {
   };
 }
 
-async function ensureSecretDir(dataDir: string): Promise<void> {
-  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true, mode: 0o700 });
-}
-
-async function writePrivateFile(filePath: string, text: string): Promise<void> {
-  await fs.writeFile(filePath, text, { encoding: "utf8", mode: 0o600 });
-  // `mode` applies only to a new file.
-  await fs.chmod(filePath, 0o600);
-}
-
 export function deriveApiBaseUrl(input: { host?: string; apiBaseUrl?: string }): string {
   if (input.apiBaseUrl) return input.apiBaseUrl;
   const host = input.host;
@@ -87,7 +62,7 @@ export async function readGithubAppSecretResult(
 ): Promise<ResultType<GithubAppSecret | null, GithubAppSecretReadError>> {
   const { jsonPath } = resolveGithubAppSecretPaths(dataDir);
   const file = Bun.file(jsonPath);
-  const loaded = await captureGithubAppFs(
+  const loaded = await captureSecretFs(
     async (): Promise<unknown | null> => {
       if (!(await file.exists())) return null;
       return JSON.parse(await file.text()) as unknown;
@@ -138,7 +113,7 @@ export async function writeGithubAppSecret(params: {
 export async function clearGithubAppSecret(dataDir: string): Promise<void> {
   const { jsonPath, pemPath } = resolveGithubAppSecretPaths(dataDir);
   for (const secretPath of [jsonPath, pemPath]) {
-    await captureGithubAppFs(
+    await captureSecretFs(
       () => fs.rm(secretPath, { force: true }),
       (cause) => cause,
     );
@@ -153,7 +128,7 @@ export class GithubAppPrivateKeyReadError extends TaggedError("GithubAppPrivateK
 export async function readGithubAppPrivateKeyPemResult(
   secret: GithubAppSecret,
 ): Promise<ResultType<string, GithubAppPrivateKeyReadError>> {
-  const loaded = await captureGithubAppFs(
+  const loaded = await captureSecretFs(
     () => Bun.file(secret.privateKeyPath).text(),
     (cause) =>
       new GithubAppPrivateKeyReadError({
