@@ -49,9 +49,9 @@ import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/hel
 import { createTestResourceRegistry } from "../../../../../packages/transcript/tests/helpers/resource-registry";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
+import { inertClaudeControl } from "../../agent/claude-continuation-test-support";
 import { createCorePrimaryClaudeRuntime } from "../../../src/agent/core-primary-continuation";
 import {
-  type ModelScript,
   startScriptedRunner,
   temporaryTranscriptStore,
   startBusAgentRunner,
@@ -70,6 +70,7 @@ import {
   corePrimaryTestPluginManager,
   admitPrimarySurface,
   extendPrimaryManifest,
+  claudeRun,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
@@ -584,61 +585,6 @@ describe("startBusAgentRunner reply-chain attachments", () => {
     },
   );
 });
-
-function claudeRun(input: {
-  options: Parameters<typeof materializeClaudeCodeRunResult>[0];
-  start: Exclude<ClaudeNativeSessionStart, { mode: "ephemeral" }>;
-  runIndex: number;
-  contextTokens: () => number;
-  doStream: ModelScript;
-  beforeObservation?: () => void;
-  beforeFinalize?: () => Promise<void>;
-}): MaterializedClaudeCodeRun {
-  const { options, start } = input;
-  const model = new MockLanguageModelV4({ modelId: options.modelId, doStream: input.doStream });
-  const observation = (): ClaudeNativeAttemptObservation => ({
-    requestedSessionId: start.sessionId,
-    sourceSessionId: start.mode === "fork" ? start.baseSessionId : null,
-    initSessionId: start.sessionId,
-    resultSessionId: start.sessionId,
-    contextTokens: input.contextTokens(),
-    contextMaxTokens: 4_000,
-    requiredObservabilityError: null,
-  });
-  return {
-    agentModel: model,
-    executeCall: executeAiSdkModelCall,
-    continuationModel: model,
-    createUtilityModelResult: () => Result.ok(model),
-    control: {
-      inject: () => false,
-      interruptResult: async () => Result.ok(false),
-      clearResult: () => Result.ok(),
-    },
-    nativeSession: {
-      getObservation: observation,
-      waitForObservation: async () => {
-        input.beforeObservation?.();
-        return observation();
-      },
-      finalizeResult: async () => {
-        await input.beforeFinalize?.();
-        return Result.ok({
-          status: "promotable",
-          issues: [],
-          observations: observation(),
-          candidate: {
-            sessionId: start.sessionId,
-            cwd: options.cwd,
-            lastModified: 1_000 + input.runIndex,
-          },
-        });
-      },
-    },
-    dispose: async () => {},
-    disposeResult: async () => Result.ok(),
-  };
-}
 
 describe("startBusAgentRunner Core-primary Claude production path", () => {
   it("promotes an auto-injected heartbeat turn and forks the exact linked reply with suffix-only input", async () => {
@@ -1703,11 +1649,7 @@ describe("Core-primary local compaction replacement", () => {
             executeCall: executeAiSdkModelCall,
             continuationModel: mainModel,
             createUtilityModelResult: () => Result.ok(summaryModel),
-            control: {
-              inject: () => false,
-              interruptResult: async () => Result.ok(false),
-              clearResult: () => Result.ok(),
-            },
+            control: inertClaudeControl,
             nativeSession: {
               getObservation: () => ({
                 ...observation,

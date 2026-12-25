@@ -5,13 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { modelMessageSchema, type ModelMessage } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
-import { Result, type Result as ResultType } from "better-result";
-import type {
-  ClaudeNativeAttemptObservation,
-  ClaudeNativeSessionStart,
-  MaterializedClaudeCodeRun,
-} from "@stanley2058/lilac-claude-code-bridge";
+import { Result } from "better-result";
+import type { ClaudeNativeSessionStart } from "@stanley2058/lilac-claude-code-bridge";
 import {
   buildCoreLineageManifestV2,
   createCorePrimaryLineageFreshOnlyV2,
@@ -34,13 +29,13 @@ import {
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
+import {
+  fakeMaterializedRun,
+  prepareContext,
+  resultValue,
+} from "./claude-continuation-test-support";
 
 const directories: string[] = [];
-
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
@@ -68,65 +63,6 @@ function syntheticSegment(
       },
     ],
     canonicalMessages: storedMessages,
-  };
-}
-
-function fakeMaterializedRun(
-  start: ClaudeNativeSessionStart,
-  modelId = "sonnet",
-): MaterializedClaudeCodeRun {
-  if (start.mode === "ephemeral") throw new Error("persistent test run cannot be ephemeral");
-  const model = new MockLanguageModelV4({ modelId });
-  const observation: ClaudeNativeAttemptObservation = {
-    requestedSessionId: start.sessionId,
-    sourceSessionId: start.mode === "fork" ? start.baseSessionId : null,
-    initSessionId: start.sessionId,
-    resultSessionId: start.sessionId,
-    contextTokens: 120,
-    contextMaxTokens: 1_000,
-    requiredObservabilityError: null,
-  };
-  return {
-    agentModel: model,
-    continuationModel: model,
-    createUtilityModelResult: () => Result.ok(model),
-    control: {
-      inject: () => false,
-      interruptResult: async () => Result.ok(false),
-      clearResult: () => Result.ok(),
-    },
-    nativeSession: {
-      getObservation: () => observation,
-      waitForObservation: async () => observation,
-      finalizeResult: async () =>
-        Result.ok({
-          status: "promotable",
-          issues: [],
-          observations: observation,
-          candidate: { sessionId: start.sessionId, cwd: "/workspace", lastModified: 100 },
-        }),
-    },
-    dispose: async () => {},
-    async disposeResult() {
-      await this.dispose();
-      return Result.ok();
-    },
-  };
-}
-
-function prepareContext(messages: readonly ModelMessage[]) {
-  const model = new MockLanguageModelV4({ modelId: "claude-code/test" });
-  return {
-    canonicalMessages: [...messages],
-    fullBudgetView: [...messages],
-    runtime: {
-      model,
-      modelSpecifier: "claude-code/test",
-      executionMode: "provider-tools" as const,
-      streamTextMaxRetries: 0,
-    },
-    payload: { mode: "full" as const },
-    transformContext: { system: "test", tools: {} },
   };
 }
 

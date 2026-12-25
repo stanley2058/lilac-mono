@@ -1,4 +1,3 @@
-import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
 import {
   migratedTranscriptDb,
   TemporaryTranscriptStore,
@@ -29,10 +28,7 @@ import {
   buildGeneratedMessage,
   INTERRUPTED_TOOL_CALL_ERROR,
 } from "@stanley2058/lilac-agent";
-import {
-  type ClaudeNativeAttemptObservation,
-  type ClaudeNativeSessionStart,
-} from "@stanley2058/lilac-claude-code-bridge";
+import { type ClaudeNativeSessionStart } from "@stanley2058/lilac-claude-code-bridge";
 import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { type CoreToolPluginManager } from "../../../src/plugins";
 import {
@@ -81,6 +77,7 @@ import {
   corePrimaryTestPluginManager,
   admitPrimarySurface,
   extendPrimaryManifest,
+  claudeRun,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
@@ -1956,50 +1953,16 @@ describe("durable accepted runner recovery", () => {
           throw new Error("expected persistent Claude start");
         }
         starts.push(start);
-        const observation: ClaudeNativeAttemptObservation = {
-          requestedSessionId: start.sessionId,
-          sourceSessionId: start.mode === "fork" ? start.baseSessionId : null,
-          initSessionId: start.sessionId,
-          resultSessionId: start.sessionId,
-          contextTokens: 100,
-          contextMaxTokens: 4_000,
-          requiredObservabilityError: null,
-        };
-        const model = new MockLanguageModelV4({
-          modelId: options.modelId,
+        return claudeRun({
+          options,
+          start,
+          runIndex: 0,
+          contextTokens: () => 100,
           doStream: async (call) => {
             modelPrompts.push([...call.prompt]);
             return level1TextStep("recovered from portable checkpoint");
           },
         });
-        return {
-          agentModel: model,
-          executeCall: executeAiSdkModelCall,
-          continuationModel: model,
-          createUtilityModelResult: () => Result.ok(model),
-          control: {
-            inject: () => false,
-            interruptResult: async () => Result.ok(false),
-            clearResult: () => Result.ok(),
-          },
-          nativeSession: {
-            getObservation: () => observation,
-            waitForObservation: async () => observation,
-            finalizeResult: async () =>
-              Result.ok({
-                status: "promotable" as const,
-                issues: [] as const,
-                observations: observation,
-                candidate: {
-                  sessionId: start.sessionId,
-                  cwd: options.cwd,
-                  lastModified: 1,
-                },
-              }),
-          },
-          dispose: async () => {},
-          disposeResult: async () => Result.ok(),
-        };
       },
     });
     const accepted = acceptedRunnerDelivery({
