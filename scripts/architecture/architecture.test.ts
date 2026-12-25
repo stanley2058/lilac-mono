@@ -2252,7 +2252,7 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
     await Promise.all(mutations.map(verify));
   }, 30_000);
 
-  test("manifest integrity requires exact Panic identity and operational linkage", () => {
+  test("manifest integrity requires exact Panic identity", () => {
     const base = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2277,10 +2277,6 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
           panicClassifier: { package: "better-result", exportName: "Panic" },
         },
       ],
-    });
-    expectManifestError("must also be listed in operationalResultApis", {
-      ...base,
-      operationalResultApis: [transactionAdapter.identity],
     });
   });
 
@@ -2556,17 +2552,21 @@ describe.concurrent("permanent architecture governance", () => {
     });
   });
 
-  test("requires registered Result boundaries in the operational catalog", () => {
-    const decoder = fixtureResultDecoder("decodeKnownToolObservation");
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/result-decoder-contract": [{ include: decoder.identity.module }],
-      },
-      resultDecoders: [decoder],
-    } satisfies WorkspaceArchitecture;
-    expectManifestError("must also be listed in operationalResultApis", workspace);
+  test("makes every registered Result boundary an operational Result API", () => {
+    for (const workspace of architectureManifest.workspaces) {
+      expect(workspace.operationalResultApis).toEqual(
+        expect.arrayContaining(
+          [
+            workspace.resultDecoders,
+            workspace.persistedCodecs,
+            workspace.persistedStoreConsumers,
+            workspace.sqliteTransactionAdapters,
+            workspace.sqliteTransactionConsumers,
+            workspace.eventDeliveryApis,
+          ].flatMap((registrations) => registrations.map(({ identity }) => identity)),
+        ),
+      );
+    }
   });
 
   test("rejects stale operational Result identities", async () => {

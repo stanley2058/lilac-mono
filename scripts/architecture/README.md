@@ -39,7 +39,7 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 
 ## Exact Registrations
 
-`manifest.ts`, `boundary-decoders.ts`, `precise-exception-identities.ts`, and
+`manifest.ts`, `boundary-decoders.ts`, `operational-result-apis.ts`, `precise-exception-identities.ts`, and
 `reviewed-exception-adapters.ts` are the reviewed catalog for:
 
 - boundary decoders, opaque values, and exact capability predicates;
@@ -51,8 +51,8 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 
 Registrations name exact modules and symbols, and a registration whose symbol is gone fails its workspace.
 TaggedError formatters and structured loggers are not resolved, so remove their entries with their symbols.
-Specialized Result-bearing registrations must also appear
-in `operationalResultApis`. Event codec registrations point to one strict `defineLilacEvents` catalog;
+Specialized Result-bearing registrations are also operational Result APIs, without
+an entry in `operational-result-apis.ts`. Event codec registrations point to one strict `defineLilacEvents` catalog;
 the analyzer derives canonical and family membership and verifies that the codec registry is projected
 from that exact catalog.
 
@@ -65,8 +65,8 @@ catalog metadata, then update the digest and focused tests.
 
 ### Path-routed registrations
 
-Boundary decoders and registrations of code that started in Core name their module from the repository root,
-such as `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
+Boundary decoders, operational Result APIs, and registrations of code that started in Core name their
+module from the repository root, such as `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
 below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
 workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter also
 changes the catalog digest. The other registrations name modules relative to their workspace.
@@ -182,8 +182,7 @@ The legacy fixture either succeeds with migrated provenance or fails under a reg
 The missing fixture succeeds with `missing-defaulted` only when registered; otherwise it fails.
 Unsupported, malformed, and corrupt fixtures fail without provenance.
 
-Every codec is also an `operationalResultApis` entry. `persistedStoreConsumers` binds store policy to
-the complete codec set each consumer must call, and each consumer is likewise an operational Result API.
+`persistedStoreConsumers` binds store policy to the complete codec set each consumer must call.
 `lilac/no-store-inline-decoding` rejects `JSON.parse`, Zod-style `parse` or `safeParse`, and their async
 variants in registered consumers and nested callbacks. Persisted decoding belongs in the registered
 codec, not in the store.
@@ -199,9 +198,8 @@ rollback sentinel, Panic classifier, and SQLite driver classifier. The adapter m
   sentinel from an object-form `Result.try` captured outcome outside the driver callback;
 - take a positive branch controlled only by exact `better-result#Panic.is` classification of the captured
   cause and rethrow that same cause before ordinary driver classification;
-- return only failures recognized by the exact registered SQLite driver classifier;
-- rethrow every unrecognized thrown value as a defect; and
-- be linked in `operationalResultApis`.
+- return only failures recognized by the exact registered SQLite driver classifier; and
+- rethrow every unrecognized thrown value as a defect.
 
 The direct Err discriminator required inside that exact driver callback is the only registered exception
 to declarative Result handling. The analyzer derives it from the SQLite adapter registration and verifies
@@ -212,14 +210,13 @@ branching in the adapter.
 `better-result` declarations. It rejects inline `Result.err` and named callbacks whose return type
 contains `Err`, preventing a logical failure from being committed as a plain callback return.
 
-Each `sqliteTransactionConsumers` entry must invoke its exact adapter and be linked in
-`operationalResultApis`. `lilac/no-direct-sqlite-transaction` rejects direct `.transaction()` calls and
+Each `sqliteTransactionConsumers` entry must invoke its exact adapter.
+`lilac/no-direct-sqlite-transaction` rejects direct `.transaction()` calls and
 SQL `BEGIN`, `COMMIT`, or `ROLLBACK` in registered consumers and descendants. The registered adapter is
 the only rollback exception boundary.
 
-For either contract, land focused real compatibility or atomicity tests before registration, register
-every public or operational Result consumer, and add every owned module to the exact semantic zone.
-Manifest integrity rejects broad, missing, extra, and stale zones. Run `bun run test:architecture`,
+For either contract, land focused real compatibility or atomicity tests before registration, and register
+every public or operational Result consumer. Run `bun run test:architecture`,
 `bun run typecheck:architecture`, the architecture runner, `bun run lint`, and `bun run fmt:check` after
 changing these registrations.
 
