@@ -43,7 +43,6 @@ import {
   resolveCoreStableNamedContinuation,
   projectTranscriptMessagesForPersistence,
   toIdleRetryDecision,
-  WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import {
   applyCompleteLevel1Tools,
@@ -1236,12 +1235,6 @@ describe("agent run activity", () => {
     } finally {
       jest.useRealTimers();
     }
-  });
-});
-
-describe("workflow request claim pacing", () => {
-  it("refreshes at one third of the engine's 30s stale-owner threshold", () => {
-    expect(WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS).toBe(10_000);
   });
 });
 

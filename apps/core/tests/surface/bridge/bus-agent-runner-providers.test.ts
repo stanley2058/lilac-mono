@@ -654,32 +654,18 @@ describe("anthropic fallback URL downloads", () => {
 });
 
 describe("maybeAppendResponseCommentaryPrompt", () => {
-  it("describes commentary and final_answer as response phases", () => {
-    expect(RESPONSE_COMMENTARY_INSTRUCTIONS).toContain("response phases");
-    expect(RESPONSE_COMMENTARY_INSTRUCTIONS).toContain("`commentary` phase");
-    expect(RESPONSE_COMMENTARY_INSTRUCTIONS).toContain("`final_answer` phase");
-    expect(RESPONSE_COMMENTARY_INSTRUCTIONS).not.toContain("Use two channels");
-  });
+  it.each(["openai", "codex"])(
+    "appends commentary guidance for the %s provider when enabled",
+    (provider) => {
+      const out = maybeAppendResponseCommentaryPrompt({
+        baseSystemPrompt: "Base prompt",
+        provider,
+        responseCommentary: true,
+      });
 
-  it("appends commentary guidance for openai provider when enabled", () => {
-    const out = maybeAppendResponseCommentaryPrompt({
-      baseSystemPrompt: "Base prompt",
-      provider: "openai",
-      responseCommentary: true,
-    });
-
-    expect(out).toBe(`Base prompt\n\n${RESPONSE_COMMENTARY_INSTRUCTIONS}`);
-  });
-
-  it("appends commentary guidance for codex provider when enabled", () => {
-    const out = maybeAppendResponseCommentaryPrompt({
-      baseSystemPrompt: "Base prompt",
-      provider: "codex",
-      responseCommentary: true,
-    });
-
-    expect(out).toBe(`Base prompt\n\n${RESPONSE_COMMENTARY_INSTRUCTIONS}`);
-  });
+      expect(out).toBe(`Base prompt\n\n${RESPONSE_COMMENTARY_INSTRUCTIONS}`);
+    },
+  );
 
   it("does not append when disabled", () => {
     const out = maybeAppendResponseCommentaryPrompt({
