@@ -218,16 +218,6 @@ redis.call("DEL", KEYS[1])
 return "abandoned"
 `;
 
-const READ_OUTPUT_STREAM_EXPIRY_SCRIPT = `
-local expires_at = redis.call("PEXPIRETIME", KEYS[1])
-if expires_at == -2 then return {"absent"} end
-if expires_at == -1 then return {"uncertain"} end
-local server_time = redis.call("TIME")
-local server_now = (tonumber(server_time[1]) * 1000) + math.floor(tonumber(server_time[2]) / 1000)
-if expires_at <= server_now then return {"absent"} end
-return {"present", tostring(expires_at)}
-`;
-
 const TRIM_ACKNOWLEDGED_PREFIX_SCRIPT = `
 local groups = redis.call("XINFO", "GROUPS", KEYS[1])
 if #groups == 0 then return 0 end
@@ -1521,29 +1511,6 @@ export class RedisStreamsBus implements RawBus {
         message: "Redis request publication abandon returned an invalid receipt",
       }),
     );
-  }
-
-  async readOutputStreamExpiry(topic: Topic): Promise<import("./types").RawOutputStreamExpiry> {
-    const observed = await this.redis.eval(
-      READ_OUTPUT_STREAM_EXPIRY_SCRIPT,
-      1,
-      this.streamKey(topic),
-    );
-    if (!Array.isArray(observed) || observed.length < 1 || observed.length > 2) {
-      return { kind: "uncertain", reason: "invalid-transport-response" };
-    }
-    if (observed.length === 1 && observed[0] === "absent") return { kind: "absent" };
-    if (observed.length === 1 && observed[0] === "uncertain") {
-      return { kind: "uncertain", reason: "stream-has-no-expiry" };
-    }
-    const expiresAt =
-      observed[0] === "present" && typeof observed[1] === "string"
-        ? Number.parseInt(observed[1], 10)
-        : Number.NaN;
-    if (!Number.isSafeInteger(expiresAt) || expiresAt < 0) {
-      return { kind: "uncertain", reason: "invalid-transport-response" };
-    }
-    return { kind: "present", expiresAt };
   }
 
   async fetch(topic: Topic, opts: FetchOptions) {

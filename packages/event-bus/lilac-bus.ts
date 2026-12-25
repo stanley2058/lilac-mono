@@ -13,7 +13,6 @@ import type { RawBus } from "./raw-bus";
 import type {
   Cursor,
   FetchOptions,
-  OutputStreamExpiry,
   RedisMessageDecodeFailure,
   RequestPublicationClaim,
   RequestPublicationClaimAbandonment,
@@ -36,7 +35,6 @@ import {
   type EventDeliveryStopFailed,
   EventFetchContractInvalid,
   EventFetchTransportFailed,
-  EventOutputStreamExpiryUnavailable,
   EventPublishContractInvalid,
   EventPublishTransportFailed,
   EventPostCommitObservationFailed,
@@ -63,7 +61,6 @@ import {
 import { panic as signalEventBusPanic } from "./redis-managed-delivery";
 import {
   lilacEventTypes,
-  outReqTopic,
   type AdapterPlatform,
   type LilacDataForType,
   type LilacEventType,
@@ -372,10 +369,6 @@ export interface LilacBus {
       EventRequestPublicationClaimUnsupported | EventRequestPublicationClaimFailed
     >
   >;
-
-  getOutputStreamExpiry(
-    requestId: string,
-  ): Promise<ResultType<OutputStreamExpiry, EventOutputStreamExpiryUnavailable>>;
 
   subscribeTopic<TTopic extends LilacTopic, TError extends AnyTaggedError>(
     topic: TTopic,
@@ -696,50 +689,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           message: "Request publication claim abandon failed",
         }),
       );
-    },
-
-    getOutputStreamExpiry: async (requestId) => {
-      const topic = outReqTopic(requestId);
-      const readOutputStreamExpiry = raw.readOutputStreamExpiry?.bind(raw);
-      if (readOutputStreamExpiry === undefined) {
-        return Result.err(
-          new EventOutputStreamExpiryUnavailable({
-            reason: "unsupported",
-            requestId,
-            topic,
-            message: "The configured raw bus cannot read output stream expiry",
-          }),
-        );
-      }
-      const captured = settleLilacBusCapture(
-        await Result.tryPromise({
-          try: () => readOutputStreamExpiry(topic),
-          catch: captureLilacBusFailure,
-        }),
-      );
-      const outcome = lilacBusOutcome(captured);
-      if (outcome.kind === "error") {
-        if (outcome.error.kind === "panic") return signalEventBusPanic(outcome.error.panic);
-        return Result.err(
-          new EventOutputStreamExpiryUnavailable({
-            reason: "transport-unavailable",
-            requestId,
-            topic,
-            message: "Output stream expiry read failed",
-          }),
-        );
-      }
-      if (outcome.value.kind === "uncertain") {
-        return Result.err(
-          new EventOutputStreamExpiryUnavailable({
-            reason: "expiry-uncertain",
-            requestId,
-            topic,
-            message: "The output stream exists without an absolute expiry",
-          }),
-        );
-      }
-      return Result.ok(outcome.value);
     },
 
     subscribeTopic: async <TTopic extends LilacTopic, TError extends AnyTaggedError>(

@@ -86,48 +86,6 @@ describe("LilacBus Result APIs", () => {
     if (failed.status === "error") expect(failed.error._tag).toBe("EventPublishTransportFailed");
   });
 
-  it("reports present, absent, uncertain, and unavailable output stream expiry outcomes", async () => {
-    const raw = rawBusWithFetch(async () => ({ messages: [] }));
-    const bus = createLilacBus(raw);
-
-    const unsupported = await bus.getOutputStreamExpiry("request-unsupported");
-    expect(unsupported.status).toBe("error");
-    if (unsupported.status === "error") {
-      expect(unsupported.error._tag).toBe("EventOutputStreamExpiryUnavailable");
-      expect(unsupported.error.reason).toBe("unsupported");
-    }
-
-    raw.readOutputStreamExpiry = async (topic) => ({
-      kind: "present",
-      expiresAt: topic === "out.req.request-present" ? 123_456 : 654_321,
-    });
-    expect(await bus.getOutputStreamExpiry("request-present")).toEqual(
-      Result.ok({ kind: "present", expiresAt: 123_456 }),
-    );
-
-    raw.readOutputStreamExpiry = async () => ({ kind: "absent" });
-    expect(await bus.getOutputStreamExpiry("request-absent")).toEqual(
-      Result.ok({ kind: "absent" }),
-    );
-
-    raw.readOutputStreamExpiry = async () => ({
-      kind: "uncertain",
-      reason: "stream-has-no-expiry",
-    });
-    const uncertain = await bus.getOutputStreamExpiry("request-uncertain");
-    expect(uncertain.status).toBe("error");
-    if (uncertain.status === "error") expect(uncertain.error.reason).toBe("expiry-uncertain");
-
-    raw.readOutputStreamExpiry = async () => {
-      throw new Error("redis unavailable");
-    };
-    const unavailable = await bus.getOutputStreamExpiry("request-unavailable");
-    expect(unavailable.status).toBe("error");
-    if (unavailable.status === "error") {
-      expect(unavailable.error.reason).toBe("transport-unavailable");
-    }
-  });
-
   it("returns invalid contracts as typed errors and redacts diagnostic payloads", async () => {
     const secret = "secret-payload-sentinel";
     const diagnostics: unknown[] = [];

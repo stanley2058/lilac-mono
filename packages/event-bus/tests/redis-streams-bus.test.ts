@@ -1560,20 +1560,7 @@ describe("RedisStreamsBus", () => {
     expect(ttl).toBeLessThanOrEqual(24 * 60 * 60);
     expect(published.replayDeadline).toBeGreaterThan(Date.now() + (24 * 60 * 60 - 10) * 1000);
 
-    const observed = requireOk(await bus.getOutputStreamExpiry(requestId));
-    const redisExpiry = Number(await redis.call("PEXPIRETIME", streamKey));
-    expect(observed).toEqual({ kind: "present", expiresAt: redisExpiry });
-
-    await redis.persist(streamKey);
-    const uncertain = await bus.getOutputStreamExpiry(requestId);
-    expect(uncertain.status).toBe("error");
-    if (uncertain.status === "error") {
-      expect(uncertain.error._tag).toBe("EventOutputStreamExpiryUnavailable");
-      expect(uncertain.error.reason).toBe("expiry-uncertain");
-    }
-
     await removeBusKeys(redis, keyPrefix);
-    expect(await bus.getOutputStreamExpiry(requestId)).toEqual(Result.ok({ kind: "absent" }));
     await bus.close();
     await redis.quit();
   });

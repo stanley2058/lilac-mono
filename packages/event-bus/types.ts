@@ -136,18 +136,6 @@ export type PublishReceipt = {
   readonly replayDeadline?: number;
 };
 
-export type OutputStreamExpiry =
-  | { readonly kind: "present"; readonly expiresAt: number }
-  | { readonly kind: "absent" };
-
-/** Raw transport result when the stream exists but its expiry cannot be established. */
-export type RawOutputStreamExpiry =
-  | OutputStreamExpiry
-  | {
-      readonly kind: "uncertain";
-      readonly reason: "stream-has-no-expiry" | "invalid-transport-response";
-    };
-
 export type SubscriptionWaitOptions = {
   maxWaitMs?: number;
 };

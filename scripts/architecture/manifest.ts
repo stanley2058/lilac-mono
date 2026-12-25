@@ -773,7 +773,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         exportName: "decryptRedisEventDeadLetterRecord",
       },
       { module: "lilac-bus.ts", exportName: "LilacBus.subscribeTopic" },
-      { module: "lilac-bus.ts", exportName: "LilacBus.getOutputStreamExpiry" },
     ],
   ],
   [

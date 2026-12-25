@@ -76,7 +76,6 @@ export function createInMemoryDeliveryBus(
     string,
     { readonly session_id: string; readonly request_client: string }
   >();
-  const outputExpiryByTopic = new Map<string, number>();
   let sequence = 0;
   const deliverySubs = new Set<InMemoryDeliverySubscription>();
 
@@ -184,7 +183,6 @@ export function createInMemoryDeliveryBus(
       const replayDeadline = opts.topic.startsWith("out.req.")
         ? Date.now() + OUTPUT_STREAM_REPLAY_TTL_MS
         : undefined;
-      if (replayDeadline !== undefined) outputExpiryByTopic.set(opts.topic, replayDeadline);
 
       for (const subscription of deliverySubs) {
         if (subscription.topic !== opts.topic) continue;
@@ -196,16 +194,6 @@ export function createInMemoryDeliveryBus(
         cursor: id,
         ...(replayDeadline === undefined ? {} : { replayDeadline }),
       };
-    },
-    readOutputStreamExpiry: async (topic) => {
-      const expiresAt = outputExpiryByTopic.get(topic);
-      if (expiresAt === undefined) return { kind: "absent" };
-      if (expiresAt <= Date.now()) {
-        outputExpiryByTopic.delete(topic);
-        topics.delete(topic);
-        return { kind: "absent" };
-      }
-      return { kind: "present", expiresAt };
     },
     subscribe: async (topic, opts, handler) => {
       if (failStartForTopic?.(topic)) {
