@@ -17,6 +17,7 @@ import {
   RequestDeliveryAdmissionRejected,
   type RequestDeliveryCodecFailure,
   RequestDeliveryDeleteFailed,
+  RequestDeliveryNotFound,
   RequestDeliveryPublicationFenceRejected,
   RequestDeliveryResolutionFailed,
   RequestDeliveryPreparationCleanupFailed,
@@ -409,11 +410,18 @@ export class RequestDeliveryCoordinator<
         }));
       },
       ok: (receipt) => async () => {
-        const recorded = this.#store.recordPublication({
-          requestDeliveryId: current.record.requestDeliveryId,
-          streamId: receipt.streamId,
-          recordedAt: this.#now(),
-        });
+        const publication = { streamId: receipt.streamId, recordedAt: this.#now() };
+        const recorded = this.#store
+          .recordPublication({
+            requestDeliveryId: current.record.requestDeliveryId,
+            ...publication,
+          })
+          // Maintenance can already have deleted the record that ended above.
+          .tryRecover((error) =>
+            deliveredBefore.value && RequestDeliveryNotFound.is(error)
+              ? Result.ok({ ...current.record, publication })
+              : Result.err(error),
+          );
         if (recorded.isErr()) return Result.err(recorded.error);
         return this.#confirmRecordedPublication({
           claim: acquisition.claim,

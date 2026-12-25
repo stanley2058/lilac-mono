@@ -1498,6 +1498,19 @@ describe("durable request delivery", () => {
     expect(again.record.publication?.streamId).toBe("1-0");
     expect(value(store.state(requestDeliveryId)).state).toBe("terminal");
     expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+    const duringMaintenance = value(
+      await delivery.prepareAndPublish(request, {
+        ...publisher,
+        publish: async () => {
+          expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+          return Result.ok({ streamId: "1-0" });
+        },
+      }),
+    );
+    expect(duringMaintenance).toMatchObject({
+      status: "already-published",
+      record: { publication: { streamId: "1-0" } },
+    });
     // The second entry can arrive after that.
     expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
       disposition: "commit",
