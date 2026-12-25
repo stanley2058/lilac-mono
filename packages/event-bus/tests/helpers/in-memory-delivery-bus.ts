@@ -20,7 +20,6 @@ export type DeliveryObservation = {
   readonly topic: string;
   readonly cursor: string;
   readonly disposition: RawDeliveryAction["disposition"];
-  readonly contextHasCommit: boolean;
 };
 
 const OUTPUT_STREAM_REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -69,7 +68,6 @@ function createDeliveryContext(
 
 export function createInMemoryDeliveryBus(
   onDelivery?: (observation: DeliveryObservation) => void,
-  waitForTailStop?: () => Promise<void>,
   completeSurfaceOutputHeaders = true,
   failStartForTopic?: (topic: string) => boolean,
 ): RawBus {
@@ -78,7 +76,6 @@ export function createInMemoryDeliveryBus(
     string,
     { readonly session_id: string; readonly request_client: string }
   >();
-  const outputExpiryByTopic = new Map<string, number>();
   let sequence = 0;
   const deliverySubs = new Set<InMemoryDeliverySubscription>();
 
@@ -99,7 +96,6 @@ export function createInMemoryDeliveryBus(
         topic: subscription.topic,
         cursor: message.id,
         disposition: action.disposition,
-        contextHasCommit: Object.hasOwn(context, "commit"),
       });
       if (subscription.stopping.signal.aborted) return action;
       if (action.disposition === "retry") {
@@ -187,7 +183,6 @@ export function createInMemoryDeliveryBus(
       const replayDeadline = opts.topic.startsWith("out.req.")
         ? Date.now() + OUTPUT_STREAM_REPLAY_TTL_MS
         : undefined;
-      if (replayDeadline !== undefined) outputExpiryByTopic.set(opts.topic, replayDeadline);
 
       for (const subscription of deliverySubs) {
         if (subscription.topic !== opts.topic) continue;
@@ -199,16 +194,6 @@ export function createInMemoryDeliveryBus(
         cursor: id,
         ...(replayDeadline === undefined ? {} : { replayDeadline }),
       };
-    },
-    readOutputStreamExpiry: async (topic) => {
-      const expiresAt = outputExpiryByTopic.get(topic);
-      if (expiresAt === undefined) return { kind: "absent" };
-      if (expiresAt <= Date.now()) {
-        outputExpiryByTopic.delete(topic);
-        topics.delete(topic);
-        return { kind: "absent" };
-      }
-      return { kind: "present", expiresAt };
     },
     subscribe: async (topic, opts, handler) => {
       if (failStartForTopic?.(topic)) {
@@ -246,7 +231,6 @@ export function createInMemoryDeliveryBus(
           deliverySubs.delete(subscription);
           subscription.stopping.abort();
           done.resolve(Result.ok(undefined));
-          if (opts.mode === "tail") await waitForTailStop?.();
           return Result.ok(undefined);
         },
       });
@@ -260,28 +244,5 @@ export function createInMemoryDeliveryBus(
     },
     watermark: async (topic) => topics.get(topic)?.at(-1)?.id ?? null,
     close: async () => undefined,
-  };
-}
-
-export function createInMemoryDeliveryBusWithBlockingTailStop(): {
-  readonly raw: RawBus;
-  releaseTailStops(): void;
-} {
-  let tailStopGatePromise: Promise<void> | null = null;
-  let tailStopGateResolve: (() => void) | null = null;
-  const ensureTailStopGate = () => {
-    if (tailStopGatePromise) return tailStopGatePromise;
-    tailStopGatePromise = new Promise<void>((resolve) => {
-      tailStopGateResolve = resolve;
-    });
-    return tailStopGatePromise;
-  };
-  return {
-    raw: createInMemoryDeliveryBus(undefined, ensureTailStopGate),
-    releaseTailStops: () => {
-      tailStopGateResolve?.();
-      tailStopGateResolve = null;
-      tailStopGatePromise = null;
-    },
   };
 }

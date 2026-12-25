@@ -72,6 +72,11 @@ export function githubWebBaseUrl(input: {
   return `${api[1]!}://${webHost}`;
 }
 
+/**
+ * `messageId` carries the thread number for an issue or pull request body and the issue-comment
+ * database id otherwise (see `isGithubIssueTriggerId`). GitHub redirects `/issues/<number>` to
+ * `/pull/<number>` for pull requests and keeps the fragment.
+ */
 function githubThreadMessageUrl(
   thread: GithubThreadRef,
   input: { messageId: string; webBaseUrl?: string | undefined },
@@ -80,19 +85,6 @@ function githubThreadMessageUrl(
   const threadUrl = `${base}/${encodeURIComponent(thread.owner)}/${encodeURIComponent(thread.repo)}/issues/${thread.number}`;
   if (String(thread.number) === input.messageId) return threadUrl;
   return `${threadUrl}#issuecomment-${encodeURIComponent(input.messageId)}`;
-}
-
-/**
- * `messageId` carries the thread number for an issue or pull request body and the issue-comment
- * database id otherwise (see `isGithubIssueTriggerId`). GitHub redirects `/issues/<number>` to
- * `/pull/<number>` for pull requests and keeps the fragment.
- */
-export function githubMessageUrl(input: {
-  sessionId: string;
-  messageId: string;
-  webBaseUrl?: string | undefined;
-}): string {
-  return githubThreadMessageUrl(parseGithubSessionId(input.sessionId), input);
 }
 
 /**

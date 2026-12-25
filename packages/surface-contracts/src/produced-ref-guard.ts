@@ -19,11 +19,7 @@ import {
   hasSurfaceChannelScopeResolver,
 } from "./adapter";
 import type { AdapterEvent } from "./events";
-import type {
-  SurfaceRelayPolicy,
-  SurfaceWorkflowProgressPort,
-  WorkflowProgressOperationFailed,
-} from "./runtime-descriptor";
+import type { SurfaceRelayPolicy, SurfaceWorkflowProgressPort } from "./runtime-descriptor";
 import type { MsgRef, RegisteredSurfacePlatform, SessionRef, SurfaceMessage } from "./types";
 
 export function signalSurfaceAdapterContractViolation(input: {
@@ -663,109 +659,12 @@ export function createDescriptorBoundSurfaceEventSource(
   };
 }
 
-const GUARDED_WORKFLOW_PORTS = new WeakMap<object, RegisteredSurfacePlatform>();
-
-function requireWorkflowProgressOperationFailure(
-  descriptorPlatform: RegisteredSurfacePlatform,
-  operation: WorkflowProgressOperationFailed["operation"],
-  error: WorkflowProgressOperationFailed,
-  contract: string,
-): void {
-  const receivedDisposition: string = error.disposition;
-  const receivedReason: string = error.reason;
-  if (error.operation !== operation) {
-    signalSurfaceAdapterContractViolation({
-      descriptorPlatform,
-      contract,
-      detail: `expected operation '${operation}', received '${error.operation}'`,
-    });
-  }
-  if (receivedDisposition === "permanent") {
-    const valid = [
-      "unsupported",
-      "invalid-input",
-      "platform-mismatch",
-      "session-mismatch",
-      "not-found",
-      "partial-outcome",
-    ].includes(receivedReason);
-    if (!valid) {
-      signalSurfaceAdapterContractViolation({
-        descriptorPlatform,
-        contract,
-        detail: `permanent failure cannot use reason '${receivedReason}'`,
-      });
-    }
-    if (error.retryAfterMs !== undefined) {
-      signalSurfaceAdapterContractViolation({
-        descriptorPlatform,
-        contract,
-        detail: "permanent failure cannot provide retryAfterMs",
-      });
-    }
-    return;
-  }
-  if (receivedDisposition === "retryable") {
-    const valid = ["permission-denied", "rate-limited", "unavailable"].includes(receivedReason);
-    if (!valid) {
-      signalSurfaceAdapterContractViolation({
-        descriptorPlatform,
-        contract,
-        detail: `retryable failure cannot use reason '${receivedReason}'`,
-      });
-    }
-    if (receivedReason !== "rate-limited" && error.retryAfterMs !== undefined) {
-      signalSurfaceAdapterContractViolation({
-        descriptorPlatform,
-        contract,
-        detail: `retryAfterMs cannot accompany reason '${receivedReason}'`,
-      });
-    }
-    if (
-      error.retryAfterMs !== undefined &&
-      (!Number.isFinite(error.retryAfterMs) ||
-        !Number.isInteger(error.retryAfterMs) ||
-        error.retryAfterMs < 0)
-    ) {
-      signalSurfaceAdapterContractViolation({
-        descriptorPlatform,
-        contract,
-        detail: "retryAfterMs must be a finite non-negative integer",
-      });
-    }
-    return;
-  }
-  signalSurfaceAdapterContractViolation({
-    descriptorPlatform,
-    contract,
-    detail: `unsupported failure disposition '${receivedDisposition}'`,
-  });
-}
-
 export function createDescriptorBoundWorkflowProgressPort<P extends RegisteredSurfacePlatform>(
   descriptorPlatform: P,
   port: SurfaceWorkflowProgressPort<P>,
 ): SurfaceWorkflowProgressPort<P> {
-  if (GUARDED_WORKFLOW_PORTS.get(port) === descriptorPlatform) return port;
-  const guarded: SurfaceWorkflowProgressPort<P> = {
-    configurationRevision: port.configurationRevision,
-    checkMessage: async (target) => {
-      const checked = await port.checkMessage(target);
-      checked.match<() => void>({
-        ok: () => () => undefined,
-        err: (error) => () => {
-          if (error.kind === "failed") {
-            requireWorkflowProgressOperationFailure(
-              descriptorPlatform,
-              "check-message",
-              error.error,
-              "workflowProgress.checkMessage.result",
-            );
-          }
-        },
-      })();
-      return checked;
-    },
+  return {
+    ...port,
     send: async (input) => {
       const sent = await port.send(input);
       sent.match<() => void>({
@@ -777,45 +676,18 @@ export function createDescriptorBoundWorkflowProgressPort<P extends RegisteredSu
             input.channelId,
           ),
         err: (error) => () => {
-          if (error.kind === "created") {
-            requireProducedMsgRef(
-              descriptorPlatform,
-              error.ref,
-              "workflowProgress.send.error.created",
-              input.channelId,
-            );
-          } else {
-            requireWorkflowProgressOperationFailure(
-              descriptorPlatform,
-              "send",
-              error.error,
-              "workflowProgress.send.result",
-            );
-          }
+          if (error.kind !== "created") return;
+          requireProducedMsgRef(
+            descriptorPlatform,
+            error.ref,
+            "workflowProgress.send.error.created",
+            input.channelId,
+          );
         },
       })();
       return sent;
     },
-    edit: async (target, content) => {
-      const edited = await port.edit(target, content);
-      edited.match<() => void>({
-        ok: () => () => undefined,
-        err: (error) => () => {
-          if (error.kind === "failed") {
-            requireWorkflowProgressOperationFailure(
-              descriptorPlatform,
-              "edit",
-              error.error,
-              "workflowProgress.edit.result",
-            );
-          }
-        },
-      })();
-      return edited;
-    },
   };
-  GUARDED_WORKFLOW_PORTS.set(guarded, descriptorPlatform);
-  return guarded;
 }
 
 export function requireSurfaceRelayPolicyRefs<P extends RegisteredSurfacePlatform>(

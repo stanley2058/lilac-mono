@@ -1,5 +1,6 @@
 import type Redis from "ioredis";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { settleSyncResult } from "@stanley2058/lilac-utils";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import type { Logger } from "@stanley2058/simple-module-logger";
 
 export type RedisConnectionPoolAutoscaleOptions = {
@@ -45,21 +46,6 @@ export class RedisConnectionCreateFailed extends TaggedError("RedisConnectionCre
 function clampInt(n: number, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
   return Math.min(max, Math.max(min, Math.trunc(n)));
-}
-
-type CapturedRedisPoolFailure =
-  | { readonly kind: "panic"; readonly panic: Panic }
-  | { readonly kind: "ordinary"; readonly cause: unknown };
-
-function captureRedisPoolFailure(cause: unknown): () => CapturedRedisPoolFailure {
-  return () => {
-    const inspected = Result.try({
-      try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-      catch: () => undefined,
-    });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
-    return panic ? { kind: "panic", panic } : { kind: "ordinary", cause };
-  };
 }
 
 export class RedisConnectionPool {
@@ -207,24 +193,12 @@ export class RedisConnectionPool {
   }
 
   private async createConnection(): Promise<ResultType<Redis, RedisConnectionCreateFailed>> {
-    const duplicated = Result.try({
-      try: () => this.base.duplicate(),
-      catch: captureRedisPoolFailure,
-    });
-    const outcome = duplicated
-      .mapError((settle) => settle())
-      .match<
-        | { readonly kind: "created"; readonly redis: Redis }
-        | { readonly kind: "failed"; readonly failure: CapturedRedisPoolFailure }
-      >({
-        ok: (redis) => ({ kind: "created", redis }),
-        err: (failure) => ({ kind: "failed", failure }),
-      });
-    if (outcome.kind === "created") return Result.ok(outcome.redis);
-    if (outcome.failure.kind === "panic") throw outcome.failure.panic;
+    const outcome = settleSyncResult(() => this.base.duplicate());
+    if (outcome.kind === "value") return Result.ok(outcome.value);
+    if (outcome.kind === "panic") throw outcome.panic;
     return Result.err(
       new RedisConnectionCreateFailed({
-        cause: outcome.failure.cause,
+        cause: outcome.restoreCause(),
         label: this.label,
         message: `RedisConnectionPool(${this.label}) could not create a connection`,
       }),

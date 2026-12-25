@@ -2,7 +2,14 @@ import type Redis from "ioredis";
 import SuperJSON from "superjson";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
-import { createLogger, errorMessage, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import {
+  createLogger,
+  formatTaggedErrorForLog,
+  opaqueErrorMessage,
+  settlePromiseResult,
+  settleSyncResult,
+  type CapturedSettlement,
+} from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
 
 import type { RawBus } from "./raw-bus";
@@ -99,77 +106,35 @@ const DEAD_LETTER_REASON_SCHEMA = z.discriminatedUnion("kind", [
   }),
 ]);
 
-type CapturedRedisStreamsFailure =
-  | { readonly kind: "panic"; readonly panic: Panic }
-  | {
-      readonly kind: "ordinary";
-      readonly restoreCause: () => unknown;
-      readonly error: Error;
-      readonly closedConnection: boolean;
-    };
+type RedisStreamsFailure = Exclude<CapturedSettlement<unknown>, { readonly kind: "value" }>;
 
-type RedisStreamsFailureSettlement = () => CapturedRedisStreamsFailure;
-
-function captureRedisStreamsFailure(cause: unknown): RedisStreamsFailureSettlement {
-  return () => {
-    const inspected = Result.try({
-      try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-      catch: () => undefined,
-    });
-    const panic = inspected.match({
-      ok: (value) => value,
-      err: () => undefined,
-    });
-    if (panic) return { kind: "panic", panic };
-    const error = Result.try({
-      try: () => (cause instanceof Error ? cause : new Error("Opaque Redis streams failure")),
-      catch: () => new Error("Opaque Redis streams failure"),
-    }).match({ ok: (value) => value, err: (value) => value });
-    const closedConnection = Result.try({
-      try: () => error.name === "Error" && error.message === "Connection is closed.",
-      catch: () => false,
-    }).match({ ok: (closed) => closed, err: () => false });
-    return {
-      kind: "ordinary",
-      restoreCause: () => cause,
-      error,
-      closedConnection,
-    };
-  };
+function redisStreamsFailureCause(failure: RedisStreamsFailure): unknown {
+  return failure.kind === "panic" ? failure.panic : failure.restoreCause();
 }
 
-function settleRedisStreamsCapture<T>(
-  result: ResultType<T, RedisStreamsFailureSettlement>,
-): ResultType<T, CapturedRedisStreamsFailure> {
-  return result.mapError((settle) => settle());
+function redisStreamsFailureError(failure: RedisStreamsFailure): Error {
+  const cause = redisStreamsFailureCause(failure);
+  return Result.try({
+    try: () => (cause instanceof Error ? cause : new Error("Opaque Redis streams failure")),
+    catch: () => new Error("Opaque Redis streams failure"),
+  }).match({ ok: (error) => error, err: (error) => error });
 }
 
-function ownedRedisStreamsFailure(error: Error): CapturedRedisStreamsFailure {
-  return {
-    kind: "ordinary",
-    restoreCause: () => error,
-    error,
-    closedConnection: false,
-  };
+function ownedRedisStreamsFailure(error: Error): RedisStreamsFailure {
+  return { kind: "failure", restoreCause: () => error };
 }
 
 function disconnectRedisClient(redis: Redis | null): void {
   redis?.disconnect();
 }
 
-function redisStreamsOutcome<T, E>(
-  result: ResultType<T, E>,
-): { readonly kind: "ok"; readonly value: T } | { readonly kind: "error"; readonly error: E } {
-  return result.match<
-    { readonly kind: "ok"; readonly value: T } | { readonly kind: "error"; readonly error: E }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
-}
-
-function isClosedRedisConnectionFailure(failure: CapturedRedisStreamsFailure): boolean {
-  return failure.kind === "ordinary" && failure.closedConnection;
+function isClosedRedisConnectionFailure(failure: RedisStreamsFailure): boolean {
+  if (failure.kind === "panic") return false;
+  const error = redisStreamsFailureError(failure);
+  return Result.try({
+    try: () => error.name === "Error" && error.message === "Connection is closed.",
+    catch: () => false,
+  }).match({ ok: (closed) => closed, err: () => false });
 }
 
 const XADD_WITH_EXPIRY_SCRIPT = `
@@ -216,16 +181,6 @@ if claim ~= ARGV[1] then return "fenced" end
 if redis.call("EXISTS", KEYS[2]) == 1 then return "marker-present" end
 redis.call("DEL", KEYS[1])
 return "abandoned"
-`;
-
-const READ_OUTPUT_STREAM_EXPIRY_SCRIPT = `
-local expires_at = redis.call("PEXPIRETIME", KEYS[1])
-if expires_at == -2 then return {"absent"} end
-if expires_at == -1 then return {"uncertain"} end
-local server_time = redis.call("TIME")
-local server_now = (tonumber(server_time[1]) * 1000) + math.floor(tonumber(server_time[2]) / 1000)
-if expires_at <= server_now then return {"absent"} end
-return {"present", tostring(expires_at)}
 `;
 
 const TRIM_ACKNOWLEDGED_PREFIX_SCRIPT = `
@@ -587,16 +542,9 @@ async function captureRedisPendingSummary(
       oldestIdleMs: oldest.value.oldestIdleMs,
     });
   };
-  const inspected = settleRedisStreamsCapture(
-    await Result.tryPromise({
-      try: inspectPending,
-      catch: captureRedisStreamsFailure,
-    }),
-  );
-  const outcome = redisStreamsOutcome(inspected);
-  if (outcome.kind === "ok") return outcome.value;
-  const cause =
-    outcome.error.kind === "ordinary" ? outcome.error.error.message : outcome.error.panic.message;
+  const inspected = await settlePromiseResult(inspectPending);
+  if (inspected.kind === "value") return inspected.value;
+  const cause = redisStreamsFailureError(inspected).message;
   return Result.err(
     new RedisPendingInspectionFailed({
       message: `Redis pending inspection failed: ${cause}`,
@@ -805,19 +753,8 @@ function decodeRedisFields(fields: unknown): RedisFieldsDecodeResult {
 }
 
 function decodeSuperJson(value: string): SuperJsonDecodeResult {
-  const captured = settleRedisStreamsCapture(
-    Result.try({
-      try: () => {
-        const decoded = SuperJSON.parse(value);
-        return () => decoded;
-      },
-      catch: captureRedisStreamsFailure,
-    }),
-  );
-  return captured.match<SuperJsonDecodeResult>({
-    ok: (restore) => ({ status: "ok", value: restore() }),
-    err: () => ({ status: "error" }),
-  });
+  const parsed = settleSyncResult(() => SuperJSON.parse(value));
+  return parsed.kind === "value" ? { status: "ok", value: parsed.value } : { status: "error" };
 }
 
 function decodeMessage(
@@ -991,23 +928,13 @@ async function ensureGroup(options: {
     });
     return Result.ok(true);
   };
-  const created = settleRedisStreamsCapture(
-    await Result.tryPromise({
-      try: createGroup,
-      catch: captureRedisStreamsFailure,
-    }),
+  const created = await settlePromiseResult(createGroup);
+  if (created.kind === "value") return created.value;
+  if (created.kind === "panic") throw created.panic;
+  const msg = opaqueErrorMessage(
+    redisStreamsFailureError(created),
+    "Redis consumer-group initialization failed",
   );
-  const outcome = redisStreamsOutcome(created);
-  if (outcome.kind === "ok") return outcome.value;
-  if (outcome.error.kind === "panic") throw outcome.error.panic;
-  const failure = outcome.error;
-  const msg = Result.try({
-    try: () => errorMessage(failure.error),
-    catch: () => "Redis consumer-group initialization failed",
-  }).match({
-    ok: (message) => message,
-    err: () => "Redis consumer-group initialization failed",
-  });
   if (msg.includes("BUSYGROUP")) {
     options.logger?.debug("consumer group exists", {
       streamKey: options.streamKey,
@@ -1017,7 +944,7 @@ async function ensureGroup(options: {
   }
   return Result.err(
     new RedisConsumerGroupEnsureFailed({
-      cause: failure.restoreCause(),
+      cause: created.restoreCause(),
       streamKey: options.streamKey,
       group: options.group,
       message: "Redis consumer-group initialization failed",
@@ -1212,22 +1139,11 @@ export class RedisStreamsBus implements RawBus {
   }
 
   private async captureAcknowledgedTrim(topic: Topic, streamKey: string): Promise<void> {
-    const trimmed = settleRedisStreamsCapture(
-      await Result.tryPromise({
-        try: () => this.trimAcknowledgedPrefix(topic, streamKey),
-        catch: captureRedisStreamsFailure,
-      }),
-    );
-    trimmed.match({
-      ok: () => undefined,
-      err: (failure) => {
-        if (failure.kind === "panic") {
-          if (this.acknowledgedTrimPanic === null) this.acknowledgedTrimPanic = failure.panic;
-          return;
-        }
-        this.logger.error("event_bus.trim_failed", { topic }, failure.error);
-      },
-    });
+    const trimmed = await settlePromiseResult(() => this.trimAcknowledgedPrefix(topic, streamKey));
+    if (trimmed.kind === "panic") this.acknowledgedTrimPanic ??= trimmed.panic;
+    if (trimmed.kind === "failure") {
+      this.logger.error("event_bus.trim_failed", { topic }, redisStreamsFailureError(trimmed));
+    }
   }
 
   async flushPendingTrims(): Promise<void> {
@@ -1485,29 +1401,6 @@ export class RedisStreamsBus implements RawBus {
     );
   }
 
-  async readOutputStreamExpiry(topic: Topic): Promise<import("./types").RawOutputStreamExpiry> {
-    const observed = await this.redis.eval(
-      READ_OUTPUT_STREAM_EXPIRY_SCRIPT,
-      1,
-      this.streamKey(topic),
-    );
-    if (!Array.isArray(observed) || observed.length < 1 || observed.length > 2) {
-      return { kind: "uncertain", reason: "invalid-transport-response" };
-    }
-    if (observed.length === 1 && observed[0] === "absent") return { kind: "absent" };
-    if (observed.length === 1 && observed[0] === "uncertain") {
-      return { kind: "uncertain", reason: "stream-has-no-expiry" };
-    }
-    const expiresAt =
-      observed[0] === "present" && typeof observed[1] === "string"
-        ? Number.parseInt(observed[1], 10)
-        : Number.NaN;
-    if (!Number.isSafeInteger(expiresAt) || expiresAt < 0) {
-      return { kind: "uncertain", reason: "invalid-transport-response" };
-    }
-    return { kind: "present", expiresAt };
-  }
-
   async fetch(topic: Topic, opts: FetchOptions) {
     const streamKey = this.streamKey(topic);
     const limit = opts.limit ?? DEFAULT_MAX_MESSAGES;
@@ -1609,7 +1502,7 @@ export class RedisStreamsBus implements RawBus {
     let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
     let maintenanceCursor = "0";
     let maintenancePending: Promise<void> | undefined;
-    let maintenanceFailure: CapturedRedisStreamsFailure | undefined;
+    let maintenanceFailure: RedisStreamsFailure | undefined;
     const maintainSubscription = async (): Promise<void> => {
       const response = decodeSubscriptionMaintenance(
         await this.redis.eval(
@@ -1657,22 +1550,17 @@ export class RedisStreamsBus implements RawBus {
     };
     const tickMaintenance = (): void => {
       if (maintenancePending || abortController.signal.aborted) return;
-      maintenancePending = Result.tryPromise({
-        try: maintainSubscription,
-        catch: captureRedisStreamsFailure,
-      }).then(async (captured) => {
-        const failure = settleRedisStreamsCapture(captured).match({
-          ok: () => undefined,
-          err: (error) => error,
-        });
+      maintenancePending = settlePromiseResult(maintainSubscription).then(async (maintained) => {
         maintenancePending = undefined;
-        if (!failure) return;
+        if (maintained.kind === "value") return;
         abortController.abort();
         releaseUnhealthy = true;
         subRedis.disconnect();
-        maintenanceFailure = failure;
+        maintenanceFailure = maintained;
         this.logger.error("event_bus.subscription_maintenance_failed", { topic });
-        if (failure.kind === "panic") await reportFatal(failure.panic, "0-0", "delivery-action");
+        if (maintained.kind === "panic") {
+          await reportFatal(maintained.panic, "0-0", "delivery-action");
+        }
       });
     };
     const ephemeral = opts.mode !== "tail" && Boolean(opts.ephemeral);
@@ -1746,77 +1634,43 @@ export class RedisStreamsBus implements RawBus {
       }
       return Result.ok(undefined);
     };
-    const cleanupFailedInitialization = async (): Promise<
-      CapturedRedisStreamsFailure | undefined
-    > => {
+    const cleanupFailedInitialization = async (): Promise<RedisStreamsFailure | undefined> => {
       const rollbackCreatedGroup = async (
         physicalGroup: string,
-      ): Promise<CapturedRedisStreamsFailure | undefined> => {
-        const destroyed = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: async (): Promise<boolean> =>
-              (await subRedis.xgroup("DESTROY", streamKey, physicalGroup)) === 1,
-            catch: captureRedisStreamsFailure,
-          }),
+      ): Promise<RedisStreamsFailure | undefined> => {
+        const destroyed = await settlePromiseResult(
+          async (): Promise<boolean> =>
+            (await subRedis.xgroup("DESTROY", streamKey, physicalGroup)) === 1,
         );
-        return destroyed.match<CapturedRedisStreamsFailure | undefined>({
-          ok: (removed) => {
-            if (removed) {
-              createdGroup = false;
-              return undefined;
-            }
-            return ownedRedisStreamsFailure(
-              new Error(
-                "Redis XGROUP DESTROY returned an invalid initialization rollback response",
-              ),
-            );
-          },
-          err: (failure) => failure,
-        });
+        if (destroyed.kind !== "value") return destroyed;
+        if (!destroyed.value) {
+          return ownedRedisStreamsFailure(
+            new Error("Redis XGROUP DESTROY returned an invalid initialization rollback response"),
+          );
+        }
+        createdGroup = false;
+        return undefined;
       };
       clearInterval(maintenanceTimer);
       await maintenancePending;
       const rolledBack =
         ephemeral && createdGroup && group !== null ? await rollbackCreatedGroup(group) : undefined;
-      const disconnected = settleRedisStreamsCapture(
-        Result.try({
-          try: () => disconnectRedisClient(managedRedisClient),
-          catch: captureRedisStreamsFailure,
-        }),
-      ).match<CapturedRedisStreamsFailure | undefined>({
-        ok: () => undefined,
-        err: (failure) => failure,
-      });
-      const released = await Result.tryPromise({
-        try: () => lease.release({ unhealthy: true }),
-        catch: captureRedisStreamsFailure,
-      }).then((result) =>
-        settleRedisStreamsCapture(result).match<CapturedRedisStreamsFailure | undefined>({
-          ok: () => undefined,
-          err: (failure) => failure,
-        }),
+      const disconnected = settleSyncResult(() => disconnectRedisClient(managedRedisClient));
+      const released = await settlePromiseResult(() => lease.release({ unhealthy: true }));
+      const attempts = [rolledBack, disconnected, released];
+      return (
+        attempts.find((attempt) => attempt?.kind === "panic") ??
+        attempts.find((attempt) => attempt?.kind === "failure")
       );
-      if (rolledBack?.kind === "panic") return rolledBack;
-      if (disconnected?.kind === "panic") return disconnected;
-      if (released?.kind === "panic") return released;
-      return rolledBack ?? disconnected ?? released;
     };
-    const initialized = settleRedisStreamsCapture(
-      await Result.tryPromise({
-        try: initializeDelivery,
-        catch: captureRedisStreamsFailure,
-      }),
-    );
-    if (initialized.isErr()) {
-      const capturedInitializeFailure = initialized.error;
+    const initialized = await settlePromiseResult(initializeDelivery);
+    if (initialized.kind !== "value") {
       const cleanupFailure = await cleanupFailedInitialization();
-      if (capturedInitializeFailure.kind === "panic") {
-        return signalEventBusPanic(capturedInitializeFailure.panic);
-      }
+      if (initialized.kind === "panic") return signalEventBusPanic(initialized.panic);
       if (cleanupFailure?.kind === "panic") return signalEventBusPanic(cleanupFailure.panic);
       return Result.err(
         new EventDeliveryStartFailed({
-          cause: capturedInitializeFailure.restoreCause(),
+          cause: initialized.restoreCause(),
           topic,
           message: "Failed to initialize Redis delivery",
         }),
@@ -1835,17 +1689,8 @@ export class RedisStreamsBus implements RawBus {
       phase: "handler" | "dead-letter" | "delivery-action",
     ): Promise<void> => {
       const report = async () => dependencies.reportFatal?.report(cause, { topic, cursor, phase });
-      const reported = settleRedisStreamsCapture(
-        await Result.tryPromise({
-          try: report,
-          catch: captureRedisStreamsFailure,
-        }),
-      );
-      const reportFailure = reported.match({
-        ok: () => undefined,
-        err: (failure) => failure,
-      });
-      if (reportFailure) {
+      const reported = await settlePromiseResult(report);
+      if (reported.kind !== "value") {
         dependencies.logger?.error("event_bus.fatal_report_failed", {
           topic,
           cursor,
@@ -1854,7 +1699,7 @@ export class RedisStreamsBus implements RawBus {
         this.logger.error(
           "event_bus.fatal_report_failed",
           { topic, cursor, phase },
-          reportFailure.kind === "panic" ? reportFailure.panic : reportFailure.restoreCause(),
+          redisStreamsFailureCause(reported),
         );
       }
     };
@@ -1882,24 +1727,13 @@ export class RedisStreamsBus implements RawBus {
             evidence: entry.evidence,
           }),
         );
-      const handled = settleRedisStreamsCapture(
-        await Result.tryPromise({
-          try: invokeTailHandler,
-          catch: captureRedisStreamsFailure,
-        }),
-      );
-      const handlerOutcome = redisStreamsOutcome(handled);
-      if (handlerOutcome.kind === "error") {
-        const handlerFailure = handlerOutcome.error;
-        const phase = handlerFailure.kind === "panic" ? "delivery-action" : "handler";
-        const cause =
-          handlerFailure.kind === "panic" ? handlerFailure.panic : handlerFailure.restoreCause();
-        await reportFatal(cause, id, phase);
-        throw handlerFailure.kind === "panic"
-          ? handlerFailure.panic
-          : handlerFailure.restoreCause();
+      const handled = await settlePromiseResult(invokeTailHandler);
+      if (handled.kind !== "value") {
+        const phase = handled.kind === "panic" ? "delivery-action" : "handler";
+        await reportFatal(redisStreamsFailureCause(handled), id, phase);
+        throw redisStreamsFailureCause(handled);
       }
-      const action = handlerOutcome.value;
+      const action = handled.value;
 
       switch (action.disposition) {
         case "commit":
@@ -1956,25 +1790,12 @@ export class RedisStreamsBus implements RawBus {
                   }),
                 ),
               );
-            const deadLettered = settleRedisStreamsCapture(
-              await Result.tryPromise({
-                try: acceptDeadLetter,
-                catch: captureRedisStreamsFailure,
-              }),
-            );
-            const deadLetterOutcome = redisStreamsOutcome(deadLettered);
-            if (deadLetterOutcome.kind === "error") {
-              const deadLetterFailure = deadLetterOutcome.error;
-              const cause =
-                deadLetterFailure.kind === "panic"
-                  ? deadLetterFailure.panic
-                  : deadLetterFailure.restoreCause();
-              await reportFatal(cause, id, "dead-letter");
-              throw deadLetterFailure.kind === "panic"
-                ? deadLetterFailure.panic
-                : deadLetterFailure.restoreCause();
+            const deadLettered = await settlePromiseResult(acceptDeadLetter);
+            if (deadLettered.kind !== "value") {
+              await reportFatal(redisStreamsFailureCause(deadLettered), id, "dead-letter");
+              throw redisStreamsFailureCause(deadLettered);
             }
-            accepted = deadLetterOutcome.value;
+            accepted = deadLettered.value;
           }
 
           return accepted.match<EntryHandlingResult>({
@@ -2022,33 +1843,28 @@ export class RedisStreamsBus implements RawBus {
       }
       let cursor = redisIdForOptionalOffset(opts.offset);
       while (!abortController.signal.aborted) {
-        const read = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: () =>
-              subRedis.xread(
-                "COUNT",
-                String(tailMaxMessages),
-                "BLOCK",
-                String(blockMs),
-                "STREAMS",
-                streamKey,
-                cursor,
-              ),
-            catch: captureRedisStreamsFailure,
-          }),
+        const read = await settlePromiseResult(() =>
+          subRedis.xread(
+            "COUNT",
+            String(tailMaxMessages),
+            "BLOCK",
+            String(blockMs),
+            "STREAMS",
+            streamKey,
+            cursor,
+          ),
         );
-        if (read.isErr()) {
-          const readError = read.error;
-          if (readError.kind === "panic") throw readError.panic;
+        if (read.kind !== "value") {
+          if (read.kind === "panic") throw read.panic;
           if (
             disconnectOnStop &&
             abortController.signal.aborted &&
-            isClosedRedisConnectionFailure(readError)
+            isClosedRedisConnectionFailure(read)
           ) {
             return Result.ok(undefined);
           }
           releaseUnhealthy = true;
-          return Result.err(readFailure(readError.restoreCause(), cursor));
+          return Result.err(readFailure(read.restoreCause(), cursor));
         }
         const response: unknown = read.value;
 
@@ -2101,24 +1917,18 @@ export class RedisStreamsBus implements RawBus {
         cursor: Cursor | undefined,
         message: string,
       ): Promise<CapturedTransport<T>> => {
-        const captured = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: operation,
-            catch: captureRedisStreamsFailure,
-          }),
-        );
-        const outcome = redisStreamsOutcome(captured);
-        if (outcome.kind === "ok") return { status: "ok", value: outcome.value };
-        if (outcome.error.kind === "panic") throw outcome.error.panic;
+        const outcome = await settlePromiseResult(operation);
+        if (outcome.kind === "value") return { status: "ok", value: outcome.value };
+        if (outcome.kind === "panic") throw outcome.panic;
         const error = new EventDeliveryTransportFailed({
-          cause: outcome.error.restoreCause(),
+          cause: outcome.restoreCause(),
           operation: operationName,
           topic,
           cursor,
           message,
         });
         // Stop disconnects the managed client to unblock commands. Only that closure is normal shutdown.
-        if (abortController.signal.aborted && isClosedRedisConnectionFailure(outcome.error)) {
+        if (abortController.signal.aborted && isClosedRedisConnectionFailure(outcome)) {
           shutdownTransportFailure = error;
         }
         return { status: "error", error };
@@ -2129,7 +1939,7 @@ export class RedisStreamsBus implements RawBus {
         | { readonly kind: "stale" }
         | {
             readonly kind: "error";
-            readonly failure: CapturedRedisStreamsFailure;
+            readonly failure: RedisStreamsFailure;
           };
       const startLeaseHeartbeat = (id: Cursor, initialLease: ManagedLease) => {
         const attemptController = new AbortController();
@@ -2154,18 +1964,12 @@ export class RedisStreamsBus implements RawBus {
           timer = setTimeout(() => {
             timer = null;
             heartbeatTask = (async () => {
-              const heartbeated = settleRedisStreamsCapture(
-                await Result.tryPromise({
-                  try: () => managed.heartbeat(id, lease),
-                  catch: captureRedisStreamsFailure,
-                }),
-              );
-              const heartbeatOutcome = redisStreamsOutcome(heartbeated);
-              if (heartbeatOutcome.kind === "error") {
-                lose({ kind: "error", failure: heartbeatOutcome.error });
+              const heartbeated = await settlePromiseResult(() => managed.heartbeat(id, lease));
+              if (heartbeated.kind !== "value") {
+                lose({ kind: "error", failure: heartbeated });
                 return;
               }
-              const heartbeat = heartbeatOutcome.value;
+              const heartbeat = heartbeated.value;
               if (heartbeat.status === "stale") {
                 lose({ kind: "stale" });
                 return;
@@ -2245,15 +2049,6 @@ export class RedisStreamsBus implements RawBus {
         reason: EventDeadLetterReason,
       ): Promise<EntryHandlingResult> => {
         const scope = startLeaseHeartbeat(entry.id, lease);
-        type Preparation =
-          | {
-              readonly status: "prepared";
-              readonly material: ManagedTerminalMaterial;
-            }
-          | {
-              readonly status: "failed";
-              readonly failure: CapturedRedisStreamsFailure;
-            };
         const deadLetter = dependencies.deadLetter;
         const prepareDeadLetter = async (): Promise<ManagedTerminalMaterial> => {
           const recordedAt = await deadLetter!.serverTimeMs();
@@ -2269,46 +2064,24 @@ export class RedisStreamsBus implements RawBus {
           });
           return await deadLetter!.prepare(record);
         };
-        const preparation: Promise<Preparation> = deadLetter
-          ? Result.tryPromise({
-              try: prepareDeadLetter,
-              catch: captureRedisStreamsFailure,
-            }).then((prepared) =>
-              settleRedisStreamsCapture(prepared).match({
-                ok: (material): Preparation => ({
-                  status: "prepared",
-                  material,
-                }),
-                err: (failure): Preparation => ({
-                  status: "failed",
-                  failure,
-                }),
-              }),
-            )
-          : Promise.resolve({
-              status: "failed",
-              failure: ownedRedisStreamsFailure(
-                new Error("No event dead-letter adapter is configured"),
-              ),
-            });
+        const preparation: Promise<CapturedSettlement<ManagedTerminalMaterial>> = deadLetter
+          ? settlePromiseResult(prepareDeadLetter)
+          : Promise.resolve(
+              ownedRedisStreamsFailure(new Error("No event dead-letter adapter is configured")),
+            );
         const completed = await Promise.race([
           preparation,
-          scope.loss.then(
-            (lost): Preparation | { readonly status: "lease-lost"; loss: LeaseLoss } => ({
-              status: "lease-lost",
-              loss: lost,
-            }),
-          ),
+          scope.loss.then((loss) => ({ kind: "lease-lost" as const, loss })),
         ]);
         await scope.close();
         const currentLoss = scope.currentLoss();
         if (currentLoss !== null) return handleLeaseLoss(entry.id, currentLoss);
-        if (completed.status === "lease-lost") return handleLeaseLoss(entry.id, completed.loss);
-        if (completed.status === "failed") {
-          if (completed.failure.kind === "panic") {
-            await reportFatal(completed.failure.panic, entry.id, "dead-letter");
-            throw completed.failure.panic;
-          }
+        if (completed.kind === "lease-lost") return handleLeaseLoss(entry.id, completed.loss);
+        if (completed.kind === "panic") {
+          await reportFatal(completed.panic, entry.id, "dead-letter");
+          throw completed.panic;
+        }
+        if (completed.kind === "failure") {
           dependencies.logger?.error("event_bus.dead_letter_failed", {
             topic,
             cursor: entry.id,
@@ -2317,7 +2090,7 @@ export class RedisStreamsBus implements RawBus {
           return {
             status: "transport-error",
             error: new EventDeliveryTransportFailed({
-              cause: completed.failure.restoreCause(),
+              cause: completed.restoreCause(),
               operation: "ack",
               topic,
               cursor: entry.id,
@@ -2328,29 +2101,23 @@ export class RedisStreamsBus implements RawBus {
         if (abortController.signal.aborted) return { status: "advance" };
 
         const finalizeDeadLetter = async (): Promise<EntryHandlingResult> => {
-          const staged = await managed.stageTerminal(entry.id, lease, completed.material);
+          const staged = await managed.stageTerminal(entry.id, lease, completed.value);
           if (staged.status === "stale") return { status: "advance" };
           const finalized = await managed.finalizeTerminal(entry.id, lease);
           if (finalized.status === "stale") return { status: "advance" };
           this.scheduleAcknowledgedTrim(topic, streamKey);
           return { status: "advance" };
         };
-        const finalized = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: finalizeDeadLetter,
-            catch: captureRedisStreamsFailure,
-          }),
-        );
-        const finalizeOutcome = redisStreamsOutcome(finalized);
-        if (finalizeOutcome.kind === "error") {
-          if (finalizeOutcome.error.kind === "panic") {
-            await reportFatal(finalizeOutcome.error.panic, entry.id, "dead-letter");
-            throw finalizeOutcome.error.panic;
-          }
+        const finalized = await settlePromiseResult(finalizeDeadLetter);
+        if (finalized.kind === "panic") {
+          await reportFatal(finalized.panic, entry.id, "dead-letter");
+          throw finalized.panic;
+        }
+        if (finalized.kind === "failure") {
           return {
             status: "transport-error",
             error: new EventDeliveryTransportFailed({
-              cause: finalizeOutcome.error.restoreCause(),
+              cause: finalized.restoreCause(),
               operation: "ack",
               topic,
               cursor: entry.id,
@@ -2358,7 +2125,7 @@ export class RedisStreamsBus implements RawBus {
             }),
           };
         }
-        return finalizeOutcome.value;
+        return finalized.value;
       };
 
       const beginDeadLetterManaged = async (
@@ -2386,12 +2153,6 @@ export class RedisStreamsBus implements RawBus {
         const scope = startLeaseHeartbeat(entry.id, lease);
         const held = { id: entry.id, lease, finished: false };
         heldEntry = held;
-        type HandlerCompletion =
-          | { readonly status: "action"; readonly action: RawDeliveryAction }
-          | {
-              readonly status: "defect";
-              readonly failure: CapturedRedisStreamsFailure;
-            };
         const invokeHandler = async (): Promise<RawDeliveryAction> =>
           deliveryAction(
             await handler(entry.message, {
@@ -2404,47 +2165,27 @@ export class RedisStreamsBus implements RawBus {
               signal: scope.signal,
             }),
           );
-        const handlerCompletion: Promise<HandlerCompletion> = Result.tryPromise({
-          try: invokeHandler,
-          catch: captureRedisStreamsFailure,
-        }).then(async (invoked) =>
-          settleRedisStreamsCapture(invoked).match<Promise<HandlerCompletion>>({
-            ok: async (action) => {
-              held.finished = action.disposition === "commit" && !scope.signal.aborted;
-              return { status: "action", action };
-            },
-            err: async (failure) => {
-              const phase = failure.kind === "panic" ? "delivery-action" : "handler";
-              await reportFatal(
-                failure.kind === "panic" ? failure.panic : failure.restoreCause(),
-                entry.id,
-                phase,
-              );
-              return { status: "defect", failure };
-            },
-          }),
-        );
+        const completeHandler = async (): Promise<CapturedSettlement<RawDeliveryAction>> => {
+          const invoked = await settlePromiseResult(invokeHandler);
+          if (invoked.kind === "value") {
+            held.finished = invoked.value.disposition === "commit" && !scope.signal.aborted;
+            return invoked;
+          }
+          const phase = invoked.kind === "panic" ? "delivery-action" : "handler";
+          await reportFatal(redisStreamsFailureCause(invoked), entry.id, phase);
+          return invoked;
+        };
         const completed = await Promise.race([
-          handlerCompletion,
-          scope.loss.then(
-            (lost): HandlerCompletion | { readonly status: "lease-lost"; loss: LeaseLoss } => ({
-              status: "lease-lost",
-              loss: lost,
-            }),
-          ),
+          completeHandler(),
+          scope.loss.then((loss) => ({ kind: "lease-lost" as const, loss })),
         ]);
         await scope.close();
         const currentLoss = scope.currentLoss();
         if (currentLoss !== null) return handleLeaseLoss(entry.id, currentLoss);
-        if (completed.status === "lease-lost") return handleLeaseLoss(entry.id, completed.loss);
-        if (completed.status === "defect") {
-          if (completed.failure.kind === "panic") {
-            throw completed.failure.panic;
-          }
-          throw completed.failure.restoreCause();
-        }
+        if (completed.kind === "lease-lost") return handleLeaseLoss(entry.id, completed.loss);
+        if (completed.kind !== "value") throw redisStreamsFailureCause(completed);
         if (abortController.signal.aborted) return { status: "advance" };
-        const action = completed.action;
+        const action = completed.value;
 
         switch (action.disposition) {
           case "commit": {
@@ -2460,19 +2201,13 @@ export class RedisStreamsBus implements RawBus {
             if (committed.value.status !== "committed") return { status: "advance" };
             this.scheduleAcknowledgedTrim(topic, streamKey);
             if (action.observePostCommit === undefined) return { status: "advance" };
-            const observed = settleRedisStreamsCapture(
-              await Result.tryPromise({
-                try: action.observePostCommit,
-                catch: captureRedisStreamsFailure,
-              }),
-            );
-            if (observed.isErr()) {
-              const failure = observed.error;
-              if (failure.kind === "panic") throw failure.panic;
+            const observed = await settlePromiseResult(action.observePostCommit);
+            if (observed.kind === "panic") throw observed.panic;
+            if (observed.kind === "failure") {
               return {
                 status: "post-commit-error",
                 error: new EventPostCommitObservationFailed({
-                  cause: failure.restoreCause(),
+                  cause: observed.restoreCause(),
                   topic,
                   cursor: entry.id,
                   message: "Post-commit observation failed",
@@ -2657,40 +2392,35 @@ export class RedisStreamsBus implements RawBus {
         if (recoveryHandled && (ordered || ++recoveryBatchSize < 64)) continue;
         recoveryBatchSize = 0;
 
-        const read = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: () =>
-              subRedis.xreadgroup(
-                "GROUP",
-                physicalGroup,
-                durableConsumerId,
-                "COUNT",
-                "1",
-                "BLOCK",
-                String(blockMs),
-                "STREAMS",
-                streamKey,
-                ">",
-              ),
-            catch: captureRedisStreamsFailure,
-          }),
+        const read = await settlePromiseResult(() =>
+          subRedis.xreadgroup(
+            "GROUP",
+            physicalGroup,
+            durableConsumerId,
+            "COUNT",
+            "1",
+            "BLOCK",
+            String(blockMs),
+            "STREAMS",
+            streamKey,
+            ">",
+          ),
         );
-        if (read.isErr()) {
-          const readError = read.error;
+        if (read.kind !== "value") {
           if (maintenanceFailure) {
             if (maintenanceFailure.kind === "panic") throw maintenanceFailure.panic;
             return Result.err(readFailure(maintenanceFailure.restoreCause()));
           }
-          if (readError.kind === "panic") throw readError.panic;
+          if (read.kind === "panic") throw read.panic;
           if (
             disconnectOnStop &&
             abortController.signal.aborted &&
-            isClosedRedisConnectionFailure(readError)
+            isClosedRedisConnectionFailure(read)
           ) {
             return Result.ok(undefined);
           }
           releaseUnhealthy = true;
-          return Result.err(readFailure(readError.restoreCause()));
+          return Result.err(readFailure(read.restoreCause()));
         }
         const response: unknown = read.value;
 
@@ -2730,58 +2460,29 @@ export class RedisStreamsBus implements RawBus {
       });
     };
 
-    type CleanupAttempt =
-      | { readonly status: "ok" }
-      | {
-          readonly status: "error";
-          readonly failure: CapturedRedisStreamsFailure;
-        };
-    let leaseCleanup: Promise<CleanupAttempt> | null = null;
-    const cleanupLease = (): Promise<CleanupAttempt> => {
+    let leaseCleanup: Promise<CapturedSettlement<void>> | null = null;
+    const cleanupLease = (): Promise<CapturedSettlement<void>> => {
       const releaseLease = async (): Promise<void> => {
         managedRedisClient?.disconnect();
         await lease.release({
           unhealthy: disconnectOnStop || releaseUnhealthy,
         });
       };
-      leaseCleanup ??= Result.tryPromise({
-        try: releaseLease,
-        catch: captureRedisStreamsFailure,
-      }).then((released) =>
-        settleRedisStreamsCapture(released).match({
-          ok: (): CleanupAttempt => ({ status: "ok" }),
-          err: (failure): CleanupAttempt => ({
-            status: "error",
-            failure,
-          }),
-        }),
-      );
+      leaseCleanup ??= settlePromiseResult(releaseLease);
       return leaseCleanup;
     };
 
-    type LoopCompletion =
-      | { readonly status: "completed" }
-      | {
-          readonly status: "defect";
-          readonly failure: CapturedRedisStreamsFailure;
-        };
-    let settleLoopCompletion!: (completion: LoopCompletion) => void;
-    const loopCompletion = new Promise<LoopCompletion>((resolve) => {
-      settleLoopCompletion = resolve;
-    });
     const running: Promise<ResultType<void, EventDeliveryDoneError>> = runLoop()
       .finally(async () => {
         await cleanupLease();
       })
       .then(async (loopResult) => {
         const released = await cleanupLease();
-        if (released.status === "error") {
-          if (released.failure.kind === "panic") {
-            return signalEventBusPanic(released.failure.panic);
-          }
+        if (released.kind === "panic") return signalEventBusPanic(released.panic);
+        if (released.kind === "failure") {
           return Result.err(
             new EventDeliveryTransportFailed({
-              cause: released.failure.restoreCause(),
+              cause: released.restoreCause(),
               operation: "cleanup",
               topic,
               message: "Redis delivery lease cleanup failed",
@@ -2790,15 +2491,7 @@ export class RedisStreamsBus implements RawBus {
         }
         return loopResult;
       });
-    void Result.tryPromise({
-      try: () => running,
-      catch: captureRedisStreamsFailure,
-    }).then((captured) => {
-      settleRedisStreamsCapture(captured).match({
-        ok: () => settleLoopCompletion({ status: "completed" }),
-        err: (failure) => settleLoopCompletion({ status: "defect", failure }),
-      });
-    });
+    const loopCompletion = settlePromiseResult(() => running);
 
     // Uses the shared connection, because the delivery connection is closed by now and its last
     // command may have lost its reply.
@@ -2815,8 +2508,8 @@ export class RedisStreamsBus implements RawBus {
       await managed.endLeases("own");
     };
 
-    const cleanupGroup = async (): Promise<CleanupAttempt> => {
-      const cleanGroup = async (): Promise<CleanupAttempt> => {
+    const cleanupGroup = async (): Promise<RedisStreamsFailure | undefined> => {
+      const cleanGroup = async (): Promise<RedisStreamsFailure | undefined> => {
         clearInterval(maintenanceTimer);
         await maintenancePending;
         if (ordered && group && consumerId) await releaseHeldEntry(group, consumerId);
@@ -2826,12 +2519,9 @@ export class RedisStreamsBus implements RawBus {
             if (!ephemeralGroupDestroyed) {
               const destroyed = await this.redis.xgroup("DESTROY", streamKey, group);
               if (destroyed !== 1) {
-                return {
-                  status: "error",
-                  failure: ownedRedisStreamsFailure(
-                    new Error("Redis XGROUP DESTROY returned an invalid cleanup response"),
-                  ),
-                };
+                return ownedRedisStreamsFailure(
+                  new Error("Redis XGROUP DESTROY returned an invalid cleanup response"),
+                );
               }
               ephemeralGroupDestroyed = true;
             }
@@ -2854,39 +2544,22 @@ export class RedisStreamsBus implements RawBus {
             )) as unknown;
             const pendingPresence = decodeRedisCleanupPendingPresence(pending);
             if (pendingPresence.status === "error") {
-              return {
-                status: "error",
-                failure: ownedRedisStreamsFailure(new Error(pendingPresence.message)),
-              };
+              return ownedRedisStreamsFailure(new Error(pendingPresence.message));
             }
             if (!pendingPresence.value.hasPendingEntries) {
               const removed = await this.redis.xgroup("DELCONSUMER", streamKey, group, consumerId);
               if (typeof removed !== "number" || !isRedisCount(removed)) {
-                return {
-                  status: "error",
-                  failure: ownedRedisStreamsFailure(
-                    new Error("Redis XGROUP DELCONSUMER returned an invalid cleanup response"),
-                  ),
-                };
+                return ownedRedisStreamsFailure(
+                  new Error("Redis XGROUP DELCONSUMER returned an invalid cleanup response"),
+                );
               }
             }
           }
         }
-        return { status: "ok" };
+        return undefined;
       };
-      const cleaned = settleRedisStreamsCapture(
-        await Result.tryPromise({
-          try: cleanGroup,
-          catch: captureRedisStreamsFailure,
-        }),
-      );
-      return cleaned.match<CleanupAttempt>({
-        ok: (result) => result,
-        err: (failure) => ({
-          status: "error",
-          failure,
-        }),
-      });
+      const cleaned = await settlePromiseResult(cleanGroup);
+      return cleaned.kind === "value" ? cleaned.value : cleaned;
     };
 
     let ephemeralGroupDestroyed = false;
@@ -2898,7 +2571,7 @@ export class RedisStreamsBus implements RawBus {
         }
       | {
           readonly kind: "failure";
-          readonly failure: CapturedRedisStreamsFailure;
+          readonly failure: RedisStreamsFailure;
         };
     const stop = async (): Promise<ResultType<void, EventDeliveryStopFailed>> => {
       const previousStop = stopSequence;
@@ -2921,36 +2594,36 @@ export class RedisStreamsBus implements RawBus {
           this.activeSubscriptionStops.delete(stop);
           return { kind: "failure", failure: maintenanceFailure };
         }
-        if (completedLoop.status === "defect") {
+        if (completedLoop.kind !== "value") {
           this.activeSubscriptionStops.delete(stop);
-          return { kind: "failure", failure: completedLoop.failure };
+          return { kind: "failure", failure: completedLoop };
         }
-        if (groupCleanup.status === "error") {
-          if (groupCleanup.failure.kind === "panic") {
-            this.activeSubscriptionStops.delete(stop);
-            return { kind: "failure", failure: groupCleanup.failure };
-          }
+        if (groupCleanup?.kind === "panic") {
+          this.activeSubscriptionStops.delete(stop);
+          return { kind: "failure", failure: groupCleanup };
+        }
+        if (groupCleanup) {
           return {
             kind: "result",
             result: Result.err(
               new EventDeliveryStopFailed({
-                cause: groupCleanup.failure.restoreCause(),
+                cause: groupCleanup.restoreCause(),
                 topic,
                 message: "Redis delivery cleanup failed",
               }),
             ),
           };
         }
-        if (released.status === "error") {
-          if (released.failure.kind === "panic") {
-            this.activeSubscriptionStops.delete(stop);
-            return { kind: "failure", failure: released.failure };
-          }
+        if (released.kind === "panic") {
+          this.activeSubscriptionStops.delete(stop);
+          return { kind: "failure", failure: released };
+        }
+        if (released.kind === "failure") {
           return {
             kind: "result",
             result: Result.err(
               new EventDeliveryStopFailed({
-                cause: released.failure.restoreCause(),
+                cause: released.restoreCause(),
                 topic,
                 message: "Redis delivery lease cleanup failed",
               }),
@@ -2960,37 +2633,31 @@ export class RedisStreamsBus implements RawBus {
         this.activeSubscriptionStops.delete(stop);
         return { kind: "result", result: Result.ok(undefined) };
       };
-      const stopped = settleRedisStreamsCapture(
-        await Result.tryPromise({
-          try: stopDelivery,
-          catch: captureRedisStreamsFailure,
-        }),
-      );
+      const stopped = await settlePromiseResult(stopDelivery);
       stopTurn.resolve();
-      const outcome = redisStreamsOutcome(stopped);
-      if (outcome.kind === "error") {
-        if (outcome.error.kind === "panic") return signalEventBusPanic(outcome.error.panic);
+      if (stopped.kind === "panic") return signalEventBusPanic(stopped.panic);
+      if (stopped.kind === "failure") {
         return Result.err(
           new EventDeliveryStopFailed({
-            cause: outcome.error.restoreCause(),
+            cause: stopped.restoreCause(),
             topic,
             message: "Redis delivery stop failed",
           }),
         );
       }
-      if (outcome.value.kind === "failure") {
-        if (outcome.value.failure.kind === "panic") {
-          return signalEventBusPanic(outcome.value.failure.panic);
+      if (stopped.value.kind === "failure") {
+        if (stopped.value.failure.kind === "panic") {
+          return signalEventBusPanic(stopped.value.failure.panic);
         }
         return Result.err(
           new EventDeliveryStopFailed({
-            cause: outcome.value.failure.restoreCause(),
+            cause: stopped.value.failure.restoreCause(),
             topic,
             message: "Redis delivery stopped after a delivery defect",
           }),
         );
       }
-      return outcome.value.result;
+      return stopped.value.result;
     };
     this.activeSubscriptionStops.add(stop);
     return Result.ok({

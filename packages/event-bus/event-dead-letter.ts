@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { Err, Ok, Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
+import { settlePromiseResult } from "@stanley2058/lilac-utils";
 
 import { panic as signalEventBusPanic } from "./redis-managed-delivery";
 import type { RedisMessageDecodeIssue, RedisWireValueEvidence, Topic } from "./types";
@@ -303,49 +304,16 @@ export function createTailEventDeadLetterRecord(options: {
   };
 }
 
-type CapturedDeadLetterAcceptanceFailure =
-  | { readonly kind: "failure"; readonly error: EventDeadLetterAcceptFailed }
-  | { readonly kind: "panic"; readonly panic: Panic };
-
 export async function captureDeadLetterAcceptance(
   operation: () => Promise<EventDeadLetterAcceptance>,
 ): Promise<ResultType<EventDeadLetterAcceptance, EventDeadLetterAcceptFailed>> {
-  const captured = await Result.tryPromise({
-    try: operation,
-    catch: (cause): (() => CapturedDeadLetterAcceptanceFailure) => {
-      return () => {
-        const inspectedPanic = Result.try({
-          try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-          catch: () => undefined,
-        });
-        const panic = inspectedPanic.match({ ok: (value) => value, err: () => undefined });
-        if (panic) return { kind: "panic" as const, panic };
-        return {
-          kind: "failure" as const,
-          error: new EventDeadLetterAcceptFailed({
-            cause,
-            message: "Dead-letter acceptance failed",
-          }),
-        };
-      };
-    },
-  });
-  const outcome = captured
-    .mapError((settle) => settle())
-    .match<
-      | {
-          readonly kind: "result";
-          readonly result: ResultType<EventDeadLetterAcceptance, EventDeadLetterAcceptFailed>;
-        }
-      | { readonly kind: "panic"; readonly panic: Panic }
-    >({
-      ok: (acceptance) => ({ kind: "result", result: Result.ok(acceptance) }),
-      err: (failure) =>
-        failure.kind === "panic" ? failure : { kind: "result", result: Result.err(failure.error) },
-    });
-  if (outcome.kind === "panic") {
-    const failure = outcome;
-    return signalEventBusPanic(failure.panic);
-  }
-  return outcome.result;
+  const outcome = await settlePromiseResult(operation);
+  if (outcome.kind === "value") return Result.ok(outcome.value);
+  if (outcome.kind === "panic") return signalEventBusPanic(outcome.panic);
+  return Result.err(
+    new EventDeadLetterAcceptFailed({
+      cause: outcome.restoreCause(),
+      message: "Dead-letter acceptance failed",
+    }),
+  );
 }

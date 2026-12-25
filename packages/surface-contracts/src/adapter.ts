@@ -25,13 +25,6 @@ export type SurfaceFallbackCapture<T> =
   | { readonly kind: "fallback"; readonly fallback: T }
   | { readonly kind: "panic"; readonly panic: Panic; readonly fallback: T };
 
-export function surfaceExternalFallback<T>(fallback: T): (cause: unknown) => T {
-  return (cause) => {
-    preserveSurfacePanic(cause);
-    return fallback;
-  };
-}
-
 export function settleSurfaceFallback<T, E>(
   result: ResultType<T, SurfaceFallbackCapture<E>>,
 ): ResultType<T, E> {

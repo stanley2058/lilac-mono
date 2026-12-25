@@ -370,13 +370,21 @@ function capabilityError(params: {
 
 const MAX_PLUGIN_EXCEPTION_MESSAGE_LENGTH = 1_000;
 const SENSITIVE_PLUGIN_TEXT_RE =
-  /((?:["'])?(?:authorization|api[_-]?key|client[_-]?secret|token|secret|password|cookie)(?:["'])?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)/giu;
+  /((?:["'])?(?:authorization|api[_-]?key|client[_-]?secret|token|secret|password|cookie)(?:["'])?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:(?:bearer|basic)\s+)?[^\s,;}]+)/giu;
+// "Bearer" and "Basic" also open ordinary phrases such as "Bearer token missing" and "Basic
+// authentication required", so the words after the scheme that carry no credential are kept.
+const BEARER_PLUGIN_TEXT_RE =
+  /\b(bearer)\s+(?!(?:tokens?|auth|authentication|authorization|realm|error)(?![\w.~+/-]))[\w.~+/=-]+/giu;
+const BASIC_PLUGIN_TEXT_RE =
+  /\b([Bb]asic|BASIC)\s+(?![A-Z]?[a-z]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/=]{8,}/gu;
 const CREDENTIAL_PLUGIN_TEXT_RE =
   /\b(?:sk-|xox[baprs]-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}\b/gu;
 
 function redactAndBoundPluginExceptionMessage(value: string): string {
   const redacted = value
     .replace(SENSITIVE_PLUGIN_TEXT_RE, "$1<redacted>")
+    .replace(BEARER_PLUGIN_TEXT_RE, "$1 <redacted>")
+    .replace(BASIC_PLUGIN_TEXT_RE, "$1 <redacted>")
     .replace(CREDENTIAL_PLUGIN_TEXT_RE, "<redacted>");
   if (redacted.length <= MAX_PLUGIN_EXCEPTION_MESSAGE_LENGTH) return redacted;
   return `${redacted.slice(0, MAX_PLUGIN_EXCEPTION_MESSAGE_LENGTH - 3)}...`;

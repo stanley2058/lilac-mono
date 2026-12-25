@@ -308,6 +308,34 @@ export default { meta: { id: "demo-plugin" }, create() { return { level1: [level
     expect(value.getLevel2Items()).toHaveLength(0);
   });
 
+  it("reports plugin directories without a readable package.json and still loads builtins", async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-plugin-runtime-"));
+    const dataDir = path.join(tmpRoot, "data");
+    await fs.mkdir(path.join(dataDir, "plugins", "no-manifest"), { recursive: true });
+    await fs.mkdir(path.join(dataDir, "plugins", "unreadable-manifest", "package.json"), {
+      recursive: true,
+    });
+
+    const value = manager({
+      dataDir,
+      builtinPlugins: [
+        {
+          meta: { id: "builtin" },
+          create: () => ({ level1: [createLevel1Spec("read")] }),
+        },
+      ],
+    });
+    await initManager(value);
+
+    expect(value.getLevel1Items().map((item) => item.name)).toEqual(["read"]);
+    expect(value.getStatuses().map((status) => [status.pluginId, status.state])).toEqual([
+      ["builtin", "loaded"],
+      ["no-manifest", "failed"],
+      ["unreadable-manifest", "failed"],
+    ]);
+    expect((await value.ensureFresh()).status).toBe("ok");
+  });
+
   it("captures synchronous and asynchronous plugin failures into Results/status", async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-plugin-runtime-"));
     const dataDir = path.join(tmpRoot, "data");

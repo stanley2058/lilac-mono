@@ -115,7 +115,6 @@ export function createDurableCoreRequestBus(input: {
       input.transportBus.confirmRequestPublication(claim, expectedStreamId),
     abandonRequestPublicationClaim: (claim) =>
       input.transportBus.abandonRequestPublicationClaim(claim),
-    getOutputStreamExpiry: (requestId) => input.transportBus.getOutputStreamExpiry(requestId),
     subscribeTopic: (topic, opts, handler, deliveryPolicy) =>
       input.transportBus.subscribeTopic(topic, opts, handler, deliveryPolicy),
     fetchTopic: (topic, opts) => input.transportBus.fetchTopic(topic, opts),

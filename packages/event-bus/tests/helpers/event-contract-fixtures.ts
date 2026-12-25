@@ -1,10 +1,12 @@
-import type {
-  DecodedMessage,
-  LilacBus,
-  LilacDataForType,
-  LilacEventType,
-  LilacTopicForType,
-  LilacTopic,
+import {
+  computeCoreLineagePrefixDigestV2,
+  type CoreLineageAtomV2,
+  type DecodedMessage,
+  type LilacBus,
+  type LilacDataForType,
+  type LilacEventType,
+  type LilacTopicForType,
+  type LilacTopic,
 } from "../../index";
 
 export function envelope<TData>(input: {
@@ -111,6 +113,15 @@ const opaqueWireDate = new Date("2026-08-03T12:34:56.789Z");
 export const opaqueRequestRaw = { url: opaqueWireUrl, receivedAt: opaqueWireDate };
 const opaqueAgentContext = { callbackUrl: opaqueWireUrl, createdAt: opaqueWireDate };
 
+const requestMessages = [{ role: "user" as const, content: "hello" }];
+const requestAtom: CoreLineageAtomV2 = {
+  kind: "surface",
+  requestClient: "discord",
+  surfaceId: "discord",
+  sessionId: "channel-1",
+  messageId: "message-1",
+};
+
 export const compatibilityFixtures = [
   compatibilityFixture({
     family: "command-request",
@@ -121,8 +132,22 @@ export const compatibilityFixtures = [
     data: {
       requestDeliveryId: crypto.randomUUID(),
       queue: "prompt",
-      messages: [{ role: "user", content: "hello" }],
-      corePrimaryLineage: undefined,
+      messages: requestMessages,
+      corePrimaryLineage: {
+        state: "complete",
+        lineageVersion: 2,
+        currentCanonicalStart: 0,
+        segments: [
+          {
+            atoms: [requestAtom],
+            canonicalMessages: requestMessages,
+            canonicalStart: 0,
+            canonicalEnd: 1,
+            cumulativeAtomCount: 1,
+            cumulativePrefixDigest: computeCoreLineagePrefixDigestV2([requestAtom]),
+          },
+        ],
+      },
       modelOverride: "openai/gpt-5",
       raw: opaqueRequestRaw,
     },

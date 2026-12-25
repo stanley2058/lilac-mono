@@ -5,7 +5,6 @@ import type {
   PublishOptions,
   PublishReceipt,
   RawClaimedRequestPublishOutcome,
-  RawOutputStreamExpiry,
   RequestPublicationClaim,
   RequestPublicationClaimAbandonment,
   RequestPublicationClaimAcquisition,
@@ -48,8 +47,6 @@ export interface RawBus {
   abandonRequestPublicationClaim?(
     claim: RequestPublicationClaim,
   ): Promise<RequestPublicationClaimAbandonment>;
-
-  readOutputStreamExpiry?(topic: Topic): Promise<RawOutputStreamExpiry>;
 
   /**
    * Subscribe to a topic. The transport owns acknowledgement and applies the

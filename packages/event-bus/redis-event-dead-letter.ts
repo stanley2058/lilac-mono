@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type Redis from "ioredis";
 import SuperJSON from "superjson";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { settleSyncResult } from "@stanley2058/lilac-utils";
 import { z } from "zod";
 import {
   blobRefV1Schema,
@@ -30,21 +31,6 @@ const NONCE_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
 const CIPHERTEXT_VERSION = 1 as const;
 const CIPHERTEXT_ALGORITHM = "aes-256-gcm" as const;
-
-type CapturedDeadLetterFailure =
-  | { readonly kind: "panic"; readonly panic: Panic }
-  | { readonly kind: "ordinary"; readonly cause: unknown };
-
-function captureDeadLetterFailure(cause: unknown): () => CapturedDeadLetterFailure {
-  return () => {
-    const inspected = Result.try({
-      try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-      catch: () => undefined,
-    });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
-    return panic ? { kind: "panic", panic } : { kind: "ordinary", cause };
-  };
-}
 
 export type RedisEventDeadLetterOptions = {
   readonly redis: Redis;
@@ -194,23 +180,15 @@ function decodeCanonicalBase64(value: string, expectedBytes?: number): Buffer | 
 export function decodeRedisEventDeadLetterCiphertextEnvelope(
   encoded: string,
 ): ResultType<RedisEventDeadLetterCiphertextEnvelope, RedisEventDeadLetterCiphertextInvalid> {
-  const serialized = Result.try({
-    try: () => JSON.parse(encoded),
-    catch: captureDeadLetterFailure,
-  });
-  const parseFailure = serialized
-    .mapError((settle) => settle())
-    .match({ ok: () => undefined, err: (failure) => failure });
-  if (parseFailure) {
+  const serialized = settleSyncResult((): unknown => JSON.parse(encoded));
+  if (serialized.kind !== "value") {
     return Result.err(
       new RedisEventDeadLetterCiphertextInvalid({
         message: "Dead-letter ciphertext envelope is not valid JSON",
       }),
     );
   }
-  const decoded = ciphertextEnvelopeSchema.safeParse(
-    serialized.match({ ok: (value) => value, err: () => undefined }),
-  );
+  const decoded = ciphertextEnvelopeSchema.safeParse(serialized.value);
   if (!decoded.success) {
     return Result.err(
       new RedisEventDeadLetterCiphertextInvalid({
@@ -252,42 +230,28 @@ export function encryptRedisEventDeadLetterRecoveryValue(options: {
   });
   if ("error" in resolved) return Result.err(resolved.error);
   const encryptionKey = Buffer.from(options.encryptionKey);
-  const encrypted = Result.try({
-    try: () => {
-      const nonce = randomBytes(NONCE_BYTES);
-      const cipher = createCipheriv(CIPHERTEXT_ALGORITHM, encryptionKey, nonce, {
-        authTagLength: AUTH_TAG_BYTES,
-      });
-      cipher.setAAD(authenticatedData(options.kind, options.identity));
-      const ciphertext = Buffer.concat([cipher.update(options.plaintext, "utf8"), cipher.final()]);
-      const envelope: RedisEventDeadLetterCiphertextEnvelope = {
-        version: CIPHERTEXT_VERSION,
-        algorithm: CIPHERTEXT_ALGORITHM,
-        kind: options.kind,
-        nonce: nonce.toString("base64"),
-        authTag: cipher.getAuthTag().toString("base64"),
-        ciphertext: ciphertext.toString("base64"),
-      };
-      return JSON.stringify(envelope);
-    },
-    catch: captureDeadLetterFailure,
-  });
-  const encryptionOutcome = encrypted
-    .mapError((settle) => settle())
-    .match<
-      | { readonly kind: "encrypted"; readonly value: string }
-      | { readonly kind: "failed"; readonly failure: CapturedDeadLetterFailure }
-    >({
-      ok: (value) => ({ kind: "encrypted", value }),
-      err: (failure) => ({ kind: "failed", failure }),
+  const encrypted = settleSyncResult(() => {
+    const nonce = randomBytes(NONCE_BYTES);
+    const cipher = createCipheriv(CIPHERTEXT_ALGORITHM, encryptionKey, nonce, {
+      authTagLength: AUTH_TAG_BYTES,
     });
-  if (encryptionOutcome.kind === "encrypted") return Result.ok(encryptionOutcome.value);
-  if (encryptionOutcome.failure.kind === "panic") {
-    return signalEventBusPanic(encryptionOutcome.failure.panic);
-  }
+    cipher.setAAD(authenticatedData(options.kind, options.identity));
+    const ciphertext = Buffer.concat([cipher.update(options.plaintext, "utf8"), cipher.final()]);
+    const envelope: RedisEventDeadLetterCiphertextEnvelope = {
+      version: CIPHERTEXT_VERSION,
+      algorithm: CIPHERTEXT_ALGORITHM,
+      kind: options.kind,
+      nonce: nonce.toString("base64"),
+      authTag: cipher.getAuthTag().toString("base64"),
+      ciphertext: ciphertext.toString("base64"),
+    };
+    return JSON.stringify(envelope);
+  });
+  if (encrypted.kind === "value") return Result.ok(encrypted.value);
+  if (encrypted.kind === "panic") return signalEventBusPanic(encrypted.panic);
   return Result.err(
     new RedisEventDeadLetterEncryptFailed({
-      cause: encryptionOutcome.failure.cause,
+      cause: encrypted.restoreCause(),
       message: "Dead-letter value encryption failed",
     }),
   );
@@ -347,35 +311,21 @@ export function decryptRedisEventDeadLetterRecoveryValue(options: {
     );
   }
 
-  const decrypted = Result.try({
-    try: () => {
-      const decipher = createDecipheriv(CIPHERTEXT_ALGORITHM, config.encryptionKey, nonce, {
-        authTagLength: AUTH_TAG_BYTES,
-      });
-      decipher.setAAD(authenticatedData(options.kind, options.expectedIdentity));
-      decipher.setAuthTag(authTag);
-      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-      return plaintext.toString("utf8");
-    },
-    catch: captureDeadLetterFailure,
-  });
-  const decryptionOutcome = decrypted
-    .mapError((settle) => settle())
-    .match<
-      | { readonly kind: "decrypted"; readonly value: string }
-      | { readonly kind: "failed"; readonly failure: CapturedDeadLetterFailure }
-    >({
-      ok: (value) => ({ kind: "decrypted", value }),
-      err: (failure) => ({ kind: "failed", failure }),
+  const decrypted = settleSyncResult(() => {
+    const decipher = createDecipheriv(CIPHERTEXT_ALGORITHM, config.encryptionKey, nonce, {
+      authTagLength: AUTH_TAG_BYTES,
     });
-  if (decryptionOutcome.kind === "decrypted") return Result.ok(decryptionOutcome.value);
-  if (decryptionOutcome.failure.kind === "panic") {
-    return signalEventBusPanic(decryptionOutcome.failure.panic);
-  }
+    decipher.setAAD(authenticatedData(options.kind, options.expectedIdentity));
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return plaintext.toString("utf8");
+  });
+  if (decrypted.kind === "value") return Result.ok(decrypted.value);
+  if (decrypted.kind === "panic") return signalEventBusPanic(decrypted.panic);
   return Result.err(
     new RedisEventDeadLetterAuthenticationFailed({
       expectedIdentity: options.expectedIdentity,
-      cause: decryptionOutcome.failure.cause,
+      cause: decrypted.restoreCause(),
       message: "Dead-letter ciphertext authentication failed for the expected storage identity",
     }),
   );
@@ -803,23 +753,15 @@ export function decryptRedisEventDeadLetterRecord(options: {
   });
   if (TaggedError.is(decrypted)) return Result.err(decrypted);
 
-  const serialized = Result.try({
-    try: () => SuperJSON.parse(decrypted),
-    catch: captureDeadLetterFailure,
-  });
-  const parseFailure = serialized
-    .mapError((settle) => settle())
-    .match({ ok: () => undefined, err: (failure) => failure });
-  if (parseFailure) {
+  const serialized = settleSyncResult(() => SuperJSON.parse(decrypted));
+  if (serialized.kind !== "value") {
     return Result.err(
       new RedisEventDeadLetterRecordInvalid({
         message: "Decrypted dead-letter record serialization is invalid",
       }),
     );
   }
-  const record = decodeEventDeadLetterRecord(
-    serialized.match({ ok: (value) => value, err: () => undefined }),
-  );
+  const record = decodeEventDeadLetterRecord(serialized.value);
   if (record.status === "error") {
     return Result.err(
       new RedisEventDeadLetterRecordInvalid({

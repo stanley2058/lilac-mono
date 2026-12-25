@@ -125,6 +125,17 @@ async function hashFile(filePath: string): Promise<string> {
   return Bun.hash(raw).toString(16);
 }
 
+/** An invalid plugin directory has to stay a failed status, so its unreadable manifest hashes to null. */
+async function hashInvalidPluginPackageJson(filePath: string | undefined): Promise<string | null> {
+  if (filePath === undefined) return null;
+  const hashed = await captureFileOperation({
+    operation: "fingerprint_plugins",
+    filePath,
+    run: () => hashFile(filePath),
+  });
+  return hashed.unwrapOr(null);
+}
+
 type DirectoryFingerprintEntry =
   | {
       readonly type: "dir";
@@ -381,7 +392,7 @@ export async function buildExternalToolPluginFreshnessKey(params: {
           type: entry.type,
           pluginId: entry.pluginId,
           packageJsonMtimeMs: entry.packageJsonMtimeMs ?? null,
-          packageJsonHash: entry.packageJsonPath ? await hashFile(entry.packageJsonPath) : null,
+          packageJsonHash: await hashInvalidPluginPackageJson(entry.packageJsonPath),
         });
       }
 

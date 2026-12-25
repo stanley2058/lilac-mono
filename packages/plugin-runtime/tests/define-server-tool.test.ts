@@ -6,7 +6,6 @@ import type { Level1ExecutionRequestContext, RequestContext } from "../types";
 import {
   defineServerTool,
   serverToolExitCode,
-  serverToolFailure,
   type ServerToolCallOptions,
   type ServerToolFailureKind,
   type ServerToolResult,
@@ -308,14 +307,7 @@ describe("defineServerTool", () => {
     });
   });
 
-  it("exports the failure helper, exhaustive exit codes, and strict callable return type", () => {
-    const failure = serverToolFailure({
-      kind: "unavailable",
-      code: "backend_offline",
-      message: "Backend is offline",
-      retryable: true,
-      details: { attempts: 2, regions: ["west", null] },
-    });
+  it("exports exhaustive exit codes and a strict callable return type", () => {
     const expectedExitCodes = {
       internal: 1,
       usage: 2,
@@ -327,13 +319,6 @@ describe("defineServerTool", () => {
       cancelled: 8,
     } as const satisfies Record<ServerToolFailureKind, number>;
 
-    expect(failure).toEqual({
-      kind: "unavailable",
-      code: "backend_offline",
-      message: "Backend is offline",
-      retryable: true,
-      details: { attempts: 2, regions: ["west", null] },
-    });
     expect(serverToolExitCode).toEqual(expectedExitCodes);
 
     defineServerTool({

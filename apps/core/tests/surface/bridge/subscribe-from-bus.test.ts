@@ -367,9 +367,7 @@ async function startRelay(
     sessionId?: string;
   } = {},
 ) {
-  const bus = createLilacBus(
-    createInMemoryRawBus(onDelivery, undefined, undefined, failStartForTopic),
-  );
+  const bus = createLilacBus(createInMemoryRawBus(onDelivery, undefined, failStartForTopic));
   const bridge = await bridgeBusToAdapter({
     adapter,
     bus,
@@ -1797,7 +1795,7 @@ describe("bridgeBusToAdapter", () => {
   it("dead-letters incomplete headers only after an output becomes surface-bound", async () => {
     const deliveries: DeliveryObservation[] = [];
     const bus = createLilacBus(
-      createInMemoryRawBus((delivery) => deliveries.push(delivery), undefined, false),
+      createInMemoryRawBus((delivery) => deliveries.push(delivery), false),
     );
     const adapter = new FakeAdapter();
     const requestId = "discord:chan:missing-output-correlation";
@@ -1906,7 +1904,6 @@ describe("bridgeBusToAdapter", () => {
       { topic: "cmd.surface", disposition: "dead-letter" },
       { topic: "evt.request", disposition: "dead-letter" },
     ]);
-    expect(deliveries.every((delivery) => !delivery.contextHasCommit)).toBe(true);
 
     await bridge.stop();
   });
@@ -1958,7 +1955,6 @@ describe("bridgeBusToAdapter", () => {
     expect(deliveries.at(-1)).toMatchObject({
       topic: "cmd.surface",
       disposition: "commit",
-      contextHasCommit: false,
     });
 
     await bridge.stop();
@@ -1984,7 +1980,6 @@ describe("bridgeBusToAdapter", () => {
 
     expect(deliveries.find((delivery) => delivery.cursor === failed.cursor)).toMatchObject({
       disposition: "stop",
-      contextHasCommit: false,
     });
     expect(accepted.cursor).not.toBe(failed.cursor);
 
@@ -2058,7 +2053,7 @@ describe("bridgeBusToAdapter", () => {
       discardPreview: true,
     });
 
-    expect(deliveries.at(-1)).toMatchObject({ disposition: "stop", contextHasCommit: false });
+    expect(deliveries.at(-1)).toMatchObject({ disposition: "stop" });
 
     await bridge.stop();
   });

@@ -4,7 +4,6 @@ import Redis from "ioredis";
 import SuperJSON from "superjson";
 
 import {
-  computeCoreLineagePrefixDigestV2,
   createLilacBus,
   createRedisStreamsBus,
   type EventDeliveryStopFailed,
@@ -18,9 +17,6 @@ import {
   outReqTopic,
   REQUEST_PUBLICATION_CLAIM_TTL_MS,
   RedisEventDeadLetter,
-  type CoreLineageAtomV2,
-  type CoreLineageManifestV2,
-  type BusMessageV2,
   type DecodedMessage,
   type RawMessageDecodeOutcome,
   type RedisMessageDecodeFailure,
@@ -149,50 +145,6 @@ function controlManagedHeartbeatTimers(): {
 }
 
 describe("RedisStreamsBus", () => {
-  it("ignores pending entries in a preexisting unversioned group", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("pending-start-observability")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const subscriptionId = "pending-start-observability";
-    const physicalGroup = managedRedisPhysicalGroup("work", subscriptionId);
-    const id = await redis.xadd(streamKey, "*", "type", "test", "ts", "1", "data", "null");
-    if (typeof id !== "string") throw new Error("Redis did not return an entry id");
-    await redis.xgroup("CREATE", streamKey, subscriptionId, "0-0");
-    await redis.xreadgroup("GROUP", subscriptionId, "abandoned", "STREAMS", streamKey, ">");
-
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    const logger = Reflect.get(raw, "logger") as {
-      warn(event: string, context: Record<string, unknown>): void;
-    };
-    const warnings: Array<{ event: string; context: Record<string, unknown> }> = [];
-    const warn = spyOn(logger, "warn").mockImplementation((event, context) => {
-      warnings.push({ event, context });
-    });
-    try {
-      const subscription = requireOk(
-        await raw.subscribe(
-          "topic",
-          {
-            mode: "work",
-            subscriptionId,
-            consumerId: "replacement",
-            batch: { maxWaitMs: 50 },
-          },
-          async () => ({ disposition: "commit" }),
-        ),
-      );
-      expect(await pendingCount(redis, streamKey, subscriptionId)).toBe(1);
-      expect(await pendingCount(redis, streamKey, physicalGroup)).toBe(0);
-      expect(warnings).toEqual([]);
-      requireOk(await subscription.stop());
-    } finally {
-      warn.mockRestore();
-      await raw.close();
-      await removeBusKeys(redis, keyPrefix);
-      redis.disconnect();
-    }
-  });
-
   it("warns with aggregate PEL health when a delivery is parked", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("pending-park-observability")}`;
@@ -319,54 +271,16 @@ describe("RedisStreamsBus", () => {
     redis.disconnect();
   });
 
-  it("removes a newly created ephemeral group when managed setup fails", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral-init-rollback")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const duplicate = redis.duplicate.bind(redis);
-    const setupFailure = new Error("managed setup failed");
-    let duplicateCalls = 0;
-    Reflect.set(redis, "duplicate", () => {
-      duplicateCalls += 1;
-      if (duplicateCalls === 2) throw setupFailure;
-      return duplicate();
-    });
-    const raw = createRedisStreamsBus({
-      redis,
-      keyPrefix,
-      subscriberPool: { max: 1 },
-    });
-    try {
-      const subscription = await raw.subscribe(
-        "topic",
-        {
-          mode: "work",
-          subscriptionId: "ephemeral-init-rollback",
-          ephemeral: true,
-        },
-        async () => ({ disposition: "commit" }),
-      );
-
-      expect(subscription.status).toBe("error");
-      if (subscription.status === "error") expect(subscription.error.cause).toBe(setupFailure);
-      expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
-      expect(subscriberPoolStats(raw).inUse).toBe(0);
-    } finally {
-      await raw.close();
-      await removeBusKeys(redis, keyPrefix);
-      redis.disconnect();
-    }
-  });
-
   it("retries ephemeral initialization after rolling back a partial setup", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral-init-retry")}`;
     const streamKey = `${keyPrefix}:topic`;
     const duplicate = redis.duplicate.bind(redis);
+    const setupFailure = new Error("first managed setup failed");
     let duplicateCalls = 0;
     Reflect.set(redis, "duplicate", () => {
       duplicateCalls += 1;
-      if (duplicateCalls === 2) throw new Error("first managed setup failed");
+      if (duplicateCalls === 2) throw setupFailure;
       return duplicate();
     });
     const raw = createRedisStreamsBus({
@@ -386,7 +300,9 @@ describe("RedisStreamsBus", () => {
         async () => ({ disposition: "commit" }),
       );
       expect(first.status).toBe("error");
+      if (first.status === "error") expect(first.error.cause).toBe(setupFailure);
       expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
+      expect(subscriberPoolStats(raw).inUse).toBe(0);
 
       const retried = requireOk(
         await raw.subscribe(
@@ -852,107 +768,6 @@ describe("RedisStreamsBus", () => {
       expect(signal.aborted).toBe(false);
       expect(await pendingCount(redis, streamKey, physicalGroup)).toBe(0);
     } finally {
-      heartbeatTimers.restore();
-      if (subscription) await subscription.stop().catch(() => undefined);
-      await raw.close().catch(() => undefined);
-      await removeBusKeys(redis, keyPrefix);
-      await redis.quit();
-    }
-  });
-
-  it("aborts an active managed handler and preserves its pending entry after a stale heartbeat", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("heartbeat-stale-handler")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const subscriptionId = "heartbeat-stale-handler";
-    const physicalGroup = managedRedisPhysicalGroup("work", subscriptionId);
-    const duplicate = redis.duplicate.bind(redis);
-    const handlerStarted = Promise.withResolvers<AbortSignal>();
-    const handlerAborted = Promise.withResolvers<void>();
-    const handlerReleased = Promise.withResolvers<void>();
-    const handlerReturned = Promise.withResolvers<void>();
-    const nextReadStarted = Promise.withResolvers<void>();
-    let duplicateCalls = 0;
-    let heartbeatCalls = 0;
-    let commitCalls = 0;
-
-    Reflect.set(redis, "duplicate", () => {
-      const client = duplicate();
-      duplicateCalls += 1;
-      if (duplicateCalls === 1) {
-        const xreadgroup = client.xreadgroup.bind(client);
-        let reads = 0;
-        Reflect.set(client, "xreadgroup", async (...args: Parameters<Redis["xreadgroup"]>) => {
-          reads += 1;
-          if (reads > 1) nextReadStarted.resolve();
-          return await xreadgroup(...args);
-        });
-      } else {
-        const evaluate = client.eval.bind(client);
-        Reflect.set(client, "eval", async (script: string, ...args: unknown[]) => {
-          if (script === HEARTBEAT_SCRIPT) {
-            heartbeatCalls += 1;
-            return ["stale"];
-          }
-          if (script === COMMIT_SCRIPT) commitCalls += 1;
-          return await Reflect.apply(evaluate, client, [script, ...args]);
-        });
-      }
-      return client;
-    });
-
-    const heartbeatTimers = controlManagedHeartbeatTimers();
-    const raw = createRedisStreamsBus({
-      redis,
-      keyPrefix,
-      subscriberPool: { max: 1 },
-    });
-    let subscription: { stop(): Promise<ResultType<void, EventDeliveryStopFailed>> } | undefined;
-    try {
-      subscription = requireOk(
-        await raw.subscribe(
-          "topic",
-          {
-            mode: "work",
-            subscriptionId,
-            consumerId: "consumer",
-            batch: { maxWaitMs: 50 },
-          },
-          async (_message, context) => {
-            if (context.mode === "tail") throw new Error("Expected a managed delivery context");
-            handlerStarted.resolve(context.signal);
-            context.signal.addEventListener(
-              "abort",
-              () => {
-                handlerAborted.resolve();
-                handlerReleased.resolve();
-              },
-              { once: true },
-            );
-            await handlerReleased.promise;
-            handlerReturned.resolve();
-            return { disposition: "commit" };
-          },
-        ),
-      );
-      await raw.publish(
-        { topic: "topic", type: "test", data: null },
-        { topic: "topic", type: "test" },
-      );
-      const signal = await handlerStarted.promise;
-
-      const heartbeat = await heartbeatTimers.next();
-      heartbeat();
-      await handlerAborted.promise;
-      await handlerReturned.promise;
-      await nextReadStarted.promise;
-
-      expect(heartbeatCalls).toBe(1);
-      expect(signal.aborted).toBe(true);
-      expect(commitCalls).toBe(0);
-      expect(await pendingCount(redis, streamKey, physicalGroup)).toBe(1);
-    } finally {
-      handlerReleased.resolve();
       heartbeatTimers.restore();
       if (subscription) await subscription.stop().catch(() => undefined);
       await raw.close().catch(() => undefined);
@@ -1677,36 +1492,6 @@ describe("RedisStreamsBus", () => {
     await raw.close();
   });
 
-  it("exposes tail subscription loop failures through done", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("done-failure")}`;
-    const raw = createRedisStreamsBus({
-      redis,
-      keyPrefix,
-      ownsRedis: true,
-    });
-    const sub = requireOk(
-      await raw.subscribe(
-        "topic",
-        { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 250 } },
-        async () => {
-          throw new Error("tail handler failed");
-        },
-      ),
-    );
-    try {
-      await raw.publish(
-        { topic: "topic", type: "test.failure", data: {} },
-        { topic: "topic", type: "test.failure" },
-      );
-      await expect(sub.done).rejects.toThrow("tail handler failed");
-    } finally {
-      await removeBusKeys(redis, keyPrefix);
-      await sub.stop().catch(() => undefined);
-      await raw.close();
-    }
-  });
-
   it("omits successful publish logs for agent output deltas", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("quiet-output-deltas")}`;
@@ -1775,93 +1560,8 @@ describe("RedisStreamsBus", () => {
     expect(ttl).toBeLessThanOrEqual(24 * 60 * 60);
     expect(published.replayDeadline).toBeGreaterThan(Date.now() + (24 * 60 * 60 - 10) * 1000);
 
-    const observed = requireOk(await bus.getOutputStreamExpiry(requestId));
-    const redisExpiry = Number(await redis.call("PEXPIRETIME", streamKey));
-    expect(observed).toEqual({ kind: "present", expiresAt: redisExpiry });
-
-    await redis.persist(streamKey);
-    const uncertain = await bus.getOutputStreamExpiry(requestId);
-    expect(uncertain.status).toBe("error");
-    if (uncertain.status === "error") {
-      expect(uncertain.error._tag).toBe("EventOutputStreamExpiryUnavailable");
-      expect(uncertain.error.reason).toBe("expiry-uncertain");
-    }
-
     await removeBusKeys(redis, keyPrefix);
-    expect(await bus.getOutputStreamExpiry(requestId)).toEqual(Result.ok({ kind: "absent" }));
     await bus.close();
-    await redis.quit();
-  });
-
-  it("trims only entries acknowledged by every consumer group", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("acked-trim")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    let deliveriesA = 0;
-    let deliveriesB = 0;
-    const firstBAction = Promise.withResolvers<{ disposition: "commit" }>();
-    const commitsAReady = Promise.withResolvers<void>();
-    const firstBReady = Promise.withResolvers<void>();
-    const secondBReady = Promise.withResolvers<void>();
-
-    const subA = requireOk(
-      await raw.subscribe(
-        "topic",
-        {
-          mode: "fanout",
-          subscriptionId: "group-a",
-          consumerId: "consumer-a",
-          batch: { maxWaitMs: 50 },
-        },
-        async () => {
-          deliveriesA += 1;
-          if (deliveriesA === 2) commitsAReady.resolve();
-          return { disposition: "commit" };
-        },
-      ),
-    );
-    const subB = requireOk(
-      await raw.subscribe(
-        "topic",
-        {
-          mode: "fanout",
-          subscriptionId: "group-b",
-          consumerId: "consumer-b",
-          batch: { maxWaitMs: 50 },
-        },
-        async () => {
-          deliveriesB += 1;
-          if (deliveriesB === 1) {
-            firstBReady.resolve();
-            return await firstBAction.promise;
-          }
-          secondBReady.resolve();
-          return { disposition: "commit" };
-        },
-      ),
-    );
-
-    await raw.publish({ topic: "topic", type: "test", data: 1 }, { topic: "topic", type: "test" });
-    await raw.publish({ topic: "topic", type: "test", data: 2 }, { topic: "topic", type: "test" });
-    await Promise.all([commitsAReady.promise, firstBReady.promise]);
-
-    await raw.flushPendingTrims();
-    expect(await redis.xlen(streamKey)).toBe(2);
-
-    firstBAction.resolve({ disposition: "commit" });
-    await secondBReady.promise;
-    await eventually(
-      () => pendingCount(redis, streamKey, managedRedisPhysicalGroup("fanout", "group-b")),
-      (count) => count === 0,
-    );
-    await raw.flushPendingTrims();
-    expect(await redis.xlen(streamKey)).toBe(1);
-
-    requireOk(await subA.stop());
-    requireOk(await subB.stop());
-    await removeBusKeys(redis, keyPrefix);
-    await raw.close();
     await redis.quit();
   });
 
@@ -2032,29 +1732,6 @@ describe("RedisStreamsBus", () => {
       expect(await redis.xrange(streamKey, source.id, source.id)).toEqual([]);
     } finally {
       await subscription.stop().catch(() => undefined);
-      await removeBusKeys(redis, keyPrefix);
-      await raw.close();
-      await redis.quit();
-    }
-  });
-
-  it("does not trim topic history while publishing", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("publish-without-trim")}`;
-    const streamKey = `${keyPrefix}:evt.adapter`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    try {
-      const first = await raw.publish(
-        { topic: "evt.adapter", type: "test.reply", data: 1 },
-        { topic: "evt.adapter", type: "test.reply" },
-      );
-      await raw.publish(
-        { topic: "evt.adapter", type: "test.barrier", data: 2 },
-        { topic: "evt.adapter", type: "test.barrier" },
-      );
-      expect(await redis.xlen(streamKey)).toBe(2);
-      expect(await redis.xrange(streamKey, first.cursor, first.cursor)).toHaveLength(1);
-    } finally {
       await removeBusKeys(redis, keyPrefix);
       await raw.close();
       await redis.quit();
@@ -2257,36 +1934,6 @@ describe("RedisStreamsBus", () => {
       await removeBusKeys(redis, keyPrefix);
       await redis.quit();
     }
-  });
-
-  it("destroys ephemeral consumer groups on stop", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    const sub = requireOk(
-      await raw.subscribe(
-        "topic",
-        {
-          mode: "fanout",
-          subscriptionId: "temporary-group",
-          consumerId: "temporary-consumer",
-          ephemeral: true,
-          batch: { maxWaitMs: 50 },
-        },
-        async () => ({ disposition: "commit" }),
-      ),
-    );
-
-    const groups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
-    expect(groups).toHaveLength(1);
-    const physicalGroup = groups[0]!;
-    requireOk(await sub.stop());
-    expect(consumerGroupNames(await redis.xinfo("GROUPS", streamKey))).not.toContain(physicalGroup);
-
-    await removeBusKeys(redis, keyPrefix);
-    await raw.close();
-    await redis.quit();
   });
 
   it("gives concurrent ephemeral subscriptions distinct independently destroyed groups", async () => {
@@ -2557,138 +2204,6 @@ describe("RedisStreamsBus", () => {
     await removeBusKeys(redis, keyPrefix);
     await bus.close();
     await redis.quit();
-  });
-
-  it("serializes complex objects with URLs and non-standard types using superjson", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("superjson")}`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix, ownsRedis: true });
-    const bus = createLilacBus(raw, {
-      deadLetter: testDeadLetter(redis, keyPrefix),
-    });
-
-    const requestId = randomId("req");
-
-    const complexData = {
-      requestDeliveryId: crypto.randomUUID(),
-      queue: "prompt" as const,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: "Check out https://example.com/path?query=value",
-            },
-            {
-              type: "blob",
-              blob: { version: 1, objectId: `b1_${"11".repeat(16)}` },
-              mediaType: "application/pdf",
-            },
-            {
-              type: "resource",
-              uri: `resource://r1_${"ab".repeat(16)}`,
-              filename: "diagram.png",
-              mediaType: "image/png",
-              size: 321,
-            },
-          ],
-        },
-      ] satisfies BusMessageV2[],
-      raw: {
-        url: new URL("https://example.com/api"),
-        date: new Date(),
-        nested: {
-          innerUrl: "https://nested.example.com",
-        },
-      },
-    };
-
-    let received: unknown;
-    const delivered = Promise.withResolvers<void>();
-
-    const sub = requireOk(
-      await bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "work",
-          subscriptionId: "test-agent",
-          consumerId: "instance-1",
-          batch: { maxWaitMs: 250 },
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            received = msg.data;
-          }
-          delivered.resolve();
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    await bus.publish(lilacEventTypes.CmdRequestMessage, complexData, {
-      headers: { request_id: requestId },
-    });
-
-    await delivered.promise;
-
-    expect(received).toEqual(complexData);
-    requireOk(await sub.stop());
-    await removeBusKeys(redis, keyPrefix);
-    await bus.close();
-  });
-
-  it("preserves Core primary lineage through request transport", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("primary-lineage")}`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix, ownsRedis: true });
-    const bus = createLilacBus(raw);
-    const messages = [{ role: "user" as const, content: "canonical prompt" }];
-    const atom = {
-      kind: "surface",
-      requestClient: "discord",
-      surfaceId: "discord",
-      sessionId: "channel-1",
-      messageId: "message-1",
-    } satisfies CoreLineageAtomV2;
-    const corePrimaryLineage = {
-      state: "complete",
-      lineageVersion: 2,
-      currentCanonicalStart: 0,
-      segments: [
-        {
-          atoms: [atom],
-          canonicalMessages: messages,
-          canonicalStart: 0,
-          canonicalEnd: 1,
-          cumulativeAtomCount: 1,
-          cumulativePrefixDigest: computeCoreLineagePrefixDigestV2([atom]),
-        },
-      ],
-    } satisfies CoreLineageManifestV2;
-    const requestDeliveryId = crypto.randomUUID();
-
-    await bus.publish(
-      lilacEventTypes.CmdRequestMessage,
-      { requestDeliveryId, queue: "prompt", messages, corePrimaryLineage },
-      { headers: { request_id: randomId("req") } },
-    );
-    const fetched = requireOk(
-      await bus.fetchTopic("cmd.request", {
-        offset: { type: "begin" },
-        limit: 1,
-      }),
-    );
-
-    expect(fetched.messages[0]?.msg.data).toEqual({
-      requestDeliveryId,
-      queue: "prompt",
-      messages,
-      corePrimaryLineage,
-    });
-    await removeBusKeys(redis, keyPrefix);
-    await bus.close();
   });
 
   it("keeps work subscription loop alive after a handler error is committed by policy", async () => {

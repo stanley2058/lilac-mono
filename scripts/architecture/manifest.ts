@@ -773,7 +773,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         exportName: "decryptRedisEventDeadLetterRecord",
       },
       { module: "lilac-bus.ts", exportName: "LilacBus.subscribeTopic" },
-      { module: "lilac-bus.ts", exportName: "LilacBus.getOutputStreamExpiry" },
     ],
   ],
   [
@@ -4070,13 +4069,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               identity: { module: "redis-event-dead-letter.ts", exportName },
               category: "persistence" as const,
             })),
-            {
-              identity: {
-                module: "lilac-spec.ts",
-                exportName: "parseCmdRequestMessageData",
-              },
-              category: "wire" as const,
-            },
             {
               identity: {
                 module: "core-primary-lineage.ts",

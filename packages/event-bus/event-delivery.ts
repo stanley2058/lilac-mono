@@ -211,15 +211,6 @@ export class EventRequestPublicationClaimFenced extends TaggedError(
   readonly message: string;
 }> {}
 
-export class EventOutputStreamExpiryUnavailable extends TaggedError(
-  "EventOutputStreamExpiryUnavailable",
-)<{
-  readonly reason: "unsupported" | "transport-unavailable" | "expiry-uncertain";
-  readonly requestId: string;
-  readonly topic: string;
-  readonly message: string;
-}> {}
-
 export class EventFetchTransportFailed extends TaggedError("EventFetchTransportFailed")<{
   readonly cause: unknown;
   readonly topic: string;
