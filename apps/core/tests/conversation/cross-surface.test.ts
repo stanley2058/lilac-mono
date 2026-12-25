@@ -1055,4 +1055,9 @@ test("an index reset keeps the Discord rebuild pending across restarts until it 
   expect(reopen()).toBe(true);
   index.completeDiscordRebuild();
   expect(reopen()).toBe(false);
+
+  const older = new Database(path.join(dir, "search.db"));
+  older.run("ALTER TABLE conversation_index_v3 DROP COLUMN discord_rebuild_pending");
+  older.close();
+  expect(reopen()).toBe(true);
 });
