@@ -63,8 +63,6 @@ type AnthropicFallbackCacheMaterializeDecision = {
 const anthropicFallbackMemoryCache = new Map<string, AnthropicFallbackCacheRecord>();
 const anthropicFallbackInflight = new Map<string, Promise<AnthropicFallbackImageFitResult>>();
 
-export type AnthropicFallbackBlobStore = BlobStore;
-
 export function isAnthropicModelSpec(spec: string): boolean {
   return spec.startsWith("anthropic/") || spec.includes("/anthropic/");
 }
@@ -639,7 +637,7 @@ export function buildExperimentalDownloadForAnthropicFallback(params: {
   spec: string;
   provider: string;
   providerOptions: { [x: string]: JSONObject } | undefined;
-  blobStore: AnthropicFallbackBlobStore;
+  blobStore: BlobStore;
   downloadUrl?: (url: URL) => Promise<{ data: Uint8Array; mediaType: string | undefined }>;
   cacheDir?: string;
   fitImage?: (input: {

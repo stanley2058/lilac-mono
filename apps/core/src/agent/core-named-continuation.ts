@@ -74,7 +74,6 @@ export type CoreNamedClaudeRuntime = {
   }): number | null;
   recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void>;
   retireForRetry(): Promise<void>;
-  retireForCanonicalReplacement(): Promise<void>;
   finalize(input: {
     readonly terminalTranscript: TranscriptSnapshot;
     readonly canonicalMessages: readonly ModelMessage[];
@@ -559,10 +558,6 @@ export function createCoreNamedClaudeRuntime(input: {
         retireForRetry: async () => {
           recordAttemptOutcome("failed");
           await owner.retireForRetry();
-        },
-        retireForCanonicalReplacement: async () => {
-          recordAttemptOutcome("failed");
-          await owner.retireForCanonicalReplacement();
         },
         finalize: async ({
           terminalTranscript,

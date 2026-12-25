@@ -985,7 +985,7 @@ describe("Core primary Claude continuation", () => {
     });
     await runtime.prepareModelCall(prepareContext(messages));
     lineage = createCorePrimaryLineageFreshOnlyV2("compaction-checkpoint-transform");
-    await runtime.retireForCanonicalReplacement();
+    await runtime.prepareModelCall(prepareContext(messages));
     expect(
       store.getCorePrimaryClaudeSessionAttempt({
         providerId: "claude-code",
@@ -995,7 +995,6 @@ describe("Core primary Claude continuation", () => {
         attemptIndex: 0,
       })?.state,
     ).toBe("failed");
-    await runtime.prepareModelCall(prepareContext(messages));
     runtime.markTerminalFailure(true);
     expect(
       getPrimaryBinding(store, {

@@ -327,7 +327,6 @@ export function resolveRequestCapabilityIdentity(input: {
 export type CoreRuntime = {
   start(): Promise<CoreRuntimeStartOutcome>;
   stop(priorPanic?: Panic | null, hardDeadlineAtMs?: number): Promise<void>;
-  getBlobStore(): BlobStore | null;
   recordUnhandledRejection(reason: Error): void;
 };
 
@@ -3510,7 +3509,6 @@ export async function createCoreRuntime(
     result: Result.ok({
       start,
       stop,
-      getBlobStore: () => blobStore,
       recordUnhandledRejection(reason: Error) {
         toolServer?.recordUnhandledRejection(reason);
       },

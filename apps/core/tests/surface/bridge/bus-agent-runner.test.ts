@@ -32,7 +32,6 @@ import {
   busAgentRunnerDeliveryDisposition,
   buildCustomCommandFailureFinalText,
   customCommandExecutionErrorText,
-  completeLevel1ToolMapping,
   degradeCorePrimaryLineageForMutation,
   formatBusAgentRunnerDrainFailureForLog,
   formatClaudeLifecycleLogFields,
@@ -253,9 +252,8 @@ describe("runner Level 1 catalog selection", () => {
     ]);
   });
 
-  it("passes Claude the exact complete tools and deferred metadata with complete authority", () => {
+  it("gives the agent the complete tools and authority over all of them", () => {
     const toolset = level1TestToolset();
-    const mapping = completeLevel1ToolMapping(toolset);
     const applied: { tools?: ToolSet; names?: ReadonlySet<string> } = {};
 
     applyCompleteLevel1Tools(
@@ -270,9 +268,6 @@ describe("runner Level 1 catalog selection", () => {
       toolset,
     );
 
-    expect(mapping.tools).toBe(toolset.tools);
-    expect(mapping.catalogMetadata).toBe(toolset.catalogMetadata);
-    expect(Object.keys(mapping.catalogMetadata)).toEqual(["deferred_tool"]);
     expect(applied.tools).toBe(toolset.tools);
     expect([...(applied.names ?? [])]).toEqual(["builtin", "find_tools", "deferred_tool"]);
   });
@@ -716,24 +711,11 @@ describe("subagent model selection", () => {
   });
 
   it("enables persistent Claude only for Discord primary or stable named ownership", () => {
-    const manifest = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "synthetic",
-            source: "test",
-            messageDigest: "11".repeat(32),
-          },
-        ],
-        canonicalMessages: [{ role: "user", content: "hello" }],
-      },
-    ]);
     expect(
       shouldUsePersistentCoreClaudeRuntime({
         runProfile: "primary",
         requestClient: "discord",
         stableNamedContinuation: null,
-        corePrimaryLineage: manifest,
       }),
     ).toBe(true);
     expect(
@@ -741,7 +723,6 @@ describe("subagent model selection", () => {
         runProfile: "primary",
         requestClient: "github",
         stableNamedContinuation: null,
-        corePrimaryLineage: manifest,
       }),
     ).toBe(false);
   });

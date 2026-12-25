@@ -222,7 +222,7 @@ import {
   LineageToolAuthority,
   resolveCorePrimaryLoadedCatalogIds,
 } from "./bus-agent-runner/lineage-tool-authority";
-import { type AnthropicFallbackBlobStore } from "../../agent/anthropic-fallback-media";
+import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   nativeToolActivityDetail,
   nativeToolOnlyWaits,
@@ -525,7 +525,7 @@ export function settleStoredMessageIdentityRemember(
 export async function projectTranscriptMessagesForPersistence(input: {
   readonly identityProjection: StoredMessageIdentityProjectionV1;
   readonly providerMessages: readonly (ModelMessage | StoredMessageV1)[];
-  readonly blobStore: AnthropicFallbackBlobStore;
+  readonly blobStore: BlobStore;
   readonly transcriptStore: TranscriptStore;
 }): Promise<StoredMessageV1[]> {
   const retainUploadedFile = input.transcriptStore.putCoreOwnedBlob;
@@ -1256,8 +1256,6 @@ export async function refreshSelectedLevel1Tools(params: {
 
 export { applyCompleteLevel1Tools } from "../../agent/claude-composition";
 
-export { completeLevel1ToolMapping } from "../../agent/claude-composition";
-
 export function isActiveRuntimeModelCompatible(input: {
   readonly activeSpec: string;
   readonly activeReasoning: ModelReasoningEffort | undefined;
@@ -1403,7 +1401,7 @@ export async function startBusAgentRunner(params: {
   questions?: QuestionService;
   jobs?: JobService;
   bus: LilacBus;
-  blobStore: AnthropicFallbackBlobStore;
+  blobStore: BlobStore;
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
   onRequestSettled?: (requestDeliveryId: string) => void;
