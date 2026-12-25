@@ -6,7 +6,7 @@ import path from "node:path";
 import {
   fuzzySearchInputSchema,
   globInputSchema,
-  readFileInputSchema,
+  createReadFileInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { fsTool } from "../src/fs/fs";
 import { resolveExecuteResult } from "./resolve-execute-result";
@@ -157,6 +157,7 @@ describe("fs tool search wrappers", () => {
   });
 
   it("caps read pages at 40 KiB characters", () => {
+    const readFileInputSchema = createReadFileInputSchema();
     expect(readFileInputSchema.safeParse({ path: "a.txt", maxCharacters: 40 * 1024 }).success).toBe(
       true,
     );

@@ -14,10 +14,10 @@ import path from "node:path";
 import { describe, expect, it } from "bun:test";
 import {
   createEditFileInputSchema,
+  createGrepInputSchema,
+  createReadFileInputSchema,
   LEVEL1_TOOL_NAMES,
   applyPatchInputSchema,
-  grepInputSchema,
-  readFileInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { parsePatchResult as parseSharedPatch } from "@stanley2058/lilac-coding-tools/apply-patch";
 import {
@@ -53,7 +53,7 @@ describe("Core coding-tools parity", () => {
       }).success,
     ).toBe(true);
     expect(
-      readFileInputSchema.safeParse({
+      createReadFileInputSchema().safeParse({
         path: "src/index.ts",
         cwd: "host:/repo",
         start: { type: "line", line: 1, column: 0 },
@@ -68,9 +68,9 @@ describe("Core coding-tools parity", () => {
     ).toBe(true);
 
     const hashlineEdit = createEditFileInputSchema(true);
-    expect(grepInputSchema.safeParse({ pattern: "needle", includeContextLines: 1 }).success).toBe(
-      false,
-    );
+    expect(
+      createGrepInputSchema().safeParse({ pattern: "needle", includeContextLines: 1 }).success,
+    ).toBe(false);
     expect(
       hashlineEdit.safeParse({
         path: "src/index.ts",

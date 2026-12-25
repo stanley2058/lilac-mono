@@ -71,8 +71,6 @@ export function createReadFileInputSchema(options?: { hashlineEnabled?: boolean 
   });
 }
 
-export const readFileInputSchema = createReadFileInputSchema();
-
 export const readVideoInputSchema = z.object({
   path: z
     .string()
@@ -146,8 +144,6 @@ export function createGrepInputSchema(hashlineEnabled = false) {
   });
 }
 
-export const grepInputSchema = createGrepInputSchema();
-
 const expectedMatchesSchema = z.union([z.literal("any"), z.number().int().positive()]);
 
 const hashlineEditSchema = z.discriminatedUnion("op", [
@@ -210,8 +206,6 @@ export function createEditFileInputSchema(hashlineEnabled = false) {
   return hashlineEnabled ? hashlineEditFileInputSchema : legacyEditFileInputSchema;
 }
 
-export const editFileInputSchema = legacyEditFileInputSchema;
-
 export const applyPatchInputSchema = z.object({
   patchText: z.string().describe("'*** Begin Patch' ... '*** End Patch' text."),
   cwd: z.string().optional().describe("Base dir (~ or '<host>:<path>')."),
@@ -257,7 +251,6 @@ export const subagentDelegateOutputSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export type ApplyPatchInput = z.infer<typeof applyPatchInputSchema>;
 export type SubagentDelegateOutput = z.output<typeof subagentDelegateOutputSchema>;
 export type SubagentProfile = z.infer<typeof subagentProfileSchema>;
 export type SubagentMode = z.infer<typeof subagentModeSchema>;
