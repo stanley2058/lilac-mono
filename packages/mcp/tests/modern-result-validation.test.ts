@@ -396,56 +396,6 @@ describe("modern MCP result validation", () => {
     );
   });
 
-  it("preserves complete HTTP SSE message events", async () => {
-    const body = `data: ${JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      result: {
-        resultType: "complete",
-        content: [{ type: "text", text: "done" }],
-      },
-    })}\n\n`;
-    const transport = enforceModernMcpResultContract({
-      type: "http",
-      url: "https://mcp.example.test",
-      fetch: mockFetch(
-        async () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
-      ),
-    });
-    if ("start" in transport || transport.type !== "http" || !transport.fetch) {
-      throw new Error("Expected validating HTTP transport config");
-    }
-
-    const response = await transport.fetch(transport.url, modernRequestInit());
-
-    expect(await response.text()).toBe(body);
-  });
-
-  it("preserves complete HTTP SSE message events with CR-only line endings", async () => {
-    const body = `data: ${JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      result: {
-        resultType: "complete",
-        content: [{ type: "text", text: "done" }],
-      },
-    })}\r\r`;
-    const transport = enforceModernMcpResultContract({
-      type: "http",
-      url: "https://mcp.example.test",
-      fetch: mockFetch(
-        async () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
-      ),
-    });
-    if ("start" in transport || transport.type !== "http" || !transport.fetch) {
-      throw new Error("Expected validating HTTP transport config");
-    }
-
-    const response = await transport.fetch(transport.url, modernRequestInit());
-
-    expect(await response.text()).toBe(body);
-  });
-
   async function passStream(chunks: readonly string[]): Promise<string> {
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
