@@ -118,45 +118,6 @@ describe("heartbeat handoff transcripts", () => {
     expect(handoffs.map((handoff) => handoff.finalText)).toEqual(["one", "two"]);
   });
 
-  it("extracts proactive send text from structured batch payloads", () => {
-    const messages = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "batch-1",
-            toolName: "batch",
-            input: {
-              tool_calls: [
-                {
-                  tool: "surface.messages.send",
-                  parameters: { text: "batched update" },
-                },
-              ],
-            },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "batch-1",
-            toolName: "batch",
-            output: { type: "text", value: "ok" },
-          },
-        ],
-      },
-    ] satisfies ModelMessage[];
-
-    const handoffs = extractHeartbeatSurfaceSendHandoffs(messages);
-
-    expect(handoffs).toHaveLength(1);
-    expect(handoffs[0]?.finalText).toBe("batched update");
-  });
-
   it("extracts and compacts a namespaced inline provider send", () => {
     const messages = [
       {

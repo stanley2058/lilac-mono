@@ -158,11 +158,6 @@ function extractSurfaceSendTexts(
     return direct ? [direct] : [safeStringify(input)];
   }
 
-  const batchTexts = extractBatchSurfaceSendTexts(input);
-  if (batchTexts.length > 0) {
-    return batchTexts;
-  }
-
   const candidates = extractCandidateStrings(input);
   const extracted: string[] = [];
 
@@ -188,32 +183,6 @@ function extractDirectSurfaceSendText(input: HeartbeatInputValue | undefined): s
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const text = input["text"];
   return typeof text === "string" ? text : null;
-}
-
-function extractBatchSurfaceSendTexts(input: HeartbeatInputValue): string[] {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return [];
-
-  const toolCalls = input["tool_calls"];
-  if (!Array.isArray(toolCalls)) return [];
-
-  const texts: string[] = [];
-  for (const toolCall of toolCalls) {
-    if (!toolCall || typeof toolCall !== "object" || Array.isArray(toolCall)) continue;
-
-    const tool = toolCall["tool"];
-    if (tool !== "surface.messages.send") continue;
-
-    const parameters = toolCall["parameters"];
-    const text = extractDirectSurfaceSendText(parameters);
-    if (text) {
-      texts.push(text);
-      continue;
-    }
-
-    texts.push(safeStringify(toolCall));
-  }
-
-  return texts;
 }
 
 function extractCandidateStrings(value: HeartbeatInputValue): string[] {
